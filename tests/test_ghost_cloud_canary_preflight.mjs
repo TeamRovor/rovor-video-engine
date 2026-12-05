@@ -223,3 +223,67 @@ test('exact marker without positive provider usage is not verified, and canary I
   assert.equal(sent,1);
  }
 });
+
+test('canary accepts an exact whitespace-padded marker only with positive usage',async()=>{
+ const {env,sqlite}=setup(),cfg=config('openrouter'),a=approval('openrouter',cfg);
+ const out=await runCanary({provider:'openrouter',cfg,env,approval:a,now:NOW,
+  fetcher:async()=>success(' \n  '+marker(a)+'  \r\n',cfg.model)});
+ assert.equal(out.status,'needs_review');
+ assert.equal(out.actual_model,cfg.model);
+ assert.equal(out.tokens_input,17);
+ assert.equal(out.tokens_output,9);
+ assert.match(out.canary_sha256,/^[a-f0-9]{64}$/);
+ assert.equal(out.human_review,'not_recorded');
+ assert.equal(sqlite.prepare('SELECT output FROM ghost_cloud_attempts').get().output,null);
+});
+
+test('whitespace tolerance rejects prose, markup, wrong markers and non-string content',async()=>{
+ for(const transform of [m=>'Here is '+m,m=>'\x60'+m+'\x60',m=>m+' extra',m=>m.replace('CANARY','CANARX'),()=>null,()=>42]){
+  const {env,sqlite}=setup(),cfg=config(),a=approval();
+  const out=await runCanary({provider:'groq',cfg,env,approval:a,now:NOW,
+   fetcher:async()=>success(transform(marker(a)),cfg.model)});
+  assert.equal(out.status,'failed');
+  assert.equal(out.reason,'canary_mismatch');
+  assert.equal(out.canary_sha256,null);
+  assert.equal(sqlite.prepare('SELECT output FROM ghost_cloud_attempts').get().output,null);
+ }
+});
+
+test('whitespace-padded exact marker cannot bypass absent or zero token usage',async()=>{
+ for(const usage of [undefined,{prompt_tokens:0,completion_tokens:9},{prompt_tokens:17,completion_tokens:0}]){
+  const {env,sqlite}=setup(),cfg=config('openrouter'),a=approval('openrouter',cfg);
+  const out=await runCanary({provider:'openrouter',cfg,env,approval:a,now:NOW,
+   fetcher:async()=>Response.json({model:cfg.model,choices:[{message:{content:' '+marker(a)+'\n'},finish_reason:'stop'}],...(usage?{usage}:{})})});
+  assert.equal(out.status,'failed');
+  assert.equal(out.reason,'usage_unverified');
+  assert.equal(out.canary_sha256,null);
+  assert.equal(out.canary_at,null);
+  assert.equal(out.human_review,'not_recorded');
+  const row=sqlite.prepare('SELECT status,error_code,output FROM ghost_cloud_attempts').get();
+  assert.equal(row.status,'failed');
+  assert.equal(row.error_code,'usage_unverified');
+  assert.equal(row.output,null);
+ }
+});
+
+test('unconfirmed final D1 write cannot authorize a canary or replay its consumed ID',async()=>{
+ for(const failure of ['IGNORE','ABORT']){
+  const {env,sqlite}=setup(),cfg=config(),a=approval();
+  const action=failure==='IGNORE'?'RAISE(IGNORE)':"RAISE(ABORT,'test write failure')";
+  sqlite.exec(`CREATE TRIGGER block_terminal_receipt BEFORE UPDATE ON ghost_cloud_attempts
+   WHEN OLD.status='running' BEGIN SELECT ${action}; END;`);
+  let calls=0;
+  const options={provider:'groq',cfg,env,approval:a,now:NOW,clock:()=>NOW,
+   fetcher:async()=>{calls++;return success(marker(a),cfg.model);}};
+  const first=await runCanary(options);
+  assert.equal(first.status,'uncertain',failure);
+  assert.equal(first.reason,'canary_receipt_unconfirmed');
+  assert.equal(first.canary_sha256,null);
+  assert.equal(first.canary_at,null);
+  assert.equal(first.human_review,'not_recorded');
+  assert.equal(sqlite.prepare('SELECT status FROM ghost_cloud_attempts').get().status,'running');
+  const retry=await runCanary(options);
+  assert.equal(retry.reason,'canary_id_used');
+  assert.equal(calls,1);
+ }
+});

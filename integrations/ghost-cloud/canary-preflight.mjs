@@ -121,7 +121,8 @@ export async function runCanary({provider,cfg,env,approval,fetcher=(...args)=>gl
        tokens_input=count(data?.usage?.prompt_tokens);
        tokens_output=count(data?.usage?.completion_tokens);
        if(actual_model!==cfg.model){status='failed';error_code='model_mismatch';}
-       else if(choice?.finish_reason!=='stop'||choice?.message?.content!==marker){
+       else if(choice?.finish_reason!=='stop'||typeof choice?.message?.content!=='string'||
+        choice.message.content.trim()!==marker){
          status='failed';error_code='canary_mismatch';
        }else if(tokens_input===null||tokens_output===null||tokens_input<1||tokens_output<1){
          // A canary without exact positive provider token receipts cannot
@@ -134,10 +135,19 @@ export async function runCanary({provider,cfg,env,approval,fetcher=(...args)=>gl
      }
    }catch{status='uncertain';error_code='transport_or_response_failure';}
  }
- await dbq(db,`UPDATE ghost_cloud_attempts SET status=?,error_code=?,actual_model=?,
-   tokens_input=?,tokens_output=?,output=NULL,retry_after=?,finished_at=?
-   WHERE id=? AND status='running'`,
-   status,error_code,actual_model,tokens_input,tokens_output,retry_after,now,attemptId).run();
+ // Do not publish an eligibility-bearing proof until the immutable claim's
+ // terminal receipt has been durably confirmed. An uncertain write is never replayed.
+ let persisted=false;
+ try{
+   const receipt=await dbq(db,`UPDATE ghost_cloud_attempts SET status=?,error_code=?,actual_model=?,
+     tokens_input=?,tokens_output=?,output=NULL,retry_after=?,finished_at=?
+     WHERE id=? AND status='running'`,
+     status,error_code,actual_model,tokens_input,tokens_output,retry_after,now,attemptId).run();
+   persisted=receipt?.meta?.changes===1;
+ }catch{}
+ if(!persisted){
+   status='uncertain';error_code='canary_receipt_unconfirmed';canary_sha256=null;
+ }
  return {execution_source:'cloud_provider_canary',provider,requested_model:cfg.model,actual_model,
    status,reason:error_code,observed_at:now,tokens_input,tokens_output,
    canary_sha256:status==='needs_review'?canary_sha256:null,
