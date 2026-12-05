@@ -15,10 +15,24 @@ async function keychain(service) {
   catch { return null; }
 }
 
+// Match the existing outbound chat relay: the Mac may already have the writer
+// under the Cloudflare-specific Keychain service. Never copy or print the key.
+export async function hudWriterCredential(read = keychain) {
+  return await read('rovordigital.hud.cloudflare.writer') ||
+    await read('rovordigital.hud.writer');
+}
+
 export function validateTarget(value) {
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.search || (url.pathname !== '/' && url.pathname !== '')) throw Error('invalid_cloud_origin');
   return url.origin;
+}
+
+// Only the existing authenticated read-only OmniRoute telemetry endpoints.
+export function isAllowedLocalReadPath(resource) {
+  return resource === '/api/providers' ||
+    resource === '/api/usage/provider-limits' ||
+    (typeof resource === 'string' && (resource.startsWith('/api/usage/analytics?') || resource.startsWith('/api/usage/call-logs?')));
 }
 
 async function localReader() {
@@ -40,7 +54,7 @@ async function localReader() {
   if (!cliToken) throw Error('omniroute_cli_auth_missing');
   const endpointKey = process.env.OMNIROUTE_API_KEY || await keychain('rovordigital.omniroute.endpoint');
   return async resource => {
-    if (resource !== '/api/providers' && !resource.startsWith('/api/usage/analytics?')) throw Error('path_denied');
+    if (!isAllowedLocalReadPath(resource)) throw Error('path_denied');
     const headers = {[CLI_TOKEN_HEADER]: cliToken, Accept: 'application/json'};
     if (endpointKey) headers.Authorization = 'Bearer ' + endpointKey;
     const result = await fetch('http://127.0.0.1:20128' + resource, {headers, redirect: 'error', signal: AbortSignal.timeout(8000)});
@@ -55,13 +69,31 @@ async function localReader() {
   };
 }
 
+const MAX_BODY = 32768;
+const activity = m => [m.attempts_rolling_minute, m.attempts_rolling_hour, m.attempts_pacific_day].map(n => n || 0);
+// Per-model call-log rows can outgrow the ingest limit (e.g. after "Test all models").
+// Keep the most recently active rows and mark coverage partial rather than stop reporting.
+export function fitSnapshot(snapshot, max = MAX_BODY) {
+  const size = value => Buffer.byteLength(JSON.stringify(value));
+  const usage = snapshot.request_usage;
+  if (size(snapshot) <= max || !Array.isArray(usage?.providers)) return snapshot;
+  const ranked = usage.providers.map(p => ({...p, models: [...p.models].sort((a, b) => {
+    const x = activity(a), y = activity(b);
+    return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] || String(a.model_id).localeCompare(String(b.model_id));
+  })}));
+  const build = keep => ({...snapshot, request_usage: {...usage, coverage: 'partial', providers: ranked.map(p => ({...p, models: p.models.slice(0, keep)}))}});
+  let keep = Math.max(...ranked.map(p => p.models.length));
+  while (keep > 0 && size(build(keep)) > max) keep = Math.floor(keep * 0.8);
+  return build(keep);
+}
+
 export async function publishOnce({origin, token, serviceToken, collect, workers, send = fetch}) {
   origin = validateTarget(origin);
   if (typeof token !== 'string' || token.length < 32 || token.length > 200 || /[\r\n]/.test(token)) throw Error('writer_token_missing');
   if (serviceToken !== undefined && (typeof serviceToken !== 'string' || !serviceToken || serviceToken.length > 4096 || /[\r\n]/.test(serviceToken))) throw Error('service_token_invalid');
   const workforce = await workers();
-  for (const period of ['24h', '1h', '7d']) {
-    const snapshot = {...await collect(period), workforce};
+  for (const period of ['24h', '1h', '7d', '1m']) {
+    const snapshot = fitSnapshot({...await collect(period), workforce});
     const body = JSON.stringify(snapshot);
     if (Buffer.byteLength(body) > 32768) throw Error('snapshot_too_large');
     const result = await send(origin + '/api/hud/ingest', {method: 'POST', headers: {
@@ -69,12 +101,15 @@ export async function publishOnce({origin, token, serviceToken, collect, workers
       ...(serviceToken ? {'OAI-Sites-Authorization': 'Bearer ' + serviceToken} : {})}, body,
       redirect: 'error', signal: AbortSignal.timeout(10000)});
     if (!result.ok) throw Error('cloud_report_rejected');
+    let acknowledgment;
+    try { acknowledgment = await result.json(); } catch { throw Error('cloud_report_unconfirmed'); }
+    if (acknowledgment?.accepted !== true) throw Error('cloud_report_unconfirmed');
   }
 }
 
 async function main() {
   const origin = validateTarget(process.env.ROVOR_HUD_ORIGIN);
-  const token = process.env.ROVOR_HUD_WRITER_TOKEN || await keychain('rovordigital.hud.writer');
+  const token = process.env.ROVOR_HUD_WRITER_TOKEN || await hudWriterCredential();
   const serviceToken = process.env.ROVOR_HUD_SERVICE_TOKEN || await keychain('rovordigital.hud.service') || undefined;
   const collect = createCollector(await localReader()), workers = createWorkerReader();
   const stop = new AbortController();
@@ -97,4 +132,4 @@ async function main() {
   } while (!stop.signal.aborted);
 }
 
-if (isEntrypoint()) main().catch(() => { console.error('HUD reporting requires a configured HTTPS origin, writer credential, and authenticated local OmniRoute.'); process.exitCode = 1; });
+if (isEntrypoint(process.argv[1], import.meta.url)) main().catch(() => { console.error('HUD reporting requires a configured HTTPS origin, writer credential, and authenticated local OmniRoute.'); process.exitCode = 1; });

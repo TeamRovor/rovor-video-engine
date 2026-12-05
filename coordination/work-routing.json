@@ -879,6 +879,346 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "mike-hud-pr189-receipt-20261024": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "walter-ghost-cloud-approved-feed-20261024": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "walter-cloud-canary-preflight-20261025": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "walter-ghost-cloud-site-composition-20261025": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "walter-cloud-eligibility-config-20261025": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "ghost-cloud-canary-release-review-20261025": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "gale-preflight-config-shapes-20261025": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "ghost-cloud-private-secret-provision-20261025": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "gus-ops-input-directory-20261025": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "private-hud-cloud-runtime-mount-20261025": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "saul-cloud-inquiry-copy-20261025": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
+    },
+    "jesse-moho-read-request-budget-20261025": {
+      "lane": "animation",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "mike-pr201-stop-count-review-20261025": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
+    },
+    "cloud-website-delivery-map-20261025": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work"
+    },
+    "cloud-domain-launch-checks-20261025": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work"
+    },
+    "cloud-phone-storyboard-20261025": {
+      "lane": "animation",
+      "requires": [],
+      "objective": "develop-content-engine"
+    },
+    "cloud-phone-readability-spec-20261025": {
+      "lane": "animation",
+      "requires": [],
+      "objective": "develop-content-engine"
+    },
+    "cloud-portrait-landscape-handoff-20261025": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work"
+    },
+    "cloud-website-intake-fields-20261025": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
+    },
+    "cloud-intake-field-microcopy-20261025": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
+    },
+    "cloud-website-launch-review-20261025": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work"
+    },
+    "windows-pr-mainline-sync-20261026": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "bakir-shortform-publish-handoff-20261025": {
+      "lane": "animation",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "develop-content-engine"
+    },
+    "bakir-keona-pr7-review-20261025": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "evan-moho-quality-handoff-20261025": {
+      "lane": "animation",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "develop-content-engine"
+    },
+    "amar-hud-human-telemetry-review-20261025": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "ghost-cloud-scheduled-shift-evidence-20261025": {
+      "lane": "integration",
+      "requires": [
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "cloud-fleet-unblock-checklist-20261026": {
+      "lane": "operations",
+      "requires": [],
+      "objective": "reduce-repeat-work"
+    },
+    "cloud-route-drift-recovery-20261026": {
+      "lane": "integration",
+      "requires": [],
+      "objective": "reduce-repeat-work"
+    },
+    "cloud-short-pilot-production-20261026": {
+      "lane": "animation",
+      "requires": [],
+      "objective": "develop-content-engine"
+    },
+    "cloud-speech-cue-verification-20261026": {
+      "lane": "animation",
+      "requires": [],
+      "objective": "develop-content-engine"
+    },
+    "cloud-phone-ui-acceptance-20261026": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine"
+    },
+    "cloud-site-conversion-audit-20261026": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
+    },
+    "cloud-outreach-qualification-20261026": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
+    },
+    "cloud-usage-proof-audit-20261026": {
+      "lane": "operations",
+      "requires": [],
+      "objective": "reduce-repeat-work"
+    },
+    "cloud-review-to-deliverable-20261026": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work"
+    },
+    "hud-quota-slot-label-regression-20261028": {
+      "lane": "efficiency",
+      "requires": [
+        "hosted-ci"
+      ]
+    },
+    "repo-map-moho-path-fix-20261029": {
+      "lane": "coordination",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "cloud-gemini-website-offer-pilot-20261110": {
+      "lane": "coordination",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "cloud-walter-workflow-factory-20261110": {
+      "lane": "coordination",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "workforce-owner-admission-guidance-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-chat-stream-stability-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-workload-refresh-stability-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-chat-background-catalog-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-chat-jump-latest-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-command-deck-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "github-atomic-intake-redirect-safety-20261117": {
+      "lane": "coordination",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "pr-overlap-audit-malformed-response-20261117": {
+      "lane": "coordination",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }

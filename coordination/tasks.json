@@ -736,7 +736,7 @@
       "id": "render-cache-file-identity",
       "title": "Prevent stale render resume after local dependency replacement",
       "priority": 2,
-      "status": "active",
+      "status": "done",
       "owner": "Codex / Keona Windows desktop session",
       "branch": "codex/windows-reliability-v3-1",
       "scopes": [
@@ -744,14 +744,13 @@
         "subsystem:render-cache-file-identity"
       ],
       "depends_on": [],
-      "next_action": "Obtain and inspect a hosted regression run for commit e8ef17c0c5c3f06224d6cc87b587385cf244d3ec; then close the task only after checks or runtime evidence are available.",
+      "next_action": "Hosted regression run 40251416651 passed on macOS, Ubuntu, and Windows at commit 0d26634aa1408b720859fa000b62ccea55fac1ab. Static review confirmed the file-identity and platform timestamp fields in fingerprint version 5; no local original-audio render was performed. Revisit after a material cache change or when local runtime inputs become available.",
       "acceptance": "A replaced tool/model file with matching path, size, and modification time produces a different resume fingerprint where filesystem identity metadata is supported; unrelated resume invalidation remains unchanged. Record static review and any hosted workflow results without claiming a render on Keona's laptop.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/pull/7"
       ],
-      "updated_at": "2026-10-21T11:02:55Z",
-      "next_update": "When a hosted regression result is available for commit e8ef17c0c5c3f06224d6cc87b587385cf244d3ec.",
-      "blocker": "No GitHub commit status or workflow run is attached to the connector-authored commits yet. No automated tests or local render were run in this session.",
+      "updated_at": "2026-10-26T01:11:58Z",
+      "next_update": "After a material cache change or when local Windows runtime inputs become available.",
       "evidence": [
         {
           "commit": "e8ef17c0c5c3f06224d6cc87b587385cf244d3ec",
@@ -759,6 +758,20 @@
           "check": "Read back animate_evan.py at blob c2643cf5571676fe74e329d0c39c939e493847e0; reviewed file identity fields and fingerprint version 5; inspected PR status and associated workflow runs",
           "result": "Static review confirms device/file identity plus platform timestamps are fingerprinted without hashing tool/model contents. No commit statuses or workflow runs were attached; no tests or local render run.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/e8ef17c0c5c3f06224d6cc87b587385cf244d3ec"
+        },
+        {
+          "commit": "0d26634aa1408b720859fa000b62ccea55fac1ab",
+          "platform": "GitHub branch review",
+          "check": "Reviewed the final cache fingerprint and explicit older-fingerprint resume error; confirmed PR #7 branch head and queried commit statuses/workflow runs.",
+          "result": "Implementation published; PR head matches this commit. Vercel deployment status is success, but no automated regression workflow is attached. No tests or local render were run in this session.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/commit/0d26634aa1408b720859fa000b62ccea55fac1ab"
+        },
+        {
+          "commit": "0d26634aa1408b720859fa000b62ccea55fac1ab",
+          "platform": "GitHub Actions: macos-latest, ubuntu-latest, windows-latest",
+          "check": "Portable engine regression checks; Python unittest discovery and actual reference-art/vector frame draw/decode smoke checks; static review of file_stamp and fingerprint version 5",
+          "result": "All three platform jobs PASS. The hosted suite ran against the exact PR #7 head. No local original-audio render or production media validation is claimed; the cache replacement identity branch was statically reviewed, not covered by a dedicated replacement-with-preserved-mtime test.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40251416651"
         }
       ]
     },
@@ -3719,8 +3732,8 @@
       "title": "Integrate paced continuous research ticks, larger distinct backlog and same-service rollout",
       "priority": 1,
       "status": "active",
-      "owner": "Codex / Amar continuous-runtime session 2026-10-24",
-      "branch": "fix/omniroute-continuous-runtime",
+      "owner": "Codex / Amar MacBook-side recovery lead 2026-10-26",
+      "branch": "mac-omniroute-recovery-20261026",
       "scopes": [
         "tools/ghost_worker.py",
         "tools/omniroute_continuous.py",
@@ -3728,14 +3741,16 @@
         "tests/test_omniroute_continuous.py",
         "tests/test_install_continuous_worker.py",
         ".github/workflows/omniroute-continuous.yml",
-        "integrations/open-interpreter/OMNIROUTE-CONTINUOUS.md"
+        "integrations/open-interpreter/OMNIROUTE-CONTINUOUS.md",
+        "tools/mac_omniroute_recovery.py",
+        "tests/test_mac_omniroute_recovery.py"
       ],
       "depends_on": [],
-      "updated_at": "2026-10-24T10:15:00Z",
-      "next_update": "After a controlled same-service Mac rollout and verified new private review receipts using new proportional source-context budgets; measure before/after draft readiness instead of claim counts.",
-      "next_action": "PR155 merged into existing PR137 development branch at 896ffd2: actual continuous workpack execution now uses context budgets 9000 (checklist,handoff)/11000(plan)/14500(tests) source chars with 250/300/350/450 requested words; full source hashes, deterministic disclosed excerpts, fixed receipt profile, later review integrity; no replays, no extra gateway requests. Mac installed original pinned b736610 is untouched. Seven suites passed including macOS+Ubuntu Python3.9/3.11. Next, verified safe same-service integration and real A/B outcomes by form + capability/zero-cost provider evidence; continue no-loops and avoid requesting multiple redundant Terminal scripts.",
+      "updated_at": "2026-10-27T01:38:13.258Z",
+      "next_update": "After preclaim regression, installed-state audit and safe installer dry run",
+      "next_action": "User-authorized Mac recovery: correct incomplete-fleet preclaim bypass on a separate branch; audit installed account/model/circuit evidence without inference or clearing failures. Preserve all iPhone cloud files.",
       "acceptance": "Pacing/quota atomic under concurrent claims; existing defaults preserved; new assignments deduped and review-only, free route unchanged, failure/STOP guard retained. Rollout dry-run by default, single existing label, backup and rollback, no active job replacement. Focused offline checks plus exact activation command; source tests do not claim live operation.",
-      "blocker": "Source code integrated/tested but current real Mac installed worker is still original pinned b736610. Live improvement from shorter prompts not yet measured; 31 claim snapshots had 10 ready/12 nonready/8 pending review/1 running, provider quota/9 distinct model activation still unverified.",
+      "blocker": "Installed mixed Combo drift and open failure circuit; trusted direct-provider zero-cost/commercial entitlement evidence absent. Shell sandbox blocks local network/process inspection and installed-state mutation.",
       "links": [
         "https://github.com/TeamRovor/rovor-video-engine/pull/137",
         "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40072143609",
@@ -4678,10 +4693,10 @@
       "title": "Add durable private HUD telemetry ingestion and outbound collector without temporary tunnel links",
       "priority": 1,
       "status": "active",
-      "owner": "Codex / Amar persistent HUD telemetry 2026-10-24",
-      "updated_at": "2026-10-24T22:39:29.549Z",
-      "next_update": "After real owner issue submission/deployed review readback, or private cloud hosting activation",
-      "branch": "feature/hud-owner-reviews-20261024",
+      "owner": "Codex / Amar persistent HUD telemetry release continuation 2026-10-28",
+      "updated_at": "2026-10-28T08:27:34.744Z",
+      "next_update": "After actual manual production deployment and current-asset readback",
+      "branch": "fix/hud-release-asset-readback-20261028",
       "scopes": [
         "integrations/hud-cloud",
         "tools/hud_telemetry_publisher.mjs",
@@ -4694,10 +4709,11 @@
         ".github/workflows/hud-cloud-reviews.yml",
         "coordination/cloud-reviews",
         "tests/test_hud_cloud_reviews.mjs",
-        "coordination/cloud-shifts/walter-pr186.json"
+        "coordination/cloud-shifts/walter-pr186.json",
+        "tests/test_hud_github_deployment.mjs"
       ],
       "depends_on": [],
-      "next_action": "Inspect the next independently scheduled Mike/Gus run and available platform diagnostics; immediate attempts failed with no output/reason. Verify Amar's first actual owner review through deployed readback. Private Site source host DNS still blocks hosting activation; live OmniRoute cloud inference/in-progress telemetry remain unconfigured. Preserve existing Mac failure circuit; do not silently replay.",
+      "next_action": "PR276 merged at ccc77076, all24 PR workflows passed. Main run40656588203 passed verify-existing but deploy skipped; manual workflow_dispatch needed for Cloudflare update, separate Site source DNS still blocked. PR277 merged at c5bd89e3 adds exact authenticated quota-asset readback;9 local Node24 tests and both hosted CI workflows passed. Run manual Cloudflare workflow on main; stale asset now fails release verification. No deployment, new provider inference or host changes.",
       "acceptance": "No temporary tunnels or pairing links in the outbound reporting transport; separate writer/reader credentials, bounded sanitized telemetry, durable ordered snapshots, explicit freshness and retained history, authenticated read-only MCP status, focused tests. Distinguish source verified from deployed and host installed.",
       "evidence": [
         {
@@ -4747,6 +4763,20 @@
           "check": "Peek matched immediate Mike/Gus attempts after request",
           "result": "Both immediate attempts recorded FAILED within seconds at22:38 UTC, no chat/result/diagnostic provided. Enabled hourly schedules are configuration only; do not claim these roles are successfully executing. No manual replay requested.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/187"
+        },
+        {
+          "commit": "342b6fd4e846fb49ce476c98f530aaf5b629c760",
+          "platform": "Amar Terminal supported Sites source workflow; native Sites Cloudflare publication and live D1 readback",
+          "check": "Corrected source pushed; official local package; save_version_and_deploy_private; terminal deployment status; get_site; read_database_overview; read_database_table_rows(hud_latest)",
+          "result": "PUBLISHED owner-private version1, status SUCCEEDED, applied env revision1. Live DB has hud_latest/hud_history and zero reports. Native MCP provisioned. Provider credentials stored but inference adapters/scheduler not deployed; no model or human acceptance claimed. Browser visual QA not performed.",
+          "reference": "https://rovor-private-hud.mm98z652cq.chatgpt.site"
+        },
+        {
+          "commit": "bc396cfd7bea0ea62e80ee7ea5eccb1d61e16795",
+          "platform": "macOS Node24 isolated snapshot and GitHub Actions readback",
+          "check": "node --test tests/test_hud_github_deployment.mjs; main release job inspection",
+          "result": "9 local tests and both hosted workflows passed. PR277 merged at c5bd89e3. Main prior release deploy skipped; no production update claimed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/277"
         }
       ],
       "links": [
@@ -4884,10 +4914,10 @@
       "id": "mike-cloud-retry-after-20261024",
       "title": "Honor provider Retry-After beyond one day without early cloud dispatch",
       "priority": 1,
-      "status": "active",
+      "status": "blocked",
       "owner": "Mike / cloud pool cooldown reliability 2026-10-24",
-      "updated_at": "2026-10-24T22:42:28.303Z",
-      "next_update": "After focused Node tests and actual hosted PR checks",
+      "updated_at": "2026-10-24T22:44:32.949Z",
+      "next_update": "After owner review of PR189; do not modify the tested output commit",
       "branch": "fix/mike-cloud-retry-after-20261024",
       "scopes": [
         "integrations/ghost-cloud/runtime.mjs",
@@ -4895,8 +4925,1367 @@
         "tests/test_ghost_cloud.mjs"
       ],
       "depends_on": [],
-      "next_action": "Correct confirmed 90000-second provider cooldown being truncated to86400seconds; preserve safe bounded timestamps and test pool admission before/at reset. Open PR without merge/deployment; no model calls.",
-      "acceptance": "Valid Retry-After seconds and HTTP-date deadlines beyond24hours retained without early dispatch; malformed or unrepresentable values remain conservative and fail safe. Focused runtime tests and shared coordination checks pass. No live provider, secret, Mac or paid operation."
+      "next_action": "Review PR189 at d49a81d408ee3bb0cd1b40b12ddb6797fddaf866; both hosted Node24 runs40139798352/40139795536 SUCCESS, 21 tests each plus shared queue/routing checks. Do not merge from specialist shift or fabricate owner PASS. A later genuinely completed platform run may produce a separately scoped immutable HUD receipt; current run must not attest its own completion. Keep original failed attempts unchanged. Deployment belongs to persistent-HUD owner.",
+      "acceptance": "Valid Retry-After seconds and HTTP-date deadlines beyond24hours retained without early dispatch; malformed or unrepresentable values remain conservative and fail safe. Focused runtime tests and shared coordination checks pass. No live provider, secret, Mac or paid operation.",
+      "blocker": "Source fix awaits owner review/merge. Cloud runtime itself remains undeployed; no live model calls or provider canaries verified by this shift.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/189",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40139798352"
+      ],
+      "evidence": [
+        {
+          "commit": "d49a81d408ee3bb0cd1b40b12ddb6797fddaf866",
+          "platform": "Cloud Linux Node24.22.1 and GitHub-hosted Ubuntu Node24",
+          "check": "Reproduced90000-second Retry-After recorded as86400seconds on main; node --test tests/test_ghost_cloud.mjs; python3 tools/project_loop.py check; python3 tools/task_routing_pair.py --check",
+          "result": "21/21 tests PASS locally and in both actual hosted runs. Fixed long numeric/date cooldowns, safe oversized-delay saturation and shared-pool exact reset boundary after evidence renewal. PR189 OPEN, not merged/deployed/accepted; no live inference, secrets, Mac access, paid APIs or human approval.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40139798352"
+        }
+      ]
+    },
+    {
+      "id": "mike-hud-pr189-receipt-20261024",
+      "title": "Record Mike's verified completed PR189 cloud shift for existing HUD review controls",
+      "priority": 1,
+      "status": "blocked",
+      "owner": "Mike / cloud pool activity reporting 2026-10-24",
+      "updated_at": "2026-10-25T02:51:41.767Z",
+      "next_update": "After persistent-HUD owner corrects newest-employee fixture assumption and PR190 is revalidated",
+      "branch": "report/mike-hud-pr189-20261024",
+      "scopes": [
+        "coordination/cloud-shifts/mike-pr189.json"
+      ],
+      "depends_on": [],
+      "next_action": "PR190 remains open at58c931b22085ccdb417647a657cca7dcf2446dab. HUD owner must replace fixed newest-employee assertion with full expected validated receipt ordering derived from actual inventory, while retaining source preservation/module/bounds checks. Run40140169453 failed48/49 solely on this assertion; GitHub evidence step skipped. Local existing receipt/evidence verifier passed against fresh PR189 exacthead/successCI. Do not alter historical timestamps, fabricate review, merge or deploy. After owner fix, validate PR190 against updated main through a new authorized integration/check; no force-push of reviewed output.",
+      "acceptance": "One exact-commit historical receipt passes existing schema and actual GitHub evidence readback. Prior recorded platform result completed before observed_at; no private IDs, model/token fabrication or owner approval. Existing hosted HUD checks pass; PR remains reviewable.",
+      "blocker": "Hosted HUD test expects newest receipt employee Walter at tests/test_hud_cloud_activity.mjs:67; valid newer Mike receipt fails Mike!==Walter. Test is reserved by hud-persistent-telemetry-20261024; no takeover.",
+      "evidence": [
+        {
+          "commit": "58c931b22085ccdb417647a657cca7dcf2446dab",
+          "platform": "Cloud Linux Node24 local receipt verification; GitHub Actions Ubuntu Node24",
+          "check": "validateCloudReceipt/verifyCloudEvidence with fresh native PR189 and CI40139798352; hosted49 HUD tests",
+          "result": "Receipt source prepared. Local exact-head evidence PASS. Hosted48/49 PASS, fixed newest-employee assertion fails Mike!==Walter; source test reserved by HUD owner. No receipt deployed or human acceptance; original task output immutable.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40140169453"
+        }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/190"
+      ]
+    },
+    {
+      "id": "walter-ghost-cloud-approved-feed-20261024",
+      "title": "Enqueue explicitly approved canonical public tasks into the existing cloud nine-provider job ledger",
+      "priority": 1,
+      "status": "blocked",
+      "owner": "Walter / cloud migration feed shift 2026-10-24",
+      "updated_at": "2026-10-24T23:13:24.183Z",
+      "next_update": "After saved owner PASS/FAIL on PR191 exact head and fresh CI readback",
+      "branch": "feature/walter-ghost-cloud-approved-feed-20261024",
+      "scopes": [
+        "integrations/ghost-cloud/approved-feed.mjs",
+        "tests/test_ghost_cloud_feed.mjs",
+        ".github/workflows/ghost-cloud-feed.yml"
+      ],
+      "depends_on": [
+        "nine-provider-cloud-dispatch-20261024"
+      ],
+      "next_action": "PR191 at head 142eb00cedd3a03dc9a279184faaa40b886aa8e0 awaits Amar's saved PASS/FAIL. PASS plus fresh green checks permits a separately authorized merge; FAIL requires new linked bounded rework task, never replay. Persistent-HUD owner later composes this optional one-shot feeder into existing unpublished private Site, configures secret allowlist + immutable canonical commit and approved public cloud_inference packets. No cloud provider secrets/canaries/hosting deployment yet; do not infer nine-provider execution.",
+      "acceptance": "No new task manager or scheduler; feed accepts only source-pinned active canonical public tasks with explicit cloud packet and private operator approval; rejects stale/unknown/malformed/unowned/duplicate/unsafe work, caps batches, submits to existing authenticated cloud job endpoint, and has adversarial tests plus hosted CI. No live provider or Mac access claimed.",
+      "blocker": "Source-only tested PR awaiting explicit exact-commit owner review; private Site source publication, nine provider secrets, verified free eligibility/quotas/canaries, and unattended cloud trigger not available in this shift.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/191",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40141808572"
+      ],
+      "evidence": [
+        {
+          "commit": "142eb00cedd3a03dc9a279184faaa40b886aa8e0",
+          "platform": "GitHub Actions Ubuntu / Node24, Python3",
+          "check": "node --test tests/test_ghost_cloud_feed.mjs; python3 tools/project_loop.py check; python3 tools/task_routing_pair.py --check",
+          "result": "PASS 26/26 focused tests; canonical task/routing checks pass. Only mocked public fetch and existing writer; no live Site, secrets, model canary, inference, Mac, owner approval, or deployment.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40141808572"
+        },
+        {
+          "commit": "142eb00cedd3a03dc9a279184faaa40b886aa8e0",
+          "platform": "GitHub Actions Ubuntu",
+          "check": "Shared PR test check",
+          "result": "SUCCESS; PR191 remains OPEN awaiting saved owner PASS on immutable head. No automatic merge.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40141808694"
+        }
+      ]
+    },
+    {
+      "id": "walter-cloud-canary-preflight-20261025",
+      "title": "Add one-shot quota-reserved cloud provider canary preflight without Mac dependency",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar ASAP canary correction 2026-10-25",
+      "branch": "feature/walter-cloud-canary-preflight-20261025",
+      "scopes": [
+        "integrations/ghost-cloud/canary-preflight.mjs",
+        "tests/test_ghost_cloud_canary_preflight.mjs",
+        ".github/workflows/ghost-cloud.yml"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T02:56:03.684Z",
+      "next_update": "Canary repair merged; cloud hosting/configuration remains separate.",
+      "next_action": "Amar-directed repair is merged in PR192 at 234099751547fa232c8d73f285bc8f918dae3bfb. Reserved canary kind prevents denied probes entering production dispatch after one-time approval expiry; original IDs stay consumed. 28 runtime/canary tests and canonical queue/routing checks passed locally and in GitHub runs40156244297/40156247045. Existing private Site source opening retried with fresh native credentials and failed exit128: Could not resolve host git.chatgpt-team.site. No source upload or deployment occurred. Existing persistent-HUD owner must resolve cloud source connectivity, provision nine private keys/current actual $0 account and quota evidence, run authorized real canaries, integrate optional feed/composition and bind real status. No saved human PASS, live inference, nine-provider operation or Mac service changes claimed.",
+      "acceptance": "Standalone cloud preflight performs a single real HTTPS canary only after operator-verified zero-cost account/model evidence, persistent STOP and atomic shared-pool quota reservation, never replays a job or enables fleet, validates exact response and preserves sanitized provider/model/usage evidence. Offline Node24 real-SQL mocked-transport tests and shared coordination checks pass. No Mac, paid calls, HUD changes or deployment.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/192",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40146735931"
+      ],
+      "evidence": [
+        {
+          "commit": "9eb62a44b3ca7617a098d3ac613ee7f8b230eafe",
+          "platform": "GitHub-hosted Ubuntu / Node 24 / real SQLite with mocked provider HTTPS",
+          "check": "node --test tests/test_ghost_cloud.mjs tests/test_ghost_cloud_canary_preflight.mjs; python3 tools/project_loop.py check; python3 tools/task_routing_pair.py --check",
+          "result": "PASS 27/27 tests in both push run40146724409 and PR run40146735931; 138/138 task/routing coverage. Source-only PR OPEN awaiting saved owner PASS; no live provider canary, hosting deployment, Mac execution or human review.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40146735931"
+        },
+        {
+          "commit": "b720a97fc4724f7fd176b6bc835e223417cf6f4e",
+          "platform": "macOS Node24.22.0 and GitHub Actions Ubuntu Node24",
+          "check": "node --test tests/test_ghost_cloud.mjs tests/test_ghost_cloud_canary_preflight.mjs; project_loop.py check; task_routing_pair.py --check",
+          "result": "28 tests PASS locally and in both hosted runs. New regression denies pool-busy canary then advances beyond approval expiry: zero production requests/attempts. Mocked HTTPS only.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40156247045"
+        },
+        {
+          "commit": "234099751547fa232c8d73f285bc8f918dae3bfb",
+          "platform": "GitHub squash merge and managed macOS Site source opening",
+          "check": "Pinned head merge PR192; existing Site source workflow with fresh credential",
+          "result": "Canary correction MERGED SOURCE ONLY. Site source opener exited128 because registered host DNS cannot resolve. No source push, Site publication, secret transfer or provider request.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/192"
+        }
+      ],
+      "previous_owner": "Walter / unattended cloud migration canary shift 2026-10-25"
+    },
+    {
+      "id": "walter-ghost-cloud-site-composition-20261025",
+      "title": "Compose existing nine-provider cloud runtime into the already registered private HUD Site without changing owner files",
+      "priority": 1,
+      "status": "blocked",
+      "owner": "Walter / unattended cloud migration Site composition shift 2026-10-25",
+      "updated_at": "2026-10-25T01:24:50.719Z",
+      "next_update": "After Amar's saved exact-commit PASS/FAIL for PR193, or new private Site publication/secret access",
+      "branch": "feature/walter-ghost-cloud-site-composition-20261025",
+      "scopes": [
+        "integrations/ghost-cloud/site-composition.mjs",
+        "tests/test_ghost_cloud_site_composition.mjs",
+        ".github/workflows/ghost-cloud-site-composition.yml"
+      ],
+      "depends_on": [
+        "nine-provider-cloud-dispatch-20261024"
+      ],
+      "next_action": "PR193 final head 0bbebf8aeec424d61e8c1040d3e6f6dd0f0c8c8f OPEN awaiting Amar's saved exact-commit PASS/FAIL. GitHub Node24 push run40150493795 SUCCESS: 8/8 tests, 0 skipped; actual current HUD+ghost Site bundle was compiled, imported, authenticated nine-provider status was read with mocked D1, writer denied, cron inert, original HUD preserved; queue/routing checks PASS. No private Site push/publication, credentials, live canaries, provider calls, Mac access or owner approval. After PASS and fresh CI, persistent-HUD owner must review integration, resolve Site publication, append real D1 migration, securely provision provider keys and exact $0 quota/model/canary evidence, then explicitly enable cloud schedule and verify HUD. Do not self-merge.",
+      "acceptance": "Source-only opt-in Site composition reads existing registered private HUD bundle and ghost-cloud runtime, preserves HUD identity and fetch behavior, routes authenticated provider status and existing writer endpoints, appends namespaced D1 migration safely and idempotently, never changes original HUD source, creates Sites, registers schedules, provisions secrets or dispatches. Focused hosted Node24 tests and shared queue/routing checks pass. Live hosting requires owner action.",
+      "blocker": "Existing private Site remains unpublished and no host credential/secret or provider eligibility access is available in this GitHub-only shift. Source PR awaits owner PASS; no cloud provider outputs or per-model usage were observed.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/193",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40150493795"
+      ],
+      "evidence": [
+        {
+          "commit": "0bbebf8aeec424d61e8c1040d3e6f6dd0f0c8c8f",
+          "platform": "GitHub-hosted Ubuntu Node24.21.0; isolated Linux Node22.16.0",
+          "check": "node --test tests/test_ghost_cloud_site_composition.mjs; python3 tools/project_loop.py check; python3 tools/task_routing_pair.py --check",
+          "result": "PASS 8/8 hosted, 0 skipped: current HUD+ghost source compiled to ESM, imported and authenticated /api/ghost/status returned nine configured-slot states from mocked D1; unauthenticated and writer routes denied, cron inert, namespaced migration append preserved existing HUD; shared queue/routing checks PASS. Isolated local synthetic tests 7/7. Source-only, no private Site, actual provider, Mac, human PASS or deployment.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40150493795"
+        }
+      ]
+    },
+    {
+      "id": "walter-cloud-eligibility-config-20261025",
+      "title": "Compile independently verified nine-provider zero-cost quota and canary attestations into deployable private fleet config",
+      "priority": 1,
+      "status": "blocked",
+      "owner": "Walter / unattended cloud migration eligibility configuration 2026-10-25",
+      "updated_at": "2026-10-25T02:31:45Z",
+      "next_update": "After saved Amar PASS/FAIL on PR194 exact tested head, or independently verified private hosting/provider evidence",
+      "branch": "feature/walter-cloud-eligibility-config-20261025",
+      "scopes": [
+        "integrations/ghost-cloud/eligibility-config.mjs",
+        "tests/test_ghost_cloud_eligibility_config.mjs",
+        ".github/workflows/ghost-cloud-eligibility-config.yml"
+      ],
+      "depends_on": [
+        "nine-provider-cloud-dispatch-20261024"
+      ],
+      "next_action": "PR194 tested source commit 3d63d8472964a2652c8b9a4aa4eca30cf7e85045 OPEN; after synchronizing main handoff, read exact current PR head and fresh CI before Amar PASS/FAIL. Node24 hosted runs40154774210 and40154771324 passed 11 focused eligibility tests and project_loop/routing; nine-provider runtime PR run40154774215 also SUCCESS (19 existing runtime tests and shared checks). This isolated helper compiles only privately operator-attested current free-tier/model/canary/quota evidence into bounded GHOST_FLEET_CONFIG; no automatic eligibility renewal, provider queries, secrets, real canaries, inference, Site publication, HUD usage, Mac access, or owner approval. Existing private HUD owner must provision/publish Site, independently verify all nine accounts and invoke this helper in trusted host after explicit approval; PR191/192/193 remain separately awaiting PASS. Do not merge without saved PASS and fresh checks.",
+      "acceptance": "All nine fixed provider identities supported; unknown, expired, unverified, overquota, mismatched-model, inconsistent-pool attestations never enable dispatch. Current, independently verified, owner-authorized evidence yields runtime-eligible bounded configs without secrets; Node24 focused hosted tests and shared task/routing validation pass. Specialist PR remains unmerged pending exact-commit Amar PASS.",
+      "blocker": "Private Site appgprj_6add1e2cc8c08191839344b34d7dbf50 unpublished; host credentials and nine current real provider billing/quota/canary proofs unavailable to this GitHub-only shift. Source PR194 awaits owner PASS. No live provider outputs, measured tokens or quota state.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/194",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40154774210",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40154774215"
+      ],
+      "evidence": [
+        {
+          "commit": "3d63d8472964a2652c8b9a4aa4eca30cf7e85045",
+          "platform": "GitHub-hosted Ubuntu Node24.21.0",
+          "check": "node --test tests/test_ghost_cloud_eligibility_config.mjs; python3 tools/project_loop.py check; python3 tools/task_routing_pair.py --check",
+          "result": "PASS 11/11 focused tests and shared queue/routing checks; mocked operator evidence and real runtime eligibility() function; no live provider or secrets.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40154774210"
+        },
+        {
+          "commit": "3d63d8472964a2652c8b9a4aa4eca30cf7e85045",
+          "platform": "GitHub-hosted Ubuntu Node24.21.0",
+          "check": "node --test tests/test_ghost_cloud.mjs; python3 tools/project_loop.py check; python3 tools/task_routing_pair.py --check",
+          "result": "PASS existing 19/19 cloud runtime tests and shared checks; no inference or deployment.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40154774215"
+        }
+      ]
+    },
+    {
+      "id": "ghost-cloud-canary-release-review-20261025",
+      "title": "Reproduce and isolate denied canary dispatch before cloud activation",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar cloud activation review 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "coordination/reviews/ghost-cloud-canary-pr192.md",
+        "coordination/reviews/ghost-cloud-canary-pr192.patch"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T02:41:12.790Z",
+      "next_update": "Review complete; PR192 remains blocked on owner repair, fresh tests and actual acceptance.",
+      "next_action": "P1 found in PR192 at 9eb62a44b3ca7617a098d3ac613ee7f8b230eafe: a shared-pool-denied canary leaves a normal checklist job, allowing production tick to dispatch it after its 15-minute approval expires. Exact real-SQL/mocked-HTTPS repro and one-line isolation patch in coordination/reviews/ghost-cloud-canary-pr192.md and .patch. Candidate kind canary is excluded by production admission; offline later request count drops 1 to 0, and all 27 runtime/canary tests pass. Existing PR192 owner must apply candidate on new revision with cross-dispatch regression and fresh hosted checks; do not merge/deploy current canary source or invent owner PASS. Existing private Site still version0/no URL; source host DNS unavailable in this execution environment. No real provider calls, secrets, Site deployment or live HUD inference.",
+      "acceptance": "Reproduce denied canary later dispatched after approval expiry using real SQLite/mocked provider; show candidate isolation prevents the later request; record exact immutable reviewed revision and remaining host blocker. No live model calls, secrets, acceptance or deployment.",
+      "evidence": [
+        {
+          "commit": "9eb62a44b3ca7617a098d3ac613ee7f8b230eafe",
+          "platform": "macOS Node24.22.0; in-memory SQLite; mocked provider fetch",
+          "check": "Execute runCanary denied by existing running pool; clear busy claim; run production tick one hour later, beyond canary approval expiry",
+          "result": "REPRODUCED P1: denied canary was later dispatched once as needs_review with expired approval. Candidate reserved canary kind: zero later requests. 27 runtime/canary tests PASS against candidate; reverse git apply --check PASS.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/192"
+        }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/192"
+      ]
+    },
+    {
+      "id": "gale-preflight-config-shapes-20261025",
+      "title": "Return structured failure for malformed Blender MCP configuration shapes",
+      "priority": 2,
+      "status": "blocked",
+      "owner": "Gale / cloud pool Blender preflight reliability 2026-10-25",
+      "updated_at": "2026-10-25T02:54:18.969Z",
+      "next_update": "After owner review of PR195; keep its tested output immutable",
+      "branch": "fix/gale-blender-preflight-shapes-20261025",
+      "scopes": [
+        "tools/blender_mcp_preflight.py",
+        "tests/test_blender_mcp_preflight.py",
+        ".github/workflows/blender-preflight.yml"
+      ],
+      "depends_on": [],
+      "next_action": "Review PR195 at4627c8802a58753394328d97447c444369af6a13. All14 offline tests PASS locally and on hostedPython3.11/3.12 in runs40156176970 and40156174087. Specialist must not merge/deploy or create owner review. Native host smoke stays unclaimed because this cloud shift lacks real Blender access. Preserve tested output; later receipt reporting needs completed platform provenance and the pending HUD owner fixture correction described in Mike PR190 handoff.",
+      "acceptance": "Malformed top-level JSON and JSON/TOML server-section shapes yield validated:false JSON and exit1 without traceback, socket calls, server start or writes; valid existing configs and existing safety validation preserved. Python3.11/3.12 hosted tests and canonical queue/routing checks pass.",
+      "blocker": "Source change awaits owner acceptance; no native Blender runtime verified.",
+      "evidence": [
+        {
+          "commit": "4627c8802a58753394328d97447c444369af6a13",
+          "platform": "Cloud Linux Python3.12.14; GitHub-hosted Ubuntu Python3.11/3.12",
+          "check": "Reproduced unhandled AttributeError for JSON[]; python3 -m unittest discover -s tests -p test_blender_mcp_preflight.py -v; shared queue/routing validation",
+          "result": "14/14 tests PASS locally and each hosted matrix job. Invalid JSON top levels and JSON/TOML section types now return validated:false JSON/exit1 before socket access; existing safety checks intact. PR195 OPEN; not merged/deployed/owner-accepted; no native Blender, provider calls, private assets or secrets.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40156176970"
+        }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/195",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40156176970"
+      ]
+    },
+    {
+      "id": "ghost-cloud-private-secret-provision-20261025",
+      "title": "Provision existing nine provider credentials into owner-private cloud runtime with dispatch disabled",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar cloud credential migration 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:ghost-cloud-private-runtime-secrets"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T03:05:28.713Z",
+      "next_update": "Secret storage verified; native source push/publication and live account/model verification remain separate.",
+      "next_action": "Existing owner-private Site appgprj_6add1e2cc8c08191839344b34d7dbf50 now has 13 secret-marked environment entries at revision1: all nine provider keys, Cloudflare account ID, separate ghost reader/writer capabilities, and GHOST_FLEET_CONFIG disabling all nine. Native independent readback confirms every value masked. No Mac credential/store/service changed, raw key printed or committed, provider request, source push, deployment or inference enabling occurred. General DNS unavailable from this Mac executor for Site host/GitHub/Cloudflare. Existing Walter cloud task updated and immediate execution requested to inspect its distinct cloud execution/network capabilities and advance existing private Site publication; request acceptance alone is not execution success. Next actual deployment owner must use supported source push, preserve audience/migrations, verify live model/cost/quota/canary evidence and integrate factual HUD status before enabling.",
+      "acceptance": "Nine provider key names and Cloudflare account if available are secret-marked in existing private Site; readback shows secret values masked; GHOST_FLEET_CONFIG disables every provider and cron opt-in is absent. Record precise storage revision and source-push blocker; no deployed inference claim.",
+      "evidence": [
+        {
+          "commit": "6107a6c9f5f3bc239f58cd0f6860755497ef81f2",
+          "platform": "Read-only local Node24.22.0 OmniRoute credential preflight and native owner-private Sites environment service",
+          "check": "Official installed OmniRoute decryptCredential; readOnly SQLite; native secret update then independent get_environment_variables readback",
+          "result": "SUCCESS: nine active provider credentials decryptable, valid Cloudflare account metadata, 13 secret-marked masked cloud entries, runtime environment revision1. All providers disabled; cron opt-in absent. No network model requests, Mac writes, Site publication or nine-way operation.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/blob/main/integrations/ghost-cloud/runtime.mjs"
+        }
+      ]
+    },
+    {
+      "id": "gus-ops-input-directory-20261025",
+      "title": "Reject redirected operations input directories before report generation",
+      "priority": 2,
+      "status": "blocked",
+      "owner": "Gus / cloud pool operations input integrity 2026-10-25",
+      "updated_at": "2026-10-25T03:22:46.465Z",
+      "next_update": "After owner review of PR196; keep tested output commit immutable",
+      "branch": "fix/gus-ops-input-directory-20261025",
+      "scopes": [
+        "tools/ops_worker.py",
+        "tests/test_ops_worker.py"
+      ],
+      "depends_on": [],
+      "next_action": "Review PR196 at4c2d8e5e3a85b58ae0a8163c71f25c03d54a543d. Hosted operations Ubuntu/Windows jobs passed in run40157938579; 23 focused local tests passed. Specialist shift must not merge/deploy or create owner PASS. Synthetic coordination/business symlink regression fails before snapshot/state; valid input/report/cache behavior preserved. Later HUD reporting requires previous completed platform provenance and remains subject to existing HUD-owner fixture blocker; do not attest current shift completion.",
+      "acceptance": "Symlinked coordination/business input directories fail before state creation; existing leaf checks remain; valid snapshot/cache and source immutability tests pass. Hosted business-ops Ubuntu/Windows checks observed. No private inputs, native GUI, model calls or human approval.",
+      "blocker": "Source fix awaits owner acceptance; no host deployment requested or performed.",
+      "evidence": [
+        {
+          "commit": "4c2d8e5e3a85b58ae0a8163c71f25c03d54a543d",
+          "platform": "Cloud Linux Python3.12.14; GitHub-hosted Ubuntu and Windows Python3.11",
+          "check": "Reproduced symlinked coordination directory accepted as complete; python3 -m unittest discover -s tests -p test_ops_worker.py -v; hosted existing business-ops checks; project_loop.py check and task_routing_pair.py --check",
+          "result": "23/23 focused tests PASS locally. Hosted Ubuntu and Windows operations jobs SUCCESS; symlink directory regression observed passing in Ubuntu logs. Canonical144 tasks/routes valid. PR196 OPEN, not merged/deployed/owner-approved; no private data, native apps, provider calls, messages or secrets.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40157938579"
+        }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/196",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40157938579"
+      ]
+    },
+    {
+      "id": "private-hud-cloud-runtime-mount-20261025",
+      "title": "Mount cloud inference, factual activity and owner review in existing private HUD",
+      "priority": 1,
+      "status": "blocked",
+      "owner": "Codex / Amar ASAP private cloud runtime mount 2026-10-25",
+      "branch": "feature/private-hud-cloud-runtime-mount-20261025",
+      "scopes": [
+        "integrations/ghost-cloud/site-operations.mjs",
+        "integrations/ghost-cloud/compose-operations.mjs",
+        "tests/test_ghost_cloud_operations.mjs",
+        ".github/workflows/ghost-cloud-operations.yml",
+        "subsystem:private-hud-runtime-mount"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T07:28:21.935Z",
+      "next_update": "After actual existing Mac supervisor/gateway and authenticated telemetry can be verified",
+      "next_action": "OWNER HOSTING CHANGE: use existing Mac-hosted OmniRoute and existing Mac supervisor for all nine configured systems. Stop VPS/cloud migration and direct-provider inference. Walter schedule renamed OmniRoute workforce oversight and updated to Mac direction; scheduled ChatGPT oversight is not proof of local execution. Verify no-sleep on AC, persistent existing gateway+worker restart/recovery and actual per-model jobs/usage, then authenticated Mac-to-private-HUD publishing that survives Terminal closure without per-device links. Preserve single scheduler/STOP/private creds/$0. No Mac service changes or live work verified in this phone/cloud session. Prior cloud HUD monitoring remains available but is not OmniRoute data.",
+      "acceptance": "Composed current Site imports and preserves native HUD; nine-provider status, immutable task admission, bounded cloud tick and canary, read-only fixed-endpoint provider inventory, durable user PASS/FAIL and STOP are authenticated; actual real-SQL tests pass. Prepare exact existing-Site source/archive; deployment and real model proof remain separate.",
+      "evidence": [
+        {
+          "commit": "92b2cd5e2b92e991041030a2f2966bd46c5aebcf",
+          "platform": "macOS Node24.22.0 and GitHub Actions Ubuntu Node24",
+          "check": "42 runtime/canary/operations real-SQL and mocked-HTTPS tests; project_loop.py check; task_routing_pair.py --check; actual deployed Site source composed/imported with schema-only migration",
+          "result": "PASS: complete simulated approved-task->dispatch->measured receipt->explicit owner review->no replay; actual composed source has seven MCP tools/nine slots/owner auth; official artifact validator PASS. No live provider calls or new deployment.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40159570499"
+        },
+        {
+          "commit": "cdd6921790641b3dba337c59b264ba6933d8ec60",
+          "platform": "Managed Linux Node24.22.1 and native Sites/Cloudflare D1 production",
+          "check": "44 focused real-SQL/mock-HTTPS tests, artifact ESM validation, native successful deployment, connected cloud ledger readback and HTTP200 service access, nine actual fixed provider inventory checks",
+          "result": "DEPLOYED private cloud runtime and review-integrity fixes. Nine credentials present, zero inference attempts, disabled provider routes. All nine actual inventory checks failed catalog_unavailable; real model execution and continuous dispatch remain blocked.",
+          "reference": "https://rovor-private-hud.mm98z652cq.chatgpt.site"
+        }
+      ],
+      "blocker": "Amar now chooses existing MacBook plugged in24/7; no VPS required. This executor has no verified direct Mac control; connected HUD still never_received for Mac telemetry."
+    },
+    {
+      "id": "saul-cloud-inquiry-copy-20261025",
+      "title": "Draft three reviewable ROVOR service-inquiry thank-you messages",
+      "priority": 1,
+      "status": "active",
+      "owner": "Saul / approved public cloud pilot 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:saul-cloud-inquiry-copy"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T03:52:25.037Z",
+      "next_update": "After first eligible zero-cost cloud execution and factual receipt",
+      "next_action": "Public bounded draft approved for runtime intake; wait for deployed private runtime and actual eligible zero-cost model, then enqueue unchanged v1 packet once. Preserve failed job IDs; no automated publish/send or invented human PASS.",
+      "acceptance": "A real eligible zero-cost provider returns three variants of at most 60 words each with no invented claims, recorded actual model/usage when returned, immutable job receipt and human_review not_recorded; Amar can inspect and PASS/FAIL in private HUD.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "research",
+        "prompt": "Use only this public ROVOR Digital service context: ROVOR Digital helps businesses with websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Draft exactly three concise thank-you messages for its service inquiry form. Each should acknowledge receipt and explain that the next step is a review of the business's needs. Include a single optional question that helps qualify the inquiry. Maximum 60 words per variant. Do not invent prices, delivery times, guaranteed results, clients, testimonials or contact details. Label the three variants and finish with a brief factual checklist of claims deliberately avoided. This is a draft for Amar to review, not permission to publish or send anything."
+      }
+    },
+    {
+      "id": "jesse-moho-read-request-budget-20261025",
+      "title": "Bound Moho read-only queue request parsing before JSON allocation",
+      "priority": 2,
+      "status": "blocked",
+      "owner": "Jesse / cloud pool Moho queue validation 2026-10-25",
+      "updated_at": "2026-10-25T04:05:55.193Z",
+      "next_update": "After owner review of PR198; preserve exact tested output",
+      "branch": "fix/jesse-moho-read-request-budget-20261025",
+      "scopes": [
+        ".github/scripts/rovor_moho_read_queue.py",
+        "tests/test_rovor_moho_read_queue.py",
+        ".github/workflows/moho-read-queue-check.yml"
+      ],
+      "depends_on": [],
+      "next_action": "Review PR198 at881b58cd14e4c8a5b42e0871e2c1afe7a1d53133. All6 offline tests PASS locally and on hostedPython3.9/3.11, PR run40160575762 and push run40160572954. Do not self-merge, deploy, enqueue a legacy Mac read request, send issue comments or fabricate PASS. Parser change bounds request bytes only; native bridge/GUI remains separately gated. Historical HUD receipt publication still depends on previous completed provenance and existing HUD owner fixture correction; do not mark current run completed.",
+      "acceptance": "Valid one/two read-command plans still accepted, exact-byte boundary supported, one-byte-over rejected before JSON parsing; invalid paths/commands remain rejected. Offline Python3.9/3.11 tests pass; no request queue jobs, subprocesses, network, Mac GUI or issue sends executed.",
+      "blocker": "Source change awaits owner acceptance; native Moho execution remains unverified.",
+      "evidence": [
+        {
+          "commit": "881b58cd14e4c8a5b42e0871e2c1afe7a1d53133",
+          "platform": "Cloud Linux Python3.12.14; GitHub-hosted Ubuntu Python3.9/3.11",
+          "check": "Reproduced one-megabyte valid read request accepted; python3 -m unittest discover -s tests -p test_rovor_moho_read_queue.py -v; project_loop.py check and task_routing_pair.py --check",
+          "result": "6/6 offline tests PASS locally and every hosted matrix job in both runs. Request capped16KiB before decoding/JSON; exact limit, one-byte-over, UTF8 bytes, whitelist and paths verified. Canonical147 tasks/routes valid. PR198 OPEN; no native runner, GUI, issue sends, provider calls, private inputs, owner approval, merge or deployment.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40160575762"
+        }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/198",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40160575762"
+      ]
+    },
+    {
+      "id": "mike-pr201-stop-count-review-20261025",
+      "title": "Review PR201 loss of partial feed counts when STOP occurs",
+      "priority": 1,
+      "status": "blocked",
+      "owner": "Mike / cloud pool scheduler evidence review 2026-10-25",
+      "updated_at": "2026-10-25T06:30:34.557Z",
+      "next_update": "After PR201 owner corrects partial-STOP counters and owner reviews report",
+      "branch": "review/mike-pr201-stop-counts-20261025",
+      "scopes": [
+        "reviews/mike-pr201-stop-counts-20261025.md"
+      ],
+      "depends_on": [],
+      "next_action": "Read PR202 report at9d9ab63a3aa434da1acd1ffa863a2fdcc01cf647. PR201 head595ab826d8da971314629ff3f80b3ee49f1b2e47 loses queued2/duplicates1 when feeder returns stopped; persisted row becomes0/0 while two synthetic jobs remain, tick0. Scheduler owner should validate/preserve feed counters before stopped branch and add partial-progress STOP regression; no change by this review. Existing11tests passed locally; hostedbaseline40167203600 SUCCESS at535f18c; later595 changes onlycoordination/tasks.json and current-head runtime/ops checks SUCCESS. Do not merge/deploy or replay existing tasks.",
+      "acceptance": "Review identifies exact code branch and reproduces realSQLite persisted zeros versus feed queued2/duplicates1, verifies tick nevercalled, distinguishes existing11/11 tests from uncoveredcase. Public report contains no private data/runtime IDs; canonicalqueue/routing validated.",
+      "blocker": "Review finding awaits scheduler owner's correction/acceptance; scheduler source is outside this task's scope.",
+      "evidence": [
+        {
+          "commit": "9d9ab63a3aa434da1acd1ffa863a2fdcc01cf647",
+          "platform": "Cloud Linux Node24.22.1 real in-memory SQLite; native GitHub readback",
+          "check": "node --test tests/test_ghost_cloud_scheduled_shift.mjs (11 tests); node reproduce.mjs (synthetic partial STOP); public source/CI exact revisions; canonical paired intake",
+          "result": "Review report published as PR202 OPEN. All11existing tests PASS; realSQLite reproduction confirms saved queued0/duplicates0 despite feed2/1, syntheticqueue2, tick0. Claim hosted coordination Windows/macOS/Ubuntu and routing3.9/3.11 PASS in runs40169186541/40169186489. Scheduler code unchanged; no provider calls, private data, runtime IDs, external sends, human decision, merge or deploy.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/202"
+        }
+      ],
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/202",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/201"
+      ]
+    },
+    {
+      "id": "cloud-website-delivery-map-20261025",
+      "title": "Draft a website delivery milestone map",
+      "priority": 1,
+      "status": "active",
+      "owner": "Walter / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-website-delivery-map-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.029Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Create a practical milestone map for delivering a small-business website through ROVOR Digital. Use only the public service list below. Give six milestones, each with its deliverable, objective acceptance check, required client input, and handoff owner role. Separate website launch from ongoing maintenance. Include a short list of decisions that require the client's approval. No prices, dates, guarantees, invented clients, or claims that anything has been performed. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "cloud-domain-launch-checks-20261025",
+      "title": "Draft domain and business-email launch checks",
+      "priority": 1,
+      "status": "active",
+      "owner": "Mike / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-domain-launch-checks-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.032Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Draft a concise launch checklist for connecting a small-business website domain and business email. Cover DNS records, HTTPS, redirects, SPF/DKIM/DMARC, form delivery, rollback and evidence capture. Distinguish browser checks from account-admin changes. Give safe read-only verification examples using example.com, never real customer domains or credentials. Flag provider-specific details as needing confirmation. No claims of tests being performed. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "cloud-phone-storyboard-20261025",
+      "title": "Draft a continuous phone-interaction storyboard",
+      "priority": 1,
+      "status": "active",
+      "owner": "Jesse / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-phone-storyboard-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.032Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jesse",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Draft a 12-second 2D cartoon storyboard showing a customer opening a restaurant website on a phone, struggling with a cluttered menu, then using a clear mobile menu. Provide six timed beats with character pose, facial expression, hand/phone contact, screen state, and the causal transition. Use continuous action and readable phone screens. Do not redesign a logo, invent narration, or claim animation was rendered. End with three specific visual acceptance checks. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "cloud-phone-readability-spec-20261025",
+      "title": "Draft a phone-screen readability specification",
+      "priority": 1,
+      "status": "active",
+      "owner": "Gale / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-phone-readability-spec-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.032Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gale",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Write a practical screen-readability specification for a premium phone shown within a 1920x1080 or 1080x1920 video at 60 fps. Provide recommended pixel-size targets, contrast checks, viewing-angle limits, screen-content density, antialiasing/texture considerations and a normal-speed review procedure. Label numerical targets as proposed design guidance, not measured results. Keep it usable for either a 2D or 3D phone asset. Do not claim any existing asset was inspected. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "cloud-portrait-landscape-handoff-20261025",
+      "title": "Draft portrait and landscape editorial handoff checks",
+      "priority": 1,
+      "status": "active",
+      "owner": "Jane / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-portrait-landscape-handoff-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.032Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jane",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Draft an editorial handoff checklist for the same animated source delivered in 1920x1080 and 1080x1920 at 60 fps. Include narration preservation, lip-sync inspection, captions/safe areas, readable phone screens, intentional cuts, audio peaks, export metadata and decoded-video checks. Distinguish technical checks from Amar's creative approval. Give exact evidence each check should leave. No claim that a video was rendered, exported or approved. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "cloud-website-intake-fields-20261025",
+      "title": "Draft a focused website project intake form",
+      "priority": 1,
+      "status": "active",
+      "owner": "Gus / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-website-intake-fields-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.032Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Propose a low-friction client intake form for ROVOR Digital's website services. Give no more than eight fields with purpose, required/optional state and a useful answer format. Cover business goal, existing website/domain, desired action, scope, supplied assets, decision maker and timing without promising delivery dates. Add a compact rule set for routing inquiries to website, branding, booking or store discovery. Do not invent client records or collect sensitive credentials. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "cloud-intake-field-microcopy-20261025",
+      "title": "Draft inquiry-form labels and helper text",
+      "priority": 1,
+      "status": "active",
+      "owner": "Saul / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-intake-field-microcopy-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.032Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Draft concise inquiry-form microcopy for a ROVOR Digital website project. Provide labels and one-line helper text for business goal, current website, desired visitor action, services needed, available assets, contact preference and target launch window. Add a short submit-button label, privacy-neutral helper line, validation wording for an invalid email, and a recoverable submission failure message. No invented privacy promises, guarantees, prices or contact details. This is copy for review, not permission to publish. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "cloud-website-launch-review-20261025",
+      "title": "Draft a website launch review rubric",
+      "priority": 1,
+      "status": "active",
+      "owner": "Hank / Amar approved cloud backlog 2026-10-25",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-website-launch-review-20261025"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T17:42:00.032Z",
+      "next_update": "After a real zero-cost cloud receipt is saved for Amar review",
+      "next_action": "Run this bounded approved public-source drafting packet once through an eligible cloud provider. Preserve failed attempt IDs and require Amar PASS/FAIL before publication or execution.",
+      "acceptance": "One complete bounded draft satisfying the packet, with actual provider/model/token receipt and human_review not_recorded in the private HUD. No native-app execution, sending or publication is authorized.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "plan",
+        "prompt": "Public ROVOR Digital services: websites, brand/logo design, social content, landing pages, domain connection, business email, inquiry/booking setup and online stores. Create a practical pass/fail review rubric for a small-business website before launch. Cover mobile layout, keyboard access, contrast, readable text, navigation, forms/error recovery, accurate business claims, domain/HTTPS, image quality and basic performance. Each item must have an observable test, failure example and evidence to save. Separate a proposed rubric from actually executed tests. Never mark anything passed without evidence. Keep the response under 700 words. This is a draft for human review."
+      }
+    },
+    {
+      "id": "windows-pr-mainline-sync-20261026",
+      "title": "Reconcile Windows reliability PR #7 with current main",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Keona + Bakir (shared Windows PR #7 synchronization stewardship)",
+      "branch": "codex/windows-reliability-v3-1",
+      "scopes": [
+        ".gitignore",
+        "AGENTS.md",
+        "subsystem:windows-pr-mainline-sync"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T01:28:26Z",
+      "next_update": "If PR #7 moves again or further Windows reliability work is assigned.",
+      "next_action": "Completed: merged current main revision 454823fe207ada56759bdc12317f515ee32d592a into PR #7 at commit 43c2d2cd673a80995c3f37ec4c08304f53da7ae2. Only .gitignore and AGENTS.md conflicted; both were resolved preserving main guidance and the Windows PR context. Hosted three-platform regression passed. PR #7 remains draft. Local Windows audio/tool/render validation remains a separate blocked task. Future PR #7 synchronization, hosted cross-platform regression review, and conflict triage are jointly assigned to Keona and Bakir. Prior completed sync and its CI proof remain attributed to Keona; this change does not assert that Bakir contributed a commit or ran Windows tests. Bakir handles branch/mainline diffs, CI evidence and review handoffs; Keona retains Windows-local runtime and tool validation. Both coordinate on PR #7 before modifying its branch.",
+      "acceptance": "PR branch descends from the exact current-main revision without force push; only .gitignore and AGENTS.md required conflict resolution and both versions' required content is retained; PR #7 becomes mergeable and its hosted three-platform regression passes. Record local Windows media/tool validation as still blocked; do not claim a laptop render.",
+      "evidence": [
+        {
+          "commit": "43c2d2cd673a80995c3f37ec4c08304f53da7ae2",
+          "platform": "GitHub Actions: macOS, Ubuntu, Windows; local clean Windows checkout",
+          "check": "Fast-forwarded PR branch onto main 454823fe; resolved .gitignore and AGENTS.md; verified PR mergeable and exact diff file set; Portable engine regression checks run 40254216574",
+          "result": "PASS: branch is 0 commits behind main, PR reports mergeable, all three hosted regression jobs passed, local checkout fast-forwarded cleanly to 43c2d2cd. No original-audio render or local toolchain validation performed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40254216574"
+        }
+      ]
+    },
+    {
+      "id": "bakir-shortform-publish-handoff-20261025",
+      "title": "Bakir: publish first source-verified short-form production PR",
+      "priority": 1,
+      "status": "ready",
+      "owner": null,
+      "branch": "bakir-work",
+      "scopes": [
+        "subsystem:bakir-shortform-publish-handoff"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T02:14:17.424Z",
+      "next_update": "After Bakir has posted his first real remote commit and pull request on issue #210",
+      "next_action": "Bakir: follow main BAKIR-PUBLISH.md in github.com (not read-only ChatGPT connector); perform one scoped short-form pipeline improvement on bakir-work, push a real commit, open a PR to main and record exact SHA/CI result on issue #210. Avoid private media; do not claim a native render from a GitHub-hosted test.",
+      "acceptance": "A genuine remote commit and PR from bakir-work, linked issue #210, exact file diff and tests; source-only or native work distinguished; no force-push, private media, or fake personal GitHub identity attribution.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/210",
+        "https://github.com/TeamRovor/rovor-video-engine/blob/main/BAKIR-PUBLISH.md"
+      ]
+    },
+    {
+      "id": "bakir-keona-pr7-review-20261025",
+      "title": "Bakir + Keona: review draft Windows PR #7 safely and report outstanding validation",
+      "priority": 1,
+      "status": "ready",
+      "owner": null,
+      "branch": "bakir-work",
+      "scopes": [
+        "subsystem:bakir-keona-pr7-readonly-review"
+      ],
+      "depends_on": [
+        "windows-pr-mainline-sync-20261026"
+      ],
+      "updated_at": "2026-10-26T02:14:17.424Z",
+      "next_update": "After first joint Bakir/Keona PR #7 diff and CI evidence handoff on issue #209",
+      "next_action": "Bakir reviews PR #7 against current main and hosted macOS/Linux/Windows regression evidence; Keona verifies actual Windows-local toolchain/original audio separately. Post exact SHA, tested/untested boundaries and conflicts on #209; do not rewrite Keona's active branch or merge draft PR #7 without owner review.",
+      "acceptance": "Issue #209 contains an exact HEAD revision, CI URLs, actionable unresolved Windows-local blockers and a signed-off review handoff; no claim of native Windows render solely from hosted runners.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/209",
+        "https://github.com/TeamRovor/rovor-video-engine/pull/7"
+      ]
+    },
+    {
+      "id": "evan-moho-quality-handoff-20261025",
+      "title": "Evan: source-level Moho character acting and video QA handoff",
+      "priority": 2,
+      "status": "ready",
+      "owner": null,
+      "branch": "evan-work",
+      "scopes": [
+        "subsystem:evan-moho-acting-qa-handoff"
+      ],
+      "depends_on": [
+        "evan-acting-review"
+      ],
+      "updated_at": "2026-10-26T02:14:17.424Z",
+      "next_update": "After Evan submits a focused evan-work PR and verifiable source-level test result for issue #211",
+      "next_action": "Evan inspects current character rig/scene source and existing animation-quality findings, proposes one bounded 2D character-acting/viseme/phone-UI QA improvement, tests it in hosted CI where feasible, and opens PR from evan-work linked to #211. Native Moho rendering and artist approval require separate real-host evidence.",
+      "acceptance": "Source-scoped PR from evan-work with exact SHA, regression evidence and visual-review plan. Never label synthetic source tests as a finished 1080p60 native Moho film.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/211"
+      ]
+    },
+    {
+      "id": "amar-hud-human-telemetry-review-20261025",
+      "title": "Amar: review human GitHub activity proof and separate OmniRoute live telemetry",
+      "priority": 2,
+      "status": "ready",
+      "owner": null,
+      "branch": "amar-work",
+      "scopes": [
+        "subsystem:amar-hud-human-telemetry-review"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T02:14:17.424Z",
+      "next_update": "After Amar reviews the live native HUD team panel and authenticated OmniRoute source-freshness separately",
+      "next_action": "Amar reviews latest deployed HUD Recent Activity TEAM branch/PR evidence and verifies actual private OmniRoute provider quota/reset and worker receipts independently. Confirm source age and actual inference before marking models/employees online. Track remaining blockers on issue #208.",
+      "acceptance": "Document exact published HUD deployment SHA, human contribution URLs, independently verified or unknown provider reset/usage evidence and real worker receipt status; do not conflate GitHub checks, branch commits and 24/7 model execution.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/issues/208"
+      ]
+    },
+    {
+      "id": "ghost-cloud-scheduled-shift-evidence-20261025",
+      "title": "Replenish approved cloud jobs before one scheduled tick and persist factual per-shift receipts",
+      "priority": 1,
+      "status": "blocked",
+      "owner": "ChatGPT / Amar regular chat isolated cloud-shift implementation 2026-10-25",
+      "branch": "feature/ghost-cloud-scheduled-shift-receipts-20261025",
+      "scopes": [
+        "integrations/ghost-cloud/scheduled-shift.mjs",
+        "integrations/ghost-cloud/scheduled-shift.sql",
+        "tests/test_ghost_cloud_scheduled_shift.mjs",
+        ".github/workflows/ghost-cloud-scheduled-shift.yml",
+        "subsystem:cloud-scheduler-shift-evidence",
+        "integrations/ghost-cloud/compose-scheduled-shift.mjs",
+        "tests/test_ghost_cloud_scheduled_shift_composer.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-25T06:37:02.672Z",
+      "next_update": "After new hosted CI is available and owner reviews PR201 exact head",
+      "next_action": "Existing PR201 now has additive compose-scheduled-shift.mjs and 10 new integration tests, creating one opt-in existing Site scheduled hook, private D1 shift-history endpoint and compact workload-status line. Previous 11 Node24 SQLite tests SUCCESS (40167260095); new composer tests and latest commit 40db79d6e192cbe3358c47f6729b3f1a4a864a72 have NO verified hosted CI result yet. Owner must verify new tests, apply P1 Issue200 review fix and current fail-closed Site source, review exact PR head, append migration and publish through existing Site, register schedule and prove Mac-off real model receipts.",
+      "acceptance": "Eleven real SQLite offline tests verify opt-in gate, STOP, enqueue before tick, blank/idle accurate reporting, bounded counts, sanitized failures, immutable unique run IDs and readback. Hosted Node24 checks pass. Distinguish source-only from live recurring registration; no model/API requests.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/201",
+        "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40167203600"
+      ],
+      "blocker": "Latest composer tests not yet independently run in hosted CI, owner PASS absent, and existing private Site version2 deployment scheduling permission unavailable from current GitHub-only regular chat. GHOST_FLEET_CONFIG still disabled and live HUD snapshot absent; no real AI inference or installed cron.",
+      "evidence": [
+        {
+          "commit": "535f18c16cb95eac4d0ac3749a208cab30a78180",
+          "platform": "Node.js22 local SQLite and GitHub Actions Ubuntu Node24",
+          "check": "node --test tests/test_ghost_cloud_scheduled_shift.mjs; shared project loop and routing checks",
+          "result": "PASS: 11/11 focused local and hosted tests, two hosted routing jobs (Python3.9/3.11) PASS and queue jobs Ubuntu/macOS/Windows PASS. Mocks fake approved feed/tick; no deployed Site, real provider calls, cloud cron or Mac-off runtime proof.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/40167203600"
+        }
+      ]
+    },
+    {
+      "id": "cloud-fleet-unblock-checklist-20261026",
+      "title": "Draft verified cloud workforce unblock checklist",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-fleet-unblock-checklist-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "checklist",
+        "prompt": "Using only the public ROVOR ghost-cloud README and worker safety design, create an operator checklist to restore useful cloud shifts after approved jobs are consumed. Separate queue refill, single-model zero-cost account evidence, Mac circuit recovery, independent provider receipt verification, HUD freshness and review backlog. Give one verifiable acceptance check and rollback point for each. Never claim live status, never invent provider entitlements, secrets or operator approvals. No API calls, code execution or state changes. Under 750 words. Draft for owner review."
+      }
+    },
+    {
+      "id": "cloud-route-drift-recovery-20261026",
+      "title": "Draft safe changed-Combo route recovery plan",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-route-drift-recovery-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Prepare a source-first recovery procedure for the ROVOR OmniRoute Mac worker when a pinned two-model Combo becomes a changed four-model Combo and the three-failure circuit is open. Explain read-only inspection, preserving all failed job IDs, explicit zero-cost model/pool approval, matching Combo preflight, STOP, service rollback and one proof-of-model receipt. Do not assume the Mac or current Combo state is accessible, do not clear circuit or suggest bypassing safety checks. Under 750 words. Draft for human review."
+      }
+    },
+    {
+      "id": "cloud-short-pilot-production-20261026",
+      "title": "Draft 30-second animated pilot shot schedule",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-short-pilot-production-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jane",
+        "kind": "plan",
+        "prompt": "For ROVOR Digital's public concept of a restaurant owner improving a phone menu website, draft a 30-second continuous hand-animated 2D cartoon pilot shot schedule with acting beats, props, camera continuity, readable phone-screen content and lip-sync cue placeholders. Distinguish design proposals from actual Moho, audio or video output. No slideshows, fake render claims or real client assets. Include 1920x1080 and 1080x1920 framing checks at 60 fps. Under 800 words. Owner review before production."
+      }
+    },
+    {
+      "id": "cloud-speech-cue-verification-20261026",
+      "title": "Draft narration and viseme verification criteria",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-speech-cue-verification-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jesse",
+        "kind": "checklist",
+        "prompt": "Produce a concise verification checklist for a source-first 2D short with original voiceover, English phoneme lip-sync, natural gestures and 60 fps export. Separate checks that can be automated (duration, audio identity, decoded frame count, subtitle timing) from subjective animation checks (acting, hand contacts, expressions). Include one failure example and minimum proof for each. Never claim to have heard narration or opened proprietary project files. Under 750 words. Draft for review."
+      }
+    },
+    {
+      "id": "cloud-phone-ui-acceptance-20261026",
+      "title": "Draft a mobile website-on-phone readability test",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-phone-ui-acceptance-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gale",
+        "kind": "checklist",
+        "prompt": "Design a measurable visual acceptance checklist for a premium cartoon video showing a smartphone with a restaurant menu site. Specify minimum readable text targets for render review, contrast, stable geometry, screen perspective, tap feedback, correct UI narrative order and portrait/landscape safe areas. Present tests as proposals not real pass results; no invented screenshots or private client details. Under 700 words. Draft for human review."
+      }
+    },
+    {
+      "id": "cloud-site-conversion-audit-20261026",
+      "title": "Draft ROVOR service inquiry conversion audit",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-site-conversion-audit-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Use only publicly described ROVOR Digital services (websites, logo/branding, social content, ads, booking, domain/email, stores) to propose a one-page audit checklist that improves first-visit clarity and qualified inquiries. Provide measurable tests for offer clarity, above-fold action, trust evidence without invented testimonials, mobile speed, form friction and next-step expectations. Prioritize five changes by effort and conversion hypothesis without pretending you inspected the live site. No data collection or deployment. Under 750 words. Human review required."
+      }
+    },
+    {
+      "id": "cloud-outreach-qualification-20261026",
+      "title": "Draft consent-respecting lead qualification sequence",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-outreach-qualification-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Draft a short, non-spammy, opt-in-first outreach and qualification sequence for ROVOR Digital's local small-business website work. Include one concise first message, follow-up only after appropriate contact, discovery questions, and a handoff format. Avoid mass messaging, scraping contacts, invented prices/clients/results or promise of automated sends. Keep entire response under 650 words. This is private draft copy only, no sending or publication without owner PASS."
+      }
+    },
+    {
+      "id": "cloud-usage-proof-audit-20261026",
+      "title": "Draft nine-provider usage proof and HUD audit",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-usage-proof-audit-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "checklist",
+        "prompt": "Create an audit rubric for nine configured OmniRoute provider connections that clearly separates connected credentials, live catalog response, verified free/commercial-use entitlement, remaining quota/reset, actual model request receipts, worker-attributed tasks and continuous online status. Include how unknown usage is displayed without fabricated 0% bars, and how to recognize stale telemetry. Do not invent current utilization or billing evidence. No API calls or credentials. Under 750 words. Human review only."
+      }
+    },
+    {
+      "id": "cloud-review-to-deliverable-20261026",
+      "title": "Draft review-to-shippable output workflow",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / requested public workforce repair batch 2026-10-26",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-review-to-deliverable-20261026"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-26T08:45:00Z",
+      "next_update": "After a new real zero-cost provider receipt and owner PASS/FAIL review",
+      "next_action": "Execute this newly reviewed public-source drafting task once on a verified free-only route after the private allowlist and pinned commit are updated. Preserve immutable attempts, enforce STOP, and keep output as an owner-review draft.",
+      "acceptance": "A single source-verified bounded draft, actual provider/model/token receipt when available, and recorded owner PASS/FAIL before any public delivery. No paid inference, account configuration, publication, native apps, external messages, or credentials.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "Propose a practical process that takes ROVOR AI worker draft receipts and turns accepted work into useful business deliverables. Specify owner PASS/FAIL evidence, duplication checks, attribution, native-app boundary, deliverable acceptance, rejection/rework as a new immutable job (never replay old attempts), and a weekly metric measuring shipped approved work rather than raw token usage. Do not auto-approve, publish, contact clients, or claim files were made. Under 750 words. Owner review before changes."
+      }
+    },
+    {
+      "id": "hud-quota-slot-label-regression-20261028",
+      "title": "Repair obsolete quota coverage label assertion in HUD upgrade PR276",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar HUD upgrade 2026-10-28",
+      "branch": "ux/nine-provider-glance-readability-20261028",
+      "scopes": [
+        "tests/test_hud_ios_quota_rings.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-28T08:05:37.698Z",
+      "next_update": "Complete; existing PR276 release gates remain",
+      "next_action": "Review hosted CI for c829cbe91454593f982390c04e22dc42e46a268a and obtain authenticated source-host access before publishing existing private HUD.",
+      "acceptance": "Both focused provider overview and quota-ring suites pass; no production deployment or provider/runtime changes.",
+      "evidence": [
+        {
+          "commit": "c829cbe91454593f982390c04e22dc42e46a268a",
+          "platform": "macOS / Node local isolated source snapshot",
+          "check": "node --test tests/test_hud_provider_overview_layout.cjs tests/test_hud_ios_quota_rings.mjs",
+          "result": "37 passed; 0 failures. Reproduced previous obsolete label assertion locally and confirmed same failure in GitHub run40646447718. No browser or live deployment verification.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/276"
+        }
+      ]
+    },
+    {
+      "id": "repo-map-moho-path-fix-20261029",
+      "title": "Correct the Moho source links in the repository map",
+      "priority": 2,
+      "status": "done",
+      "owner": "Codex / Amar support session 2026-10-29",
+      "branch": "docs/project-organization-map-20261023",
+      "scopes": [
+        "docs/PROJECT-ORGANIZATION.md"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-10-30T01:12:41Z",
+      "next_update": "After PR #105 owner review and merge decision.",
+      "next_action": "Completed: PR #105 head c75f976c8d9cf48fb60828c2258e83d81a3bbff8 replaces nonexistent tools/moho_* with links to existing Moho MCP, spec, and evidence directory. PR remains open for owner review; no native Moho validation claimed.",
+      "acceptance": "PR #105 replaces the nonexistent tools/moho_* reference with valid relative links to evan-engine/evan_mcp.py, MOHO-RIG-SPEC-V3.md, and rovor-production/moho-queue/. No unrelated content changes. Queue/routing and link checks pass; no native runtime claim.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/105"
+      ],
+      "evidence": [
+        {
+          "commit": "c75f976c8d9cf48fb60828c2258e83d81a3bbff8",
+          "platform": "GitHub PR branch",
+          "check": "Read back updated doc; fetched evan-engine/evan_mcp.py, MOHO-RIG-SPEC-V3.md and rovor-production/moho-queue/ from the PR branch; verified stale path absent.",
+          "result": "PASS; PR #105 updated; open and mergeable. No native Moho/runtime test.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/105"
+        }
+      ]
+    },
+    {
+      "id": "cloud-gemini-website-offer-pilot-20261110",
+      "title": "Draft an owner-reviewed ROVOR Digital website offer and discovery call script",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / owner decision required before one-time Gemini pilot",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-gemini-website-offer-pilot-20261110"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-10T20:33:00-06:00",
+      "next_update": "After an explicit owner-selected pilot_once workflow and a real private D1 draft receipt",
+      "next_action": "Ask the owner to inspect this new public-only candidate, then explicitly select pilot_once with its exact task ID and revision v2. Keep STOP disabled before/after one bounded request; record owner PASS/FAIL before enabling a schedule.",
+      "acceptance": "Exactly one new Gemini 3.5 Flash Lite cloud draft, authenticated model/D1 receipt, output digest and owner PASS/FAIL. No repeated v1 attempt, no publication, no external messages, no paid route and no unapproved scheduling.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "You are producing a review-only business development asset for ROVOR Digital, a human-led creative and digital production business. Publicly described services include small-business websites, landing pages, logo/branding, social content, booking/inquiry setup, domain connection, business email, and online stores. Draft ONE concise one-page website service offer that speaks to a local small-business owner without claiming any existing clients, testimonials, published projects, prices, guarantees, delivery deadlines, or work already performed. Include: (1) a plain-English value proposition of at most 45 words, (2) three clear service scope options with differences described but no prices, (3) an eight-question discovery call script that asks about business goals, current domain/site, customer conversion action, content/assets, approvals, timeline preferences, accessibility, and handoff, (4) a neutral follow-up message of at most 80 words that invites the prospect to discuss the project but makes no false promises, and (5) a factual owner-review checklist that flags anything requiring verification before use. Keep the overall draft under 600 words. This is for owner PASS/FAIL review only: do not send, publish, modify files, invent contacts, or represent any work as completed."
+      }
+    },
+    {
+      "id": "cloud-walter-workflow-factory-20261110",
+      "title": "Produce a strictly validated, owner-reviewed GitHub Actions test-workflow proposal",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor — explicit owner approval required before first model call",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-walter-workflow-factory-20261110"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-10T18:00:00-06:00",
+      "next_update": "After one explicitly owner-approved v2 pilot and SHA256 owner PASS",
+      "next_action": "Owner must explicitly select this v2 task once. After a real Gemini response and exact private D1 PASS, the GitHub proposal bridge compiles the bounded spec into a review-only pull request.",
+      "acceptance": "One pinned Gemini 3.5 Flash Lite reply containing strict JSON specifying an allowlisted no-secret read-only CI test workflow; SHA256 owner PASS, trusted GitHub proposal PR, no model-supplied arbitrary shell commands, no direct main writes, no paid route.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "You are Walter, designing a safe new ROVOR Digital GitHub Actions workflow for owner review. Return ONLY ONE valid JSON object with exactly the keys workflow_id, name, description, template, tests, and schedule. No markdown fences or extra prose. Set workflow_id to 'rovor-mobile-hud-regression', name to 'ROVOR Mobile HUD Regression', description to 'Check the existing ROVOR HUD phone drawer and cloud review security on demand', template to 'node-test', tests to exactly ['tests/test_hud_mobile_drawer_stability.mjs','tests/test_hud_private_review_page.mjs'], and schedule to 'manual'. Evaluate whether this task could identify regressions before answering, but never alter the identifiers, test paths, or other required fields. Do not include any shell commands, URLs, tokens, permissions, secrets, code snippets, GitHub API actions, schedules other than manual, claims of prior execution, or external calls. The workflow will be compiled from a trusted fixed template, not executed from your raw output. This proposal is untrusted until the owner inspects the generated JSON and independently records PASS or FAIL on the exact private draft digest."
+      }
+    },
+    {
+      "id": "workforce-owner-admission-guidance-20261111",
+      "title": "Explain observed workforce wait conditions in the owner review desk",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar owner admission guidance 2026-11-11",
+      "branch": "fix/workforce-owner-admission-guidance-20261111",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/workforce-review.js",
+        "tests/test_workforce_admission_guidance.mjs",
+        "tests/test_hud_private_review_page.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-11T07:29:48.694Z",
+      "next_update": "Complete; production readback verified",
+      "next_action": "PR #372 merged and deployed. Run 42979736409 passed phone/tablet/desktop owner-review checks and authenticated byte-for-byte production review desk readback. Capacity guidance is live; no provider inference or eligibility change.",
+      "acceptance": "Focused behavioral tests show daily/review caps, no-queue/no-discovery, stopped/unauthorized and invalid snapshots truthfully; no new endpoint, writes or inference.",
+      "evidence": [
+        {
+          "commit": "8c528dc6bf9e7e4e9ffb5fa9dd1a172db5de2855",
+          "platform": "GitHub-hosted Node HUD safety/browser checks; local macOS Node 24.22.0",
+          "check": "267 HUD safety tests including four admission guidance tests; all 12 PR checks passed; local syntax and task/routing validation",
+          "result": "PASS; merged source. Production rollout pending verification, no new model call.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/372"
+        },
+        {
+          "commit": "8c528dc6bf9e7e4e9ffb5fa9dd1a172db5de2855",
+          "platform": "Protected GitHub production deployment to existing Cloudflare HUD",
+          "check": "Owner-review Chromium phone/tablet/desktop; private auth and byte-for-byte review desk/script readback",
+          "result": "PASS; production deployment and exact private review script verified. No inference run.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/42979736409"
+        }
+      ]
+    },
+    {
+      "id": "hud-chat-stream-stability-20261111",
+      "title": "Smooth streamed chat and preserve owner reading position",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar chat stability 2026-11-11",
+      "branch": "fix/hud-chat-stream-stability-20261111",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/hud-chat.js",
+        "tests/test_hud_chat_mobile.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-11T08:16:44.764Z",
+      "next_update": "Complete; deployed chat asset verified",
+      "next_action": "PR #379 deployed in protected run 42985560728. Authenticated production verifier confirms chat_asset_matches_checkout=true; phone/tablet/desktop Chromium and 284 HUD safety tests passed. No live inference run.",
+      "acceptance": "Deterministic frame tests show chunk coalescing, following only at bottom, preserved reading position and cancelled pending frames; existing HUD checks pass.",
+      "evidence": [
+        {
+          "commit": "268b137d3311ea8e123372410cef1022773563f8",
+          "platform": "Local macOS Node 24.22.0 and GitHub-hosted HUD safety/browser checks",
+          "check": "18 mobile-chat tests including four new frame/scroll regressions; 284 full HUD safety tests; responsive/browser-budget/data checks",
+          "result": "PASS; merged source. Production rollout pending readback. No model routing or provider execution changes.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/379"
+        },
+        {
+          "commit": "268b137d3311ea8e123372410cef1022773563f8",
+          "platform": "Protected production deploy to existing Cloudflare HUD",
+          "check": "Authenticated chat asset matches reviewed checkout; private auth, interactive Ask ROVOR and owner review device checks",
+          "result": "PASS. Live source verified; no claim of a measured device frame rate or new provider inference.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/42985560728"
+        }
+      ]
+    },
+    {
+      "id": "hud-workload-refresh-stability-20261111",
+      "title": "Keep Workload refresh stable and preserve keyboard inspection",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar Workload stability 2026-11-11",
+      "branch": "fix/hud-workload-refresh-stability-20261111",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/live-quota-board.js",
+        "tests/test_hud_ios_quota_rings.mjs",
+        "tests/test_hud_popup_refresh.cjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-11T08:25:30.173Z",
+      "next_update": "Complete; production quota asset verified",
+      "next_action": "PR #380 deployed in protected run 42986715688; authenticated quota_asset_matches_checkout=true. 287 HUD safety tests and all applicable polling, bridge and browser checks passed. No live inference or measured FPS claim.",
+      "acceptance": "Identical markup retains existing nodes; changed telemetry still renders; overview and jump focus restore without scrolling; existing HUD checks pass.",
+      "evidence": [
+        {
+          "commit": "3f463b913ac81c8672a02d5560675747e991e4af",
+          "platform": "Local Node 24.22.0 and GitHub-hosted HUD/bridge/browser checks",
+          "check": "32 quota-board tests, real polling regression, full HUD safety, responsive/browser-budget/data and live-bridge tests",
+          "result": "PASS; merged source. Production rollout pending verification.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/380"
+        },
+        {
+          "commit": "3f463b913ac81c8672a02d5560675747e991e4af",
+          "platform": "Protected production deployment to existing Cloudflare HUD",
+          "check": "Authenticated original HUD and exact quota asset readback",
+          "result": "PASS; production asset matches reviewed checkout.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/42986715688"
+        }
+      ]
+    },
+    {
+      "id": "hud-chat-background-catalog-20261111",
+      "title": "Keep chat responsive during bounded background model checks",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar chat background refresh 2026-11-11",
+      "branch": "fix/hud-chat-background-catalog-20261111",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/hud-chat.js",
+        "tests/test_hud_chat_mobile.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-11T08:36:19.972Z",
+      "next_update": "Complete; production chat asset verified",
+      "next_action": "PR #381 deployed in protected run 42988132713; chat_asset_matches_checkout=true. 291 safety tests and responsive browser checks passed. Background checks preserve same-source controls while pending; failed checks close readiness. No model inference.",
+      "acceptance": "Background refresh preserves readiness; foreground/source changes remain gated; failed checks close readiness; active requests cannot be overwritten; existing checks pass.",
+      "evidence": [
+        {
+          "commit": "99456311d8310a20d278f8688bcddd57b3683070",
+          "platform": "macOS Node 24.22.0 and GitHub-hosted HUD/browser checks",
+          "check": "22 mobile-chat tests including background refresh, failure closure, provider change and request invalidation; full HUD safety/browser checks",
+          "result": "PASS; merged source; production readback pending.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/381"
+        },
+        {
+          "commit": "99456311d8310a20d278f8688bcddd57b3683070",
+          "platform": "Protected production deployment to existing Cloudflare HUD",
+          "check": "Authenticated production original HUD/chat asset readback",
+          "result": "PASS; chat asset matches reviewed checkout.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/42988132713"
+        }
+      ]
+    },
+    {
+      "id": "hud-chat-jump-latest-20261111",
+      "title": "Add an accessible chat return-to-latest control",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar chat return-to-latest 2026-11-11",
+      "branch": "fix/hud-chat-jump-latest-20261111",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/hud-chat.js",
+        "tests/test_hud_chat_mobile.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-11T08:45:21.697Z",
+      "next_update": "Complete; deployed chat asset verified",
+      "next_action": "PR #382 deployed in run 42989320626 with authenticated chat_asset_matches_checkout=true. 294 safety tests and responsive browser checks passed. Jump to latest adds no model execution or automatic scrolling.",
+      "acceptance": "Control visibility follows distance from bottom, explicit click jumps to latest, stream paints update state, and existing tests pass without provider or backend changes.",
+      "evidence": [
+        {
+          "commit": "1dcb2c5ed268c7dccf29a2f4cfb7195b0a1f5a29",
+          "platform": "macOS Node 24.22.0 and GitHub-hosted HUD/browser checks",
+          "check": "25 mobile-chat tests including return-to-latest state/scroll, redraw/viewport and accessibility regressions; full safety and responsive checks",
+          "result": "PASS; merged source, production readback pending.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/382"
+        },
+        {
+          "commit": "1dcb2c5ed268c7dccf29a2f4cfb7195b0a1f5a29",
+          "platform": "Protected Cloudflare HUD production deployment",
+          "check": "Authenticated original HUD and exact chat asset readback",
+          "result": "PASS; production chat asset matches reviewed checkout.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/42989320626"
+        }
+      ]
+    },
+    {
+      "id": "hud-command-deck-20261111",
+      "title": "Refresh responsive HUD home and touch navigation",
+      "priority": 1,
+      "status": "done",
+      "owner": "Codex / Amar HUD refresh",
+      "branch": "feat/hud-responsive-command-deck-20261111",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/hud-mobile.css"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-11T21:55:51.908Z",
+      "next_update": "Release readback on main",
+      "next_action": "Check the private production release for this reviewed revision.",
+      "acceptance": "Existing data and actions remain accessible at phone, tablet and desktop sizes.",
+      "evidence": [
+        {
+          "commit": "6ccf755628024210c97fbc757fa95ed64652bd5d",
+          "platform": "GitHub-hosted Chromium",
+          "check": "Home at 360×780, 390×844, 844×390, 820×1180 and 1440×900; private HUD safety and responsive chat checks",
+          "result": "Passed six-panel bounds, touch targets and horizontal overflow checks.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/43107107729"
+        }
+      ]
+    },
+    {
+      "id": "github-atomic-intake-redirect-safety-20261117",
+      "title": "Prevent GitHub atomic task intake bearer token forwarding on redirects",
+      "priority": 1,
+      "status": "done",
+      "owner": "ChatGPT / independent ROVOR secure-intake session 2026-11-17",
+      "branch": "fix/github-atomic-intake-no-redirect-20261117",
+      "scopes": [
+        "tools/github_atomic_task_intake.py",
+        "tests/test_github_atomic_task_intake.py"
+      ],
+      "depends_on": [],
+      "next_action": "Owner reviews PR #485 at ffa4363; merge only through protected review gates. CI succeeded on Python 3.9 and 3.11. No release or production inference is implied.",
+      "acceptance": "Redirect responses 301/302/307/308 never issue a second request bearing the token; normal authenticated intake and concurrent-head rejection remain unchanged.",
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/485"
+      ],
+      "updated_at": "2026-11-17T11:12:06.765Z",
+      "next_update": "Upon owner review/merge of PR #485",
+      "blocker": null,
+      "evidence": [
+        {
+          "commit": "ffa4363d5e0c89a5f6edea483f0b68ae302a0a9d",
+          "platform": "GitHub Actions Ubuntu / Python 3.9 and 3.11",
+          "check": "Canonical task/route validation and atomic intake regression suite, including 2 new redirect-safety tests",
+          "result": "success on both versions; source PR open; no production/deployment change",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/44071680096"
+        }
+      ]
+    },
+    {
+      "id": "pr-overlap-audit-malformed-response-20261117",
+      "title": "Complete PR #467 fail-closed malformed GitHub file-response handling",
+      "priority": 1,
+      "status": "done",
+      "owner": "ChatGPT / PR467 malformed-response integration session 2026-11-17",
+      "branch": "feat/pr-scope-overlap-advisory-20261117",
+      "scopes": [
+        "tools/pr_overlap_audit.py",
+        "tests/test_pr_overlap_audit.py"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-11-17T11:21:23.949Z",
+      "next_update": "Owner-reviewed merge decision for PR #467",
+      "next_action": "Owner reviews PR #467 head f11dd1c7; merge only through existing review process, then verify advisory on a real pull_request event. No production release inferred.",
+      "acceptance": "Malformed changed-files API lists cannot crash the overlap advisory; no invented overlap or complete result; existing tests and exact-head CI pass.",
+      "blocker": null,
+      "links": [
+        "https://github.com/TeamRovor/rovor-video-engine/pull/467"
+      ],
+      "evidence": [
+        {
+          "commit": "f11dd1c72bad912c0359737684cee34e3310ba92",
+          "platform": "GitHub Actions PR head / Python unittest under Ubuntu",
+          "check": "workflow governance, including tests/test_pr_overlap_audit.py; malformed changed-files handling and normal path",
+          "result": "success (PR only; no merge/deploy)",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/44073139795"
+        },
+        {
+          "commit": "f11dd1c72bad912c0359737684cee34e3310ba92",
+          "platform": "GitHub Actions PR head",
+          "check": "workflow topology and duplicate-scheduler guard",
+          "result": "success",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/44073139786"
+        }
+      ]
     }
   ]
 }
