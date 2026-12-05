@@ -11,7 +11,8 @@ const day='2026-11-09',now=Date.parse('2026-11-09T06:00:00Z');
 const model='gemini-3.1-flash-lite',fast='gemini-3.5-flash-lite',strong='gemini-3.8-flash';
 const origin='https://hud.test';
 const contents={model,messages:[{role:'user',content:'Say hello'}]};
-const googleReply=()=>Response.json({
+const googleReply=(selected)=>Response.json({
+  modelVersion:selected,
   candidates:[{content:{parts:[{text:'Hello via real model mock'}]},finishReason:'STOP'}],
   usageMetadata:{promptTokenCount:8,candidatesTokenCount:4}
 });
@@ -36,7 +37,7 @@ function mockGoogle(ids=[model,fast,strong],replyStatus=200,expectedOutput=null)
     assert.equal(JSON.parse(options.body).generationConfig.maxOutputTokens,
       expectedOutput??(selected?.endsWith('-lite')?1024:2048));
     assert(!JSON.stringify(JSON.parse(options.body)).includes('tools'));
-    return replyStatus===429?new Response('',{status:429}):googleReply();
+    return replyStatus===429?new Response('',{status:429}):googleReply(selected);
   };
   return {send,calls};
 }
@@ -387,4 +388,27 @@ test('a short canary can bound output below default without raising free model c
   {...e,DB:db()},now,none.send);
  assert.equal(denied.status,400);
  assert.equal(none.calls.filter(c=>c.options.method==='POST').length,0);
+});
+
+test('Google returned version must exactly match the selected pin before a completion receipt',async()=>{
+  for(const [version,error] of [[undefined,'google_model_version_unverified'],[null,'google_model_version_unverified'],[7,'google_model_version_unverified'],['','google_model_version_unverified'],['gemini-3.8-flash','google_model_version_mismatch'],['gemini-3.1-flash-lite ','google_model_version_mismatch']]){
+    const e=env(),g=mockGoogle([model]);let posts=0;
+    const send=async(url,opts)=>{
+      if(opts.method==='GET')return g.send(url,opts);
+      posts++;
+      return Response.json({modelVersion:version,candidates:[{content:{parts:[{text:'Unexpected model reply'}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:8,candidatesTokenCount:4}});
+    };
+    const response=await cloudGeminiChat(contents,e,now,send);
+    assert.equal(response.status,502);
+    assert.equal((await response.json()).error,error);
+    assert.equal(response.headers.get('X-ROVOR-Resolved-Model'),null);
+    assert.equal(posts,1,'no retry or fallback');
+    const u=await (await cloudGeminiUsage(e,now)).json();
+    assert.equal(u.completed,0);
+    assert.equal(u.models[0].completed,0);
+    assert.equal(u.models[0].failures,1);
+    assert.equal(u.models[0].last_error_code,error);
+    const listing=await cloudGeminiModels(e,g.send,now+1000);
+    assert.equal(listing.verified_model_count,0);
+  }
 });
