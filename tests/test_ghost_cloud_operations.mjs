@@ -346,6 +346,7 @@ test('forward-only review index repairs legacy schema and preserves first immuta
 
 test('embedded HUD client hides stale agent cards after a failed or invalid live status request',async()=>{
  const s=setup();await completed(s);
+ s.db.prepare("UPDATE ghost_cloud_attempts SET actual_model=model WHERE id='attempt'").run();
  const page=await (await s.ops.fetch(request('/'),s.env)).text();
  const start=page.indexOf('<script>'),end=page.indexOf('</script>',start);
  const script=start>=0&&end>start?page.slice(start+8,end):null;
@@ -365,6 +366,7 @@ test('embedded HUD client hides stale agent cards after a failed or invalid live
  let tick,mode='ok',reads=0;const snapshot=await s.ops.status(s.env);
  snapshot.providers[0].quota={status:'verified',unit:'requests',used:2,limit:10,observed_at:Date.now(),resets_at:Date.now()+60000};
  snapshot.providers[0].recorded_24h={requests:3};
+ snapshot.providers[0].gateway={provider:snapshot.providers[0].provider,requests:0,observed_at:'2026-10-28T00:38:25Z',telemetry_state:'stale'};
  const fetch=async(resource)=>{if(resource==='/api/ghost/chat/models')return {ok:true,json:async()=>({source:'private_site_cloud',mac_required:false,
   providers:snapshot.providers.map(p=>({provider:p.provider,model:null,admission:'not_configured',ready:false}))})};
   reads++;if(mode==='offline')throw Error('network_down');
@@ -380,6 +382,8 @@ test('embedded HUD client hides stale agent cards after a failed or invalid live
  const visible=(node)=>[node.textContent,...node.children.flatMap(visible)].join(' ');
  assert.match(visible(document.getElementById('rovor-cloud-results')),/OWNER REVIEW QUEUE · 1 PENDING/);
  const providerView=visible(document.getElementById('rovor-cloud-live'));
+ assert.match(providerView,/Last cloud job output: requested .*9 output tokens/);
+ assert.match(providerView,/OmniRoute snapshot: .*stale · 0 recorded requests/);
  assert.match(providerView,/RECORDED CLOUD REQUESTS \(24H\) · 3/);
  assert.match(providerView,/VERIFIED PROVIDER REQUEST ALLOWANCE · 2 \/ 10 used/);
  assert.equal((providerView.match(/USAGE LIMIT UNKNOWN/g)||[]).length,8);
@@ -389,6 +393,17 @@ test('embedded HUD client hides stale agent cards after a failed or invalid live
 
  assert.match(document.getElementById('rovor-cloud-link-state').textContent,/CLOUD LEDGER REACHABLE/);
  assert.match(document.getElementById('rovor-cloud-link-state').textContent,/reachability does not prove agents online/);
+ const indexedQueue=snapshot.review_queue;
+ for(const queue of [undefined,{pending_count:-1,items:[]}]){
+  snapshot.review_queue=queue;
+  await tick();
+  assert.match(visible(document.getElementById('rovor-cloud-live')),/Verified online: [0-9]+ \/ 9/);
+  assert.match(visible(document.getElementById('rovor-cloud-results')),/COUNT UNAVAILABLE/);
+  assert.doesNotMatch(visible(document.getElementById('rovor-cloud-results')),/No cloud drafts currently/);
+ }
+ snapshot.review_queue=indexedQueue;
+ await tick();
+ assert.match(visible(document.getElementById('rovor-cloud-results')),/1 PENDING/);
  mode='offline';await tick();await settled();
  assert.equal(document.getElementById('rovor-cloud-live'),null,'old agent cards disappear on connection loss');
  assert.equal(document.getElementById('rovor-cloud-results'),null,'old result cards disappear on connection loss');
