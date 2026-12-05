@@ -6,6 +6,9 @@ const SHA=/^[a-f0-9]{40}$/;
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const REV=/^[a-z0-9][a-z0-9-]{0,39}$/;
 const MAX_APPROVALS=9;
+// A cloud prompt-only worker may use immutable GitHub source/hosted CI, but
+// cannot satisfy local-exec, private asset, desktop GUI or unknown capabilities.
+const CLOUD_COMPATIBLE_REQUIRES=new Set(['github-read','hosted-ci']);
 const MAX_SOURCE_BYTES=1048576;
 const BASE='https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/';
 const utf8=new TextEncoder();
@@ -30,7 +33,11 @@ export async function fetchCanonicalQueue(commit,fetcher=fetch) {
  if(!SHA.test(commit))throw Error('invalid_source_commit');
  const paths=['coordination/tasks.json','coordination/work-routing.json'];
  const documents=await Promise.all(paths.map(async path=>{
-  const response=await fetcher(BASE+commit+'/'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000)});
+  // Workers rejects redirect:'error' at Request creation. Use manual mode,
+  // then reject every redirect response without following its Location.
+  const response=await fetcher(BASE+commit+'/'+path,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(15000)});
+  if(response.redirected||response.type==='opaqueredirect'||(response.status>=300&&response.status<400))
+   throw Error('source_redirected');
   return readBoundedJson(response);
  }));
  return {tasks:documents[0],routing:documents[1]};
@@ -53,7 +60,7 @@ async function jobId(task,packet) {
  return 'gc-'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('').slice(0,48);
 }
 
-export async function planApprovedJobs(tasks,routing,commit,approvals) {
+async function planJobs(tasks,routing,commit,approvals) {
  if(!SHA.test(commit))throw Error('invalid_source_commit');
  checkApprovals(approvals);
  if(!tasks||!Array.isArray(tasks.tasks)||!routing||typeof routing.tasks!=='object'||!routing.tasks)throw Error('invalid_canonical_queue');
@@ -70,6 +77,8 @@ export async function planApprovedJobs(tasks,routing,commit,approvals) {
      !Array.isArray(task.scopes)||!task.scopes.length)throw Error('task_not_claimed');
   const route=routing.tasks[task.id];
   if(!route||typeof route.lane!=='string'||!Array.isArray(route.requires))throw Error('task_unrouted');
+  if(route.requires.some(capability=>!CLOUD_COMPATIBLE_REQUIRES.has(capability)))
+   throw Error('cloud_requirement_unavailable');
   if(!Array.isArray(task.depends_on)||task.depends_on.some(id=>byId.get(id)?.status!=='done'))throw Error('task_dependency_blocked');
   const packet=task.cloud_inference;
   if(!packet||Object.keys(packet).sort().join(',')!=='approved_for_cloud,data_class,employee,kind,prompt,revision'||
@@ -80,6 +89,13 @@ export async function planApprovedJobs(tasks,routing,commit,approvals) {
    kind:packet.kind,title:task.title,prompt:packet.prompt,source_commit:commit,data_class:'public_repository'});
   jobs.push(job);
  }
+ return jobs;
+}
+
+// The exported planner is also used directly by one-shot operator tooling.
+export async function planApprovedJobs(tasks,routing,commit,approvals) {
+ const jobs=await planJobs(tasks,routing,commit,approvals);
+ if(jobs.some(job=>job.prompt.includes(SERIES_WINDOW)))throw Error('recurring_template_requires_series');
  return jobs;
 }
 
@@ -119,7 +135,7 @@ async function planRecurringJobs(tasks,routing,commit,series,now) {
   const interval=approval.cadence_minutes*60000;
   const slot=Math.floor((now-start)/interval);
   if(slot>=approval.max_runs)continue;
-  const [base]=await planApprovedJobs(tasks,routing,commit,
+  const [base]=await planJobs(tasks,routing,commit,
     [{task_id:approval.task_id,revision:approval.revision}]);
   if(!base.prompt.includes(SERIES_WINDOW))throw Error('recurring_template_missing');
   const windowStart=new Date(start+slot*interval).toISOString();
@@ -165,10 +181,12 @@ export async function replenishApprovedJobs(env,{fetcher=fetch,submit=submitToEx
  }catch{throw Error('invalid_approvals');}
  checkApprovals(approvals);checkSeries(series,now);
  if(approvals.length+series.length>MAX_APPROVALS)throw Error('too_many_approved_packets');
+ const oneShotIds=new Set(approvals.map(item=>item.task_id));
+ if(series.some(item=>oneShotIds.has(item.task_id)))throw Error('overlapping_approval_modes');
  if(!approvals.length&&!series.length)return {status:'empty',queued:0,duplicates:0};
  const {tasks,routing}=await fetchCanonicalQueue(commit,fetcher);
- const jobs=[...await planApprovedJobs(tasks,routing,commit,approvals),
-   ...await planRecurringJobs(tasks,routing,commit,series,now)];
+ const oneShot=await planApprovedJobs(tasks,routing,commit,approvals);
+ const jobs=[...oneShot,...await planRecurringJobs(tasks,routing,commit,series,now)];
  let queued=0,duplicates=0;
  for(const job of jobs){
   if(!await enabled(env.DB))return {status:'stopped',queued,duplicates};
@@ -176,8 +194,14 @@ export async function replenishApprovedJobs(env,{fetcher=fetch,submit=submitToEx
    // A stalled provider cannot create an unlimited backlog of hourly work.
    // The current slot is idempotent, and an older unattempted slot blocks
    // newer slots for the SAME canonical task until it is attempted.
-   const prior=await env.DB.prepare('SELECT id FROM ghost_cloud_jobs WHERE id=?').bind(job.id).first();
-   if(prior){duplicates++;continue;}
+   const prior=await env.DB.prepare('SELECT * FROM ghost_cloud_jobs WHERE id=?').bind(job.id).first();
+   if(prior){
+    // Match the existing writer's immutable identity fields. Returning a
+    // duplicate for a revised approved packet would hide a job-ID conflict.
+    const identity=['employee','task_id','kind','title','prompt','source_commit'];
+    if(!identity.every(field=>prior[field]===job[field]))throw Error('job_id_conflict');
+    duplicates++;continue;
+   }
    const pending=await env.DB.prepare(
      "SELECT 1 AS pending FROM ghost_cloud_jobs j WHERE j.task_id=? AND j.id LIKE 'gc-rec-%' "+
      "AND NOT EXISTS(SELECT 1 FROM ghost_cloud_attempts a WHERE a.job_id=j.id) LIMIT 1"

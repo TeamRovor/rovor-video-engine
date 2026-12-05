@@ -36,16 +36,19 @@ export async function groqCatalogEvidence(db,now=Date.now()){
     requests_per_day:null,tokens_per_minute:null,scope:'Groq API response headers; billing unknown'};
   const age=now-(row.observed_at??0);
   const fresh=row.status==='catalog_received'&&age>=0&&age<=MAX_QUOTA_AGE_MS;
-  const metric=(prefix,unit,window)=>{
+  const metric=(prefix,unit,window,maxAge)=>{
     const limit=row[prefix+'_limit'],remaining=row[prefix+'_remaining'],reset=row[prefix+'_reset_at'];
-    return fresh&&Number.isSafeInteger(limit)&&limit>0&&Number.isSafeInteger(remaining)&&remaining>=0&&remaining<=limit?
-      {unit,window,limit,remaining,used:limit-remaining,reset_at:typeof reset==='string'?reset:null}:null;
+    // A current catalog does not make an already-reset quota window current.
+    if(!fresh||age>maxAge||!Number.isSafeInteger(limit)||limit<=0||
+       !Number.isSafeInteger(remaining)||remaining<0||remaining>limit||
+       (reset!==null&&(typeof reset!=='string'||!Number.isFinite(Date.parse(reset))||Date.parse(reset)<=now)))return null;
+    return {unit,window,limit,remaining,used:limit-remaining,reset_at:reset};
   };
   return {source:'groq_api_models_catalog',state:row.status==='catalog_received'&&!fresh?'stale':row.status,
     observed_at:row.observed_at?new Date(row.observed_at).toISOString():null,
     model_present:fresh?row.model_present===1:null,
-    requests_per_day:metric('rpd','requests','day'),
-    tokens_per_minute:metric('tpm','tokens','minute'),
+    requests_per_day:metric('rpd','requests','day',MAX_QUOTA_AGE_MS),
+    tokens_per_minute:metric('tpm','tokens','minute',60000),
     scope:'Groq API response headers; billing unknown'};
 }
 
