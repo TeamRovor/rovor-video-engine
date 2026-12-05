@@ -325,11 +325,21 @@ export async function tick(env,fetcher=(...args)=>globalThis.fetch(...args),now=
    const attempt=await claim(db,provider,cfg,clock,candidate.id);
    if(!attempt)continue;
    used.add(provider);
-   if(!(await run(db,'SELECT enabled FROM ghost_cloud_control WHERE id=1').first())?.enabled){
-    await run(db,"UPDATE ghost_cloud_attempts SET status='failed',error_code='stopped_before_request',finished_at=? WHERE id=? AND status='running'",clock,attempt.id).run();break dispatchLoop;
+   const job=await run(db,'SELECT prompt FROM ghost_cloud_jobs WHERE id=?',attempt.job_id).first();
+   // The prompt read can yield to STOP or let a free-only approval expire.
+   // Recheck immediately before starting transport, with no intervening await.
+   const control=await run(db,'SELECT enabled FROM ghost_cloud_control WHERE id=1').first();
+   const requestClock=now+(Date.now()-startedClock);
+   const preRequestError=control?.enabled!==1?'stopped_before_request':
+    eligibility(provider,cfg,env,requestClock)||
+    (typeof job?.prompt!=='string'||bytes(job.prompt)>cfg.max_input_bytes?'invalid_claimed_prompt':null);
+   if(preRequestError){
+    await run(db,"UPDATE ghost_cloud_attempts SET status='failed',error_code=?,finished_at=? WHERE id=? AND status='running'",preRequestError,requestClock,attempt.id).run();
+    if(preRequestError==='stopped_before_request')break dispatchLoop;
+    // A durable claim is terminal even when no provider request was sent.
+    break;
    }
-  const job=await run(db,'SELECT prompt FROM ghost_cloud_jobs WHERE id=?',attempt.job_id).first();
-  const outcome=await infer(provider,cfg,env,job.prompt,fetcher,clock);dispatched++;
+  const outcome=await infer(provider,cfg,env,job.prompt,fetcher,requestClock);dispatched++;
   await run(db,`UPDATE ghost_cloud_attempts SET status=?,error_code=?,actual_model=?,tokens_input=?,tokens_output=?,output=?,retry_after=?,finished_at=? WHERE id=? AND status='running'`,outcome.status,outcome.error_code,outcome.actual_model??null,outcome.tokens_input??null,outcome.tokens_output??null,outcome.output??null,outcome.retry_after??null,now+(Date.now()-startedClock),attempt.id).run();
   // Do not make an extra provider call: retain safely parsed account request
   // allowance from the inference response already used by this bounded job.

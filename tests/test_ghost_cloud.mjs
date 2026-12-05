@@ -50,6 +50,42 @@ test('STOP defaults to disabled, so queued jobs cause zero inference',async()=>{
  assert.deepEqual(await tick(env,async()=>{called++;return success();},NOW),{enabled:false,dispatched:0});assert.equal(called,0);
 });
 
+test('STOP or expired eligibility during claimed prompt lookup prevents transport and retains claim',async(t)=>{
+ let wall=NOW;
+ t.mock.method(Date,'now',()=>wall);
+ for(const mode of ['stop','expiry']){
+  wall=NOW;
+  const {env,sqlite,db}=setup({groq:cfg({valid_until:NOW+100})});
+  enable(sqlite);enqueue(sqlite,job('late-'+mode));
+  env.DB={prepare(sql){
+   const stmt=db.prepare(sql);
+   if(sql==='SELECT prompt FROM ghost_cloud_jobs WHERE id=?'){
+    const first=stmt.first;
+    stmt.first=async()=>{
+     const row=await first();
+     if(mode==='stop')sqlite.exec('UPDATE ghost_cloud_control SET enabled=0');
+     else wall=NOW+100;
+     return row;
+    };
+   }
+   return stmt;
+  }};
+  let calls=0;
+  const result=await tick(env,async()=>{calls++;return success();},NOW);
+  assert.equal(calls,0,mode);
+  assert.equal(result.dispatched,0,mode);
+  const receipt=sqlite.prepare('SELECT status,error_code,finished_at FROM ghost_cloud_attempts').get();
+  assert.equal(receipt.status,'failed');
+  assert.equal(receipt.error_code,mode==='stop'?'stopped_before_request':'eligibility_expired');
+  assert.equal(receipt.finished_at,wall);
+  enable(sqlite);
+  env.GHOST_FLEET_CONFIG=JSON.stringify({groq:cfg()});
+  assert.equal((await tick(env,async()=>{calls++;return success();},NOW+101)).dispatched,0);
+  assert.equal(calls,0);
+  assert.equal(sqlite.prepare('SELECT count(*) n FROM ghost_cloud_attempts').get().n,1);
+ }
+});
+
 test('all nine cloud routes invoke the mocked transport and retain distinct returned receipts',async()=>{
  const configs=Object.fromEntries(Object.keys(PROVIDERS).map(p=>[p,configFor(p)]));const {env,sqlite}=setup(configs);enable(sqlite);
  for(let i=0;i<9;i++)enqueue(sqlite,job('fleet-'+i));const seen=[];
@@ -172,8 +208,8 @@ test('renewing eligibility cannot bypass a long shared-account cooldown',async()
  const {env,db,sqlite}=setup();enable(sqlite);enqueue(sqlite,job('a-long-limit'));enqueue(sqlite,job('z-after-reset'));
  await tick(env,async()=>new Response('',{status:429,headers:{'Retry-After':'90000'}}),NOW);
  // The runtime advances its injected clock by elapsed wall time before claim.
- const {retry_after:reset,started_at}=sqlite.prepare("SELECT retry_after,started_at FROM ghost_cloud_attempts WHERE job_id='a-long-limit'").get();
- assert.equal(reset,started_at+90000000);
+ const {retry_after:reset,started_at,finished_at}=sqlite.prepare("SELECT retry_after,started_at,finished_at FROM ghost_cloud_attempts WHERE job_id='a-long-limit'").get();
+ assert(reset>=started_at+90000000 && reset<=finished_at+90000000);
  const refreshed=cfg({verified_at:NOW+86400000,canary_at:NOW+86400001,valid_until:NOW+172800000});
  env.GHOST_FLEET_CONFIG=JSON.stringify({groq:refreshed,mistral:refreshed});
  assert.equal(eligibility('groq',refreshed,env,reset-1),null);
