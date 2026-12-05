@@ -27,6 +27,10 @@ const goodKey=value=>typeof value==='string'&&value.length>=16&&
 // authentication, free billing or inference admission evidence.
 export function directCatalogSetupBlocker(env,provider){
  if(!Object.hasOwn(ENDPOINTS,provider))return 'unknown_provider';
+ // A rejected optional release credential must not reactivate an older
+ // installed key or its cached direct quota proof.
+ if(provider==='openrouter'&&env?.OPENROUTER_CATALOG_QUARANTINED!==undefined&&
+    env.OPENROUTER_CATALOG_QUARANTINED!=='false')return 'no_provider_key';
  const key=env?.[KEYS[provider]];
  if(!goodKey(key)||key===env?.HUD_READER_TOKEN||key===env?.HUD_WRITER_TOKEN)
   return 'no_provider_key';
