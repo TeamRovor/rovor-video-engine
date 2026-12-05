@@ -6286,6 +6286,30 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/44073139786"
         }
       ]
+    },
+    {
+      "id": "cloud-daily-qa-design-20261205",
+      "title": "Draft one daily adversarial cloud-workforce QA test",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor / recurring candidate; private owner approval required",
+      "branch": "main",
+      "scopes": [
+        "subsystem:cloud-daily-qa-design-20261205"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-05T09:03:00Z",
+      "next_update": "After private owner approval, deployment and a genuine reviewed inference receipt",
+      "next_action": "Review candidate; explicitly approve a bounded daily series through the existing private feeder, only after verified free-only admission. Pin the merged source commit. No recurring authorization is granted by this queue record.",
+      "acceptance": "One distinct executable test design per authorized UTC day, marked draft and not run; include input, expected result, and failure signal. Preserve immutable attempt receipts and owner review; no account changes or external calls.",
+      "cloud_inference": {
+        "revision": "v1",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "checklist",
+        "prompt": "Draft exactly one adversarial acceptance test for a cloud AI workforce using this UTC window: {{RUN_WINDOW_UTC}}. Choose the topic by the weekday in that timestamp: Monday STOP before dispatch; Tuesday expired zero-cost eligibility; Wednesday mismatched requested versus actual model; Thursday duplicate immutable job ID; Friday exhausted quota; Saturday stale HUD evidence; Sunday owner review before delivery. Include one concrete setup with synthetic data, one action, expected fail-closed outcome, and measurable assertions. Give a short test name and pseudocode suitable for a developer to implement. Under 250 words. This is a test-design draft, not a test run or a current production finding. Do not claim access to source, accounts, secrets, live data or results; make no calls or changes. Human review only."
+      }
     }
   ]
 }
