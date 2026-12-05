@@ -131,7 +131,8 @@ def provider_readiness(providers: list, now_ms: int | None = None) -> list[dict]
         credentials = "configured" if item.get("credentials_configured") is True else "unverified"
         pinned = "declared_pinned" if model_pinned else "not_pinned"
         online = ("verified" if item.get("online_verified") is True
-                  and admission == "eligible" and model_pinned else "not_verified")
+                  and admission == "eligible" and model_pinned
+                  and credentials == "configured" else "not_verified")
         rows.append({
             "provider": name,
             "credentials": credentials,
@@ -319,16 +320,18 @@ def summarize_workforce(token: str, opener=None) -> dict:
         result["service"] = SERVICE_DENIED.get(str(code), "unavailable_" + (error or "invalid_source"))
         return result
     result["service"] = "reachable"
-    providers = data.get("providers")
-    if isinstance(providers, list):
-        names = [p.get("provider") for p in providers if isinstance(p, dict)]
-        expected = len(names) == len(PROVIDERS) and set(names) == PROVIDERS
-        result["nine_provider_records"] = expected
-        if expected:
-            result["configured_provider_count"] = sum(p.get("credentials_configured") is True for p in providers)
-            result["verified_online_providers"] = sum(p.get("online_verified") is True for p in providers)
-            result["eligible_providers"] = sum(p.get("admission") == "eligible" for p in providers)
-            result["provider_readiness"] = provider_readiness(providers)
+    # Derive aggregates from the same validated identities and readiness rows.
+    # Malformed/extra rows must not crash the audit or become a 9/9 assertion.
+    readiness = provider_readiness(data.get("providers"))
+    result["nine_provider_records"] = len(readiness) == len(PROVIDERS)
+    if result["nine_provider_records"]:
+        result["provider_readiness"] = readiness
+        result["configured_provider_count"] = sum(row["credentials"] == "configured" for row in readiness)
+        result["verified_online_providers"] = sum(row["online"] == "verified" for row in readiness)
+        result["eligible_providers"] = sum(
+            row["admission"] == "eligible" and row["credentials"] == "configured"
+            and row["model"] == "declared_pinned" for row in readiness
+        )
     result["owner_stop"] = "dispatch_enabled" if data.get("enabled") is True else (
         "dispatch_paused" if data.get("enabled") is False else "unknown")
     pending = data.get("queue_pending")
