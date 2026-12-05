@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -63,6 +64,9 @@ def send_shift(*, token: str, url: str = TARGET, opener=None) -> dict:
         raise ValueError("invalid_shift_receipt")
     tick = result.get("result")
     intake = result.get("intake")
+    shift = result.get("shift")
+    if not isinstance(shift, dict):
+        raise ValueError("durable_shift_receipt_missing")
     if not isinstance(tick, dict) or not isinstance(intake, dict):
         raise ValueError("invalid_shift_receipt")
 
@@ -77,15 +81,37 @@ def send_shift(*, token: str, url: str = TARGET, opener=None) -> dict:
             or (enabled is False and dispatched != 0)):
         raise ValueError("invalid_shift_receipt")
 
-    # Keep all model IDs, prompts, job IDs, provider keys and private drafts out
-    # of public Actions logs. "dispatched" is not proof of round-the-clock cron.
-    return {
-        "state": "executed" if enabled else "owner_paused",
+    # Require a terminal durable receipt, not an HTTP success or a bare tick.
+    shift_id = shift.get("id")
+    shift_status = shift.get("status")
+    if (not isinstance(shift_id, str)
+            or not re.fullmatch(r"[a-z0-9-]{16,64}", shift_id)
+            or not isinstance(shift_status, str)
+            or shift_status not in {"dispatched", "idle", "stopped"}):
+        raise ValueError("invalid_durable_shift_receipt")
+    if (shift_status == "dispatched" and not (enabled and dispatched > 0)
+            or shift_status == "idle" and not (enabled and dispatched == 0)
+            or shift_status == "stopped" and not (enabled is False and dispatched == 0)):
+        raise ValueError("inconsistent_durable_shift_receipt")
+    # Keep only public-safe aggregate evidence; a claim is not completed work.
+    report = {
+        "state": {"dispatched": "work_dispatched", "idle": "idle_no_work",
+                  "stopped": "owner_paused"}[shift_status],
         "dispatched": dispatched,
         "admission_denied_provider_count": len(denied),
         "newly_admitted_approved_jobs": queued,
-        "source": "private_cloud_service_receipt",
+        "source": "durable_private_cloud_shift_receipt",
     }
+    if shift_status == "idle":
+        reason = shift.get("reason")
+        safe = {"no_unattempted_jobs", "no_eligible_providers",
+                "unattempted_jobs_not_dispatched", "no_private_approved_packets",
+                "no_current_approved_packet", "approved_packets_already_attempted"}
+        report["idle_reason"] = (
+            reason if isinstance(reason, str) and reason in safe
+            else "claim_blocked" if isinstance(reason, str) and reason.startswith("claim_")
+            else "unknown")
+    return report
 
 
 def main() -> int:
@@ -149,6 +175,8 @@ def main() -> int:
         if reason not in {
             "unexpected_http_status", "response_too_large",
             "non_json_receipt", "invalid_shift_receipt",
+            "durable_shift_receipt_missing", "invalid_durable_shift_receipt",
+            "inconsistent_durable_shift_receipt",
         }:
             reason = "private_service_validation_failure"
         print(json.dumps({"state": "dispatch_failed", "reason": reason}))
