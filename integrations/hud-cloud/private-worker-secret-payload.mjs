@@ -35,6 +35,15 @@ export function buildHudSecretPayload(env) {
       throw Error('invalid_private_secret_configuration');
     payload.GHOST_SITE_SERVICE_TOKEN=key;
   }
+  // Sites dispatch and the private application authenticate independently.
+  const platform=env.ROVOR_GHOST_SITE_PLATFORM_TOKEN;
+  if(platform){
+    if(!/^[!-~]{32,1017}$/.test(platform)||
+       [env.ROVOR_GHOST_SERVICE_TOKEN,env.ROVOR_HUD_READER_TOKEN,
+        env.ROVOR_HUD_WRITER_TOKEN,env.ROVOR_HUD_OWNER_TOKEN].includes(platform))
+      throw Error('invalid_private_secret_configuration');
+    payload.GHOST_SITE_PLATFORM_TOKEN=platform;
+  }
   // Optional server-only direct catalog keys. Never reuse the Cloudflare
   // deployment API token as a model key, never print values, and do not write
   // blanks over existing Cloudflare secrets.

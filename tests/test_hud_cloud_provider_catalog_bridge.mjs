@@ -131,6 +131,42 @@ test('service denial, missing Site D1 receipt, mismatched timestamp and unsafe m
   assert.equal(snapshot.providers[0].inference_online_verified,false);
  }
 });
+test('private dispatch header plus independent D1 timestamp supports the deployed inventory format',async()=>{
+ const platform='p'.repeat(48);
+ for(const [shape,expected,withService] of [
+  ['legacy','catalog_received',true],['legacy','catalog_received',false],
+  ['stale','site_readback_mismatch',true],
+  ['unauthenticated','site_receipt_missing',true],['negative','site_receipt_missing',true],
+  ['redirect','upstream_unavailable',true]
+ ]){
+  const s=setup();s.env.GHOST_SITE_PLATFORM_TOKEN=platform;
+  if(!withService)delete s.env.GHOST_SITE_SERVICE_TOKEN;
+  let count=0;
+  const out=await refreshCatalogBridge(s.env,T,async(url,opts)=>{
+   count++;assert.equal(url,SITE);assert.equal(opts.redirect,'manual');
+   assert.equal(opts.headers.Authorization,withService?'Bearer '+S:undefined);
+   assert.equal(opts.headers['OAI-Sites-Authorization'],'Bearer '+platform);
+   const body=JSON.parse(opts.body);
+   if(shape==='redirect')return new Response(null,{status:302,headers:{Location:'https://example.invalid/'}});
+   if(body.operation==='inventory')return Response.json({
+    provider:body.provider,status:'catalog_received',authenticated:shape!=='unauthenticated',
+    observed_at:T,models:[{id:'vendor/exact-model'}],
+    ...(shape==='negative'?{d1_persisted:false}:{}),
+   });
+   assert.deepEqual(body,{operation:'status'});
+   return Response.json({execution_source:'cloud_provider',providers:[{provider:'gemini',
+    last_check:{provider:'gemini',status:'catalog_received',observed_at:shape==='stale'?T-1:T}}]});
+  });
+  assert.equal(out.status,expected);assert.equal(out.site_d1_verified,expected==='catalog_received');
+  assert.equal(count,['legacy','stale'].includes(shape)?2:1);
+  const data=await catalogBridgeStatus(s.env,T);
+  assert.equal(data.inference_online_verified_count,0);
+  assert(!JSON.stringify(data).includes(platform));
+ }
+ const secrets={ROVOR_HUD_READER_TOKEN:R,ROVOR_HUD_WRITER_TOKEN:W,ROVOR_GHOST_SERVICE_TOKEN:S};
+ assert.equal(buildHudSecretPayload({...secrets,ROVOR_GHOST_SITE_PLATFORM_TOKEN:platform}).GHOST_SITE_PLATFORM_TOKEN,platform);
+ assert.throws(()=>buildHudSecretPayload({...secrets,ROVOR_GHOST_SITE_PLATFORM_TOKEN:S}));
+});
 test('viewer-only catalog GET and optional secret transfer never expose keys or authorize paid models',async()=>{
  const s=setup();
  const anonymous=await handle(new Request('https://hud.test/api/hud/provider-catalogs'),s.env,T);
