@@ -60,7 +60,7 @@ async function jobId(task,packet) {
  return 'gc-'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('').slice(0,48);
 }
 
-export async function planApprovedJobs(tasks,routing,commit,approvals) {
+async function planJobs(tasks,routing,commit,approvals) {
  if(!SHA.test(commit))throw Error('invalid_source_commit');
  checkApprovals(approvals);
  if(!tasks||!Array.isArray(tasks.tasks)||!routing||typeof routing.tasks!=='object'||!routing.tasks)throw Error('invalid_canonical_queue');
@@ -89,6 +89,13 @@ export async function planApprovedJobs(tasks,routing,commit,approvals) {
    kind:packet.kind,title:task.title,prompt:packet.prompt,source_commit:commit,data_class:'public_repository'});
   jobs.push(job);
  }
+ return jobs;
+}
+
+// The exported planner is also used directly by one-shot operator tooling.
+export async function planApprovedJobs(tasks,routing,commit,approvals) {
+ const jobs=await planJobs(tasks,routing,commit,approvals);
+ if(jobs.some(job=>job.prompt.includes(SERIES_WINDOW)))throw Error('recurring_template_requires_series');
  return jobs;
 }
 
@@ -128,7 +135,7 @@ async function planRecurringJobs(tasks,routing,commit,series,now) {
   const interval=approval.cadence_minutes*60000;
   const slot=Math.floor((now-start)/interval);
   if(slot>=approval.max_runs)continue;
-  const [base]=await planApprovedJobs(tasks,routing,commit,
+  const [base]=await planJobs(tasks,routing,commit,
     [{task_id:approval.task_id,revision:approval.revision}]);
   if(!base.prompt.includes(SERIES_WINDOW))throw Error('recurring_template_missing');
   const windowStart=new Date(start+slot*interval).toISOString();
@@ -179,7 +186,6 @@ export async function replenishApprovedJobs(env,{fetcher=fetch,submit=submitToEx
  if(!approvals.length&&!series.length)return {status:'empty',queued:0,duplicates:0};
  const {tasks,routing}=await fetchCanonicalQueue(commit,fetcher);
  const oneShot=await planApprovedJobs(tasks,routing,commit,approvals);
- if(oneShot.some(job=>job.prompt.includes(SERIES_WINDOW)))throw Error('recurring_template_requires_series');
  const jobs=[...oneShot,...await planRecurringJobs(tasks,routing,commit,series,now)];
  let queued=0,duplicates=0;
  for(const job of jobs){
