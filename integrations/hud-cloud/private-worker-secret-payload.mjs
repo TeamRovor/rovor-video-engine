@@ -8,6 +8,16 @@ import path from 'node:path';
 import {githubAppCredentialIssue} from './github-app.mjs';
 
 const validSecret=s=>typeof s==='string'&&s.length>=24&&s.length<=512&&!/[\s\x00-\x1f\x7f]/.test(s);
+// Fixed configuration identifiers only; never credential values.
+class PrivateSecretConfigurationError extends Error {
+  constructor(field) {
+    super('invalid_private_secret_configuration');
+    this.field = field;
+  }
+}
+export function privateSecretFailureField(error) {
+  return error instanceof PrivateSecretConfigurationError ? error.field : null;
+}
 export function validateOneTimeGeminiActivation(env) {
   if(env.GEMINI_ACTIVATE_ONCE!=='true')return false;
   if(!validSecret(env.ROVOR_GEMINI_CLOUD_API_KEY))throw Error('owner_gemini_github_secret_missing_or_invalid');
@@ -32,7 +42,7 @@ export function buildHudSecretPayload(env) {
     const key=env.ROVOR_GHOST_SERVICE_TOKEN;
     if(typeof key!=='string'||!/^[!-~]{32,1024}$/.test(key)||
        key===env.ROVOR_HUD_READER_TOKEN||key===env.ROVOR_HUD_WRITER_TOKEN)
-      throw Error('invalid_private_secret_configuration');
+      throw new PrivateSecretConfigurationError('ROVOR_GHOST_SERVICE_TOKEN');
     payload.GHOST_SITE_SERVICE_TOKEN=key;
   }
   // Optional server-only direct catalog keys. Never reuse the Cloudflare
@@ -53,26 +63,26 @@ export function buildHudSecretPayload(env) {
    if(!validSecret(value)||value===env.ROVOR_HUD_READER_TOKEN||
       value===env.ROVOR_HUD_WRITER_TOKEN||
       value===env.ROVOR_GHOST_SERVICE_TOKEN)
-    throw Error('invalid_private_secret_configuration');
+    throw new PrivateSecretConfigurationError(source);
    payload[target]=value;
   }
   if(payload.CLOUDFLARE_AI_API_KEY){
    if(typeof env.CLOUDFLARE_ACCOUNT_ID!=='string'||
       !/^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID))
-    throw Error('invalid_private_secret_configuration');
+    throw new PrivateSecretConfigurationError('CLOUDFLARE_ACCOUNT_ID');
    payload.CLOUDFLARE_ACCOUNT_ID=env.CLOUDFLARE_ACCOUNT_ID;
   }
   if(env.ROVOR_HUD_OWNER_TOKEN){
     const owner=env.ROVOR_HUD_OWNER_TOKEN;
     if(typeof owner!=='string'||!/^[!-~]{32,200}$/.test(owner)||owner===env.ROVOR_HUD_READER_TOKEN||owner===env.ROVOR_HUD_WRITER_TOKEN)
-      throw Error('invalid_private_secret_configuration');
+      throw new PrivateSecretConfigurationError('ROVOR_HUD_OWNER_TOKEN');
     payload.HUD_OWNER_TOKEN=owner;
   }
   // Optional independent GitHub App credentials. Do not overwrite existing
   // Worker secrets with missing values or partially configured credentials.
   const app=['ROVOR_GITHUB_APP_ID','ROVOR_GITHUB_INSTALLATION_ID','ROVOR_GITHUB_APP_PRIVATE_KEY'];
   if(app.some(k=>env[k])){
-    if(githubAppCredentialIssue(env))throw Error('invalid_private_secret_configuration');
+    if(githubAppCredentialIssue(env))throw new PrivateSecretConfigurationError('ROVOR_GITHUB_APP_CREDENTIALS');
     for(const k of app)payload[k]=env[k].trim();
   }
   if(['true','false'].includes(env.ROVOR_NATIVE_DISCOVERY_ENABLED))
@@ -87,7 +97,7 @@ export function buildHudSecretPayload(env) {
     if(typeof proof!=='string'||!/^(0|[1-9][0-9]{12})$/.test(proof)||
       (env.ROVOR_GITHUB_PATCH_ENABLED==='true'&&proof==='0')||
       (env.ROVOR_GITHUB_PATCH_ENABLED!=='true'&&proof!=='0'))
-      throw Error('invalid_private_secret_configuration');
+      throw new PrivateSecretConfigurationError('ROVOR_GITHUB_PATCH_SCOPE_VERIFIED_AT');
     payload.ROVOR_GITHUB_PATCH_SCOPE_VERIFIED_AT=proof;
   }
   if(typeof env.ROVOR_GITHUB_PATCH_PATHS==='string'&&env.ROVOR_GITHUB_PATCH_PATHS.length<=3000&&env.ROVOR_GITHUB_PATCH_PATHS)
