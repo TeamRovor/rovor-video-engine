@@ -171,8 +171,9 @@ test('long numeric and date Retry-After deadlines are preserved',async()=>{
 test('renewing eligibility cannot bypass a long shared-account cooldown',async()=>{
  const {env,db,sqlite}=setup();enable(sqlite);enqueue(sqlite,job('long-limit'));enqueue(sqlite,job('after-reset'));
  await tick(env,async()=>new Response('',{status:429,headers:{'Retry-After':'90000'}}),NOW);
- const reset=sqlite.prepare('SELECT retry_after FROM ghost_cloud_attempts').get().retry_after;
- assert.equal(reset,NOW+90000000);
+ // The runtime advances its injected clock by elapsed wall time before claim.
+ const {retry_after:reset,started_at}=sqlite.prepare("SELECT retry_after,started_at FROM ghost_cloud_attempts WHERE job_id='long-limit'").get();
+ assert.equal(reset,started_at+90000000);
  const refreshed=cfg({verified_at:NOW+86400000,canary_at:NOW+86400001,valid_until:NOW+172800000});
  env.GHOST_FLEET_CONFIG=JSON.stringify({groq:refreshed,mistral:refreshed});
  assert.equal(eligibility('groq',refreshed,env,reset-1),null);
