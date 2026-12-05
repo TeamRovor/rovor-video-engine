@@ -31,6 +31,34 @@ export function validateDeploymentSecrets(env) {
   return true;
 }
 
+// Diagnose a uniquely isolatable optional provider key without logging values,
+// changing the validated payload, or permitting a release with a missing key.
+// The real preflight still fails closed. A diagnostic clone is never deployed.
+const OPTIONAL_PROVIDER_FIELDS = Object.freeze([
+  'ROVOR_CLOUD_MISTRAL_API_KEY','ROVOR_CLOUD_NVIDIA_API_KEY',
+  'ROVOR_CLOUD_COHERE_API_KEY','ROVOR_CLOUD_SAMBANOVA_API_KEY',
+  'ROVOR_CLOUD_OPENROUTER_API_KEY','ROVOR_CLOUD_HUGGINGFACE_API_KEY',
+  'ROVOR_CLOUD_CLOUDFLARE_AI_API_KEY'
+]);
+export function describeDeploymentFailure(error, env) {
+  if (error.message !== 'invalid_private_secret_configuration') return error.message;
+  const candidates = [];
+  for (const field of OPTIONAL_PROVIDER_FIELDS) {
+    if (!env[field]) continue;
+    const diagnostic = {...env};
+    delete diagnostic[field];
+    try {
+      buildHudSecretPayload(diagnostic);
+      candidates.push(field);
+    } catch {
+      // Another invalid field or a non-provider failure remains unresolved.
+    }
+  }
+  return candidates.length === 1
+    ? 'invalid_private_secret_configuration: check ' + candidates[0]
+    : 'invalid_private_secret_configuration';
+}
+
 export function prepareConfig(text, databaseId) {
   const original = JSON.parse(text);
   if (original.name !== 'rovor-hud-telemetry' ||
@@ -70,7 +98,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     console.log('ROVOR private HUD: trusted main + private DB + release credentials verified (redacted).');
   } catch (error) {
-    console.error('ROVOR private HUD deploy refused: ' + error.message);
+    console.error('ROVOR private HUD deploy refused: ' + describeDeploymentFailure(error, process.env));
     process.exitCode = 1;
   }
 }
