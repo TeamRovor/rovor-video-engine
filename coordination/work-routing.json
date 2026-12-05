@@ -1122,6 +1122,103 @@
       "lane": "delivery",
       "requires": [],
       "objective": "deliver-promised-work"
+    },
+    "hud-quota-slot-label-regression-20261028": {
+      "lane": "efficiency",
+      "requires": [
+        "hosted-ci"
+      ]
+    },
+    "repo-map-moho-path-fix-20261029": {
+      "lane": "coordination",
+      "requires": [
+        "github-read",
+        "github-write"
+      ]
+    },
+    "cloud-gemini-website-offer-pilot-20261110": {
+      "lane": "coordination",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "cloud-walter-workflow-factory-20261110": {
+      "lane": "coordination",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "workforce-owner-admission-guidance-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-chat-stream-stability-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-workload-refresh-stability-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-chat-background-catalog-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-chat-jump-latest-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "hud-command-deck-20261111": {
+      "lane": "operations",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "github-atomic-intake-redirect-safety-20261117": {
+      "lane": "coordination",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ],
+      "objective": "reduce-repeat-work"
+    },
+    "pr-overlap-audit-malformed-response-20261117": {
+      "lane": "coordination",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ],
+      "objective": "reduce-repeat-work"
     }
   }
 }

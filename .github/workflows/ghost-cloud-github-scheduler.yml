@@ -1,10 +1,17 @@
-name: ROVOR cloud workforce (hosted shift)
+name: ROVOR legacy Site shift (manual diagnostic only)
 
+# The production cloud workforce runs on the existing Cloudflare Worker
+# */5-minute native cron (wrangler.jsonc + worker.scheduled). The old Site
+# service returned HTTP 403 and must not compete as another live scheduler.
+# Retain a deliberately confirmed manual legacy diagnostic only.
 on:
-  schedule:
-    # GitHub-hosted dispatcher; schedule can be delayed by GitHub load.
-    - cron: '*/5 * * * *'
   workflow_dispatch:
+    inputs:
+      confirm_legacy_site_diagnostic:
+        type: boolean
+        required: true
+        default: false
+        description: 'Diagnostic ONLY: try the retired private Site endpoint; may return HTTP 403'
   pull_request:
     paths:
       - '.github/workflows/ghost-cloud-github-scheduler.yml'
@@ -37,9 +44,15 @@ jobs:
       - name: Offline scheduler safety tests
         run: python3 -m unittest discover -s tests -p test_ghost_cloud_hosted_shift.py -v
 
+
+
   shift:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # This cannot run on pull_request, push, timer or an unreviewed branch;
+    # manual main requires explicit confirmation and the protected production
+    # environment before any legacy Site service secret becomes available.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_legacy_site_diagnostic == true
     runs-on: ubuntu-latest
+    environment: rovor-hud-production
     timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4

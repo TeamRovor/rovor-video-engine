@@ -9,12 +9,19 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
+import ssl
 import sys
 import urllib.error
 import urllib.request
 
 TARGET = "https://rovor-private-hud.mm98z652cq.chatgpt.site/api/ghost/service"
 MAX_BYTES = 65536
+
+
+def service_credential_header_safe(token: str) -> bool:
+    """Strict printable-ASCII bearer text; never normalize an owner secret."""
+    return isinstance(token, str) and all("!" <= ch <= "~" for ch in token)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -28,6 +35,8 @@ def send_shift(*, token: str, url: str = TARGET, opener=None) -> dict:
         raise ValueError("unapproved_target")
     if not isinstance(token, str) or len(token) < 32:
         raise ValueError("service_secret_missing_or_short")
+    if not service_credential_header_safe(token):
+        raise ValueError("service_secret_invalid_bearer_format")
 
     request = urllib.request.Request(
         url,
@@ -72,28 +81,21 @@ def send_shift(*, token: str, url: str = TARGET, opener=None) -> dict:
             or (enabled is False and dispatched != 0)):
         raise ValueError("invalid_shift_receipt")
 
-    # Require a durable shift receipt; a successful legacy tick is insufficient.
+    # Require a terminal durable receipt, not an HTTP success or a bare tick.
     shift_id = shift.get("id")
     shift_status = shift.get("status")
     if (not isinstance(shift_id, str)
             or not re.fullmatch(r"[a-z0-9-]{16,64}", shift_id)
+            or not isinstance(shift_status, str)
             or shift_status not in {"dispatched", "idle", "stopped"}):
         raise ValueError("invalid_durable_shift_receipt")
     if (shift_status == "dispatched" and not (enabled and dispatched > 0)
             or shift_status == "idle" and not (enabled and dispatched == 0)
             or shift_status == "stopped" and not (enabled is False and dispatched == 0)):
         raise ValueError("inconsistent_durable_shift_receipt")
-    # Public Actions logs must contain only allowlisted reason codes.
-    reason = shift.get("reason")
-    safe = {"no_unattempted_jobs", "no_eligible_providers",
-            "unattempted_jobs_not_dispatched"}
-    idle_reason = (reason if isinstance(reason, str) and reason in safe
-                   else "claim_blocked" if isinstance(reason, str) and reason.startswith("claim_")
-                   else "unknown")
-    # Dispatch is a claimed attempt; it does not prove completion or 24/7 uptime.
+    # Keep only public-safe aggregate evidence; a claim is not completed work.
     report = {
-        "state": {"dispatched": "work_dispatched",
-                  "idle": "idle_no_work",
+        "state": {"dispatched": "work_dispatched", "idle": "idle_no_work",
                   "stopped": "owner_paused"}[shift_status],
         "dispatched": dispatched,
         "admission_denied_provider_count": len(denied),
@@ -101,7 +103,14 @@ def send_shift(*, token: str, url: str = TARGET, opener=None) -> dict:
         "source": "durable_private_cloud_shift_receipt",
     }
     if shift_status == "idle":
-        report["idle_reason"] = idle_reason
+        reason = shift.get("reason")
+        safe = {"no_unattempted_jobs", "no_eligible_providers",
+                "unattempted_jobs_not_dispatched", "no_private_approved_packets",
+                "no_current_approved_packet", "approved_packets_already_attempted"}
+        report["idle_reason"] = (
+            reason if isinstance(reason, str) and reason in safe
+            else "claim_blocked" if isinstance(reason, str) and reason.startswith("claim_")
+            else "unknown")
     return report
 
 
@@ -118,14 +127,62 @@ def main() -> int:
         if os.environ.get("GITHUB_ACTIONS") == "true":
             print("::error title=ROVOR cloud scheduler not armed::Configure the ROVOR_GHOST_SERVICE_TOKEN Actions secret; zero cloud jobs were dispatched.")
         return 2
+    if len(token) < 32:
+        # This is a locally invalid GitHub Actions secret, not a Site outage.
+        # Do not emit the value, length, hash, prefix, or any header data.
+        print(json.dumps({
+            "state": "not_armed",
+            "reason": "repository_service_secret_too_short",
+            "dispatched": 0,
+        }))
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("::error title=ROVOR cloud scheduler credential invalid::Replace the matching GitHub Actions and private Site service credentials with one dedicated secret of at least 32 characters. Zero cloud jobs were dispatched.")
+        return 2
+    if not service_credential_header_safe(token):
+        # A hidden newline, control, whitespace, or non-ASCII character can
+        # invalidate the Authorization header before reaching the private Site.
+        # Do not strip it: the Site must hold an EXACT matching credential.
+        print(json.dumps({
+            "state": "not_armed",
+            "reason": "repository_service_secret_invalid_bearer_format",
+            "dispatched": 0,
+        }))
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("::error title=ROVOR hosted service credential malformed::Set one matching printable-ASCII 32+ character machine credential on GitHub and the private Site. No model calls made.")
+        return 2
     try:
         result = send_shift(token=token)
     except urllib.error.HTTPError as error:
         # No exception body; never follow auth redirects or echo private data.
         print(json.dumps({"state": "dispatch_failed", "http_status": error.code}))
         return 1
+    except urllib.error.URLError as error:
+        # The URL, server exception, TLS details and any credential are private.
+        if isinstance(error.reason, (socket.timeout, TimeoutError)):
+            reason = "private_service_timeout"
+        elif isinstance(error.reason, ssl.SSLError):
+            reason = "private_service_tls_failure"
+        else:
+            reason = "private_service_connection_failure"
+        print(json.dumps({"state": "dispatch_failed", "reason": reason}))
+        return 1
+    except (socket.timeout, TimeoutError):
+        print(json.dumps({"state": "dispatch_failed", "reason": "private_service_timeout"}))
+        return 1
+    except ValueError as error:
+        # Whitelist only local parser codes. Never print arbitrary exception text.
+        reason = str(error)
+        if reason not in {
+            "unexpected_http_status", "response_too_large",
+            "non_json_receipt", "invalid_shift_receipt",
+            "durable_shift_receipt_missing", "invalid_durable_shift_receipt",
+            "inconsistent_durable_shift_receipt",
+        }:
+            reason = "private_service_validation_failure"
+        print(json.dumps({"state": "dispatch_failed", "reason": reason}))
+        return 1
     except Exception:
-        print(json.dumps({"state": "dispatch_failed", "reason": "private_service_unavailable_or_bad_receipt"}))
+        print(json.dumps({"state": "dispatch_failed", "reason": "private_service_unknown_failure"}))
         return 1
     print(json.dumps(result, sort_keys=True))
     return 0

@@ -72,8 +72,15 @@ test('self-contained bundle preserves original HUD and imports without dependenc
   const core = read('integrations/hud-cloud/worker.mjs'), adapter = read('integrations/hud-cloud/sites-adapter.mjs');
   const a = bundleSitesWorker(core, adapter, html), b = bundleSitesWorker(core, adapter, html);
   assert.equal(a, b);
+  assert.doesNotMatch(a, /^import\s/m,'all new cloud modules must be bundled without unresolved imports');
+  assert.match(a, /submitDiscovery/);
+  assert.match(a, /getRepoSource/);
+  assert.match(a, /listIdeas/);
   const module = await import('data:text/javascript;base64,' + Buffer.from(a).toString('base64'));
   assert.equal(typeof module.default.fetch, 'function');
+  const quota = await module.default.fetch(req('/api/hud/gemini/project-quota', {identity: 'owner-id'}), env);
+  assert.equal(quota.status, 200);
+  assert.equal((await quota.json()).status, 'not_configured');
   const response = await module.default.fetch(req('/', {identity: 'owner-id'}), env);
   assert.equal(response.status, 200);
   assert.ok((await response.text()).startsWith(html.slice(0, 1000)));
@@ -117,7 +124,7 @@ test('publisher authenticates private Sites service access separately from inges
   const sent = [];
   await publishOnce({origin: 'https://private.chatgpt.site', token: env.HUD_WRITER_TOKEN, serviceToken: 'private-service-token',
     workers: async () => ({}), collect: async period => ({period}),
-    send: async (url, options) => {sent.push({url, options}); return new Response('{}');}});
+    send: async (url, options) => {sent.push({url, options}); return Response.json({accepted: true});}});
   for (const s of sent) {
     assert.equal(s.url, 'https://private.chatgpt.site/api/hud/ingest');
     assert.equal(s.options.headers.Authorization, 'Bearer ' + env.HUD_WRITER_TOKEN);
