@@ -180,6 +180,7 @@ export async function catalogBridgeStatus(env,now=Date.now()){
   // Fail closed after 15 minutes or a UTC-day boundary. This is a private
   // D1-backed quota observation only; Site fleet admission remains unchanged.
   const freshOpenRouterRequests=provider==='openrouter'&&
+   catalogSource==='direct_provider'&&directSetupBlocker===null&&
    row?.status==='catalog_received'&&storedOpenRouterRequests!==null&&
    checked!==null&&checked<=now&&now-checked<=15*60000&&
    Math.floor(checked/86400000)===Math.floor(now/86400000)?
