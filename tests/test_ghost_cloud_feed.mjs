@@ -282,3 +282,11 @@ test('a recurring window template cannot be enqueued with only one-shot approval
  await rejects(()=>s.call(SERIES_NOW),'recurring_template_requires_series');
  assert.equal(s.writes.length,0);assert.equal(s.jobs.size,0);
 });
+
+test('direct one-shot operator planner refuses unresolved recurring templates',async()=>{
+ const q=queue();q.tasks[0].cloud_inference.prompt='Review the UTC window {{RUN_WINDOW_UTC}}.';
+ await rejects(()=>plan(q),'recurring_template_requires_series');
+ const ordinary=await plan();assert.equal(ordinary.length,1);
+ const series=recurringFixture();assert.equal((await series.call(SERIES_NOW)).queued,1);
+ assert.ok(!series.writes[0].prompt.includes('{{RUN_WINDOW_UTC}}'));
+});
