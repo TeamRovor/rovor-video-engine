@@ -164,6 +164,61 @@ class ControlReportTests(unittest.TestCase):
         self.assertNotIn("Bearer PRIVATE", rendered)
         self.assertNotIn("gpt-oss-20b", rendered)
 
+    def test_activation_backlog_prioritizes_pinned_recovery_without_dispatch(self):
+        now = 1794911513000
+        rows = [{"provider": provider, "credentials_configured": True,
+                 "configured_model": None, "admission": "disabled_pending_verification",
+                 "online_verified": False,
+                 "last_check": {"provider": provider, "status": "catalog_received",
+                                "observed_at": now}}
+                for provider in sorted(ops.PROVIDERS)]
+        for row in rows:
+            if row["provider"] == "groq":
+                row.update({"configured_model": "openai/gpt-oss-20b",
+                            "admission": "eligibility_expired"})
+            if row["provider"] == "openrouter":
+                row.update({"configured_model": "cohere/north-mini-code:free"})
+        readiness = ops.provider_readiness(rows, now_ms=now)
+        actions = {row["provider"]: row["next_step"] for row in readiness}
+        self.assertEqual(actions["groq"], "renew_expired_free_use_evidence")
+        self.assertEqual(actions["openrouter"], "verify_free_use_and_commercial_terms")
+        self.assertEqual(sum(a == "pin_exact_catalog_model" for a in actions.values()), 7)
+        self.assertTrue(set(actions.values()).issubset(ops.ACTIVATION_STEPS))
+        self.assertEqual(ops.next_activation_step(
+            "configured", "fresh_authenticated", "declared_pinned",
+            "eligible", "not_verified"), "verify_fresh_inference_receipt")
+        self.assertEqual(ops.next_activation_step(
+            "configured", "fresh_authenticated", "declared_pinned",
+            "eligible", "verified"), "monitor_verified_route")
+        self.assertEqual(ops.next_activation_step(
+            "configured", "fresh_authenticated", "declared_pinned",
+            "paid_route_denied", "not_verified"), "pin_exact_catalog_model")
+        self.assertEqual(ops.next_activation_step(
+            "configured", "fresh_authenticated", "declared_pinned",
+            "canary_unverified", "not_verified"), "request_owner_approved_canary")
+
+        report = ops.build_report(env(), opener=HTTP(env()["ROVOR_GHOST_SERVICE_TOKEN"]))
+        report["workforce"]["provider_readiness"] = readiness
+        rendered = ops.summary(report)
+        table = rendered.split("| Provider | Credentials | Catalog |", 1)[1]
+        self.assertLess(table.find("| groq |"), table.find("| openrouter |"))
+        self.assertLess(table.find("| openrouter |"), table.find("| gemini |"))
+        self.assertIn("Priority is advisory only", rendered)
+        self.assertNotIn("gpt-oss-20b", rendered)
+        self.assertNotIn("north-mini-code", rendered)
+
+    def test_activation_backlog_handles_untrusted_fields_only_by_known_codes(self):
+        step = ops.next_activation_step(
+            "configured", "fresh_authenticated", "declared_pinned",
+            "private | BAD\\nBearer SECRET", "not_verified")
+        self.assertEqual(step, "inspect_private_admission")
+        self.assertEqual(ops.next_activation_step(
+            "unverified", "fresh_authenticated", "declared_pinned",
+            "eligible", "verified"), "configure_private_credential")
+        self.assertEqual(ops.next_activation_step(
+            "configured", "stale", "declared_pinned",
+            "eligible", "verified"), "refresh_authenticated_catalog")
+
     def test_malformed_provider_readiness_fails_closed_without_runtime_errors(self):
         valid = [{"provider": p, "admission": {"untrusted": "raw"}}
                  for p in sorted(ops.PROVIDERS)]
@@ -173,6 +228,43 @@ class ControlReportTests(unittest.TestCase):
         self.assertEqual(ops.provider_readiness(valid[:-1]), [])
         valid[0]["provider"] = ["not", "hashable"]
         self.assertEqual(ops.provider_readiness(valid), [])
+
+    def test_workforce_aggregate_rejects_malformed_or_extra_provider_rows(self):
+        rows = [{"provider": p} for p in sorted(ops.PROVIDERS)]
+        class SiteHTTP:
+            def __init__(self, providers): self.providers = providers
+            def open(self, request, timeout):
+                return Reply({"execution_source": "cloud_provider", "providers": self.providers,
+                              "enabled": True, "queue_pending": 0})
+        for malformed in ([{"provider": ["bad"]}, *rows[1:]],
+                          [{"provider": {"bad": 1}}, *rows[1:]],
+                          [*rows, None], [rows[1], *rows[1:]]):
+            result = ops.summarize_workforce("s"*48, opener=SiteHTTP(malformed))
+            self.assertEqual(result["service"], "reachable")
+            self.assertFalse(result["nine_provider_records"])
+            self.assertIsNone(result["configured_provider_count"])
+            self.assertIsNone(result["eligible_providers"])
+            self.assertIsNone(result["verified_online_providers"])
+            self.assertEqual(result["provider_readiness"], [])
+            self.assertEqual(result["queue_pending"], 0)
+
+    def test_workforce_aggregates_match_validated_readiness(self):
+        rows = [{"provider": p, "credentials_configured": True,
+                 "configured_model": "exact-model", "admission": "eligible",
+                 "online_verified": True} for p in sorted(ops.PROVIDERS)]
+        rows[0]["admission"] = "eligibility_expired"
+        rows[1]["configured_model"] = None
+        rows[2]["credentials_configured"] = False
+        class SiteHTTP:
+            def open(self, request, timeout):
+                return Reply({"execution_source": "cloud_provider", "providers": rows})
+        result = ops.summarize_workforce("s"*48, opener=SiteHTTP())
+        self.assertTrue(result["nine_provider_records"])
+        self.assertEqual(result["configured_provider_count"], 8)
+        self.assertEqual(result["eligible_providers"], 6)
+        self.assertEqual(result["verified_online_providers"], 6)
+        self.assertEqual(sum(row["online"] == "verified" for row in
+                             result["provider_readiness"]), 6)
 
     def test_site_service_key_missing_is_truthfully_unverified(self):
         e=env();e.pop("ROVOR_GHOST_SERVICE_TOKEN")
