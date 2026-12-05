@@ -40,7 +40,7 @@ const records=[
   error_code:'discovery_no_longer_actionable',started_at:null,created_at:now-45,finished_at:now,
   actual_model:null,output_sha256:null}
 ];
-const writes=[];let corrupt=false;
+const writes=[];let corrupt=false,ownerMode='viewer',holdOwner=null,holdDiscovery=null,discoveryMode='normal';
 async function main(){
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
@@ -48,9 +48,15 @@ async function main(){
   if(route==='/workforce-review.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end(js);}
   if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,recurring_execution_authorized:true,site_review_ledger_synced:false,items:records,
    standing_plan:{max_pending_reviews:3,expires_at:now+600000},native_schedule:{source:'cloudflare_scheduled_event',last_tick:null}});
-  if(route==='/api/hud/owner/session')return respond(res,{configured:false,owner_authenticated:false});
-  if(route==='/api/hud/workforce/github-patch')return respond(res,{configured:false});
-  if(route==='/api/hud/workforce/native-discovery')return respond(res,{source:'rovor_native_github_discovery',configured:true,enabled:true,mac_required:false,chatgpt_required:false,github_actions_required:false,last_check:null});
+  if(route==='/api/hud/owner/session'){
+   if(ownerMode==='hold'){holdOwner=res;return;}
+   return respond(res,{configured:ownerMode!=='viewer',owner_authenticated:ownerMode!=='viewer'});
+  }
+  if(route==='/api/hud/workforce/github-patch')return ownerMode==='patch-fails'?respond(res,{error:'unavailable'},503):respond(res,{configured:false});
+  if(route==='/api/hud/workforce/native-discovery'){
+   if(discoveryMode==='hold'){holdDiscovery=res;return;}
+   return respond(res,{source:'rovor_native_github_discovery',configured:true,enabled:true,mac_required:false,chatgpt_required:false,github_actions_required:false,last_check:null});
+  }
   if(route.startsWith('/api/hud/workforce/evidence/')){
    const r=records.find(x=>x.id===route.split('/').at(-1));
    if(!r)return respond(res,{error:'not_found'},404);
@@ -168,7 +174,31 @@ async function main(){
  await waitFor(()=>evaluate('return !!document.querySelector("#jobs .draft-load-error")'),'corrupted output blocked');
  assert.equal(await evaluate('return document.querySelectorAll("#jobs .approve,#jobs .reject").length'),0);
  assert.equal(writes.length,2);
- console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, history, no auto-mutation.');
+ // A fresh owner session may unlock STOP, but a failed companion read must
+ // never leave stale owner controls enabled or suppress the protected fallback.
+ await waitFor(()=>evaluate('return !document.querySelector("#refresh").disabled'),'initial refresh finished');
+ ownerMode='owner';
+ await evaluate('document.querySelector("#refresh").click();return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#refresh").disabled&&!document.querySelector("#owner-stop").disabled'),'authenticated owner controls');
+ ownerMode='patch-fails';
+ await evaluate('document.querySelector("#refresh").click();return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#refresh").disabled&&document.querySelector("#owner-session").textContent.includes("could not be verified")'),'failed owner companion read');
+ assert(await evaluate('return document.querySelector("#owner-stop").disabled&&!document.querySelector("#stop-fallback").hidden&&document.querySelector("#patch-preparation").hidden'));
+ // Force the concurrent-refresh ordering possible after a control/review action.
+ ownerMode='hold';discoveryMode='hold';
+ await evaluate('document.querySelector("#refresh").click();return true');
+ await waitFor(()=>holdOwner&&holdDiscovery,'older owner and discovery reads held');
+ ownerMode='viewer';discoveryMode='normal';
+ await evaluate('document.querySelector("#refresh").dispatchEvent(new Event("click"));return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#refresh").disabled&&document.querySelector("#owner-session").textContent.includes("not configured")'),'newer viewer refresh');
+ const discovery=await evaluate('return document.querySelector("#github-discovery-state").textContent');
+ respond(holdOwner,{configured:true,owner_authenticated:true});holdOwner=null;
+ respond(holdDiscovery,{source:'rovor_native_github_discovery',configured:false,enabled:false,mac_required:false,chatgpt_required:false,github_actions_required:false,last_check:null});holdDiscovery=null;
+ await delay(300);
+ assert(await evaluate('return document.querySelector("#owner-stop").disabled&&!document.querySelector("#stop-fallback").hidden&&document.querySelector("#owner-session").textContent.includes("not configured")'),'stale owner response must not re-enable controls');
+ assert.equal(await evaluate('return document.querySelector("#github-discovery-state").textContent'),discovery,'stale discovery response must not overwrite newer state');
+ assert.equal(writes.length,2,'refresh race cannot create review mutations');
+ console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, history, stale owner/discovery readback, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{
   try{ws?.close();}catch{}
