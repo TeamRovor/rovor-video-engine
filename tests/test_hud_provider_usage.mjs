@@ -188,3 +188,49 @@ test('existing neon quota board displays all nine tracked providers and keeps un
   assert.match(html,/CAPACITY: UNKNOWN/);
   assert.match(html,/connection test, not inference receipt/);
 });
+
+
+test('partial daily history stays partial on overlap and recovers only after a full scan', async () => {
+  let now=NOW, repaired=false;
+  const recent={id:'recent',timestamp:new Date(NOW-1000).toISOString(),provider:'groq',model:'free-model',status:200,tokensIn:3,tokensOut:1};
+  const old={id:'old',timestamp:new Date(NOW-30*60000).toISOString(),provider:'groq',model:'free-model',status:200,tokensIn:7,tokensOut:2};
+  const queries=[];
+  const collect=createCallLogCollector(async path=>{
+    const since=Date.parse(new URLSearchParams(path.split('?')[1]).get('since'));
+    queries.push(since);
+    return {logs:[recent,...(Date.parse(old.timestamp)>=since?[repaired?old:{id:'malformed'}]:[])]};
+  },{clock:()=>now,cacheMs:1});
+  const groq=s=>s.providers.find(p=>p.provider==='groq');
+  const first=await collect(connections);
+  assert.equal(first.coverage,'partial');
+  assert.equal(groq(first).attempts_pacific_day,1);
+  now+=10000; repaired=true;
+  const overlap=await collect(connections);
+  assert.equal(overlap.coverage,'partial');
+  assert.equal(groq(overlap).attempts_pacific_day,1);
+  assert.ok(queries[1]>Date.parse(old.timestamp));
+  now+=60000;
+  const recovered=await collect(connections);
+  assert.equal(recovered.coverage,'complete');
+  assert.equal(groq(recovered).attempts_pacific_day,2);
+  assert.equal(groq(recovered).input_tokens_recorded_pacific_day,10);
+  assert.ok(queries[2]<=Date.parse(old.timestamp));
+});
+
+test('failed paginated refresh does not mutate the last successful usage snapshot', async () => {
+  let now=NOW, refreshing=false;
+  const original={id:'original',timestamp:new Date(NOW-1000).toISOString(),provider:'groq',model:'free-model',status:200,tokensIn:3,tokensOut:1};
+  const extra={...original,id:'extra'};
+  const collect=createCallLogCollector(async path=>{
+    const offset=Number(new URLSearchParams(path.split('?')[1]).get('offset'));
+    if(!refreshing)return {logs:offset===0?[original]:[]};
+    if(offset===0)return {logs:[extra]};
+    throw Error('page unavailable');
+  },{clock:()=>now,cacheMs:1,pageSize:1});
+  const groq=s=>s.providers.find(p=>p.provider==='groq');
+  assert.equal(groq(await collect(connections)).attempts_pacific_day,1);
+  refreshing=true;now+=31000;
+  const result=await collect(connections);
+  assert.equal(result.coverage,'stale');
+  assert.equal(groq(result).attempts_pacific_day,1);
+});

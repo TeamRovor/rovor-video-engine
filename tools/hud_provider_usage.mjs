@@ -144,7 +144,7 @@ function rowsFrom(document) {
 }
 
 export function createCallLogCollector(read, {clock = Date.now, pageSize = 200, maxPages = 100, cacheMs = 5000} = {}) {
-  let events = new Map(), fetchedAt = 0, lastSuccessAt = 0, coverage = 'unavailable', dayStart = null, pending = null;
+  let events = new Map(), fetchedAt = 0, lastSuccessAt = 0, lastFullScanAt = 0, coverage = 'unavailable', dayStart = null, pending = null;
   return async connections => {
     const now = clock(), day = pacificDay(now);
     if (pending) { try { await pending; } catch {} }
@@ -152,9 +152,14 @@ export function createCallLogCollector(read, {clock = Date.now, pageSize = 200, 
       pending = (async () => {
         // Keep enough history for the rolling hour across a Pacific-day rollover.
         const lookbackStart = Math.min(day.start, now - 3600000);
-        const since = day.start !== dayStart || !lastSuccessAt ? lookbackStart : Math.max(lookbackStart, fetchedAt - 300000);
-        const next = day.start === dayStart ? events : new Map();
-        let nextCoverage = 'complete', offset = 0;
+        const fullScan = day.start !== dayStart || !lastSuccessAt ||
+          (coverage === 'partial' && now - lastFullScanAt >= 60000);
+        const since = fullScan ? lookbackStart : Math.max(lookbackStart, fetchedAt - 300000);
+        // A successful overlap cannot repair an older coverage gap. Rebuild the
+        // full window at most once per minute while partial, and stage writes
+        // so a failed read cannot mutate the last published snapshot.
+        const next = fullScan ? new Map() : new Map(events);
+        let nextCoverage = fullScan ? 'complete' : coverage, offset = 0;
         for (let page = 0; page < maxPages; page++) {
           const query = new URLSearchParams({limit: String(pageSize), offset: String(offset), since: new Date(since).toISOString()});
           const rows = rowsFrom(await read('/api/usage/call-logs?' + query));
@@ -169,6 +174,7 @@ export function createCallLogCollector(read, {clock = Date.now, pageSize = 200, 
         }
         for (const [id, event] of next) if (event.timestamp < lookbackStart) next.delete(id);
         events = next; coverage = nextCoverage; dayStart = day.start; fetchedAt = clock(); lastSuccessAt = fetchedAt;
+        if (fullScan) lastFullScanAt = fetchedAt;
       })();
       try { await pending; } catch { if (!lastSuccessAt) coverage = 'unavailable'; }
       finally { pending = null; }
