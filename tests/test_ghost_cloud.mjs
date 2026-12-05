@@ -169,10 +169,10 @@ test('long numeric and date Retry-After deadlines are preserved',async()=>{
 });
 
 test('renewing eligibility cannot bypass a long shared-account cooldown',async()=>{
- const {env,db,sqlite}=setup();enable(sqlite);enqueue(sqlite,job('long-limit'));enqueue(sqlite,job('after-reset'));
+ const {env,db,sqlite}=setup();enable(sqlite);enqueue(sqlite,job('a-long-limit'));enqueue(sqlite,job('z-after-reset'));
  await tick(env,async()=>new Response('',{status:429,headers:{'Retry-After':'90000'}}),NOW);
  // The runtime advances its injected clock by elapsed wall time before claim.
- const {retry_after:reset,started_at}=sqlite.prepare("SELECT retry_after,started_at FROM ghost_cloud_attempts WHERE job_id='long-limit'").get();
+ const {retry_after:reset,started_at}=sqlite.prepare("SELECT retry_after,started_at FROM ghost_cloud_attempts WHERE job_id='a-long-limit'").get();
  assert.equal(reset,started_at+90000000);
  const refreshed=cfg({verified_at:NOW+86400000,canary_at:NOW+86400001,valid_until:NOW+172800000});
  env.GHOST_FLEET_CONFIG=JSON.stringify({groq:refreshed,mistral:refreshed});
@@ -182,7 +182,8 @@ test('renewing eligibility cannot bypass a long shared-account cooldown',async()
  let calls=0;
  assert.equal((await tick(env,async()=>{calls++;return success();},reset)).dispatched,1);
  assert.equal(calls,1);
- assert.equal(sqlite.prepare("SELECT count(*) n FROM ghost_cloud_attempts WHERE job_id='long-limit'").get().n,1);
+ assert.equal(sqlite.prepare("SELECT status FROM ghost_cloud_attempts WHERE job_id='z-after-reset'").get().status,'needs_review');
+ assert.equal(sqlite.prepare("SELECT count(*) n FROM ghost_cloud_attempts WHERE job_id='a-long-limit'").get().n,1);
 });
 
 test('network uncertainty and stale running claims never replay their jobs',async()=>{
