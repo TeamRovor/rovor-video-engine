@@ -389,6 +389,17 @@ test('embedded HUD client hides stale agent cards after a failed or invalid live
 
  assert.match(document.getElementById('rovor-cloud-link-state').textContent,/CLOUD LEDGER REACHABLE/);
  assert.match(document.getElementById('rovor-cloud-link-state').textContent,/reachability does not prove agents online/);
+ const indexedQueue=snapshot.review_queue;
+ for(const queue of [undefined,{pending_count:-1,items:[]}]){
+  snapshot.review_queue=queue;
+  await tick();
+  assert.match(visible(document.getElementById('rovor-cloud-live')),/Verified online: [0-9]+ \/ 9/);
+  assert.match(visible(document.getElementById('rovor-cloud-results')),/COUNT UNAVAILABLE/);
+  assert.doesNotMatch(visible(document.getElementById('rovor-cloud-results')),/No cloud drafts currently/);
+ }
+ snapshot.review_queue=indexedQueue;
+ await tick();
+ assert.match(visible(document.getElementById('rovor-cloud-results')),/1 PENDING/);
  mode='offline';await tick();await settled();
  assert.equal(document.getElementById('rovor-cloud-live'),null,'old agent cards disappear on connection loss');
  assert.equal(document.getElementById('rovor-cloud-results'),null,'old result cards disappear on connection loss');
