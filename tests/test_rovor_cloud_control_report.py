@@ -229,6 +229,43 @@ class ControlReportTests(unittest.TestCase):
         valid[0]["provider"] = ["not", "hashable"]
         self.assertEqual(ops.provider_readiness(valid), [])
 
+    def test_workforce_aggregate_rejects_malformed_or_extra_provider_rows(self):
+        rows = [{"provider": p} for p in sorted(ops.PROVIDERS)]
+        class SiteHTTP:
+            def __init__(self, providers): self.providers = providers
+            def open(self, request, timeout):
+                return Reply({"execution_source": "cloud_provider", "providers": self.providers,
+                              "enabled": True, "queue_pending": 0})
+        for malformed in ([{"provider": ["bad"]}, *rows[1:]],
+                          [{"provider": {"bad": 1}}, *rows[1:]],
+                          [*rows, None], [rows[1], *rows[1:]]):
+            result = ops.summarize_workforce("s"*48, opener=SiteHTTP(malformed))
+            self.assertEqual(result["service"], "reachable")
+            self.assertFalse(result["nine_provider_records"])
+            self.assertIsNone(result["configured_provider_count"])
+            self.assertIsNone(result["eligible_providers"])
+            self.assertIsNone(result["verified_online_providers"])
+            self.assertEqual(result["provider_readiness"], [])
+            self.assertEqual(result["queue_pending"], 0)
+
+    def test_workforce_aggregates_match_validated_readiness(self):
+        rows = [{"provider": p, "credentials_configured": True,
+                 "configured_model": "exact-model", "admission": "eligible",
+                 "online_verified": True} for p in sorted(ops.PROVIDERS)]
+        rows[0]["admission"] = "eligibility_expired"
+        rows[1]["configured_model"] = None
+        rows[2]["credentials_configured"] = False
+        class SiteHTTP:
+            def open(self, request, timeout):
+                return Reply({"execution_source": "cloud_provider", "providers": rows})
+        result = ops.summarize_workforce("s"*48, opener=SiteHTTP())
+        self.assertTrue(result["nine_provider_records"])
+        self.assertEqual(result["configured_provider_count"], 8)
+        self.assertEqual(result["eligible_providers"], 6)
+        self.assertEqual(result["verified_online_providers"], 6)
+        self.assertEqual(sum(row["online"] == "verified" for row in
+                             result["provider_readiness"]), 6)
+
     def test_site_service_key_missing_is_truthfully_unverified(self):
         e=env();e.pop("ROVOR_GHOST_SERVICE_TOKEN")
         report=ops.build_report(e,opener=HTTP("s"*48))
