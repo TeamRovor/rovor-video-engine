@@ -33,7 +33,11 @@ export async function fetchCanonicalQueue(commit,fetcher=fetch) {
  if(!SHA.test(commit))throw Error('invalid_source_commit');
  const paths=['coordination/tasks.json','coordination/work-routing.json'];
  const documents=await Promise.all(paths.map(async path=>{
-  const response=await fetcher(BASE+commit+'/'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(15000)});
+  // Workers rejects redirect:'error' at Request creation. Use manual mode,
+  // then reject every redirect response without following its Location.
+  const response=await fetcher(BASE+commit+'/'+path,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(15000)});
+  if(response.redirected||response.type==='opaqueredirect'||(response.status>=300&&response.status<400))
+   throw Error('source_redirected');
   return readBoundedJson(response);
  }));
  return {tasks:documents[0],routing:documents[1]};
