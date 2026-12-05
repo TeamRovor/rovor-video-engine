@@ -367,6 +367,15 @@ test('authenticated OpenRouter daily free requests persist through existing priv
  assert.equal(p.free_billing_verified,false);
  assert.equal(p.quota_verified,false,'account request counter must not grant fleet quota admission');
  assert.equal(p.inference_online_verified,false);
+ // A cached account allowance must not survive removal of the live credential.
+ delete s.env.OPENROUTER_API_KEY;
+ const removed=(await catalogBridgeStatus(s.env,at+2000))
+  .providers.find(x=>x.provider==='openrouter');
+ assert.equal(removed.direct_setup_blocker,'no_provider_key');
+ assert.equal(removed.free_model_daily_requests,null);
+ assert.equal(removed.quota_verified,false);
+ assert.equal(removed.inference_online_verified,false);
+ s.env.OPENROUTER_API_KEY=key;
  assert.equal((await catalogBridgeStatus(s.env,at+15*60000+1))
   .providers.find(x=>x.provider==='openrouter').free_model_daily_requests,null);
  const midnight=(Math.floor(at/86400000)+1)*86400000;
