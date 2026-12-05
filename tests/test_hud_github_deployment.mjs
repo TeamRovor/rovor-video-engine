@@ -42,6 +42,16 @@ test('release context and distinct credentials fail closed, no bypass with PR br
     ROVOR_HUD_D1_ID: 'REPLACE_WITH_PROVISIONED_D1_ID'}), /provisioned_d1/);
 });
 
+test('release preflight rejects invalid optional provider secrets before publish', () => {
+  const field = 'ROVOR_CLOUD_OPENROUTER_API_KEY';
+  assert.equal(validateDeploymentSecrets({...secrets, [field]: ''}), true);
+  assert.equal(validateDeploymentSecrets({...secrets, [field]: 'synthetic-openrouter-' + 'a'.repeat(40)}), true);
+  for (const bad of ['short', 'a'.repeat(40) + '\n', 'a'.repeat(513), secrets.ROVOR_HUD_READER_TOKEN]) {
+    assert.throws(() => validateDeploymentSecrets({...secrets, [field]: bad}),
+      {message: 'invalid_private_secret_configuration'});
+  }
+});
+
 test('readback refuses insecure, redirected, userinfo or mixed-origin URLs', () => {
   assert.equal(verifiedOrigin('https://rovor-hud-telemetry.example.workers.dev/'),
     'https://rovor-hud-telemetry.example.workers.dev');
