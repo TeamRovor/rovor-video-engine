@@ -21,6 +21,9 @@ const KEYS=Object.freeze({
 });
 const MODEL=/^[a-zA-Z0-9@][a-zA-Z0-9_./:@+-]{0,199}$/;
 const MAX_RESPONSE=4194304;
+// Do not coerce booleans, empty strings, whitespace or underflow to free prices.
+const explicitZero=value=>typeof value==='number'?value===0:
+  typeof value==='string'&&/^0+(?:\.0+)?$/.test(value);
 const goodKey=value=>typeof value==='string'&&value.length>=16&&
   value.length<=512&&!/[\s\x00-\x1f\x7f]/.test(value);
 // Read-only, no-network check of installed server credentials. This is NOT
@@ -143,10 +146,7 @@ export async function directProviderCatalog(env,provider,send=fetch){
   // OpenRouter's public price tags constrain the visible names only. They
   // do NOT attest an account's $0 terms or grant inference authorization.
   if(provider==='openrouter'&&(!model.endsWith(':free')||
-    entry.pricing?.prompt==null||entry.pricing?.completion==null||
-    !Number.isFinite(Number(entry.pricing.prompt))||
-    !Number.isFinite(Number(entry.pricing.completion))||
-    Number(entry.pricing.prompt)!==0||Number(entry.pricing.completion)!==0))
+    !explicitZero(entry.pricing?.prompt)||!explicitZero(entry.pricing?.completion)))
    continue;
   if(seen.has(model))continue;
   seen.add(model);models.push(model);
