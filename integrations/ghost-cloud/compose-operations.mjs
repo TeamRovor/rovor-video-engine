@@ -15,9 +15,9 @@ export function compileOperations(site,runtime,worker,canary,operations) {
  const hash=createHash('sha256').update([runtime,worker,canary,operations].join('\0')).digest('hex');
  return site.slice(0,site.lastIndexOf(END))+`\n// ROVOR_CLOUD_OPERATIONS_V1 ${hash}\n`+
   `const __cloud = (() => {\n`+
-  `const rt = (() => {\n${rt}\nreturn {PROVIDERS,eligibility,tick,validateJob,requestFor,diagnosePending,infer};})();\n`+
+  `const rt = (() => {\n${rt}\nreturn {PROVIDERS,eligibility,tick,validateJob,requestFor,diagnosePending,infer,modelEndpointCompatibility};})();\n`+
   `const worker = (() => {const {PROVIDERS,eligibility,tick,validateJob}=rt;\n${wk}\n})();\n`+
-  `const canary = (() => {const {PROVIDERS,requestFor}=rt;\n${probe}\nreturn runCanary;})();\n`+
+  `const canary = (() => {const {PROVIDERS,requestFor,modelEndpointCompatibility}=rt;\n${probe}\nreturn runCanary;})();\n`+
   `return {...rt,worker,canary};})();\n`+
   `const __operations = (() => {\n${ops}\nreturn createCloudOperations(siteFetch,__cloud);})();\n`+
   `export default {fetch:(request,env)=>__operations.fetch(request,env),scheduled(event,env,ctx){if(env.GHOST_CRON_OPT_IN==='owner-approved-ghost-cron-v1')return __cloud.worker.scheduled(event,env,ctx);}};\n`;
