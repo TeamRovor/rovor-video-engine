@@ -39,9 +39,19 @@ export function validateOwnerReview(r, receipts, now = Date.now()) {
       !validID(r.receipt_id) || !/^[a-f0-9]{40}$/.test(r.commit_sha || '') ||
       r.issue_url !== 'https://github.com/' + REPO + '/issues/' + r.issue_number ||
       typeof r.reason !== 'string' || r.reason.length > 1000) invalid();
-  const at = Date.parse(r.created_at);
-  const receipt = receipts.find(x => x.id === r.receipt_id && x.commit_sha === r.commit_sha);
-  if (!receipt || !Number.isFinite(at) || at < Date.parse(receipt.completed_at) || at > now + 300000) invalid();
+  const utcTime = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value)) return NaN;
+    const at = Date.parse(value);
+    const canonical = value.replace(/(?:\.(\d{1,3}))?Z$/, (_, ms) => '.' + (ms || '').padEnd(3, '0') + 'Z');
+    return Number.isFinite(at) && new Date(at).toISOString() === canonical ? at : NaN;
+  };
+  const at = utcTime(r.created_at);
+  if (!Array.isArray(receipts) || !Number.isFinite(now)) invalid();
+  const subjects = receipts.filter(x => x?.id === r.receipt_id);
+  const receipt = subjects[0];
+  const completed = utcTime(receipt?.completed_at);
+  if (subjects.length !== 1 || receipt.commit_sha !== r.commit_sha || !Number.isFinite(at) ||
+      !Number.isFinite(completed) || at < completed || at > now + 300000) invalid();
   return {schema_version: 1, source: r.source, issue_number: r.issue_number, receipt_id: r.receipt_id,
     commit_sha: r.commit_sha, decision: r.decision, reason: r.reason, author: OWNER, created_at: r.created_at, issue_url: r.issue_url};
 }
