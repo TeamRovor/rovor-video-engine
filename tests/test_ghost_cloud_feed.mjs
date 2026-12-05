@@ -79,6 +79,38 @@ test('fetches both canonical files at one pinned commit, with no mutable refs',a
   'https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+COMMIT+'/coordination/work-routing.json'
  ]);
 });
+test('canonical fetch uses Cloudflare-compatible manual redirects at the exact pinned URLs',async()=>{
+ const calls=[];
+ await fetchCanonicalQueue(COMMIT,async(url,init)=>{
+  assert.equal(init.method,'GET');
+  assert.equal(init.redirect,'manual','Workers rejects redirect:error');
+  assert.ok(init.signal);
+  calls.push(url);
+  return Response.json(url.endsWith('/tasks.json')?queue():routing());
+ });
+ assert.equal(calls.length,2);
+ assert.ok(calls.every(url=>url.startsWith('https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+COMMIT+'/coordination/')));
+});
+test('redirect from either canonical document fails closed before any enqueue',async()=>{
+ for(const path of ['/tasks.json','/work-routing.json']){
+  for(const status of [301,302,303,307,308]){
+   let writes=0,reads=0;
+   await rejects(()=>replenishApprovedJobs(env(),{fetcher:async(url,init)=>{
+    reads++;assert.equal(init.redirect,'manual');
+    return url.endsWith(path)?new Response(null,{status,headers:{Location:'https://example.invalid/changed-source'}}):Response.json(url.endsWith('/tasks.json')?queue():routing());
+   },submit:async()=>{writes++;}}),'source_redirected');
+   assert.equal(reads,2,'only the two pinned source URLs may be fetched');
+   assert.equal(writes,0);
+  }
+ }
+});
+test('already-followed or opaque redirects cannot masquerade as canonical source',async()=>{
+ for(const response of [{redirected:true,status:200,ok:true},{type:'opaqueredirect',status:0,ok:false}]){
+  let writes=0;
+  await rejects(()=>replenishApprovedJobs(env(),{fetcher:async()=>response,submit:async()=>{writes++;}}),'source_redirected');
+  assert.equal(writes,0);
+ }
+});
 test('persistent STOP prevents source fetch and all enqueue',async()=>{
  const e=env();e.DB.prepare=()=>({first:async()=>({enabled:0})});let calls=0;
  const result=await replenishApprovedJobs(e,{fetcher:async()=>{calls++;throw Error('unexpected');},submit:async()=>{calls++;throw Error('unexpected');}});
