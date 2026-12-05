@@ -269,3 +269,16 @@ test('persistent STOP also prevents recurring work without reading any public so
   submit:async()=>{calls++;throw Error('unexpected');}});
  assert.equal(output.status,'stopped');assert.equal(calls,0);
 });
+
+
+test('overlapping one-shot and recurring approvals fail before source fetch or writer',async()=>{
+ const s=recurringFixture();s.e.GHOST_APPROVED_TASKS=JSON.stringify([approval]);
+ let reads=0,writes=0;
+ await rejects(()=>replenishApprovedJobs(s.e,{now:SERIES_NOW,fetcher:async()=>{reads++;throw Error('unexpected');},submit:async()=>{writes++;}}),'overlapping_approval_modes');
+ assert.equal(reads,0);assert.equal(writes,0);
+});
+test('a recurring window template cannot be enqueued with only one-shot approval',async()=>{
+ const s=recurringFixture();s.e.GHOST_APPROVED_TASKS=JSON.stringify([approval]);delete s.e.GHOST_APPROVED_SERIES;
+ await rejects(()=>s.call(SERIES_NOW),'recurring_template_requires_series');
+ assert.equal(s.writes.length,0);assert.equal(s.jobs.size,0);
+});

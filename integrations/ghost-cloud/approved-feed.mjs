@@ -174,10 +174,13 @@ export async function replenishApprovedJobs(env,{fetcher=fetch,submit=submitToEx
  }catch{throw Error('invalid_approvals');}
  checkApprovals(approvals);checkSeries(series,now);
  if(approvals.length+series.length>MAX_APPROVALS)throw Error('too_many_approved_packets');
+ const oneShotIds=new Set(approvals.map(item=>item.task_id));
+ if(series.some(item=>oneShotIds.has(item.task_id)))throw Error('overlapping_approval_modes');
  if(!approvals.length&&!series.length)return {status:'empty',queued:0,duplicates:0};
  const {tasks,routing}=await fetchCanonicalQueue(commit,fetcher);
- const jobs=[...await planApprovedJobs(tasks,routing,commit,approvals),
-   ...await planRecurringJobs(tasks,routing,commit,series,now)];
+ const oneShot=await planApprovedJobs(tasks,routing,commit,approvals);
+ if(oneShot.some(job=>job.prompt.includes(SERIES_WINDOW)))throw Error('recurring_template_requires_series');
+ const jobs=[...oneShot,...await planRecurringJobs(tasks,routing,commit,series,now)];
  let queued=0,duplicates=0;
  for(const job of jobs){
   if(!await enabled(env.DB))return {status:'stopped',queued,duplicates};
