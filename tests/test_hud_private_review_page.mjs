@@ -263,7 +263,7 @@ test('Review release proof rejects weakened or ambiguous effective script CSP',a
 test('Review release proof cancels an oversized stream without buffering or waiting for cancel',async()=>{
  for(const [field,expected,error] of [
   ['pageBody',html,/review_page_source_mismatch/],
-  ['scriptBody',pageJS,/review_script_source_mismatch/']
+  ['scriptBody',pageJS,/review_script_source_mismatch/]
  ]){
   let pulls=0,cancelled=false;
   const stream=new ReadableStream({
