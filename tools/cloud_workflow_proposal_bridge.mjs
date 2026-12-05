@@ -73,8 +73,27 @@ async function getJSON(path,reader,send){
   headers:{Authorization:'Bearer '+reader,Accept:'application/json'},
   signal:AbortSignal.timeout(12000)});
  if(result.status!==200)throw Error('private_d1_http_'+result.status);
- const text=await result.text();
- if(text.length>100000)throw Error('private_d1_response_oversized');
+ // Bound actual UTF-8 bytes before accumulating any full response. Content-
+ // Length is not authoritative; chunks may be streamed or compressed.
+ if(!result.body)throw Error('private_d1_response_invalid');
+ const reader=result.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ let text='',total=0,complete=false;
+ try{
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done){complete=true;break;}
+   total+=value.byteLength;
+   if(total>100000)throw Error('private_d1_response_oversized');
+   text+=decoder.decode(value,{stream:true});
+  }
+  text+=decoder.decode();
+ }catch(error){
+  if(error?.message==='private_d1_response_oversized')throw error;
+  throw Error('private_d1_response_invalid');
+ }finally{
+  if(!complete)await reader.cancel().catch(()=>{});
+  reader.releaseLock();
+ }
  try{return JSON.parse(text);}catch{throw Error('private_d1_response_invalid');}
 }
 
