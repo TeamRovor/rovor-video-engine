@@ -374,7 +374,8 @@ export async function tick(env,now=Date.now(),send=fetch,clock=Date.now){
     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND (id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series
-      WHERE id=1 AND active=1 AND source_commit=? AND approved_at=? AND expires_at=? AND expires_at>?))
+      WHERE id=1 AND active=1 AND source_commit=? AND source_commit=hud_cloud_workforce_jobs.source_commit
+       AND approved_at=? AND expires_at=? AND expires_at>?))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)<?
     RETURNING id,prompt`).bind(claimAt,next.id,plan?.source_commit??null,plan?.approved_at??null,
@@ -394,6 +395,7 @@ export async function tick(env,now=Date.now(),send=fetch,clock=Date.now){
   }
   // A recurring claim must still belong to the exact approved series immediately
   // before the provider call. Expired or replaced authorizations consume the claim.
+  let requestNow=now;
   if(recurring){
    const lastSeries=await seriesState(db);
    const finalGate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
@@ -405,13 +407,14 @@ export async function tick(env,now=Date.now(),send=fetch,clock=Date.now){
     if(aborted.meta.changes!==1)return {status:503,body:{state:'stop_receipt_unconfirmed',dispatched:0}};
     return {status:200,body:{state:reason,dispatched:0,id:claim.id,model:null,inference_completed:false}};
    }
+   requestNow=finalNow;
   }
   // After the durable claim, NO retry even if upstream response is uncertain.
   let state='uncertain',error_code='no_verified_response',output=null,actual_model=null,output_sha256=null;
  let tokensInput=null,tokensOutput=null;
   try{
    const response=await cloudGeminiChat({model:MODEL,messages:[{role:'user',content:claim.prompt}]},
-    env,now,send);
+    env,requestNow,send);
    if(!response.ok){
     state='failed';error_code='gemini_http_'+response.status;
    }else if(response.headers.get('X-ROVOR-Provider')!=='google-gemini-cloud'||
