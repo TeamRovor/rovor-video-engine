@@ -38,9 +38,7 @@ function validateEvidence(provider, evidence, now) {
       !integer(limits.min_interval_ms, DAY) || !integer(limits.max_input_bytes, 14_500) ||
       !integer(limits.max_output_tokens, 2_400) ||
       !validSet(limits.roles, ROLES) || !validSet(limits.kinds, KINDS)) return 'invalid_or_excessive_limits';
-  // A generic successful canary cannot authorize every workload kind. Each
-  // enabled kind must be explicitly covered by this exact-model attestation.
-  // verified_kinds is private operator evidence, not an inferred capability.
+  // Each enabled kind must be covered by exact-model operator canary evidence.
   if (!validSet(canary.verified_kinds, KINDS) ||
       !limits.kinds.every(kind => canary.verified_kinds.includes(kind))) return 'canary_scope_unverified';
   const verifiedAt = Math.max(billing.checked_at, quota.checked_at);
@@ -73,7 +71,9 @@ export async function compileFleetConfig(attestations, env, now = Date.now()) {
       enabled: true, model: a.model, pool: a.pool,
       zero_cost: true, commercial_use: true,
       evidence_sha256: evidenceDigest, verified_at: verifiedAt,
-      valid_until: Math.min(verifiedAt + DAY, a.quota.reset_at),
+      // Both independently attested checks must remain fresh for the entire lease.
+      // A newer quota refresh must never extend older zero-cost billing proof.
+      valid_until: Math.min(a.billing.checked_at + DAY, a.quota.checked_at + DAY, a.quota.reset_at),
       canary_sha256: a.canary.sha256, canary_at: a.canary.at,
       requests_per_day: a.limits.requests_per_day,
       tokens_per_day: a.limits.tokens_per_day,
