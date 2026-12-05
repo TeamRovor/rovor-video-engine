@@ -621,6 +621,8 @@ export function createCloudOperations(base, cloud) {
    painted=key;
    const section=el('section');section.id='rovor-cloud-live';section.className='wl-card';
    section.append(el('strong','CLOUD EMPLOYEES · '+(data.enabled?'DISPATCH ENABLED':'DISPATCH PAUSED')));
+   const live=data.providers.filter(p=>p.online_verified===true).length;
+   section.append(el('p','Verified online: '+live+' / '+data.providers.length));
    const pause=el('button',data.enabled?'PAUSE':'RESUME');pause.className='wl-button';pause.onclick=async()=>{try{const r=await fetch('/api/ghost/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!data.enabled})});if(!r.ok)throw Error('control_unavailable');await poll();}catch{disconnect();}};section.append(pause);
    const refresh=el('button','REFRESH STALE CATALOGS');
    refresh.className='wl-button';refresh.type='button';
@@ -652,6 +654,8 @@ export function createCloudOperations(base, cloud) {
     const last=data.attempts.find(a=>a.provider===p.provider);
     const card=el('div');card.className='wl-card';
     card.append(el('strong',p.provider.toUpperCase()+' · '+p.admission));
+    card.append(el('p','Model: '+(p.configured_model||'No model pinned')));
+    if(p.setup_blocker)card.append(el('p','Setup: '+p.setup_blocker.replaceAll('_',' ')));
     const observed=Number.isSafeInteger(p.recorded_24h?.requests)&&p.recorded_24h.requests>=0?p.recorded_24h.requests:null;
     card.append(el('p','RECORDED CLOUD REQUESTS (24H) · '+(observed===null?'not reported':observed)+
      (last?' · latest attempt '+last.status:' · no recorded inference attempt')));
@@ -689,7 +693,7 @@ export function createCloudOperations(base, cloud) {
     section.append(card);
    }
    const old=document.getElementById(section.id);if(old)old.replaceWith(section);else panel.prepend(section);
-   const pending=data.review_queue.items,count=data.review_queue.pending_count;
+   const pending=data.review_queue?.items??[],count=data.review_queue?.pending_count??null;
    function reviewRow(a,expanded=false){
     const row=el('details');row.className='wl-card';row.open=expanded;
     row.append(el('summary','REVIEW · '+a.employee+' · '+a.provider+' · '+a.status+' · '+a.human_review));
@@ -739,20 +743,21 @@ export function createCloudOperations(base, cloud) {
    // The standalone Cloudflare telemetry viewer cannot issue Site owner
    // review POSTs; only this authenticated, same-origin Site can.
    const quick=el('section');quick.id='rovor-review-quick';quick.className='wl-card';
-   quick.append(el('strong','OWNER PASS / FAIL REVIEWS · '+count+' PENDING'));
+   const queueLabel=count===null?'COUNT UNAVAILABLE':count+' PENDING';
+   quick.append(el('strong','OWNER PASS / FAIL REVIEWS · '+queueLabel));
    if(count){
     quick.append(el('p','Review the actual draft first. The oldest three pending decisions are available here; open Recent Activity for the full queue.'));
     for(const a of pending.slice(0,3))quick.append(reviewRow(a,true));
-   }else quick.append(el('p','No owner decisions pending. This does not mean new jobs are queued.'));
-   const priorQuick=document.getElementById(quick.id);if(priorQuick)priorQuick.replaceWith(quick);else panel.prepend(quick);
+   }else if(count===0)quick.append(el('p','No owner decisions pending. This does not mean new jobs are queued.'));
+   const priorQuick=document.getElementById(quick.id);if(priorQuick)priorQuick.replaceWith(quick);else panel.append(quick);
    const results=el('section');results.id='rovor-cloud-results';
-   results.append(el('strong','OWNER REVIEW QUEUE · '+count+' PENDING'));
+   results.append(el('strong','OWNER REVIEW QUEUE · '+queueLabel));
    if(count){
     const oldest=data.review_queue.oldest_finished_at;
     results.append(el('p','Oldest pending completion: '+(Number.isSafeInteger(oldest)?new Date(oldest).toLocaleString():'Not recorded')+
      (count>pending.length?' · '+pending.length+' of '+count+' indexed; additional reviews not displayed':'')+
      ' · drafts require explicit PASS or FAIL; no automatic acceptance'));
-   }else results.append(el('p','No cloud drafts currently awaiting owner review.'));
+   }else if(count===0)results.append(el('p','No cloud drafts currently awaiting owner review.'));
    results.append(el('strong','RECORDED CLOUD WORK'));
    if(!data.attempts.length&&!pending.length)results.append(el('p','No cloud request has completed yet.'));
    const pendingIds=new Set(pending.map(a=>a.id));
@@ -768,9 +773,10 @@ export function createCloudOperations(base, cloud) {
     const snapshot=await r.json();
     if(!snapshot||snapshot.execution_source!=='cloud_provider'||!Number.isSafeInteger(snapshot.observed_at)||
        typeof snapshot.enabled!=='boolean'||!Array.isArray(snapshot.providers)||snapshot.providers.length!==9||
-       !Array.isArray(snapshot.attempts)||!snapshot.review_queue||
+       !Array.isArray(snapshot.attempts))throw Error('cloud_telemetry_invalid');
+    if(!snapshot.review_queue||
        !Number.isSafeInteger(snapshot.review_queue.pending_count)||snapshot.review_queue.pending_count<0||
-       !Array.isArray(snapshot.review_queue.items)||snapshot.review_queue.items.length>50)throw Error('cloud_telemetry_invalid');
+       !Array.isArray(snapshot.review_queue.items)||snapshot.review_queue.items.length>50)snapshot.review_queue=null;
     data=snapshot;connection='connected';lastOk=Date.now();paint();
    }catch{disconnect();}finally{busy=false;}
   }
