@@ -25,6 +25,16 @@ const secret=env=>{
  return typeof v==='string'&&/^[!-~]{32,1024}$/.test(v)&&
    v!==env.HUD_READER_TOKEN&&v!==env.HUD_WRITER_TOKEN?v:null;
 };
+// The tag stays in private D1. Its fixed domain separates it from provider
+// authentication, and recomputing it requires the currently installed key.
+async function quotaCredentialTag(credential){
+ const encoder=new TextEncoder();
+ const key=await crypto.subtle.importKey('raw',encoder.encode(credential),
+  {name:'HMAC',hash:'SHA-256'},false,['sign']);
+ const bytes=await crypto.subtle.sign('HMAC',key,
+  encoder.encode('rovor/openrouter/free-model-daily-requests/v1'));
+ return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
 async function jsonBounded(response){
  if(!response.body)throw Error('invalid_body');
  const reader=response.body.getReader(),chunks=[];let size=0;
@@ -106,6 +116,7 @@ export async function refreshCatalogBridge(env,now=Date.now(),send=fetch){
  // Prefer the exact provider's own read-only HTTPS catalog when its
  // credential already exists on this Worker. The Site is optional fallback,
  // not a prerequisite for Groq/Gemini or a reason to call completions.
+ const observedCredential=provider==='openrouter'?env.OPENROUTER_API_KEY:null;
  const direct=await directProviderCatalog(env,provider,send);
  // Track the missing direct key independently from a denied legacy Site relay.
  // This safe category carries no credential values and never enables inference.
@@ -123,7 +134,8 @@ export async function refreshCatalogBridge(env,now=Date.now(),send=fetch){
   error_category:found.error_category,direct_setup_blocker:directSetupBlocker,
   models:found.models,
   ...(found.free_model_daily_requests?
-   {free_model_daily_requests:found.free_model_daily_requests}:{})});
+   {free_model_daily_requests:found.free_model_daily_requests,
+    quota_credential_tag:await quotaCredentialTag(observedCredential)}:{})});
  const saved=await db.prepare(`INSERT INTO hud_site_catalog_rows
   (provider,checked_at,status,site_d1_verified,models_json)
   VALUES(?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET
@@ -150,6 +162,8 @@ export async function catalogBridgeStatus(env,now=Date.now()){
  const rows=(await env.DB.prepare(`SELECT provider,checked_at,status,
   site_d1_verified,models_json FROM hud_site_catalog_rows`).all()).results||[];
  const known=new Map(rows.map(r=>[r.provider,r]));
+ const currentTag=known.has('openrouter')&&!directCatalogSetupBlocker(env,'openrouter')?
+  await quotaCredentialTag(env.OPENROUTER_API_KEY):null;
  const providers=CATALOG_PROVIDERS.map(provider=>{
   const row=known.get(provider);
   let models=[],catalogSource='original_site',directErrorCategory=null,
@@ -168,7 +182,8 @@ export async function catalogBridgeStatus(env,now=Date.now()){
      'provider_http_unavailable','invalid_catalog_body',
      'invalid_catalog_shape','missing_account','unknown_provider'];
     directErrorCategory=allowed.includes(value.error_category)?value.error_category:null;
-    if(provider==='openrouter'&&validOpenRouterRequests(value.free_model_daily_requests))
+    if(provider==='openrouter'&&currentTag&&value.quota_credential_tag===currentTag&&
+       validOpenRouterRequests(value.free_model_daily_requests))
      storedOpenRouterRequests=value.free_model_daily_requests;
    }
   }catch{}

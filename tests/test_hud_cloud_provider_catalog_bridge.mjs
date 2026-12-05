@@ -409,3 +409,33 @@ test('missing or impossible OpenRouter free request counts are not promoted to c
   assert.equal(p.inference_online_verified,false);
  }
 });
+
+test('OpenRouter quota follows the key that authenticated the counter',async()=>{
+ const {sql,env}=setup();
+ const keyA='a'.repeat(40),keyB='b'.repeat(40);
+ async function refresh(key,remaining,now){
+  env.OPENROUTER_API_KEY=key;
+  sql.prepare('INSERT OR REPLACE INTO hud_site_catalog_clock(id,next_index,last_started_at) VALUES(1,6,?)').run(now-300001);
+  await refreshCatalogBridge(env,now,async(url,opts)=>{
+   assert.equal(opts.headers.Authorization,'Bearer '+key);
+   if(url.endsWith('/key'))return Response.json({data:{
+    free_model_daily_requests:{used:50-remaining,limit:50,remaining}}});
+   return Response.json({data:[{id:'model:free',pricing:{prompt:'0',completion:'0'}}]});
+  });
+ }
+ async function quota(now){
+  const status=await catalogBridgeStatus(env,now);
+  assert(!JSON.stringify(status).includes('quota_credential_tag'));
+  return status.providers.find(row=>row.provider==='openrouter').free_model_daily_requests;
+ }
+ await refresh(keyA,40,T);
+ assert.equal((await quota(T)).remaining,40);
+ for(const credential of [undefined,env.HUD_READER_TOKEN,keyB]){
+  env.OPENROUTER_API_KEY=credential;
+  assert.equal(await quota(T+1),null);
+ }
+ await refresh(keyB,3,T+300001);
+ assert.equal((await quota(T+300001)).remaining,3);
+ sql.exec("UPDATE hud_site_catalog_rows SET models_json=json_remove(models_json,'$.quota_credential_tag') WHERE provider='openrouter'");
+ assert.equal(await quota(T+300002),null);
+});
