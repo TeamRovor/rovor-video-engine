@@ -14,7 +14,7 @@ const D1_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const key = value => typeof value === 'string' && value.length >= 32 &&
   value.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(value);
 
-export function validateDeploymentSecrets(env) {
+export function validateDeploymentSecrets(env, warn=()=>{}) {
   if (typeof env.CLOUDFLARE_API_TOKEN !== 'string' || !env.CLOUDFLARE_API_TOKEN.trim() ||
       !/^[0-9a-f]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID || ''))
     throw Error('cloudflare_deployment_credentials_missing');
@@ -25,7 +25,9 @@ export function validateDeploymentSecrets(env) {
   // Check the exact payload policy before any remote D1 or Worker mutation.
   // Discard the payload; the later protected installation validates again with
   // the effective GitHub patch-scope proof and never logs secret values.
-  buildHudSecretPayload(env);
+  const payload=buildHudSecretPayload(env);
+  if(payload.OPENROUTER_CATALOG_QUARANTINED==='true')
+    warn('::warning::Optional OpenRouter direct catalog credential rejected; direct catalog quarantined; no inference authorization changed.');
   // Expired Groq approvals block inference, NOT unrelated protected HUD
   // deployments. Every actual Groq call checks the same admission gate.
   return true;
@@ -56,7 +58,7 @@ export function assertGithubReleaseContext(env) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     assertGithubReleaseContext(process.env);
-    validateDeploymentSecrets(process.env);
+    validateDeploymentSecrets(process.env, console.warn);
     // Reject a release with no independent live URL to verify before any cloud write.
     verifiedOrigin(process.env.ROVOR_HUD_DEPLOY_ORIGIN);
     const prepared = prepareConfig(readFileSync(path.join(here, 'wrangler.jsonc'), 'utf8'),

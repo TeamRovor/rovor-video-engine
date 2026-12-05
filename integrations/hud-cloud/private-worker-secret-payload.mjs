@@ -60,10 +60,15 @@ export function buildHudSecretPayload(env) {
   for(const [source,target] of directKeys){
    const value=env[source];
    if(!value)continue;
-   if(!validSecret(value)||value===env.ROVOR_HUD_READER_TOKEN||
-      value===env.ROVOR_HUD_WRITER_TOKEN||
-      value===env.ROVOR_GHOST_SERVICE_TOKEN)
-    throw new PrivateSecretConfigurationError(source);
+   const invalid=!validSecret(value)||value===env.ROVOR_HUD_READER_TOKEN||
+      value===env.ROVOR_HUD_WRITER_TOKEN||value===env.ROVOR_GHOST_SERVICE_TOKEN;
+   // OpenRouter is an optional GET-only catalog credential, not a release
+   // prerequisite. Preserve any installed key, but quarantine its direct use.
+   // A later syntactically valid replacement clears the marker; absence does not.
+   if(source==='ROVOR_CLOUD_OPENROUTER_API_KEY'){
+    payload.OPENROUTER_CATALOG_QUARANTINED=invalid?'true':'false';
+    if(invalid)continue;
+   }else if(invalid)throw new PrivateSecretConfigurationError(source);
    payload[target]=value;
   }
   if(payload.CLOUDFLARE_AI_API_KEY){
