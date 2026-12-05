@@ -317,6 +317,7 @@ test('Google 429 records cooldown and prevents follow-up spend or inaccurate ava
 test('Missing Google token metadata never reports precise zero tokens or verified completion',async()=>{
   const e=env(),g=mockGoogle();
   const send=async(url,opts)=>opts.method==='GET'?g.send(url,opts):Response.json({
+    modelVersion:model,
     candidates:[{content:{parts:[{text:'Good reply'}]},finishReason:'STOP'}]
   });
   const r=await cloudGeminiChat(contents,e,now,send);
