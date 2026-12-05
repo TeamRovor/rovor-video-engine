@@ -110,9 +110,10 @@ function admissionGuidance(admission,now=Date.now()){
  return parts.join(' ');
 }
 const githubDiscoveryState=byId('github-discovery-state'),githubDiscoveryDetail=byId('github-discovery-detail');
-async function refreshNativeDiscovery(){
+async function refreshNativeDiscovery(generation){
  try{
   const data=await privateRequest('/api/hud/workforce/native-discovery');
+  if(generation!==refreshGeneration)return;
   if(data.source!=='rovor_native_github_discovery'||typeof data.configured!=='boolean'||
      typeof data.enabled!=='boolean'||data.mac_required!==false||data.chatgpt_required!==false||
      data.github_actions_required!==false||data.storage_unavailable)throw Error('native_discovery_unavailable');
@@ -127,7 +128,7 @@ async function refreshNativeDiscovery(){
   githubDiscoveryDetail.textContent=receipt&&Number.isSafeInteger(receipt.started_at)?
    'Native check '+formatTime(receipt.started_at)+' · '+String(receipt.result_state).slice(0,80).replaceAll('_',' '):
    'No native GitHub discovery receipt yet. No connection inferred from configuration alone.';
- }catch{githubDiscoveryState.textContent='UNAVAILABLE';githubDiscoveryDetail.textContent='Private D1 readback unavailable';}
+ }catch{if(generation!==refreshGeneration)return;githubDiscoveryState.textContent='UNAVAILABLE';githubDiscoveryDetail.textContent='Private D1 readback unavailable';}
 }
 const ownerSessionLabel=byId('owner-session'),ownerStart=byId('owner-start'),ownerStop=byId('owner-stop'),ownerActionStatus=byId('owner-action-status');
 const githubPatchReadiness=byId('github-patch-readiness'),firstPrState=byId('first-pr-state');
@@ -248,16 +249,21 @@ function firstPrProgress(patch){
   if(limited)firstPrState.append(make('p','','Free-model attempts are currently at the rolling-day limit. Source review can proceed; inference must wait until capacity resets.'));
  }
 }
-async function refreshOwner(){
- ownerActive=false;ownerConfigured=false;patchConfigured=false;let patch=null;
+async function refreshOwner(generation){
+ if(generation!==refreshGeneration)return;
+ let patch=null;
  try{
   const session=await privateRequest('/api/hud/owner/session');
+  if(generation!==refreshGeneration)return;
+  patch=await privateRequest('/api/hud/workforce/github-patch');
+  if(generation!==refreshGeneration)return;
+  if(typeof session.configured!=='boolean'||typeof session.owner_authenticated!=='boolean'||
+     typeof patch.configured!=='boolean')throw Error('owner_readback_invalid');
   ownerConfigured=session.configured===true;
   ownerActive=ownerConfigured&&session.owner_authenticated===true;
   ownerSessionLabel.textContent=ownerActive?'OWNER SESSION ACTIVE · private controls unlocked':
    ownerConfigured?'Viewing session only · sign in with owner key for decisions and controls':
    'Owner key not configured · protected GitHub fallback remains available';
-  patch=await privateRequest('/api/hud/workforce/github-patch');
   patchConfigured=patch.configured===true&&Array.isArray(patch.allowed_paths)&&patch.allowed_paths.length>0;
   const messages={
    disabled_by_owner:'GitHub draft PRs: disabled. Owner must enable ROVOR_GITHUB_PATCH_ENABLED in protected repository variables.',
@@ -277,7 +283,10 @@ async function refreshOwner(){
    const option=make('option','',path);option.value=path;patchPath.append(option);
   }
   if([...patchPath.options].some(x=>x.value===current))patchPath.value=current;
- }catch{ownerSessionLabel.textContent='Owner session could not be verified';
+ }catch{
+  if(generation!==refreshGeneration)return;
+  ownerActive=false;ownerConfigured=false;patchConfigured=false;patch=null;
+  ownerSessionLabel.textContent='Owner session could not be verified';
   githubPatchReadiness.textContent='GitHub draft PRs: private configuration could not be verified.';}
  patchPanel.hidden=!(ownerActive&&patchConfigured);
  firstPrProgress(patch);
@@ -648,6 +657,9 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
 }
 async function refresh(clearNotice=true){
  const generation=++refreshGeneration;
+ // Invalidate previously read controls while a new private status is pending.
+ ownerActive=false;ownerConfigured=false;patchConfigured=false;ownerStartArmed=false;
+ ownerButtons(latestWorkforce);patchPanel.hidden=true;clearSourcePreview();
  refreshButton.disabled=true;
  if(clearNotice)announce('');
  message.textContent='Loading your review inbox…';
@@ -662,7 +674,7 @@ async function refresh(clearNotice=true){
   latestWorkforce=data;
   // One non-blocking read: never delay owner review or start a polling loop.
   void refreshProviderCatalog(generation);
-  await Promise.all([refreshOwner(),refreshNativeDiscovery()]);
+  await Promise.all([refreshOwner(generation),refreshNativeDiscovery(generation)]);
   if(generation!==refreshGeneration)return;
   const rows=data.items;
   const pendingCount=rows.filter(x=>needsOwner(x)).length;
