@@ -73,8 +73,28 @@ async function getJSON(path,reader,send){
   headers:{Authorization:'Bearer '+reader,Accept:'application/json'},
   signal:AbortSignal.timeout(12000)});
  if(result.status!==200)throw Error('private_d1_http_'+result.status);
- const text=await result.text();
- if(text.length>100000)throw Error('private_d1_response_oversized');
+ // Bound bytes before buffering/decoding, including chunked responses.
+ const limit=100000;
+ if(!result.body)throw Error('private_d1_response_invalid');
+ const stream=result.body.getReader();
+ const decoder=new TextDecoder('utf-8',{fatal:true});
+ let bytes=0,text='';
+ try{
+  while(true){
+   const {done,value}=await stream.read();
+   if(done)break;
+   bytes+=value.byteLength;
+   if(bytes>limit)throw Error('private_d1_response_oversized');
+   try{text+=decoder.decode(value,{stream:true});}
+   catch{throw Error('private_d1_response_invalid');}
+  }
+  try{text+=decoder.decode();}
+  catch{throw Error('private_d1_response_invalid');}
+ }catch(error){
+  // Never wait on an untrusted stream's cancellation handler.
+  void stream.cancel().catch(()=>{});
+  throw error;
+ }finally{stream.releaseLock();}
  try{return JSON.parse(text);}catch{throw Error('private_d1_response_invalid');}
 }
 
