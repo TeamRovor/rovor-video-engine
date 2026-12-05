@@ -73,9 +73,22 @@ async function getJSON(path,reader,send){
   headers:{Authorization:'Bearer '+reader,Accept:'application/json'},
   signal:AbortSignal.timeout(12000)});
  if(result.status!==200)throw Error('private_d1_http_'+result.status);
- const text=await result.text();
- if(text.length>100000)throw Error('private_d1_response_oversized');
- try{return JSON.parse(text);}catch{throw Error('private_d1_response_invalid');}
+ // Limit bytes before buffering or decoding an untrusted private response.
+ if(!result.body)throw Error('private_d1_response_invalid');
+ const streamReader=result.body.getReader(),chunks=[];let size=0;
+ try{
+  for(;;){
+   const {done,value}=await streamReader.read();
+   if(done)break;
+   size+=value.byteLength;
+   if(size>100000)throw Error('private_d1_response_oversized');
+   chunks.push(value);
+  }
+ }finally{await streamReader.cancel().catch(()=>{});streamReader.releaseLock();}
+ const bytes=new Uint8Array(size);let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}
+ catch{throw Error('private_d1_response_invalid');}
 }
 
 export async function findOwnerPassedProposals({readerToken,send=fetch}={}){
