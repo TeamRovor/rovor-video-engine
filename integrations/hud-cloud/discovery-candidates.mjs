@@ -23,8 +23,8 @@ function labelsOf(issue){
    .map(l=>typeof l==='string'?l:l?.name)
    .filter(l=>typeof l==='string').map(l=>l.toLowerCase());
 }
-export function discoverCandidates({runs=[],successes=[],prRuns=[],issues=[],pulls=[]},now=Date.now()){
- if(!Array.isArray(runs)||!Array.isArray(successes)||!Array.isArray(prRuns)||!Array.isArray(issues)||!Array.isArray(pulls))
+export function discoverCandidates({runs=[],successes=[],prRuns=[],prSuccesses=[],issues=[],pulls=[]},now=Date.now()){
+ if(!Array.isArray(runs)||!Array.isArray(successes)||!Array.isArray(prRuns)||!Array.isArray(prSuccesses)||!Array.isArray(issues)||!Array.isArray(pulls))
    throw Error('discovery_input_invalid');
  const choices=[];
  for(const r of runs.slice(0,50)){
@@ -62,6 +62,16 @@ export function discoverCandidates({runs=[],successes=[],prRuns=[],issues=[],pul
      link.base?.ref==='main'&&exactSHA(link.head?.sha)&&
      activePRs.get(link.number)?.head.sha===link.head.sha);
    if(!linked||seenPRs.has(linked.number))continue;
+   // Suppress recovered CI only on authenticated GitHub metadata for the same
+   // workflow and exact PR head. An unrelated success cannot hide a failure.
+   if(safeInteger(r.workflow_id)&&prSuccesses.slice(0,50).some(x=>
+     x?.event==='pull_request'&&x.conclusion==='success'&&
+     x.head_repository?.full_name===REPO&&x.workflow_id===r.workflow_id&&
+     safeInteger(x.id)&&within(x.created_at,now,36*HOUR)&&
+     Array.isArray(x.pull_requests)&&x.pull_requests.some(p=>
+       p?.number===linked.number&&p.base?.ref==='main'&&p.head?.sha===linked.head.sha)&&
+     (Date.parse(x.created_at)>Date.parse(r.created_at)||
+       (x.id===r.id&&safeInteger(x.run_attempt)&&safeInteger(r.run_attempt)&&x.run_attempt>r.run_attempt))))continue;
    seenPRs.add(linked.number); // One review draft per PR per scan, not per failing workflow.
    choices.push(candidate('run-'+r.id,91,
      '[ROVOR-DISCOVERY:run-'+r.id+'] Investigate failed current-head PR #'+linked.number+

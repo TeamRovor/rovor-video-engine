@@ -8,14 +8,14 @@ const recent=new Date(NOW-3600000).toISOString(),old=new Date(NOW-40*86400000).t
 const runs=[{id:987654,head_branch:'main',event:'push',conclusion:'failure',created_at:recent,name:'Private HUD CI'}];
 const issues=[{number:42,state:'open',labels:[{name:'security'}],updated_at:recent,assignees:[]},{number:43,state:'open',labels:[{name:'bug'}],updated_at:recent,assignees:[]}];
 const pulls=[{number:123,draft:false,state:'open',assignees:[],updated_at:old}];
-function fake({keys=[],today=0,runSet=runs,prRunSet=[],issueSet=issues,pullSet=pulls,duplicateFirst=false,duplicateAll=false}={}){
+function fake({keys=[],today=0,runSet=runs,prRunSet=[],prSuccessSet=[],issueSet=issues,pullSet=pulls,duplicateFirst=false,duplicateAll=false}={}){
  const posts=[],calls=[];
  const send=async(url,options)=>{
    calls.push({url,options});assert.equal(options.redirect,'manual');
    if(url.startsWith('https://api.github.com')){
      assert.equal(options.headers.Authorization,'Bearer '+env.GITHUB_TOKEN);
      assert.equal(options.method,'GET');
-     if(url.includes('/actions/runs'))return Response.json({workflow_runs:url.includes('event=pull_request')?prRunSet:url.includes('status=success')?[]:runSet});
+     if(url.includes('/actions/runs'))return Response.json({workflow_runs:url.includes('event=pull_request')?(url.includes('status=success')?prSuccessSet:prRunSet):url.includes('status=success')?[]:runSet});
      if(url.includes('/issues'))return Response.json(issueSet);
      if(url.includes('/pulls'))return Response.json(pullSet);
      throw Error('Unexpected GitHub request');
@@ -79,7 +79,7 @@ test('read-only GitHub evidence saves one owner-review-only D1 draft, not infere
  assert.deepEqual(r,{state:'owner_review_draft_queued',queued:true,kind:'run',priority:95,
    model_call_started:false,execution_authorized:false,mac_required:false});
  assert.equal(f.posts.length,1);assert.equal(f.posts[0].key,'run-987654');
- assert.equal(f.calls.filter(x=>x.url.startsWith('https://api.github.com')).length,5);
+ assert.equal(f.calls.filter(x=>x.url.startsWith('https://api.github.com')).length,6);
  assert.equal(f.calls.filter(x=>x.options.method==='POST').length,1);
  assert(f.calls.every(x=>!x.url.includes('/chat')&&!x.url.includes('/models')));
 });
@@ -100,7 +100,7 @@ test('current-head PR CI failures reach owner review without taking over draft P
  assert.match(f.posts[0].text,/failed current-head PR #456/);
  assert(!f.posts[0].text.includes('PRIVATE SECRET'));
  const calls=f.calls.filter(c=>c.url.startsWith('https://api.github.com'));
- assert.equal(calls.length,5);
+ assert.equal(calls.length,6);
  assert(calls.some(c=>c.url.includes('event=pull_request&status=failure&per_page=8')));
  assert(calls.some(c=>c.url.includes('/pulls?state=open&sort=updated&direction=desc&per_page=8')));
  assert.equal(f.calls.filter(c=>c.options.method==='POST').length,1);
@@ -133,6 +133,36 @@ test('PR CI discovery rejects stale heads, forks, missing association and duplic
    {...pr,base:{ref:'other'}},
  ])assert.deepEqual(candidates([f],[badPr]),[]);
  assert.deepEqual(candidates([f],[]),[]);
+});
+test('recovered exact-head PR CI cannot consume owner review capacity',async()=>{
+ const sha='b'.repeat(40);
+ const pr={number:456,draft:true,state:'open',updated_at:recent,
+   base:{ref:'main'},head:{sha,repo:{full_name:'TeamRovor/rovor-video-engine'}}};
+ const failed={id:44065699697,workflow_id:123,run_attempt:1,event:'pull_request',
+   conclusion:'failure',name:'Private HUD CI',created_at:recent,
+   head_repository:{full_name:'TeamRovor/rovor-video-engine'},
+   pull_requests:[{number:456,base:{ref:'main'},head:{sha}}]};
+ const success={...failed,id:44065699698,conclusion:'success',created_at:new Date(NOW-1000).toISOString()};
+ const candidates=prSuccesses=>discoverCandidates({prRuns:[failed],prSuccesses,pulls:[pr]},NOW);
+ assert.deepEqual(candidates([success]),[]);
+ assert.deepEqual(candidates([{...failed,conclusion:'success',run_attempt:2}]),[]);
+ for(const unrelated of [
+   {...success,workflow_id:124},
+   {...success,head_repository:{full_name:'untrusted/fork'}},
+   {...success,created_at:old},
+   {...success,pull_requests:[{number:457,base:{ref:'main'},head:{sha}}]},
+   {...success,pull_requests:[{number:456,base:{ref:'main'},head:{sha:'c'.repeat(40)}}]},
+   {...success,pull_requests:[{number:456,base:{ref:'other'},head:{sha}}]},
+   {...success,event:'push'},
+   {...failed,conclusion:'success',run_attempt:1}
+ ])assert.equal(candidates([unrelated]).length,1);
+ const otherFailure={...failed,id:44065699699,workflow_id:124};
+ assert.deepEqual(discoverCandidates({prRuns:[failed,otherFailure],prSuccesses:[success],pulls:[pr]},NOW)
+   .map(x=>x.key),['run-44065699699']);
+ const f=fake({runSet:[],prRunSet:[failed],prSuccessSet:[success],issueSet:[],pullSet:[pr]});
+ assert.equal((await runDiscovery({env,send:f.send,now:NOW})).state,'no_new_evidence_backed_work');
+ assert.equal(f.posts.length,0);
+ assert(f.calls.some(c=>c.url.includes('event=pull_request&status=success&per_page=8')));
 });
 test('durable D1 metadata skips duplicates even if inbox pagination changes',async()=>{
  const f=fake({keys:['run-987654']});
@@ -198,7 +228,7 @@ test('GitHub list requests remain below parser capacity even when real 40/50-ite
  const result=await runDiscovery({env,send,now:NOW});
  assert.equal(result.state,'owner_review_draft_queued');
  assert.equal(result.queued,true);
- assert.equal(f.calls.filter(v=>v.url.startsWith('https://api.github.com')).length,5);
+ assert.equal(f.calls.filter(v=>v.url.startsWith('https://api.github.com')).length,6);
  assert.equal(f.posts.length,1);
 });
 
