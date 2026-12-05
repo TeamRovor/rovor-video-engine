@@ -1,0 +1,333 @@
+#!/usr/bin/env node
+// Post-deploy checks use the deployed origin, never a GitHub source claim.
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import {readFileSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {groqCloudReady} from './groq-cloud-chat.mjs';
+
+export function verifiedOrigin(raw) {
+  if (typeof raw !== 'string') throw Error('explicit_private_hud_origin_required');
+  let url;
+  try { url = new URL(raw); } catch { throw Error('invalid_private_hud_origin'); }
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password ||
+      url.hash || url.search || (url.pathname !== '/' && url.pathname !== ''))
+    throw Error('invalid_private_hud_origin');
+  if (['localhost','127.0.0.1','0.0.0.0'].includes(url.hostname) ||
+      url.hostname.endsWith('.localhost')) throw Error('public_https_origin_required');
+  return url.origin;
+}
+
+
+export async function verifyAdvancingReports(readStatus, first, {attempts = 9, pause = delay, intervalMs = 3000} = {}) {
+  if (!Number.isSafeInteger(attempts) || attempts < 1 || attempts > 20)
+    throw Error('invalid_report_verification_attempts');
+  const firstReceived = Date.parse(first?.received_at);
+  const firstSnapshot = Date.parse(first?.snapshot?.snapshot_at);
+  if (!Number.isFinite(firstReceived) || !Number.isFinite(firstSnapshot))
+    throw Error('private_D1_report_timestamps_missing');
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    await pause(intervalMs);
+    try {
+      const next = await readStatus();
+      const received = Date.parse(next?.received_at), snapshot = Date.parse(next?.snapshot?.snapshot_at);
+      const usage = next?.snapshot?.request_usage, providers = usage?.providers;
+      const completeUsage = usage?.source === 'omniroute_durable_call_logs' && usage.freshness === 'fresh' &&
+        Array.isArray(providers) && providers.length === 9 &&
+        new Set(providers.map(provider => provider?.provider)).size === 9;
+      if (next?.connection === 'fresh' && completeUsage &&
+          received > firstReceived && snapshot > firstSnapshot)
+        return {first_received_at: first.received_at, second_received_at: next.received_at,
+          first_snapshot_at: first.snapshot.snapshot_at, second_snapshot_at: next.snapshot.snapshot_at};
+    } catch {}
+  }
+  throw Error('private_D1_reports_not_advancing');
+}
+
+export async function verifyAnonymousTelemetry(read, {attempts = 9, pause = delay, intervalMs = 3000} = {}) {
+  if (!Number.isSafeInteger(attempts) || attempts < 1 || attempts > 20)
+    throw Error('invalid_anonymous_verification_attempts');
+  let last = 'unavailable';
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const result = await read('/api/hud/status', false);
+      if (result.status === 401) return true;
+      if (result.status === 200) throw Error('anonymous_telemetry_exposed_http_200');
+      // Retry only the transient statuses expected during Workers routing.
+      // 3xx and 403 fail immediately instead of claiming app-level auth.
+      if (result.status !== 404 && result.status !== 429 && result.status < 500)
+        throw Error('anonymous_telemetry_unexpected_http_' + result.status);
+      last = 'http_' + result.status;
+    } catch (error) {
+      if (error.message?.startsWith('anonymous_telemetry_')) throw error;
+      last = 'transport_unavailable';
+    }
+    if (attempt < attempts) await pause(intervalMs);
+  }
+  throw Error('anonymous_telemetry_not_verified_' + last);
+}
+
+// Verify the structural telemetry UI contract, not a copywriting sentence.
+// Singular/plural labels, localization and explanatory wording can change
+// without removing the nine connection meters or their model activity views.
+export function hasNineProviderMeterAsset(js) {
+  return typeof js === 'string' && [
+    'window.ROVOR_QUOTA_BOARD=',
+    'function overviewSlot(',
+    'function usageRing(',
+    'function macActivity(',
+    'function modelActivity(',
+    'rvq-overview-tile',
+    'rvq-observed-model',
+    'QUOTA UNKNOWN',
+    'function render(data,live,cloud=null'
+  ].every(marker => js.includes(marker));
+}
+
+export function verifyCloudGroqReadback(status,models){
+  if(status?.source!=='cloud_direct_groq'||status?.mac_required!==false||
+      status?.ready!==true||status.model!=='groq/openai/gpt-oss-20b'||
+      !Array.isArray(models?.models)||!models.models.includes(status.model))
+    throw Error('cloud_groq_mac_independent_readback_failed');
+  return true;
+}
+// Only whitelisted non-secret status from a real authenticated cloud-to-Groq
+// read-only catalogue probe is permitted into GitHub release logs.
+export function summarizeGroqKeyCatalog(status){
+  if(status?.source!=='cloud_direct_groq'||status?.mac_required!==false||
+      status?.catalog?.source!=='groq_api_models_catalog')throw Error('groq_catalog_readback_invalid');
+  const c=status.catalog;
+  const states=new Set(['catalog_received','not_checked','checking','stale','auth_rejected','rate_limited','upstream_error','invalid_catalog','unavailable']);
+  if(!states.has(c.state))throw Error('groq_catalog_readback_invalid');
+  const metric=(v,window)=>{
+    if(c.state!=='catalog_received'||v?.window!==window||
+       !Number.isSafeInteger(v.limit)||v.limit<=0||
+       !Number.isSafeInteger(v.remaining)||v.remaining<0||v.remaining>v.limit)return null;
+    return {limit:v.limit,remaining:v.remaining,reset_at:typeof v.reset_at==='string'?v.reset_at:null};
+  };
+  return {mac_required:false,provider:'groq',credentials_configured:status.credentials_present===true,
+    catalogue_status:c.state,model_in_catalog:c.state==='catalog_received'?c.model_present===true:null,
+    requests_per_day:metric(c.requests_per_day,'day'),
+    tokens_per_minute:metric(c.tokens_per_minute,'minute'),
+    billing_verified:false, inference_verified:false};
+}
+// A secret-bulk update immediately following deploy can briefly route to a
+// previous asset version. Retry only an otherwise valid older pinned commit.
+// Auth failures, exposure, malformed responses and permanent mismatch never pass.
+export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9,pause=delay,intervalMs=3000}={}){
+ if(!/^[a-f0-9]{40}$/.test(expectedRepoCommit))throw Error('expected_repo_commit_invalid');
+ if(!Number.isSafeInteger(attempts)||attempts<1||attempts>20)throw Error('invalid_repo_verification_attempts');
+ const srcPath='/api/hud/github/source?path=coordination%2FTASK-INTAKE.md';
+ for(let attempt=1;attempt<=attempts;attempt++){
+  const anon=await read(srcPath,false);
+  if(anon.status!==401)throw Error('anonymous_repo_source_exposed');
+  const live=await read(srcPath,true);
+  if(live.status!==200)throw Error('private_repo_source_unavailable');
+  let repo;try{repo=await live.json();}catch{throw Error('private_repo_source_invalid');}
+  if(repo?.source!=='reviewed_github_checkout'||repo.repo!=='TeamRovor/rovor-video-engine'||
+   repo.path!=='coordination/TASK-INTAKE.md'||!(/^[a-f0-9]{40}$/.test(repo.commit||''))||
+   repo.fetched_live!==false||repo.can_write!==false||repo.mac_required!==false||
+   typeof repo.text!=='string'||!repo.text||repo.text.length>1800||typeof repo.truncated!=='boolean')
+    throw Error('private_repo_source_invalid');
+  if(repo.commit===expectedRepoCommit)return true;
+  if(attempt<attempts)await pause(intervalMs);
+ }
+ throw Error('private_repo_source_invalid_commit_mismatch');
+}
+export async function verifyGithubHud({origin, readerToken, send = fetch, expectedQuotaAsset = null,
+  expectedChatAsset = null, expectCloudGroq = false, expectGroqKeyCatalog = false,
+  requireLiveTelemetry = true, expectedRepoCommit = null, pause = delay}) {
+  origin = verifiedOrigin(origin);
+  if (typeof readerToken !== 'string' || readerToken.length < 32)
+    throw Error('readback_credentials_missing');
+  const read = (resource, authorized) => send(origin + resource, {
+    method: 'GET', redirect: 'manual', cache: 'no-store',
+    headers: authorized ? {Authorization: 'Bearer ' + readerToken} : {},
+    signal: AbortSignal.timeout(12000)
+  });
+
+  // Cloudflare's initial route/secret rollout can briefly answer 404/5xx.
+  // Never treat a 200 or redirect as private and never request any private
+  // body in this probe. After retry exhaustion, report the actual HTTP code.
+  await verifyAnonymousTelemetry(read);
+
+  const anonymousScript = await read('/hud-quota.js', false);
+  if (anonymousScript.status !== 401) throw Error('anonymous_quota_asset_was_not_denied');
+  // Ask ROVOR is another protected asset. Its exact deployed bytes must match
+  // the reviewed checkout; a successful upload of an old HUD must not pass.
+  if (expectedChatAsset !== null) {
+    const anonymousChat = await read('/hud-chat.js', false);
+    if (anonymousChat.status !== 401) throw Error('anonymous_chat_asset_was_not_denied');
+    const anonymousModels = await read('/api/hud/chat/models', false);
+    if (anonymousModels.status !== 401) throw Error('anonymous_chat_model_catalog_was_not_denied');
+  }
+  // Private D1 idea inbox must not be accessible without reader identity.
+  const anonymousIdeas=await read('/api/hud/ideas',false);
+  if(anonymousIdeas.status!==401)throw Error('anonymous_idea_inbox_exposed');
+  // Prove this release serves the *exact reviewed Git commit* through the
+  // authenticated cloud-only GitHub excerpt endpoint. Never log source text.
+  if(expectedRepoCommit!==null)await verifyPinnedRepoSource(read,expectedRepoCommit,{pause});
+  const anonymousRoot = await read('/', false);
+  if (anonymousRoot.status !== 303 ||
+      !new URL(anonymousRoot.headers.get('Location') || '/', origin).href.startsWith(origin + '/login'))
+    throw Error('anonymous_private_root_not_redirected');
+  const root = await read('/', true);
+  if (root.status !== 200) throw Error('authenticated_original_hud_unavailable');
+  const html = await root.text();
+  if (!html.includes('ROVOR_START_OMNIROUTE') ||
+      !html.includes('<script src="/hud-quota.js"></script>'))
+    throw Error('original_hud_or_quota_bootstrap_missing');
+  const script = await read('/hud-quota.js', true);
+  if (script.status !== 200) throw Error('authenticated_quota_asset_unavailable');
+  const js = await script.text();
+  if (!hasNineProviderMeterAsset(js))
+    throw Error('nine_provider_meter_asset_missing');
+  if (expectedQuotaAsset !== null && js !== expectedQuotaAsset)
+    throw Error('deployed_quota_asset_differs_from_checkout_run_deployment');
+  if (expectedChatAsset !== null) {
+    if (typeof expectedChatAsset !== 'string' || !expectedChatAsset.includes('window.ROVOR_HUD_CHAT'))
+      throw Error('expected_chat_asset_invalid');
+    const chatScript = await read('/hud-chat.js', true);
+    if (chatScript.status !== 200) throw Error('authenticated_chat_asset_unavailable');
+    const shippedChat = await chatScript.text();
+    if (shippedChat !== expectedChatAsset)
+      throw Error('deployed_chat_asset_differs_from_checkout_run_deployment');
+    // This checks that the new backend is deployed, authenticated and can
+    // read the private D1 chat schema. Mac offline is a valid honest state.
+    const modelsResponse = await read('/api/hud/chat/models', true);
+    if (modelsResponse.status !== 200) throw Error('private_chat_model_endpoint_unavailable');
+    let modelsDocument;
+    try { modelsDocument = await modelsResponse.json(); }
+    catch { throw Error('private_chat_model_endpoint_invalid'); }
+    if (modelsDocument?.source !== 'omniroute_outbound_bridge' ||
+        typeof modelsDocument.online !== 'boolean' || !Array.isArray(modelsDocument.models) ||
+        modelsDocument.models.length > 100 ||
+        modelsDocument.models.some(model=>typeof model!=='string' || model.length>200) ||
+        (!modelsDocument.online && modelsDocument.models.length!==0))
+      throw Error('private_chat_model_endpoint_invalid');
+  }
+  // A cloud Groq deployment is complete only when the deployed protected
+  // Worker advertises the route and independently reports no Mac requirement.
+  // Never send an inference request during deployment verification.
+  if(expectCloudGroq){
+    const [groqResponse,groqModelsResponse]=await Promise.all([
+      read('/api/chat/groq/status',true),read('/api/chat/models',true)]);
+    if(groqResponse.status!==200||groqModelsResponse.status!==200)
+      throw Error('cloud_groq_readback_endpoint_unavailable');
+    let groqStatus,groqModels;
+    try{groqStatus=await groqResponse.json();groqModels=await groqModelsResponse.json();}
+    catch{throw Error('cloud_groq_readback_json_invalid');}
+    verifyCloudGroqReadback(groqStatus,groqModels);
+  }
+  let cloudGroqCatalog=null;
+  if(expectGroqKeyCatalog){
+    // Verify the deployed private Worker can really use its Groq secret to
+    // read the provider catalogue. Never submit an inference prompt.
+    const result=await read('/api/chat/groq/status?refresh=1',true);
+    if(result.status!==200)throw Error('groq_catalog_probe_http_unavailable');
+    let report;try{report=await result.json();}
+    catch{throw Error('groq_catalog_probe_json_invalid');}
+    cloudGroqCatalog=summarizeGroqKeyCatalog(report);
+  }
+  // Read only; never insert test ideas or dispatch models during release.
+  const ideasReply=await read('/api/hud/ideas',true);
+  if(ideasReply.status!==200)throw Error('private_idea_inbox_unavailable');
+  let ideas;try{ideas=await ideasReply.json();}
+  catch{throw Error('private_idea_inbox_invalid');}
+  if(ideas?.source!=='private_rovor_idea_inbox'||ideas.execution_authorized!==false||
+      ideas.mac_required!==false||!Array.isArray(ideas.items)||ideas.items.length>20||
+      ideas.items.some(row=>row?.state!=='pending_review'||
+        !/^[a-f0-9-]{36}$/i.test(row.id)||typeof row.text!=='string'||
+        row.text.length<8||row.text.length>1600||
+        !Number.isFinite(Date.parse(row.created_at||''))))
+    throw Error('private_idea_inbox_invalid');
+  const status = await read('/api/hud/status?period=24h', true);
+  if (status.status !== 200) throw Error('private_D1_status_unavailable');
+  const telemetry = await status.json();
+  if (telemetry.source !== 'cloud_hud_telemetry' ||
+      !['fresh','stale','never_received'].includes(telemetry.connection))
+    throw Error('private_D1_contract_invalid');
+  if (telemetry.connection !== 'fresh' && requireLiveTelemetry)
+    throw Error('private_D1_telemetry_not_fresh');
+  const snapshot = telemetry.snapshot;
+  const connections = Array.isArray(snapshot?.connections) ? snapshot.connections : [];
+  const requestUsage = snapshot?.request_usage;
+  const usageProviders = requestUsage?.providers;
+  const usageModels = Array.isArray(usageProviders)
+    ? usageProviders.reduce((sum, provider) => sum + (Array.isArray(provider?.models) ? provider.models.length : 0), 0) : 0;
+  const usageVerified = requestUsage?.source === 'omniroute_durable_call_logs' &&
+    requestUsage.freshness === 'fresh' && Array.isArray(usageProviders) &&
+    usageProviders.length === 9 && new Set(usageProviders.map(provider => provider?.provider)).size === 9 &&
+    usageProviders.every(provider => Number.isSafeInteger(provider?.attempts_pacific_day) &&
+      provider.attempts_pacific_day >= 0 && Array.isArray(provider.models));
+  const trackedRequests = usageVerified
+    ? usageProviders.reduce((sum, provider) => sum + provider.attempts_pacific_day, 0) : 0;
+  const activeProviders = usageVerified
+    ? usageProviders.filter(provider => provider.attempts_pacific_day > 0).length : 0;
+  const modelRows = usageVerified
+    ? usageProviders.flatMap(provider => provider.models.map(model => ({provider: provider.provider, ...model}))) : [];
+  const inferenceRows = modelRows.filter(model => typeof model.model_id === 'string' &&
+    !/^connection[-_ ]test$/i.test(model.model_id) && Number.isSafeInteger(model.attempts_pacific_day) &&
+    model.attempts_pacific_day > 0);
+  const inferenceProviders = new Set(inferenceRows.map(model => model.provider)).size;
+  const freeTaggedProviders = new Set(inferenceRows.filter(model => model.model_id.endsWith(':free') &&
+    Number.isSafeInteger(model.successes_pacific_day) && model.successes_pacific_day > 0)
+    .map(model => model.provider)).size;
+  if ((!usageVerified || connections.length !== 9) && requireLiveTelemetry)
+    throw Error('private_D1_usage_readback_incomplete');
+  const liveEligible = telemetry.connection === 'fresh' && usageVerified && connections.length === 9;
+  let reportTimestamps = null;
+  if (liveEligible) {
+    try {
+      reportTimestamps = await verifyAdvancingReports(async () => {
+        const response = await read('/api/hud/status?period=24h', true);
+        if (response.status !== 200) throw Error('private_D1_status_unavailable');
+        return response.json();
+      }, telemetry, {pause});
+    } catch (error) {
+      // Do not turn a real successful website release into a false failure
+      // when the independently hosted Mac reporter stops sending data.
+      if (requireLiveTelemetry) throw error;
+    }
+  }
+  return {cloud_groq_mac_independent_verified: expectCloudGroq?true:null,
+    cloud_groq_key_catalog:cloudGroqCatalog,
+    private_auth_verified: true, original_hud_verified: true,
+    private_idea_inbox_verified: true,
+    reviewed_repo_source_verified: expectedRepoCommit===null?null:true,
+    quota_board_verified: true, database_api_verified: true,
+    quota_asset_matches_checkout: expectedQuotaAsset === null ? null : true,
+    chat_asset_matches_checkout: expectedChatAsset === null ? null : true,
+    chat_model_endpoint_verified: expectedChatAsset === null ? null : true,
+    telemetry_connection: telemetry.connection,
+    providers_observed: connections.length,
+    request_usage_freshness: liveEligible ? 'fresh' : 'unknown_not_verified',
+    tracked_providers_observed: liveEligible ? usageProviders.length : null,
+    active_usage_providers: liveEligible ? activeProviders : null,
+    tracked_models: liveEligible ? usageModels : null,
+    tracked_pacific_day_requests: liveEligible ? trackedRequests : null,
+    inference_activity_providers: liveEligible ? inferenceProviders : null,
+    free_tagged_successful_inference_providers: liveEligible ? freeTaggedProviders : null,
+    successive_reports_verified: reportTimestamps !== null,
+    report_timestamps: reportTimestamps,
+    all_nine_usage_readback_verified: reportTimestamps !== null,
+    deployment_verified: true, mac_telemetry_verified: reportTimestamps !== null};
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  verifyGithubHud({origin: process.env.ROVOR_HUD_DEPLOY_ORIGIN,
+    readerToken: process.env.ROVOR_HUD_READER_TOKEN,
+    expectedQuotaAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/live-quota-board.js', import.meta.url), 'utf8'),
+    expectedChatAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/hud-chat.js', import.meta.url), 'utf8'),
+    requireLiveTelemetry: false,
+    expectedRepoCommit: process.env.GITHUB_SHA,
+    expectCloudGroq: groqCloudReady(process.env,Date.now()),
+    expectGroqKeyCatalog:typeof process.env.GROQ_HUD_API_KEY==='string'&&process.env.GROQ_HUD_API_KEY.length>=16})
+    .then(result => {
+      console.log(JSON.stringify(result));
+      if (!result.mac_telemetry_verified)
+        console.warn('::warning::Optional local OmniRoute telemetry is stale or incomplete. Mac is NOT required for configured cloud Groq chat; no live inference is asserted without an actual cloud receipt.');
+    })
+    .catch(error => {console.error('Private HUD release readback failed: ' + error.message);
+      process.exitCode = 1;});
+}

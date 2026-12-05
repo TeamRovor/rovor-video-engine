@@ -4,7 +4,27 @@ import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import worker, {handle, latest, sanitize} from '../integrations/hud-cloud/worker.mjs';
-import {publishOnce, validateTarget, isAllowedLocalReadPath} from '../tools/hud_telemetry_publisher.mjs';
+import {publishOnce, fitSnapshot, validateTarget, isAllowedLocalReadPath, hudWriterCredential} from '../tools/hud_telemetry_publisher.mjs';
+import {HUD_PROVIDERS, reduceCallLogs} from '../tools/hud_provider_usage.mjs';
+
+test('telemetry publisher uses the existing Cloudflare writer Keychain entry, with legacy fallback', async () => {
+  const calls = [];
+  const read = async service => {
+    calls.push(service);
+    return service === 'rovordigital.hud.cloudflare.writer' ? 'existing-private-token' : null;
+  };
+  assert.equal(await hudWriterCredential(read), 'existing-private-token');
+  assert.deepEqual(calls, ['rovordigital.hud.cloudflare.writer']);
+
+  const fallbackCalls = [];
+  const fallback = async service => {
+    fallbackCalls.push(service);
+    return service === 'rovordigital.hud.writer' ? 'legacy-private-token' : null;
+  };
+  assert.equal(await hudWriterCredential(fallback), 'legacy-private-token');
+  assert.deepEqual(fallbackCalls, ['rovordigital.hud.cloudflare.writer', 'rovordigital.hud.writer']);
+  assert.equal(await hudWriterCredential(async () => null), null);
+});
 
 const NOW = Date.parse('2026-10-24T20:00:00Z');
 const WRITER = 'w'.repeat(48), READER = 'r'.repeat(48);
@@ -57,9 +77,12 @@ test('empty service explicitly says never received', async () => {
 });
 test('stores all periods separately and existing HUD response preserves source timestamp', async () => {
   const env = environment();
-  for (const period of ['1h', '24h', '7d']) assert.equal((await ingest(env, sample(period))).status, 200);
+  for (const period of ['1m', '1h', '24h', '7d']) assert.equal((await ingest(env, sample(period))).status, 200);
   const data = await (await handle(request('/api/hud/omniroute?period=1h'), env, NOW)).json();
   assert.equal(data.period, '1h'); assert.equal(data.snapshot_at, sample().snapshot_at); assert.equal(data.transport.connection, 'fresh');
+  const minute=await (await handle(request('/api/hud/omniroute?period=1m'),env,NOW)).json();
+  assert.equal(minute.period,'1m'); assert.equal(minute.transport.connection,'fresh');
+  assert.equal((await latest(env.DB,'1m',NOW)).snapshot.request_count,4);
 });
 test('closure and restart preserve reports through durable database, stale report remains stale', async () => {
   const env = environment(); await ingest(env);
@@ -148,13 +171,27 @@ test('read-only MCP returns evidence and staleness without dispatch tools', asyn
 test('publisher uses only pinned HTTPS ingest, no cookies or redirects, exact evidence', async () => {
   const sent = [];
   await publishOnce({origin: 'https://hud.example', token: WRITER, collect: async p => sample(p), workers: async () => sample().workforce,
-    send: async (url, options) => { sent.push({url, options}); return new Response('{}'); }});
-  assert.equal(sent.length, 3);
+    send: async (url, options) => { sent.push({url, options}); return Response.json({accepted: true}); }});
+  assert.equal(sent.length, 4);
   for (const {url, options} of sent) {
     assert.equal(url, 'https://hud.example/api/hud/ingest'); assert.equal(options.redirect, 'error');
     assert.equal(options.headers.Authorization, 'Bearer ' + WRITER); assert.equal(JSON.parse(options.body).snapshot_at, sample().snapshot_at);
   }
   for (const value of ['http://hud.example', 'https://hud.example/#secret', 'https://a:b@hud.example', 'https://hud.example/path', 'https://hud.example/?token=secret']) assert.throws(() => validateTarget(value));
+});
+test('publisher trims oversized per-model usage instead of going dark', async () => {
+  const model = (i, hot) => ({model_id: 'model-' + i, attempts_rolling_minute: 0, attempts_rolling_hour: hot ? 5 : 0, attempts_pacific_day: hot ? 9 : 1});
+  const big = {...sample(), request_usage: {source: 'omniroute_durable_call_logs', coverage: 'complete', providers: [
+    {provider: 'groq', models: Array.from({length: 400}, (_, i) => model(i, i === 399))}]}};
+  const fit = fitSnapshot(big);
+  assert.ok(Buffer.byteLength(JSON.stringify(fit)) <= 32768);
+  assert.equal(fit.request_usage.coverage, 'partial');
+  assert.equal(fit.request_usage.providers[0].models[0].model_id, 'model-399');
+  const small = sample(); assert.equal(fitSnapshot(small), small);
+});
+test('publisher rejects duplicate or malformed successful acknowledgments', async () => {
+  for (const body of [{accepted: false}, {}]) await assert.rejects(publishOnce({origin: 'https://hud.example', token: WRITER,
+    collect: async p => sample(p), workers: async () => sample().workforce, send: async () => Response.json(body)}), /cloud_report_unconfirmed/);
 });
 test('publisher stops after rejection, does not retry or call models within one cycle', async () => {
   let sends = 0;
@@ -189,10 +226,25 @@ test('persistent reporter admits cached provider-limit reads, never inference pa
   assert.equal(isAllowedLocalReadPath('/api/providers'), true);
   assert.equal(isAllowedLocalReadPath('/api/usage/provider-limits'), true);
   assert.equal(isAllowedLocalReadPath('/api/usage/analytics?range=all'), true);
+  assert.equal(isAllowedLocalReadPath('/api/usage/call-logs?limit=100'), true);
   for (const path of ['/v1/chat/completions', '/api/usage/provider-limits/refresh',
     '/api/providers/write', '/api/usage/provider-limits?refresh=true']) {
     assert.equal(isAllowedLocalReadPath(path), false, path);
   }
+});
+
+test('durable request usage survives authenticated Worker persistence and readback', async () => {
+  const env = environment(), d = sample();
+  d.request_usage = reduceCallLogs(HUD_PROVIDERS.map(provider => ({provider, isActive: true})), [
+    {id: 'readback-1', timestamp: new Date(NOW - 1000).toISOString(), provider: 'gemini', model: 'gemini-2.5-flash', status: 200, tokensIn: 11, tokensOut: 7}
+  ], {now: NOW});
+  assert.doesNotThrow(() => sanitize(d, NOW));
+  assert.equal((await ingest(env, d)).status, 200);
+  const status = await (await handle(request('/api/hud/status?period=24h'), env, NOW)).json();
+  const gemini = status.snapshot.request_usage.providers.find(p => p.provider === 'gemini');
+  assert.equal(gemini.attempts_pacific_day, 1);
+  assert.equal(gemini.input_tokens_recorded_pacific_day, 11);
+  assert.equal(gemini.models[0].model_id, 'gemini-2.5-flash');
 });
 
 test('private HUD retains authenticated cached quota limits and recomputes percent', async () => {
@@ -281,4 +333,16 @@ test('HUD reporter CLI executes rather than silently returning success', () => {
     'An invalid upload origin must not silently return success');
   assert.match(attempt.stderr, /HUD reporting requires a configured HTTPS origin/);
   assert.doesNotMatch(attempt.stdout, /HUD report delivered/);
+});
+
+
+test('Gemini project monitoring is owner-reader-only and never sends inference when not configured',async()=>{
+ const env=environment();
+ for(const token of [null,WRITER]){
+  assert.equal((await handle(request('/api/hud/gemini/project-quota',{token}),env,NOW)).status,401);
+ }
+ const result=await handle(request('/api/hud/gemini/project-quota'),env,NOW);
+ assert.equal(result.status,200);
+ assert.deepEqual(await result.json(),{source:'google_cloud_monitoring',status:'not_configured',models:[]});
+ assert.equal((await handle(request('/api/hud/gemini/project-quota',{method:'POST',body:{}}),env,NOW)).status,405);
 });

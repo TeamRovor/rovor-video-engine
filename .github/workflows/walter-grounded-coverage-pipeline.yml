@@ -8,8 +8,6 @@ on:
       - tools/walter_real_receipt_bridge.py
       - tools/walter_specialist_coverage.py
       - .github/workflows/walter-grounded-coverage-pipeline.yml
-      - coordination/tasks.json
-      - coordination/work-routing.json
   push:
     branches: [main]
     paths:
@@ -18,7 +16,7 @@ on:
       - .github/workflows/walter-grounded-coverage-pipeline.yml
 jobs:
   offline:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
