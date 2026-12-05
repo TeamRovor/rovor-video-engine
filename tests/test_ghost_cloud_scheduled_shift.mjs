@@ -108,6 +108,25 @@ test('idle shift distinguishes all ineligible routes from blocked unattempted wo
     ['no_eligible_providers','unattempted_jobs_not_dispatched','approved_packets_already_attempted']);
 });
 
+test('all-denied idle reason requires the exact canonical provider identities',async()=>{
+  const canonical=['groq','gemini','cloudflare-ai','mistral','nvidia','openrouter','sambanova','cohere','huggingface'];
+  const cases=[
+    [Object.fromEntries(canonical.map(p=>[p,'not_configured'])),'no_eligible_providers'],
+    [Object.fromEntries([...canonical.slice(0,8),'attacker'].map(p=>[p,'not_configured'])),'unattempted_jobs_not_dispatched'],
+    [Object.fromEntries(canonical.map(p=>[p,p==='groq'?'':'not_configured'])),'unattempted_jobs_not_dispatched'],
+  ];
+  for(const [denied,expected] of cases){
+    const s=setup();s.db.exec("INSERT INTO ghost_cloud_jobs(id) VALUES('ready')");
+    const result=await runScheduledShift(s.env,{
+      replenish:async()=>({queued:0,duplicates:0}),
+      tick:async()=>({enabled:true,dispatched:0,denied}),
+      clock:s.clock,newId:s.newId
+    });
+    assert.equal(result.reason,expected);
+    assert.equal(s.db.prepare('SELECT reason FROM ghost_cloud_shift_runs').get().reason,expected);
+  }
+});
+
 test('STOP after feeding prevents any tick',async()=>{
   const s=setup(),calls=[];
   const r=await runScheduledShift(s.env,{replenish:async()=>{calls.push('feed');s.db.exec('UPDATE ghost_cloud_control SET enabled=0 WHERE id=1');return {queued:1,duplicates:0};},
@@ -149,6 +168,33 @@ test('STOP during approved-feed read remains stopped, not a false failure',async
   const r=await runScheduledShift(s.env,{replenish:async()=>({status:'stopped',queued:0}),
     tick:async()=>{called=true;},clock:s.clock,newId:s.newId});
   assert.equal(r.status,'stopped');assert.equal(called,false);
+});
+
+test('STOP during partial feed preserves durable queued and duplicate counts without dispatch',async()=>{
+  const s=setup();let calls=0;
+  const r=await runScheduledShift(s.env,{
+    replenish:async()=>{
+      s.db.exec("INSERT INTO ghost_cloud_jobs(id) VALUES('first'),('second')");
+      s.db.exec('UPDATE ghost_cloud_control SET enabled=0 WHERE id=1');
+      return {status:'stopped',queued:2,duplicates:1};
+    },
+    tick:async()=>{calls++;throw Error('must not dispatch');},clock:s.clock,newId:s.newId
+  });
+  assert.equal(calls,0);assert.equal(r.status,'stopped');assert.equal(r.reason,null);
+  assert.equal(r.queued,2);assert.equal(r.duplicates,1);assert.equal(r.dispatched,0);
+  assert.deepEqual({...s.db.prepare('SELECT status,queued,duplicates,dispatched,reason FROM ghost_cloud_shift_runs').get()},
+    {status:'stopped',queued:2,duplicates:1,dispatched:0,reason:null});
+});
+
+test('STOP with malformed partial feed counts stays stopped and records invalid receipt',async()=>{
+  for(const feed of [{status:'stopped',queued:9,duplicates:1},{status:'stopped',queued:-1,duplicates:0},{status:'stopped',queued:1}]){
+    const s=setup();let calls=0;
+    const r=await runScheduledShift(s.env,{replenish:async()=>feed,
+      tick:async()=>{calls++;},clock:s.clock,newId:s.newId});
+    assert.equal(calls,0);assert.equal(r.status,'stopped');assert.equal(r.reason,'invalid_feed_receipt');
+    assert.equal(r.queued,0);assert.equal(r.duplicates,0);assert.equal(r.dispatched,0);
+    assert.equal(s.db.prepare('SELECT reason FROM ghost_cloud_shift_runs').get().reason,'invalid_feed_receipt');
+  }
 });
 
 test('invalid downstream tick receipt records failure without imaginary dispatch',async()=>{
