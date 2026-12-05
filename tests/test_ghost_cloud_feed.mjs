@@ -36,6 +36,27 @@ test('unknown task rejected',async()=>rejects(()=>plan(queue(),routing(),[{task_
 test('completed tasks cannot be requeued',async()=>{const q=queue();q.tasks[0].status='done';await rejects(()=>plan(q),'task_not_claimed');});
 test('task requires real active owner and scope',async()=>{const q=queue();q.tasks[0].owner='';await rejects(()=>plan(q),'task_not_claimed');});
 test('missing canonical routing blocks dispatch',async()=>rejects(()=>plan(queue(),{tasks:{}}),'task_unrouted'));
+
+test('cloud feed accepts existing GitHub-read and hosted-CI prerequisites',async()=>{
+ for(const requires of [[],['github-read'],['hosted-ci'],['github-read','hosted-ci']]){
+  const r=routing();r.tasks['public-task'].requires=requires;
+  assert.equal((await plan(queue(),r)).length,1);
+ }
+});
+test('approved tasks needing local or unknown tools cannot enter the cloud prompt-only queue',async()=>{
+ for(const capability of ['local-exec','original-assets','visual-review','moho-runtime',
+  'blender-runtime','final-cut-runtime','unknown-tool']){
+  const r=routing();r.tasks['public-task'].requires=[capability];
+  await rejects(()=>plan(queue(),r),'cloud_requirement_unavailable');
+ }
+});
+test('unavailable capability blocks writer before any source-approved job is enqueued',async()=>{
+ const e=env(),r=routing();r.tasks['public-task'].requires=['github-read','local-exec'];
+ let submitted=0;
+ await rejects(()=>replenishApprovedJobs(e,{fetcher:fetcher(queue(),r),
+  submit:async()=>{submitted++;return {queued:true};}}),'cloud_requirement_unavailable');
+ assert.equal(submitted,0);
+});
 test('unresolved canonical dependency blocks dispatch',async()=>{
  const q=queue();q.tasks[0].depends_on=['unresolved'];await rejects(()=>plan(q),'task_dependency_blocked');
 });
@@ -57,6 +78,38 @@ test('fetches both canonical files at one pinned commit, with no mutable refs',a
   'https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+COMMIT+'/coordination/tasks.json',
   'https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+COMMIT+'/coordination/work-routing.json'
  ]);
+});
+test('canonical fetch uses Cloudflare-compatible manual redirects at the exact pinned URLs',async()=>{
+ const calls=[];
+ await fetchCanonicalQueue(COMMIT,async(url,init)=>{
+  assert.equal(init.method,'GET');
+  assert.equal(init.redirect,'manual','Workers rejects redirect:error');
+  assert.ok(init.signal);
+  calls.push(url);
+  return Response.json(url.endsWith('/tasks.json')?queue():routing());
+ });
+ assert.equal(calls.length,2);
+ assert.ok(calls.every(url=>url.startsWith('https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+COMMIT+'/coordination/')));
+});
+test('redirect from either canonical document fails closed before any enqueue',async()=>{
+ for(const path of ['/tasks.json','/work-routing.json']){
+  for(const status of [301,302,303,307,308]){
+   let writes=0,reads=0;
+   await rejects(()=>replenishApprovedJobs(env(),{fetcher:async(url,init)=>{
+    reads++;assert.equal(init.redirect,'manual');
+    return url.endsWith(path)?new Response(null,{status,headers:{Location:'https://example.invalid/changed-source'}}):Response.json(url.endsWith('/tasks.json')?queue():routing());
+   },submit:async()=>{writes++;}}),'source_redirected');
+   assert.equal(reads,2,'only the two pinned source URLs may be fetched');
+   assert.equal(writes,0);
+  }
+ }
+});
+test('already-followed or opaque redirects cannot masquerade as canonical source',async()=>{
+ for(const response of [{redirected:true,status:200,ok:true},{type:'opaqueredirect',status:0,ok:false}]){
+  let writes=0;
+  await rejects(()=>replenishApprovedJobs(env(),{fetcher:async()=>response,submit:async()=>{writes++;}}),'source_redirected');
+  assert.equal(writes,0);
+ }
 });
 test('persistent STOP prevents source fetch and all enqueue',async()=>{
  const e=env();e.DB.prepare=()=>({first:async()=>({enabled:0})});let calls=0;
@@ -111,7 +164,7 @@ function recurringFixture(){
  e.DB.prepare=(query)=>({
   first:async()=>({enabled:1}),
   bind(...args){return{first:async()=>{
-   if(query.startsWith('SELECT id FROM ghost_cloud_jobs'))return jobs.has(args[0])?{id:args[0]}:null;
+   if(query.startsWith('SELECT * FROM ghost_cloud_jobs'))return jobs.get(args[0])??null;
    if(query.includes('FROM ghost_cloud_jobs j'))return [...jobs.values()].some(
     j=>j.task_id===args[0]&&!attempted.has(j.id))?{pending:1}:null;
    throw Error('unexpected_recurring_query');
@@ -160,6 +213,29 @@ test('hourly approved recurring work is idempotent, bounded and never backfills 
 });
 const HOUR_MS=3600000;
 
+test('recurring slot detects a revised owner-approved packet instead of counting it as a duplicate',async()=>{
+ const s=recurringFixture();
+ assert.equal((await s.call(SERIES_NOW)).queued,1);
+ const oldId=s.writes[0].id;
+ s.q.tasks[0].cloud_inference.prompt='Updated approved public summary for {{RUN_WINDOW_UTC}}.';
+ s.q.tasks[0].cloud_inference.revision='v2';
+ s.e.GHOST_APPROVED_SERIES=JSON.stringify([{...seriesApproval,revision:'v2'}]);
+ s.e.GHOST_FEED_COMMIT='b'.repeat(40);
+ await rejects(()=>s.call(SERIES_NOW+1000),'job_id_conflict');
+ assert.equal(s.jobs.size,1,'no changed job is inserted over the original receipt');
+ assert.equal(s.writes.length,1,'conflict is detected before invoking the writer');
+ assert.equal(s.writes[0].id,oldId,'slot identity remains stable across revisions');
+});
+
+test('recurring slot rejects source-commit drift under the writer identity contract',async()=>{
+ const s=recurringFixture();
+ assert.equal((await s.call(SERIES_NOW)).queued,1);
+ s.e.GHOST_FEED_COMMIT='b'.repeat(40);
+ await rejects(()=>s.call(SERIES_NOW+1000),'job_id_conflict');
+ assert.equal(s.writes.length,1);
+ assert.equal(s.jobs.size,1);
+});
+
 test('recurring series invalid intent, bounds, or overly broad approvals fail before any job',async()=>{
  const s=recurringFixture();
  for(const change of [
@@ -192,4 +268,25 @@ test('persistent STOP also prevents recurring work without reading any public so
  const output=await replenishApprovedJobs(s.e,{now:SERIES_NOW,fetcher:async()=>{calls++;throw Error('unexpected');},
   submit:async()=>{calls++;throw Error('unexpected');}});
  assert.equal(output.status,'stopped');assert.equal(calls,0);
+});
+
+
+test('overlapping one-shot and recurring approvals fail before source fetch or writer',async()=>{
+ const s=recurringFixture();s.e.GHOST_APPROVED_TASKS=JSON.stringify([approval]);
+ let reads=0,writes=0;
+ await rejects(()=>replenishApprovedJobs(s.e,{now:SERIES_NOW,fetcher:async()=>{reads++;throw Error('unexpected');},submit:async()=>{writes++;}}),'overlapping_approval_modes');
+ assert.equal(reads,0);assert.equal(writes,0);
+});
+test('a recurring window template cannot be enqueued with only one-shot approval',async()=>{
+ const s=recurringFixture();s.e.GHOST_APPROVED_TASKS=JSON.stringify([approval]);delete s.e.GHOST_APPROVED_SERIES;
+ await rejects(()=>s.call(SERIES_NOW),'recurring_template_requires_series');
+ assert.equal(s.writes.length,0);assert.equal(s.jobs.size,0);
+});
+
+test('direct one-shot operator planner refuses unresolved recurring templates',async()=>{
+ const q=queue();q.tasks[0].cloud_inference.prompt='Review the UTC window {{RUN_WINDOW_UTC}}.';
+ await rejects(()=>plan(q),'recurring_template_requires_series');
+ const ordinary=await plan();assert.equal(ordinary.length,1);
+ const series=recurringFixture();assert.equal((await series.call(SERIES_NOW)).queued,1);
+ assert.ok(!series.writes[0].prompt.includes('{{RUN_WINDOW_UTC}}'));
 });

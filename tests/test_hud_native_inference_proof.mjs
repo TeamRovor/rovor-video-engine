@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {verifyWorkforce} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
+
+const now=1796461800000,model='gemini-3.5-flash-lite',token='r'.repeat(48);
+const job={id:'gc-native-test',state:'needs_review',human_review:'not_recorded',
+ provider:'google-gemini-cloud',requested_model:model,actual_model:model,
+ output_sha256:'a'.repeat(64),tokens_input:12,tokens_output:20,
+ started_at:now-900,finished_at:now-800};
+const tick={scheduled_at:now-1100,started_at:now-1000,finished_at:now-700,
+ result_state:'needs_review',http_status:200,dispatch_reported:1,job_id:job.id,inference_completed:1};
+const base={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
+ enabled:true,configured_model:model,site_review_ledger_synced:false,
+ recurring_execution_authorized:true,items:[job],
+ native_schedule:{source:'cloudflare_scheduled_event',last_tick:tick,recent_ticks:[tick]},
+ admission:{source:'read_only_private_D1',observed_at:now,
+ provider_admission_verified_by_this_read:false,queued_jobs:0,running_or_uncertain:0,
+ pending_reviews:1,rolling_day_attempts:1,rolling_day_limit:3,pending_review_limit:3,
+ fresh_unattempted_discoveries:0,earliest_rolling_slot_at:null,
+ observed_constraints:['no_queued_job','no_fresh_unattempted_discovery']}};
+const verify=body=>verifyWorkforce({now,token,send:async(_url,init)=>
+ init.method==='POST'||!init.headers.Authorization?new Response(null,{status:401}):Response.json(body)});
+const withTick=t=>({...base,native_schedule:{...base.native_schedule,last_tick:t,recent_ticks:[t]}});
+
+test('native completion requires an exact persisted successful job receipt',async()=>{
+ const proof=await verify(base);
+ assert.equal(proof.last_native_inference_reported,true);
+ assert.equal(proof.last_native_inference_completed,true);
+ assert.equal(proof.native_inference_receipts_matched,1);
+ assert.equal(proof.exact_job_token_receipts,1);
+ for(const items of [[],[{...job,state:'failed'}],[{...job,actual_model:'wrong'}],
+                     [{...job,finished_at:now-1100}],[{...job,output_sha256:null}]]){
+  const bad=await verify({...base,items});
+  assert.equal(bad.last_native_inference_reported,true);
+  assert.equal(bad.last_native_inference_completed,false);
+  assert.equal(bad.native_inference_receipts_matched,0);
+  assert.equal(bad.exact_job_token_receipts,0);
+ }
+});
+
+test('valid historical receipt outside tick window does not prove that tick',async()=>{
+ const proof=await verify({...base,items:[{...job,started_at:now-3000,finished_at:now-2000}]});
+ assert.equal(proof.exact_job_token_receipts,1);
+ assert.equal(proof.native_inference_receipts_matched,0);
+ assert.equal(proof.last_native_inference_completed,false);
+});
+
+test('contradictory or invalid tick metadata is rejected before reporting proof',async()=>{
+ await assert.rejects(()=>verify({...base,native_schedule:{...base.native_schedule,
+  last_tick:{...tick,job_id:'gc-unrelated'}}}),/native_schedule_receipt_invalid/);
+ await assert.rejects(()=>verify({...base,native_schedule:{...base.native_schedule,
+  recent_ticks:[]}}),/native_schedule_receipt_invalid/);
+ await assert.rejects(()=>verify(withTick({...tick,started_at:tick.scheduled_at-1})),/native_schedule_receipt_invalid/);
+ await assert.rejects(()=>verify(withTick({...tick,finished_at:now+120001})),/native_schedule_receipt_invalid/);
+ const denied=await verify(withTick({...tick,http_status:503}));
+ assert.equal(denied.last_native_inference_reported,true);
+ assert.equal(denied.last_native_inference_completed,false);
+});
