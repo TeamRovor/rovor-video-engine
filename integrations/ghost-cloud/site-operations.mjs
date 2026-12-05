@@ -165,6 +165,13 @@ export function createCloudOperations(base, cloud) {
    j.employee,j.task_id,j.title FROM ghost_cloud_attempts a JOIN ghost_cloud_jobs j ON a.job_id=j.id
    ORDER BY a.started_at DESC,a.id DESC LIMIT 50`).all();
   const cfg=config(env,'GHOST_FLEET_CONFIG');
+  const {results:lastOutputs}=await sql(env,`SELECT provider,actual_model,finished_at,tokens_input,tokens_output FROM (
+   SELECT a.provider,a.actual_model,a.finished_at,a.tokens_input,a.tokens_output,
+    ROW_NUMBER() OVER (PARTITION BY a.provider ORDER BY a.finished_at DESC,a.id DESC) AS position
+   FROM ghost_cloud_attempts a JOIN ghost_cloud_jobs j ON j.id=a.job_id
+   WHERE j.kind<>'canary' AND a.status='needs_review' AND a.finished_at>0
+    AND a.actual_model=a.model AND length(trim(a.output))>0
+  ) WHERE position=1`).all();
   const diagnosis=typeof cloud.diagnosePending==='function'?await cloud.diagnosePending(env).catch(()=>null):null;
   const providers=data.providers.map(p=>({...p,credentials_configured:!!env[cloud.PROVIDERS[p.provider][1]],
    admission:cfg[p.provider]?.enabled!==true&&env[cloud.PROVIDERS[p.provider][1]]?'disabled_pending_verification':p.admission,
@@ -239,6 +246,7 @@ export function createCloudOperations(base, cloud) {
    ownerChatRows=(await sql(env,"SELECT provider,COUNT(*) attempts,SUM(CASE WHEN status='complete' THEN 1 ELSE 0 END) completed,SUM(tokens_input) tokens_input,SUM(tokens_output) tokens_output,MAX(finished_at) last_finished_at FROM ghost_cloud_owner_chat WHERE started_at>? GROUP BY provider",now-86400000).all()).results;
   }catch{/* Site has not yet applied the forward-only owner-chat migration. */}
   return {...data,providers:providers.map(p=>({...p,last_check:checks.find(c=>c.provider===p.provider)||null,
+    last_cloud_job_output:lastOutputs.find(row=>row.provider===p.provider)||null,
     catalog_connection:catalogConnection(p.provider),
     owner_chat_24h:ownerChatRows?ownerChatRows.find(row=>row.provider===p.provider)||
       {provider:p.provider,attempts:0,completed:0,tokens_input:0,tokens_output:0,last_finished_at:null}:null,
@@ -656,6 +664,18 @@ export function createCloudOperations(base, cloud) {
     card.append(el('strong',p.provider.toUpperCase()+' · '+p.admission));
     card.append(el('p','Model: '+(p.configured_model||'No model pinned')));
     if(p.setup_blocker)card.append(el('p','Setup: '+p.setup_blocker.replaceAll('_',' ')));
+    const output=p.last_cloud_job_output;
+    if(output?.provider===p.provider&&Number.isSafeInteger(output.finished_at)&&output.finished_at>0){
+     card.append(el('p','Last cloud job output: '+output.actual_model+' · '+new Date(output.finished_at).toLocaleString()+
+      (Number.isSafeInteger(output.tokens_output)?' · '+output.tokens_output+' output tokens':'')));
+    }
+    const gateway=p.gateway;
+    if(gateway?.provider===p.provider&&typeof gateway.observed_at==='string'&&Number.isFinite(Date.parse(gateway.observed_at))){
+     const requests=Number.isSafeInteger(gateway.requests)&&gateway.requests>=0?gateway.requests:null;
+     card.append(el('p','OmniRoute snapshot: '+new Date(gateway.observed_at).toLocaleString()+
+      (gateway.telemetry_state==='stale'?' · stale':'')+
+      (requests===null?' · requests unknown':' · '+requests+' recorded requests')));
+    }
     const observed=Number.isSafeInteger(p.recorded_24h?.requests)&&p.recorded_24h.requests>=0?p.recorded_24h.requests:null;
     card.append(el('p','RECORDED CLOUD REQUESTS (24H) · '+(observed===null?'not reported':observed)+
      (last?' · latest attempt '+last.status:' · no recorded inference attempt')));
