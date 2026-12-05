@@ -265,3 +265,25 @@ test('whitespace-padded exact marker cannot bypass absent or zero token usage',a
   assert.equal(row.output,null);
  }
 });
+
+test('unconfirmed final D1 write cannot authorize a canary or replay its consumed ID',async()=>{
+ for(const failure of ['IGNORE','ABORT']){
+  const {env,sqlite}=setup(),cfg=config(),a=approval();
+  const action=failure==='IGNORE'?'RAISE(IGNORE)':"RAISE(ABORT,'test write failure')";
+  sqlite.exec(`CREATE TRIGGER block_terminal_receipt BEFORE UPDATE ON ghost_cloud_attempts
+   WHEN OLD.status='running' BEGIN SELECT ${action}; END;`);
+  let calls=0;
+  const options={provider:'groq',cfg,env,approval:a,now:NOW,clock:()=>NOW,
+   fetcher:async()=>{calls++;return success(marker(a),cfg.model);}};
+  const first=await runCanary(options);
+  assert.equal(first.status,'uncertain',failure);
+  assert.equal(first.reason,'canary_receipt_unconfirmed');
+  assert.equal(first.canary_sha256,null);
+  assert.equal(first.canary_at,null);
+  assert.equal(first.human_review,'not_recorded');
+  assert.equal(sqlite.prepare('SELECT status FROM ghost_cloud_attempts').get().status,'running');
+  const retry=await runCanary(options);
+  assert.equal(retry.reason,'canary_id_used');
+  assert.equal(calls,1);
+ }
+});
