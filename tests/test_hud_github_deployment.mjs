@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  validateDeploymentSecrets, prepareConfig, assertGithubReleaseContext
+  validateDeploymentSecrets, prepareConfig, assertGithubReleaseContext, describeDeploymentFailure
 } from '../integrations/hud-cloud/prepare-github-deploy.mjs';
 import {verifyGithubHud, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
@@ -50,6 +50,27 @@ test('release preflight rejects invalid optional provider secrets before publish
     assert.throws(() => validateDeploymentSecrets({...secrets, [field]: bad}),
       {message: 'invalid_private_secret_configuration'});
   }
+});
+
+test('failed release names only a uniquely isolatable optional provider field', () => {
+  const invalid = new Error('invalid_private_secret_configuration');
+  for (const provider of ['MISTRAL','NVIDIA','COHERE','SAMBANOVA','OPENROUTER','HUGGINGFACE','CLOUDFLARE_AI']) {
+    const field = 'ROVOR_CLOUD_' + provider + '_API_KEY';
+    const value = 'private-synthetic-value with whitespace';
+    const env = {...secrets, [field]: value};
+    assert.throws(() => validateDeploymentSecrets(env), {message: invalid.message});
+    const diagnostic = describeDeploymentFailure(invalid, env);
+    assert.equal(diagnostic, invalid.message + ': check ' + field);
+    assert.equal(diagnostic.includes(value), false);
+    assert.equal(env[field], value, 'diagnosis must not alter original environment');
+  }
+  assert.equal(describeDeploymentFailure(invalid, {...secrets,
+    ROVOR_CLOUD_OPENROUTER_API_KEY:'short', ROVOR_CLOUD_GROQ_API_KEY:'short',
+    ROVOR_CLOUD_MISTRAL_API_KEY:'short'}), invalid.message);
+  assert.equal(describeDeploymentFailure(invalid, {...secrets,
+    ROVOR_HUD_OWNER_TOKEN:'short'}), invalid.message);
+  assert.equal(describeDeploymentFailure(new Error('provisioned_d1_id_required'), secrets),
+    'provisioned_d1_id_required');
 });
 
 test('readback refuses insecure, redirected, userinfo or mixed-origin URLs', () => {
