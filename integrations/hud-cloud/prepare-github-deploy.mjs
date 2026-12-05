@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {verifiedOrigin} from './verify-github-deploy.mjs';
 import {groqAdmission} from './groq-cloud-chat.mjs';
-import {buildHudSecretPayload} from './private-worker-secret-payload.mjs';
+import {buildHudSecretPayload,privateSecretFailureField} from './private-worker-secret-payload.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const D1_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,7 +70,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     console.log('ROVOR private HUD: trusted main + private DB + release credentials verified (redacted).');
   } catch (error) {
-    console.error('ROVOR private HUD deploy refused: ' + error.message);
+    const field = privateSecretFailureField(error);
+    console.error('ROVOR private HUD deploy refused: ' + error.message +
+      (field ? ' [configuration: ' + field + ']' : ''));
     process.exitCode = 1;
   }
 }
