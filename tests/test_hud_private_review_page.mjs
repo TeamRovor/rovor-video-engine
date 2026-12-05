@@ -233,3 +233,58 @@ test('nine cloud catalog statuses are visible without claiming paid/free inferen
  assert.equal(label({freshness:'fresh',status:'bridge_unconfigured',site_d1_verified:false}),
   'Private service credential unavailable');
 });
+
+function exactReviewSend({policy="default-src 'none'; script-src 'self'",pageBody=html,scriptBody=pageJS}={}){
+ return async(url,options)=>{
+  const pathname=new URL(url).pathname;
+  if(!options.headers.Authorization)return pathname.endsWith('.html')
+   ?new Response(null,{status:303,headers:{Location:origin+'/login?next=%2Fworkforce-review.html'}})
+   :new Response(null,{status:401});
+  return pathname.endsWith('.html')
+   ?new Response(pageBody,{headers:{'Cache-Control':'no-store','Content-Security-Policy':policy}})
+   :new Response(scriptBody);
+ };
+}
+const verifyExact=send=>verifyPrivateReviewPage({origin,readerToken:token,send,
+ expectedHtml:html,expectedScript:pageJS});
+test('Review release proof rejects weakened or ambiguous effective script CSP',async()=>{
+ for(const policy of [
+  "script-src 'self' https:",
+  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self'; script-src-elem *",
+  "script-src 'self'; script-src-attr 'unsafe-inline'",
+  "script-src *; script-src 'self'",
+  "x-script-src 'self'"
+ ])await assert.rejects(()=>verifyExact(exactReviewSend({policy})),/review_page_csp_missing/);
+ assert.equal((await verifyExact(exactReviewSend({
+  policy:"default-src 'none'; script-src 'self'; script-src-elem 'self'; script-src-attr 'none'"
+ }))).private_auth_verified,true);
+});
+test('Review release proof cancels an oversized stream without buffering or waiting for cancel',async()=>{
+ for(const [field,expected,error] of [
+  ['pageBody',html,/review_page_source_mismatch/],
+  ['scriptBody',pageJS,/review_script_source_mismatch/]
+ ]){
+  let pulls=0,cancelled=false;
+  const stream=new ReadableStream({
+   pull(controller){
+    pulls++;
+    if(pulls===1)controller.enqueue(new TextEncoder().encode(expected));
+    else if(pulls===2)controller.enqueue(Uint8Array.of(65));
+    else controller.error(Error('read beyond checkout byte bound'));
+   },
+   cancel(){cancelled=true;return new Promise(()=>{});}
+  },{highWaterMark:0});
+  await assert.rejects(()=>verifyExact(exactReviewSend({[field]:stream})),error);
+  assert.equal(cancelled,true);assert.equal(pulls,2);
+ }
+});
+test('Review release proof rejects shortened and BOM-prefixed assets, accepts split exact bytes',async()=>{
+ await assert.rejects(()=>verifyExact(exactReviewSend({pageBody:html.slice(0,-1)})),/review_page_source_mismatch/);
+ await assert.rejects(()=>verifyExact(exactReviewSend({scriptBody:'\uFEFF'+pageJS})),/review_script_source_mismatch/);
+ const bytes=new TextEncoder().encode(pageJS);
+ const stream=new ReadableStream({start(controller){
+  controller.enqueue(bytes.subarray(0,17));controller.enqueue(bytes.subarray(17));controller.close();
+ }});
+ assert.equal((await verifyExact(exactReviewSend({scriptBody:stream}))).deployed_review_logic_matches_checkout,true);
+});
