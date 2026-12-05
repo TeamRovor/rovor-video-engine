@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {privateSecretFailureField} from '../integrations/hud-cloud/private-worker-secret-payload.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
@@ -40,6 +41,34 @@ test('release context and distinct credentials fail closed, no bypass with PR br
     ROVOR_HUD_READER_TOKEN: secrets.ROVOR_HUD_WRITER_TOKEN}), /independent/);
   assert.throws(() => validateDeploymentSecrets({...secrets,
     ROVOR_HUD_D1_ID: 'REPLACE_WITH_PROVISIONED_D1_ID'}), /provisioned_d1/);
+});
+
+test('release preflight rejects invalid optional provider secrets before publish', () => {
+  const field = 'ROVOR_CLOUD_OPENROUTER_API_KEY';
+  assert.equal(validateDeploymentSecrets({...secrets, [field]: ''}), true);
+  assert.equal(validateDeploymentSecrets({...secrets, [field]: 'synthetic-openrouter-' + 'a'.repeat(40)}), true);
+  for (const bad of ['short', 'a'.repeat(40) + '\n', 'a'.repeat(513), secrets.ROVOR_HUD_READER_TOKEN]) {
+    assert.throws(() => validateDeploymentSecrets({...secrets, [field]: bad}),
+      {message: 'invalid_private_secret_configuration'});
+  }
+});
+
+test('private deployment rejects invalid config with only fixed field identifiers', () => {
+  const fields = ['ROVOR_CLOUD_MISTRAL_API_KEY','ROVOR_CLOUD_NVIDIA_API_KEY',
+    'ROVOR_CLOUD_COHERE_API_KEY','ROVOR_CLOUD_SAMBANOVA_API_KEY',
+    'ROVOR_CLOUD_OPENROUTER_API_KEY','ROVOR_CLOUD_HUGGINGFACE_API_KEY',
+    'ROVOR_CLOUD_CLOUDFLARE_AI_API_KEY','ROVOR_GHOST_SERVICE_TOKEN',
+    'ROVOR_HUD_OWNER_TOKEN','ROVOR_GITHUB_PATCH_SCOPE_VERIFIED_AT'];
+  for (const field of fields) {
+    assert.throws(() => validateDeploymentSecrets({...secrets,[field]:'synthetic-invalid-value'}),
+      error => error.message === 'invalid_private_secret_configuration' &&
+        privateSecretFailureField(error) === field &&
+        !JSON.stringify(error).includes('synthetic-invalid-value'));
+  }
+  assert.throws(() => validateDeploymentSecrets({...secrets,ROVOR_GITHUB_APP_ID:'invalid'}),
+    error => privateSecretFailureField(error) === 'ROVOR_GITHUB_APP_CREDENTIALS');
+  assert.equal(privateSecretFailureField(new Error('unrelated')), null);
+  assert.equal(privateSecretFailureField({field:'untrusted'}), null);
 });
 
 test('readback refuses insecure, redirected, userinfo or mixed-origin URLs', () => {

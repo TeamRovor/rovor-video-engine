@@ -291,3 +291,23 @@ test('hosted service requests persist real scheduled-shift receipts in existing 
  assert.equal(report.runs[0].reason,'no_unattempted_jobs');
  assert.equal(s.db.prepare('SELECT count(*) n FROM ghost_cloud_shift_runs').get().n,1);
 });
+
+
+test('dangling planned migration links are rejected before any scheduled staging write',t=>{
+  for(const tag of ['0002_cloud_review_one_decision','0003_cloud_scheduled_shift']){
+    const dir=existing(t),journal=path.join(dir,'drizzle/meta/_journal.json');
+    const before=fs.readFileSync(journal,'utf8');
+    const target=path.join(dir,'outside-missing-'+tag+'.sql');
+    const link=path.join(dir,'drizzle',tag+'.sql');
+    fs.symlinkSync(target,link);
+    assert.throws(()=>composeScheduledShift(dir),/redirected_site/);
+    assert.throws(()=>composeScheduledShift(dir,{apply:true}),/redirected_site/);
+    assert.equal(fs.readFileSync(journal,'utf8'),before);
+    assert.equal(fs.readFileSync(path.join(dir,'worker/index.js'),'utf8'),v2);
+    assert.equal(fs.readFileSync(path.join(dir,'dist/server/index.js'),'utf8'),v2);
+    assert.equal(fs.readlinkSync(link),target);
+    assert.equal(fs.existsSync(target),false);
+    const other=tag.startsWith('0002')?'0003_cloud_scheduled_shift':'0002_cloud_review_one_decision';
+    assert.equal(fs.existsSync(path.join(dir,'drizzle',other+'.sql')),false);
+  }
+});

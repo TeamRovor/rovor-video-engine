@@ -6,7 +6,7 @@ import {catalogBridgeStatus,refreshCatalogBridge,CATALOG_PROVIDERS}
  from '../integrations/hud-cloud/cloud-provider-catalog-bridge.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {verifyCatalogBridge} from '../integrations/hud-cloud/verify-cloud-provider-catalog-bridge.mjs';
-import {buildHudSecretPayload} from '../integrations/hud-cloud/private-worker-secret-payload.mjs';
+import {buildHudSecretPayload,privateSecretFailureField} from '../integrations/hud-cloud/private-worker-secret-payload.mjs';
 import {directProviderCatalog,directCatalogSetupBlocker} from '../integrations/hud-cloud/direct-provider-catalog.mjs';
 
 const R='r'.repeat(40),W='w'.repeat(40),S='s'.repeat(48);
@@ -165,7 +165,8 @@ test('private dispatch header plus independent D1 timestamp supports the deploye
  }
  const secrets={ROVOR_HUD_READER_TOKEN:R,ROVOR_HUD_WRITER_TOKEN:W,ROVOR_GHOST_SERVICE_TOKEN:S};
  assert.equal(buildHudSecretPayload({...secrets,ROVOR_GHOST_SITE_PLATFORM_TOKEN:platform}).GHOST_SITE_PLATFORM_TOKEN,platform);
- assert.throws(()=>buildHudSecretPayload({...secrets,ROVOR_GHOST_SITE_PLATFORM_TOKEN:S}));
+ assert.throws(()=>buildHudSecretPayload({...secrets,ROVOR_GHOST_SITE_PLATFORM_TOKEN:S}),
+  err=>privateSecretFailureField(err)==='ROVOR_GHOST_SITE_PLATFORM_TOKEN'&&!err.message.includes(S));
 });
 test('viewer-only catalog GET and optional secret transfer never expose keys or authorize paid models',async()=>{
  const s=setup();

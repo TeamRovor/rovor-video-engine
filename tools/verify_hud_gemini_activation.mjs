@@ -22,14 +22,15 @@ export async function verifyGemini({reader,route,canary=true,send=fetch,pause=de
     if(!result.ok)throw Error('private_hud_endpoint_unavailable_'+result.status);
     return result.json();
   }
+  const isVerifiedCatalog=catalog=>catalog?.source==='omniroute_outbound_bridge'&&
+    catalog.online===true&&Array.isArray(catalog.models)&&catalog.models.includes(route);
   let catalog=null;
   for(let tries=0;tries<10;tries++){
     catalog=await request('/api/hud/chat/models');
-    if(catalog.source==='omniroute_outbound_bridge'&&catalog.online===true
-      &&Array.isArray(catalog.models)&&catalog.models.includes(route))break;
+    if(isVerifiedCatalog(catalog))break;
     if(tries<9)await pause(2000);
   }
-  if(catalog?.online!==true||!catalog.models?.includes(route))
+  if(!isVerifiedCatalog(catalog))
     throw Error('gemini_not_advertised_by_live_omniroute_relay');
   log('PASS: private HUD advertises an online exact Google Gemini route: '+route);
   if(!canary)return {route,available:true,inference_verified:false};
