@@ -75,16 +75,16 @@ async function getJSON(path,reader,send){
  if(result.status!==200)throw Error('private_d1_http_'+result.status);
  // Limit bytes before buffering or decoding an untrusted private response.
  if(!result.body)throw Error('private_d1_response_invalid');
- const reader=result.body.getReader(),chunks=[];let size=0;
+ const streamReader=result.body.getReader(),chunks=[];let size=0;
  try{
   for(;;){
-   const {done,value}=await reader.read();
+   const {done,value}=await streamReader.read();
    if(done)break;
    size+=value.byteLength;
    if(size>100000)throw Error('private_d1_response_oversized');
    chunks.push(value);
   }
- }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+ }finally{await streamReader.cancel().catch(()=>{});streamReader.releaseLock();}
  const bytes=new Uint8Array(size);let offset=0;
  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
  try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}
