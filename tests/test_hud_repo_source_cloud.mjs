@@ -82,3 +82,31 @@ test('Cloud UI requires explicit selected file and never exposes GitHub credenti
  assert.match(src,/if\(attachedSource && platform!=='omniroute'\)/);
  assert.doesNotMatch(src,/fetch\(['"]https?:\/\//);
 });
+
+test('Oversized source stream is cancelled before buffering the remainder',async()=>{
+ let pulls=0,cancelled=false;
+ const bytes=new TextEncoder().encode('x'.repeat(24001));
+ const stream=new ReadableStream({
+   pull(controller){pulls++;controller.enqueue(bytes);},
+   cancel(){cancelled=true;}
+ });
+ const result=await getRepoSource({ASSETS:{fetch:async()=>new Response(stream)}},query(),DOC);
+ assert.equal(result.status,503);
+ assert.equal(cancelled,true);
+ assert(pulls<=2,'must stop reading immediately after exceeding the budget');
+});
+test('Bounded source stream preserves split UTF-8 sequences and rejects malformed UTF-8',async()=>{
+ const snap=createRepoSnapshot(SHA,()=> 'Reviewed ✓ excerpt 🌐');
+ const bytes=new TextEncoder().encode(JSON.stringify(snap));
+ const split=bytes.indexOf(0xe2)+1;
+ assert(split>0);
+ const stream=new ReadableStream({start(controller){
+   controller.enqueue(bytes.slice(0,split));controller.enqueue(bytes.slice(split));controller.close();
+ }});
+ const ok=await getRepoSource({ASSETS:{fetch:async()=>new Response(stream)}},query(),DOC);
+ assert.equal(ok.status,200);
+ assert.equal(ok.body.text,snap.files[DOC].text);
+ const invalid=new Response(new Uint8Array([0xc3,0x28]));
+ const rejected=await getRepoSource({ASSETS:{fetch:async()=>invalid}},query(),DOC);
+ assert.equal(rejected.status,503);
+});
