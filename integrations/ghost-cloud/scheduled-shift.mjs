@@ -27,7 +27,12 @@ export async function runScheduledShift(env, {replenish, tick, clock = Date.now,
       // Existing approved packets only. Replayed IDs are deduplicated by the canonical ledger.
       const feed = await replenish(env);
       if (feed?.status === 'stopped') {
+        // STOP can arrive after durable packet writes. Preserve verified partial
+        // counts without dispatching, and flag malformed receipt counts explicitly.
         status = 'stopped';
+        if (validCount(feed.queued, 9) && validCount(feed.duplicates, 9) && feed.queued + feed.duplicates <= 9) {
+          queued = feed.queued; duplicates = feed.duplicates;
+        } else reason = 'invalid_feed_receipt';
       } else {
         if (!validCount(feed?.queued, 9) || !validCount(feed?.duplicates, 9) || feed.queued + feed.duplicates > 9) throw Error('invalid_feed_receipt');
         queued = feed.queued; duplicates = feed.duplicates;

@@ -170,6 +170,33 @@ test('STOP during approved-feed read remains stopped, not a false failure',async
   assert.equal(r.status,'stopped');assert.equal(called,false);
 });
 
+test('STOP during partial feed preserves durable queued and duplicate counts without dispatch',async()=>{
+  const s=setup();let calls=0;
+  const r=await runScheduledShift(s.env,{
+    replenish:async()=>{
+      s.db.exec("INSERT INTO ghost_cloud_jobs(id) VALUES('first'),('second')");
+      s.db.exec('UPDATE ghost_cloud_control SET enabled=0 WHERE id=1');
+      return {status:'stopped',queued:2,duplicates:1};
+    },
+    tick:async()=>{calls++;throw Error('must not dispatch');},clock:s.clock,newId:s.newId
+  });
+  assert.equal(calls,0);assert.equal(r.status,'stopped');assert.equal(r.reason,null);
+  assert.equal(r.queued,2);assert.equal(r.duplicates,1);assert.equal(r.dispatched,0);
+  assert.deepEqual({...s.db.prepare('SELECT status,queued,duplicates,dispatched,reason FROM ghost_cloud_shift_runs').get()},
+    {status:'stopped',queued:2,duplicates:1,dispatched:0,reason:null});
+});
+
+test('STOP with malformed partial feed counts stays stopped and records invalid receipt',async()=>{
+  for(const feed of [{status:'stopped',queued:9,duplicates:1},{status:'stopped',queued:-1,duplicates:0},{status:'stopped',queued:1}]){
+    const s=setup();let calls=0;
+    const r=await runScheduledShift(s.env,{replenish:async()=>feed,
+      tick:async()=>{calls++;},clock:s.clock,newId:s.newId});
+    assert.equal(calls,0);assert.equal(r.status,'stopped');assert.equal(r.reason,'invalid_feed_receipt');
+    assert.equal(r.queued,0);assert.equal(r.duplicates,0);assert.equal(r.dispatched,0);
+    assert.equal(s.db.prepare('SELECT reason FROM ghost_cloud_shift_runs').get().reason,'invalid_feed_receipt');
+  }
+});
+
 test('invalid downstream tick receipt records failure without imaginary dispatch',async()=>{
   const s=setup();const r=await runScheduledShift(s.env,{replenish:async()=>({queued:1,duplicates:0}),
     tick:async()=>({enabled:true,dispatched:15}),clock:s.clock,newId:s.newId});
