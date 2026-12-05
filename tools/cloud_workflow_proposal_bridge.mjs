@@ -76,11 +76,11 @@ async function getJSON(path,reader,send){
  // Bound actual UTF-8 bytes before accumulating any full response. Content-
  // Length is not authoritative; chunks may be streamed or compressed.
  if(!result.body)throw Error('private_d1_response_invalid');
- const reader=result.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ const streamReader=result.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
  let text='',total=0,complete=false;
  try{
   for(;;){
-   const {done,value}=await reader.read();
+   const {done,value}=await streamReader.read();
    if(done){complete=true;break;}
    total+=value.byteLength;
    if(total>100000)throw Error('private_d1_response_oversized');
@@ -91,8 +91,8 @@ async function getJSON(path,reader,send){
   if(error?.message==='private_d1_response_oversized')throw error;
   throw Error('private_d1_response_invalid');
  }finally{
-  if(!complete)await reader.cancel().catch(()=>{});
-  reader.releaseLock();
+  if(!complete)await streamReader.cancel().catch(()=>{});
+  streamReader.releaseLock();
  }
  try{return JSON.parse(text);}catch{throw Error('private_d1_response_invalid');}
 }
