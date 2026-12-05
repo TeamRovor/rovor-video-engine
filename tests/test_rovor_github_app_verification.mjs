@@ -22,6 +22,34 @@ test('credentials verification only mints scoped token and reads fixed repo, nev
  assert.equal(r.read_verified,true);assert.equal(calls.length,5);assert(!JSON.stringify(r).includes('token'));
  assert(!JSON.stringify(r).includes('private contents'));
 });
+test('read-only discovery permits omitted scope but refuses explicit invalid repository proof',async()=>{
+ const valid={full_name:'TeamRovor/rovor-video-engine'};
+ const token={token:'mock-read-token-long-enough-for-scope-check',
+  expires_at:new Date(NOW+3600000).toISOString(),
+  permissions:{contents:'read',issues:'read',pull_requests:'read',actions:'read',metadata:'read'}};
+ for(const scope of [undefined,[valid],null,{},[],[{}],[{full_name:'TeamRovor/other'}],[valid,valid]]){
+  let reads=0;
+  const send=async(url,init)=>{
+   if(url.endsWith('/access_tokens')){
+    assert.equal(init.method,'POST');
+    assert.deepEqual(JSON.parse(init.body),{repositories:['rovor-video-engine'],
+     permissions:{contents:'read',issues:'read',pull_requests:'read',actions:'read'}});
+    return Response.json({...token,...(scope===undefined?{}:{repositories:scope})},{status:201});
+   }
+   reads++;
+   assert.equal(init.method,'GET');
+   assert(url.startsWith('https://api.github.com/repos/TeamRovor/rovor-video-engine/'));
+   return Response.json(url.includes('/actions/runs')?{workflow_runs:[]}:[]);
+  };
+  if(scope===undefined||(Array.isArray(scope)&&scope.length===1&&scope[0]===valid)){
+   assert.equal((await verifyGithubCredentials(env,send,NOW)).read_verified,true);
+   assert.equal(reads,4);
+  }else{
+   await assert.rejects(()=>verifyGithubCredentials(env,send,NOW),/github_installation_token_scope_invalid/);
+   assert.equal(reads,0);
+  }
+ }
+});
 test('missing, incomplete and denied credentials fail closed with no raw error',async()=>{
  const no=async()=>{throw Error('no request');};
  assert.equal((await verifyGithubCredentials({},no,NOW)).configured,false);
@@ -84,6 +112,32 @@ test('patch verifier distinguishes disabled, absent allowlist, rejected and unde
   token:'mock-patch-token-at-least-twenty-chars',expires_at:new Date(NOW+3600000).toISOString(),
   permissions:{contents:'read',pull_requests:'write',metadata:'read'}},{status:201}),NOW),/github_patch_write_scope_invalid/);
  await assert.rejects(()=>verifyGithubPatchPermissions({...enabled,ROVOR_GITHUB_APP_ID:''},no,NOW),/github_patch_app_credentials_missing/);
+});
+
+test('write-token admission rejects missing or expanded repository scope before patch activation',async()=>{
+ const requested={...env,ROVOR_GITHUB_PATCH_ENABLED:'true',
+  ROVOR_GITHUB_PATCH_PATHS:'["architecture/roadmap.md"]'};
+ const token={token:'mock-write-token-long-enough-for-scope-check',
+  expires_at:new Date(NOW+3600000).toISOString(),
+  permissions:{contents:'write',pull_requests:'write',metadata:'read'}};
+ for(const scope of [undefined,null,{},[],[{}],[{full_name:'TeamRovor/unrelated'}],
+  [{full_name:'TeamRovor/rovor-video-engine'},{full_name:'TeamRovor/other'}]]){
+  let called=0;
+  const send=async(url,init)=>{
+   called++;
+   assert.equal(url,'https://api.github.com/app/installations/456/access_tokens');
+   assert.equal(init.method,'POST');
+   const body=JSON.parse(init.body);
+   assert.deepEqual(body.repositories,['rovor-video-engine']);
+   return Response.json({...token,...(scope===undefined?{}:{repositories:scope})},{status:201});
+  };
+  await assert.rejects(()=>verifyGithubPatchPermissions(requested,send,NOW),
+   /github_patch_write_scope_invalid/);
+  assert.equal(called,1);
+  const effective=await resolveOptionalPatchDeployment(requested,send,NOW);
+  assert.equal(effective.effective_enabled,false);
+  assert.equal(effective.write_scope_verified,false);
+ }
 });
 
 test('informational GitHub patch capability probe proves write-token scope but cannot enable executor or edit repository',async()=>{
