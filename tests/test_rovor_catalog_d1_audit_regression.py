@@ -40,7 +40,7 @@ class CatalogD1AuditRegression(unittest.TestCase):
             return 200, result, None
 
         report = audit.audit_catalog_persistence(
-            "test-service-token", request=request, now_ms=clock
+            "test-service-token-for-unit-tests-only-123456789", request=request, now_ms=clock
         )
         return report, calls
 
