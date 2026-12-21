@@ -10,6 +10,28 @@ const statuses=new Set([
  'never_checked','bridge_unconfigured','site_auth_denied','upstream_unavailable',
  'invalid_contract','site_receipt_missing','site_readback_mismatch','catalog_received'
 ]);
+// Validate the optional private D1-backed counter independently of route admission.
+function validateFreeRequestCounter(row,now){
+ const q=row.free_model_daily_requests;
+ if(q==null)return false;
+ const fields=['used','limit','remaining','observed_at','resets_at','source','scope'];
+ if(row.provider!=='openrouter'||row.catalog_source!=='direct_provider'||
+    row.status!=='catalog_received'||row.freshness!=='fresh'||
+    row.direct_setup_blocker!==null||typeof q!=='object'||Array.isArray(q)||
+    Object.keys(q).length!==fields.length||!fields.every(k=>Object.hasOwn(q,k))||
+    !Number.isSafeInteger(q.used)||!Number.isSafeInteger(q.limit)||
+    !Number.isSafeInteger(q.remaining)||q.limit<1||q.limit>10000000||
+    q.used<0||q.remaining<0||q.used+q.remaining!==q.limit||
+    !Number.isSafeInteger(q.observed_at)||q.observed_at<=0||
+    typeof row.checked_at!=='string'||Date.parse(row.checked_at)!==q.observed_at||
+    !Number.isSafeInteger(q.resets_at)||
+    q.resets_at!==(Math.floor(q.observed_at/86400000)+1)*86400000||
+    q.source!=='authenticated_openrouter_key_free_model_daily_requests'||
+    q.scope!=='provider_account')
+  throw Error('catalog_bridge_readback_invalid');
+ // The counter can expire in transit; never report it current after expiry.
+ return q.observed_at<=now&&now-q.observed_at<=15*60000&&now<q.resets_at;
+}
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=delay}={}){
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('reader_secret_missing');
@@ -46,6 +68,8 @@ export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=del
     !Number.isInteger(data.direct_catalog_received_count)||
     data.direct_catalog_received_count<0||data.direct_catalog_received_count>9)
    throw Error('catalog_bridge_readback_invalid');
+  let openRouterCounterAvailable=false;
+  const observedNow=Date.now();
   for(let i=0;i<9;i++){
    const row=data.providers[i];
    if(row?.provider!==CATALOG_PROVIDERS[i]||!statuses.has(row.status)||
@@ -66,6 +90,8 @@ export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=del
       row.models.some(m=>typeof m!=='string'||m.length>200)||
       row.model_count!==row.models.length)
     throw Error('catalog_bridge_readback_invalid');
+   const counterAvailable=validateFreeRequestCounter(row,observedNow);
+   if(row.provider==='openrouter')openRouterCounterAvailable=counterAvailable;
   }
   const verified=data.providers.filter(p=>p.site_d1_verified&&p.freshness==='fresh').length;
   if(verified!==data.site_d1_verified_count)throw Error('catalog_bridge_readback_invalid');
@@ -83,6 +109,7 @@ export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=del
    catalog_sources:Object.fromEntries(data.providers.map(p=>[p.provider,p.catalog_source])),
    direct_error_categories:Object.fromEntries(data.providers.map(p=>[p.provider,p.direct_error_category])),
    direct_setup_blockers:Object.fromEntries(data.providers.map(p=>[p.provider,p.direct_setup_blocker])),
+   openrouter_free_request_counter_available:openRouterCounterAvailable,
    verified_online_inference_providers:0,
    catalog_only:true,mac_required:false};
  }

@@ -4,6 +4,20 @@
 import {githubAppConfigured,mintGithubReadToken,readGithubReviewEvidence} from './github-app.mjs';
 const KEY=/^cloud-discovery-((?:run|issue|pr)-[1-9][0-9]{0,11})$/;
 const ALLOWED=new Set(['check_failed','newer_check_failed','issue_open','pull_open']);
+const STALE=new Set(['check_passed_now','check_other_outcome','newer_check_passed',
+ 'issue_closed','issue_assigned','issue_no_longer_labeled','pull_merged','pull_closed',
+ 'pull_now_draft','pull_assigned','pull_recently_active']);
+
+// Only explicit, verified non-actionable evidence may permanently consume a job.
+// A running CI check, unverifiable PR timestamp or unknown result is retryable
+// metadata uncertainty, not a terminal conclusion. No inference is authorized.
+export function classifyDiscoveryEvidence(evidence){
+ const reason=evidence?.state;
+ if(ALLOWED.has(reason))return {state:'actionable',reason};
+ if(STALE.has(reason))return {state:'stale',reason};
+ return {state:'unavailable'};
+}
+
 export async function verifyDiscoveryJobFreshness(env,taskId,now=Date.now(),send=fetch){
  const match=KEY.exec(taskId||'');
  if(!match||!Number.isSafeInteger(now)||now<1||!githubAppConfigured(env))
@@ -11,7 +25,7 @@ export async function verifyDiscoveryJobFreshness(env,taskId,now=Date.now(),send
  try{
   const token=await mintGithubReadToken(env,now,send);
   const evidence=await readGithubReviewEvidence(token,match[1],send,now);
-  return {state:ALLOWED.has(evidence.state)?'actionable':'stale',reason:evidence.state};
+  return classifyDiscoveryEvidence(evidence);
  }catch{
   return {state:'unavailable'};
  }

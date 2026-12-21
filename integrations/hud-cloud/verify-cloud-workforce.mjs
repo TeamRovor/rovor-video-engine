@@ -37,11 +37,23 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
  if(schedule?.source!=='cloudflare_scheduled_event'||!Array.isArray(schedule.recent_ticks)||
     schedule.recent_ticks.length>12)throw Error('native_schedule_readback_invalid');
  const tick=schedule.last_tick;
- if(tick!==null&&(!Number.isSafeInteger(tick?.scheduled_at)||tick.scheduled_at<=0||
-    typeof tick.result_state!=='string'||!/^[a-z0-9_]{1,80}$/.test(tick.result_state)||
-    ![0,1].includes(tick.inference_completed)||![0,1].includes(tick.dispatch_reported)))
+ const tickFields=['scheduled_at','started_at','finished_at','result_state','http_status',
+  'dispatch_reported','job_id','inference_completed'];
+ const validTick=t=>t&&Number.isSafeInteger(t.scheduled_at)&&t.scheduled_at>0&&
+    Number.isSafeInteger(t.started_at)&&t.started_at>=t.scheduled_at&&
+    Number.isSafeInteger(t.finished_at)&&t.finished_at>=t.started_at&&t.finished_at<=now+120000&&
+    typeof t.result_state==='string'&&/^[a-z0-9_]{1,80}$/.test(t.result_state)&&
+    Number.isInteger(t.http_status)&&t.http_status>=100&&t.http_status<=599&&
+    [0,1].includes(t.inference_completed)&&[0,1].includes(t.dispatch_reported);
+ if(schedule.recent_ticks.some(t=>!validTick(t))||
+    (schedule.recent_ticks.length===0?tick!==null:
+     !validTick(tick)||tickFields.some(k=>tick[k]!==schedule.recent_ticks[0][k])))
   throw Error('native_schedule_receipt_invalid');
- const exactItems=data.items.filter(x=>x.provider==='google-gemini-cloud'&&
+ const exactItems=data.items.filter(x=>x.state==='needs_review'&&
+    /^[a-z0-9][a-z0-9-]{0,149}$/.test(x.id)&&
+    Number.isSafeInteger(x.started_at)&&x.started_at>0&&
+    Number.isSafeInteger(x.finished_at)&&x.finished_at>=x.started_at&&
+    x.finished_at<=now+120000&&x.provider==='google-gemini-cloud'&&
     x.requested_model===data.configured_model&&x.actual_model===data.configured_model&&
     typeof x.output_sha256==='string'&&/^[a-f0-9]{64}$/.test(x.output_sha256)&&
     Number.isSafeInteger(x.tokens_input)&&x.tokens_input>=0&&
@@ -99,7 +111,9 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
   passed_reviews:data.items.filter(x=>x.human_review==='passed').length,
   recurring_authorized:data.recurring_execution_authorized===true,
   native_tick_observed:tick!==null,last_native_tick_at:tick?new Date(tick.scheduled_at).toISOString():null,
-  last_native_tick_state:tick?.result_state??null,last_native_inference_completed:tick?.inference_completed===1,
+  last_native_tick_state:tick?.result_state??null,
+  last_native_inference_reported:tick?.inference_completed===1,
+  last_native_inference_completed:tick!==null&&nativeMatches.includes(schedule.recent_ticks[0]),
   exact_job_token_receipts:exact,
   native_inference_receipts_matched:new Set(nativeMatches.map(t=>t.job_id)).size,
   admission_snapshot:{source:admission.source,observed_at:new Date(admission.observed_at).toISOString(),

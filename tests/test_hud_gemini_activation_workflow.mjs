@@ -42,3 +42,23 @@ test('missing/incorrect Gemini route fails closed without inference',async()=>{
   await assert.rejects(()=>verifyGemini({reader,route,send,pause:async()=>{},log:()=>{}}),/gemini_not_advertised/);
   assert.equal(submits,10);
 });
+
+test('wrong catalog source and malformed model list never authorize a Gemini submission',async()=>{
+  for(const catalog of [
+    {source:'google_gemini_cloud_direct',online:true,models:[route]},
+    {source:'omniroute_outbound_bridge',online:true,models:route},
+    {source:'omniroute_outbound_bridge',online:true,models:{}},
+    null
+  ]){
+    let reads=0,submits=0;
+    const send=async(url,init)=>{
+      if(init.method==='POST'){submits++;throw Error('unexpected submission');}
+      reads++;
+      return json(catalog);
+    };
+    await assert.rejects(()=>verifyGemini({reader,route,send,pause:async()=>{},log:()=>{}}),
+      /gemini_not_advertised_by_live_omniroute_relay/);
+    assert.equal(reads,10);
+    assert.equal(submits,0);
+  }
+});

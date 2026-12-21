@@ -1219,6 +1219,19 @@
         "hosted-ci"
       ],
       "objective": "reduce-repeat-work"
+    },
+    "cloud-daily-qa-design-20261205": {
+      "lane": "operations",
+      "requires": [],
+      "objective": "reduce-repeat-work"
+    },
+    "cloud-canary-retry-evidence-20261221": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }

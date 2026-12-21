@@ -91,3 +91,36 @@ test('quota report only counts recent active account limits and verified resets'
  assert.equal(JSON.stringify(r).includes('hidden'),false);
  assert.equal(reduceProviderQuota(p,{}, {now}).records.length,0);
 });
+
+test('duplicate gateway account IDs cannot certify quota for any ambiguous slot',()=>{
+ const now=Date.parse('2026-12-05T09:00:00Z');
+ const providers={connections:[
+   {provider:'groq',id:'shared',isActive:true},
+   {provider:'openrouter',id:'shared',isActive:true},
+   {provider:'groq',id:'duplicate',isActive:true},
+   {provider:'groq',id:'duplicate',isActive:false},
+   {provider:'groq',id:'unique',isActive:true}
+ ]};
+ const entry={fetchedAt:new Date(now-60000).toISOString(),quotas:{m:{used:2,total:10}}};
+ const result=reduceProviderQuota(providers,{caches:{shared:entry,duplicate:entry,unique:entry}},{now});
+ assert.equal(result.counts.configured,5);
+ assert.equal(result.counts.with_limits,1);
+ assert.deepEqual(result.records.map(r=>[r.provider,r.account_slot,r.remaining]),[['groq',4,8]]);
+});
+
+test('quota reset aliases must be valid, consistent and after the observation',()=>{
+ const now=Date.parse('2026-12-05T09:00:00Z'),future=now+60000;
+ const providers={connections:[{provider:'openrouter',id:'a',isActive:true}]};
+ const q={used:2,total:10};
+ const caches={a:{fetchedAt:new Date(now+120000).toISOString(),quotas:{
+   absent:{...q}, malformed:{...q,resetAt:'not-a-date'},
+   conflicting:{...q,resetAt:future+120000,reset_at:future+180000},
+   beforeObservation:{...q,resetAt:future},
+   matching:{...q,resetAt:future+180000,reset_at:new Date(future+180000).toISOString()},
+   malformedAlias:{...q,resetAt:future+180000,resetsAt:false}
+ }}};
+ const result=reduceProviderQuota(providers,{caches},{now});
+ assert.deepEqual(result.records.map(r=>r.model_id),['absent','matching']);
+ assert.equal(result.records[0].reset_at,null);
+ assert.equal(result.records[1].reset_at,new Date(future+180000).toISOString());
+});

@@ -132,3 +132,22 @@ test('reject scheduled bundle without its journaled migration and symlink redire
  assert.throws(()=>upgradeRegisteredSite(other),/redirected_site/);
  assert.deepEqual(fs.readdirSync(outside),[]);
 });
+
+test('compiled private Site canary retains runtime model compatibility gate',async()=>{
+ const refreshed=upgradeSiteBundle(oldOperations,modules).code;
+ const scheduled=upgradeSiteBundle(oldScheduled,modules).code;
+ for(const code of [refreshed,scheduled]){
+  const exposed=code+'\nexport const testCanary = __cloud.canary;\n';
+  const {testCanary}=await import('data:text/javascript;base64,'+Buffer.from(exposed).toString('base64'));
+  const fetcher=()=>{assert.fail('denied canary must not reach a provider');};
+  const env={GEMINI_API_KEY:'synthetic-key-not-a-secret',CLOUDFLARE_AI_API_KEY:'synthetic-key-not-a-secret',GROQ_API_KEY:'synthetic-key-not-a-secret'};
+  for(const [provider,model,reason] of [
+   ['gemini','models/gemini-2.5-flash-lite','provider_model_id_mismatch'],
+   ['cloudflare-ai','llama-3.2-3b-instruct','provider_model_id_mismatch'],
+   ['groq','openai/gpt-oss-20b','eligibility_unverified']
+  ]){
+   assert.deepEqual(await testCanary({provider,cfg:{enabled:true,model},env,fetcher}),
+    {status:'denied',reason,provider});
+  }
+ }
+});

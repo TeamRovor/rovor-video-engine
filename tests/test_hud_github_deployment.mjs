@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {privateSecretFailureField,buildHudSecretPayload} from '../integrations/hud-cloud/private-worker-secret-payload.mjs';
+import {directCatalogSetupBlocker,directProviderCatalog} from '../integrations/hud-cloud/direct-provider-catalog.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
@@ -40,6 +42,51 @@ test('release context and distinct credentials fail closed, no bypass with PR br
     ROVOR_HUD_READER_TOKEN: secrets.ROVOR_HUD_WRITER_TOKEN}), /independent/);
   assert.throws(() => validateDeploymentSecrets({...secrets,
     ROVOR_HUD_D1_ID: 'REPLACE_WITH_PROVISIONED_D1_ID'}), /provisioned_d1/);
+});
+
+test('release quarantines invalid optional OpenRouter catalog keys without installing them', async () => {
+  const field='ROVOR_CLOUD_OPENROUTER_API_KEY';
+  const good='synthetic-openrouter-'+'a'.repeat(40);
+  assert.equal(validateDeploymentSecrets({...secrets,[field]:''}),true);
+  assert.equal(buildHudSecretPayload({...secrets,[field]:''}).OPENROUTER_CATALOG_QUARANTINED,undefined);
+  const valid=buildHudSecretPayload({...secrets,[field]:good});
+  assert.equal(valid.OPENROUTER_API_KEY,good);
+  assert.equal(valid.OPENROUTER_CATALOG_QUARANTINED,'false');
+  for(const bad of ['short','a'.repeat(40)+'\n','a'.repeat(513),secrets.ROVOR_HUD_READER_TOKEN]){
+    const warnings=[],env={...secrets,[field]:bad};
+    assert.equal(validateDeploymentSecrets(env,x=>warnings.push(x)),true);
+    const payload=buildHudSecretPayload(env);
+    assert.equal(payload.OPENROUTER_API_KEY,undefined);
+    assert.equal(payload.OPENROUTER_CATALOG_QUARANTINED,'true');
+    assert.equal(warnings.length,1);
+    assert.equal(warnings[0].includes(bad),false);
+    const installed={OPENROUTER_API_KEY:good,...payload};
+    assert.equal(directCatalogSetupBlocker(installed,'openrouter'),'no_provider_key');
+    const result=await directProviderCatalog(installed,'openrouter',()=>{throw Error('unexpected network');});
+    assert.equal(result.status,'unconfigured');
+    assert.equal(result.error_category,'no_provider_key');
+    assert.equal(directCatalogSetupBlocker({...installed,...valid},'openrouter'),null);
+    assert.equal(directCatalogSetupBlocker({...installed,OPENROUTER_CATALOG_QUARANTINED:'unexpected'},'openrouter'),'no_provider_key');
+  }
+  assert.throws(()=>validateDeploymentSecrets({...secrets,[field]:'short',ROVOR_HUD_OWNER_TOKEN:'short'}),{message:'invalid_private_secret_configuration'});
+});
+
+test('private deployment rejects invalid config with only fixed field identifiers', () => {
+  const fields = ['ROVOR_CLOUD_MISTRAL_API_KEY','ROVOR_CLOUD_NVIDIA_API_KEY',
+    'ROVOR_CLOUD_COHERE_API_KEY','ROVOR_CLOUD_SAMBANOVA_API_KEY',
+    'ROVOR_CLOUD_HUGGINGFACE_API_KEY',
+    'ROVOR_CLOUD_CLOUDFLARE_AI_API_KEY','ROVOR_GHOST_SERVICE_TOKEN',
+    'ROVOR_HUD_OWNER_TOKEN','ROVOR_GITHUB_PATCH_SCOPE_VERIFIED_AT'];
+  for (const field of fields) {
+    assert.throws(() => validateDeploymentSecrets({...secrets,[field]:'synthetic-invalid-value'}),
+      error => error.message === 'invalid_private_secret_configuration' &&
+        privateSecretFailureField(error) === field &&
+        !JSON.stringify(error).includes('synthetic-invalid-value'));
+  }
+  assert.throws(() => validateDeploymentSecrets({...secrets,ROVOR_GITHUB_APP_ID:'invalid'}),
+    error => privateSecretFailureField(error) === 'ROVOR_GITHUB_APP_CREDENTIALS');
+  assert.equal(privateSecretFailureField(new Error('unrelated')), null);
+  assert.equal(privateSecretFailureField({field:'untrusted'}), null);
 });
 
 test('readback refuses insecure, redirected, userinfo or mixed-origin URLs', () => {

@@ -13,7 +13,10 @@ function safe(root,relative) {
   let current=root;if(fs.lstatSync(root).isSymbolicLink())throw Error('redirected_site');
   for(const part of relative.split('/')){
     current=path.join(current,part);
-    if(fs.existsSync(current)&&fs.lstatSync(current).isSymbolicLink())throw Error('redirected_site');
+    // existsSync follows symlinks and misses dangling migration targets.
+    // Reject links during planning, before either migration or bundle is written.
+    try{if(fs.lstatSync(current).isSymbolicLink())throw Error('redirected_site');}
+    catch(error){if(error?.code!=='ENOENT')throw error;}
   }
   return current;
 }

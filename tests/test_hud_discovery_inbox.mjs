@@ -109,3 +109,22 @@ test('missing D1 table fails closed instead of silently using visible inbox coun
  assert.equal((await discoveryStatus(unavailable,NOW)).status,503);
  assert.equal((await handle(request('POST','/api/hud/discovery',idea(9)),{...e,DB:unavailable},NOW)).status,503);
 });
+
+ 
+// The inbox is immutable per discovery key; a false stale verdict would
+// permanently consume the only eligible job even though GitHub is uncertain.
+test('discovery preflight preserves unattempted jobs on temporary or unknown evidence',async()=>{
+ const {classifyDiscoveryEvidence}=await import('../integrations/hud-cloud/discovery-preflight.mjs');
+ for(const state of ['check_in_progress','pull_freshness_unverified','future_unknown_state',null,undefined,{}]){
+  assert.deepEqual(classifyDiscoveryEvidence({state}),{state:'unavailable'});
+ }
+ assert.deepEqual(classifyDiscoveryEvidence(null),{state:'unavailable'});
+ for(const reason of ['check_failed','newer_check_failed','issue_open','pull_open']){
+  assert.deepEqual(classifyDiscoveryEvidence({state:reason}),{state:'actionable',reason});
+ }
+ for(const reason of ['check_passed_now','check_other_outcome','newer_check_passed',
+  'issue_closed','issue_assigned','issue_no_longer_labeled','pull_merged','pull_closed',
+  'pull_now_draft','pull_assigned','pull_recently_active']){
+  assert.deepEqual(classifyDiscoveryEvidence({state:reason}),{state:'stale',reason});
+ }
+});

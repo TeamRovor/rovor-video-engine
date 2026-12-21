@@ -60,6 +60,34 @@ test('Read-only Groq catalogue probes once per minute and reports real header sc
   assert.equal(stale.catalog.requests_per_day,null,'expired quota must never look live');
   assert.equal(stale.catalog.model_present,null);
 });
+test('Catalog quota expires independently at provider reset and token minute boundary',async()=>{
+  const env=e();let calls=0;
+  const upstream=async()=>{calls++;return catalog();};
+  const snapshot=async(at)=>await(await handle(req('/api/chat/groq/status'),env,at,async()=>{
+    throw Error('readback must not call provider');
+  })).json();
+  await handle(req(),env,NOW,upstream);
+  const before=await snapshot(NOW+7659);
+  assert.equal(before.catalog.tokens_per_minute.remaining,7470);
+  const reset=await snapshot(NOW+7660);
+  assert.equal(reset.catalog.state,'catalog_received');
+  assert.equal(reset.catalog.model_present,true);
+  assert.equal(reset.catalog.tokens_per_minute,null);
+  assert.equal(reset.catalog.requests_per_day.remaining,975);
+  assert.equal(reset.ready,false);
+  assert.equal(calls,1);
+
+  const env2=e();
+  await handle(req(),env2,NOW,async()=>Response.json({data:[{id:'openai/gpt-oss-20b'}]},
+    {headers:{...headers(),'x-ratelimit-reset-tokens':'2m','x-ratelimit-reset-requests':'30s'}}));
+  const aged=await(await handle(req('/api/chat/groq/status'),env2,NOW+60001,async()=>{
+    throw Error('readback must not call provider');
+  })).json();
+  assert.equal(aged.catalog.state,'catalog_received');
+  assert.equal(aged.catalog.tokens_per_minute,null);
+  assert.equal(aged.catalog.requests_per_day,null);
+});
+
 test('Missing keys and viewer auth fail closed without any Groq request',async()=>{
   let calls=0;const fetcher=async()=>{calls++;throw Error('unapproved call')};
   const missing=await(await handle(req(),e(false),NOW,fetcher)).json();
