@@ -6310,6 +6310,23 @@
         "kind": "checklist",
         "prompt": "Draft exactly one adversarial acceptance test for a cloud AI workforce using this UTC window: {{RUN_WINDOW_UTC}}. Choose the topic by the weekday in that timestamp: Monday STOP before dispatch; Tuesday expired zero-cost eligibility; Wednesday mismatched requested versus actual model; Thursday duplicate immutable job ID; Friday exhausted quota; Saturday stale HUD evidence; Sunday owner review before delivery. Include one concrete setup with synthetic data, one action, expected fail-closed outcome, and measurable assertions. Give a short test name and pseudocode suitable for a developer to implement. Under 250 words. This is a test-design draft, not a test run or a current production finding. Do not claim access to source, accounts, secrets, live data or results; make no calls or changes. Human review only."
       }
+    },
+    {
+      "id": "cloud-canary-retry-evidence-20261221",
+      "title": "Retain provider retry deadlines and distinguish unresolved canary holds on PR #255",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ROVOR Astra 20261221-0715",
+      "branch": "fix/ghost-cloud-canary-whitespace-20261027",
+      "scopes": [
+        "integrations/ghost-cloud/canary-preflight.mjs",
+        "tests/test_ghost_cloud_canary_preflight.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-21T07:22:24Z",
+      "next_update": "After focused Node 24 SQLite tests and exact branch readback",
+      "next_action": "Continue #255 on the existing branch. Verify 429 handling without real inference or changes to production holds.",
+      "acceptance": "Retain valid Retry-After evidence, fail closed on missing or unsafe evidence, keep operator control, STOP and consumed IDs intact. Exercise long delays and held shared pools in SQLite. No automatic retry or live admission."
     }
   ]
 }
