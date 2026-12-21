@@ -6315,7 +6315,7 @@
       "id": "cloud-canary-retry-evidence-20261221",
       "title": "Retain provider retry deadlines and distinguish unresolved canary holds on PR #255",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Amar / ROVOR Astra 20261221-0715",
       "branch": "fix/ghost-cloud-canary-whitespace-20261027",
       "scopes": [
@@ -6323,10 +6323,25 @@
         "tests/test_ghost_cloud_canary_preflight.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-21T07:22:24Z",
-      "next_update": "After focused Node 24 SQLite tests and exact branch readback",
-      "next_action": "Continue #255 on the existing branch. Verify 429 handling without real inference or changes to production holds.",
-      "acceptance": "Retain valid Retry-After evidence, fail closed on missing or unsafe evidence, keep operator control, STOP and consumed IDs intact. Exercise long delays and held shared pools in SQLite. No automatic retry or live admission."
+      "updated_at": "2026-12-21T08:03:23.529Z",
+      "next_action": "Owner review of draft PR #255 and private Site integration remain separate. Review the existing OpenRouter hold without replaying the failed job. No live route was enabled.",
+      "acceptance": "Retain valid Retry-After evidence, fail closed on missing or unsafe evidence, keep operator control, STOP and consumed IDs intact. Exercise long delays and held shared pools in SQLite. No automatic retry or live admission.",
+      "evidence": [
+        {
+          "commit": "057afff73799191319e5018794ef1491857c347b",
+          "platform": "macOS Node v24.22.0 and GitHub Actions Ubuntu Node 24",
+          "check": "node --test tests/test_ghost_cloud_operations.mjs tests/test_ghost_cloud.mjs tests/test_ghost_cloud_canary_preflight.mjs tests/test_ghost_cloud_site_upgrade.mjs tests/test_hud_verified_quota.mjs",
+          "result": "128 tests passed locally and on the hosted HUD check. Six new 429 regressions passed. All three PR and push runs green. Draft source only, no production activation.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/255"
+        },
+        {
+          "commit": "057afff73799191319e5018794ef1491857c347b",
+          "platform": "GitHub Actions Ubuntu Node 24 and Python",
+          "check": "python3 tools/project_loop.py check and python3 tools/task_routing_pair.py --check",
+          "result": "185 paired records validated. Runtime checks 50751256167 and 50751251209 passed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50751256068"
+        }
+      ]
     }
   ]
 }
