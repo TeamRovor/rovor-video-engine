@@ -223,3 +223,180 @@ test('exact marker without positive provider usage is not verified, and canary I
   assert.equal(sent,1);
  }
 });
+
+test('canary accepts an exact whitespace-padded marker only with positive usage',async()=>{
+ const {env,sqlite}=setup(),cfg=config('openrouter'),a=approval('openrouter',cfg);
+ const out=await runCanary({provider:'openrouter',cfg,env,approval:a,now:NOW,
+  fetcher:async()=>success(' \n  '+marker(a)+'  \r\n',cfg.model)});
+ assert.equal(out.status,'needs_review');
+ assert.equal(out.actual_model,cfg.model);
+ assert.equal(out.tokens_input,17);
+ assert.equal(out.tokens_output,9);
+ assert.match(out.canary_sha256,/^[a-f0-9]{64}$/);
+ assert.equal(out.human_review,'not_recorded');
+ assert.equal(sqlite.prepare('SELECT output FROM ghost_cloud_attempts').get().output,null);
+});
+
+test('whitespace tolerance rejects prose, markup, wrong markers and non-string content',async()=>{
+ for(const transform of [m=>'Here is '+m,m=>'\x60'+m+'\x60',m=>m+' extra',m=>m.replace('CANARY','CANARX'),()=>null,()=>42]){
+  const {env,sqlite}=setup(),cfg=config(),a=approval();
+  const out=await runCanary({provider:'groq',cfg,env,approval:a,now:NOW,
+   fetcher:async()=>success(transform(marker(a)),cfg.model)});
+  assert.equal(out.status,'failed');
+  assert.equal(out.reason,'canary_mismatch');
+  assert.equal(out.canary_sha256,null);
+  assert.equal(sqlite.prepare('SELECT output FROM ghost_cloud_attempts').get().output,null);
+ }
+});
+
+test('whitespace-padded exact marker cannot bypass absent or zero token usage',async()=>{
+ for(const usage of [undefined,{prompt_tokens:0,completion_tokens:9},{prompt_tokens:17,completion_tokens:0}]){
+  const {env,sqlite}=setup(),cfg=config('openrouter'),a=approval('openrouter',cfg);
+  const out=await runCanary({provider:'openrouter',cfg,env,approval:a,now:NOW,
+   fetcher:async()=>Response.json({model:cfg.model,choices:[{message:{content:' '+marker(a)+'\n'},finish_reason:'stop'}],...(usage?{usage}:{})})});
+  assert.equal(out.status,'failed');
+  assert.equal(out.reason,'usage_unverified');
+  assert.equal(out.canary_sha256,null);
+  assert.equal(out.canary_at,null);
+  assert.equal(out.human_review,'not_recorded');
+  const row=sqlite.prepare('SELECT status,error_code,output FROM ghost_cloud_attempts').get();
+  assert.equal(row.status,'failed');
+  assert.equal(row.error_code,'usage_unverified');
+  assert.equal(row.output,null);
+ }
+});
+
+test('unconfirmed final D1 write cannot authorize a canary or replay its consumed ID',async()=>{
+ for(const failure of ['IGNORE','ABORT']){
+  const {env,sqlite}=setup(),cfg=config(),a=approval();
+  const action=failure==='IGNORE'?'RAISE(IGNORE)':"RAISE(ABORT,'test write failure')";
+  sqlite.exec(`CREATE TRIGGER block_terminal_receipt BEFORE UPDATE ON ghost_cloud_attempts
+   WHEN OLD.status='running' BEGIN SELECT ${action}; END;`);
+  let calls=0;
+  const options={provider:'groq',cfg,env,approval:a,now:NOW,clock:()=>NOW,
+   fetcher:async()=>{calls++;return success(marker(a),cfg.model);}};
+  const first=await runCanary(options);
+  assert.equal(first.status,'uncertain',failure);
+  assert.equal(first.reason,'canary_receipt_unconfirmed');
+  assert.equal(first.canary_sha256,null);
+  assert.equal(first.canary_at,null);
+  assert.equal(first.human_review,'not_recorded');
+  assert.equal(sqlite.prepare('SELECT status FROM ghost_cloud_attempts').get().status,'running');
+  const retry=await runCanary(options);
+  assert.equal(retry.reason,'canary_id_used');
+  assert.equal(calls,1);
+ }
+});
+
+const dayMs=86400000;
+async function limited(retryAfter,{received=NOW+3500,serverDate,body=null}={}){
+ const {env,sqlite}=setup(),cfg=config('openrouter'),a=approval('openrouter',cfg);
+ const headers=new Headers();
+ if(retryAfter!==null)headers.set('Retry-After',retryAfter);
+ if(serverDate!==undefined)headers.set('Date',serverDate);
+ let sent=0;
+ const result=await runCanary({provider:'openrouter',cfg,env,approval:a,now:NOW,clock:()=>received,
+  fetcher:async()=>{sent++;return new Response(body,{status:429,headers});}});
+ assert.equal(sent,1);
+ assert.equal(result.status,'failed');
+ assert.equal(result.reason,'rate_limited');
+ assert.equal(result.canary_sha256,null);
+ assert.equal(result.canary_at,null);
+ const row=sqlite.prepare('SELECT retry_after,output FROM ghost_cloud_attempts WHERE job_id=?').get(a.canary_id);
+ assert.equal(row.output,null);
+ assert.equal(row.retry_after,result.pool_retry_after);
+ return {env,sqlite,cfg,a,received,result};
+}
+
+test('429 delays start at observation, last beyond a day and cannot replay the original approval',async()=>{
+ const {env,sqlite,cfg,a,received,result}=await limited('90000');
+ const end=received+90000000;
+ assert.equal(result.provider_retry_after,end);
+ assert.equal(result.pool_retry_after,end);
+ let calls=0;
+ async function probe(at,canary_id,provider='openrouter'){
+  const fresh=config(provider,{pool:cfg.pool,verified_at:at-1,valid_until:at+60000});
+  const permit=approval(provider,fresh,{canary_id,approved_at:at-1,expires_at:at+60000});
+  return runCanary({provider,cfg:fresh,env,approval:permit,now:at,clock:()=>at,
+   fetcher:async()=>{calls++;return success(marker(permit),fresh.model);}});
+ }
+ const denied=await probe(end-1,'canary-groq-held','groq');
+ assert.equal(denied.reason,'shared_pool_or_stop_admission');
+ assert.equal(denied.pool_retry_after,end);
+ assert.equal((await probe(end,a.canary_id)).reason,'canary_id_used');
+ assert.equal(calls,0);
+ sqlite.exec('UPDATE ghost_cloud_control SET enabled=0');
+ assert.equal((await probe(end,'canary-openrouter-stopped')).reason,'stopped');
+ sqlite.exec('UPDATE ghost_cloud_control SET enabled=1');
+ assert.equal((await probe(end,'canary-openrouter-fresh')).status,'needs_review');
+ assert.equal(calls,1);
+ assert.equal(sqlite.prepare('SELECT retry_after FROM ghost_cloud_attempts WHERE job_id=?').get(a.canary_id).retry_after,end);
+});
+
+test('429 keeps the provider deadline separate from expiry of all prior eligibility',async()=>{
+ const {received,result}=await limited('60');
+ assert.equal(result.provider_retry_after,received+60000);
+ assert.equal(result.pool_retry_after,received+dayMs);
+ const httpDate=new Date(NOW+2*dayMs).toUTCString();
+ const byDate=await limited(httpDate);
+ assert.equal(byDate.result.pool_retry_after,Date.parse(httpDate));
+ const serverDate=new Date(NOW-300000).toUTCString();
+ const skew=await limited(httpDate,{serverDate});
+ assert.equal(skew.result.pool_retry_after,skew.received+Date.parse(httpDate)-Date.parse(serverDate));
+});
+
+test('ambiguous 429s keep an indefinite operator hold, including after fresh quota evidence',async()=>{
+ for(const raw of [null,'','0','-8','+2','7.5','1e5','0x12','90000, 100000','99999999999999999999',
+   new Date(NOW-10000).toUTCString(),'Mon, 31 Feb 2099 00:00:00 GMT','2099-02-05']){
+  const {env,cfg,result}=await limited(raw);
+  assert.equal(result.provider_retry_after,null,String(raw));
+  assert.equal(result.pool_retry_after,Number.MAX_SAFE_INTEGER);
+  assert.equal(result.operator_review_required,true);
+  const later=NOW+10*dayMs;
+  const fresh={...cfg,verified_at:later,valid_until:later+60000};
+  const permit=approval('openrouter',fresh,{canary_id:'canary-openrouter-another',approved_at:later,expires_at:later+60000});
+  let calls=0;
+  const held=await runCanary({provider:'openrouter',cfg:fresh,env,approval:permit,now:later,clock:()=>later,
+   fetcher:async()=>{calls++;throw Error('pool should remain held');}});
+  assert.equal(held.reason,'shared_pool_or_stop_admission');
+  assert.equal(held.operator_review_required,true);
+  assert.equal(held.pool_retry_after,Number.MAX_SAFE_INTEGER);
+  assert.equal(calls,0);
+ }
+});
+
+test('body cleanup cannot discard an observed 429 or substitute a shorter wait',async()=>{
+ const body=new ReadableStream({cancel(){throw Error('cleanup failure');}});
+ const {received,result}=await limited('100000',{body});
+ assert.equal(result.pool_retry_after,received+100000000);
+});
+
+test('429 without a confirmed D1 update returns no deadline and leaves the claim blocked',async()=>{
+ const {env,sqlite}=setup(),cfg=config(),a=approval();
+ sqlite.exec("CREATE TRIGGER lost BEFORE UPDATE ON ghost_cloud_attempts BEGIN SELECT RAISE(IGNORE); END;");
+ let sent=0;
+ const opts={provider:'groq',cfg,env,approval:a,now:NOW,clock:()=>NOW,
+  fetcher:async()=>{sent++;return new Response(null,{status:429,headers:{'Retry-After':'90000'}});}};
+ const out=await runCanary(opts);
+ assert.equal(out.reason,'canary_receipt_unconfirmed');
+ assert.equal(out.pool_retry_after,undefined);
+ assert.equal(out.provider_retry_after,undefined);
+ assert.equal((await runCanary(opts)).reason,'canary_id_used');
+ assert.equal(sqlite.prepare('SELECT status FROM ghost_cloud_attempts').get().status,'running');
+ assert.equal(sent,1);
+});
+
+test('a failed hold readback cannot convert the atomic refusal to an attempt',async()=>{
+ const {env,cfg,received}=await limited(null);
+ const original=env.DB.prepare;
+ env.DB.prepare=sql=>{
+  if(sql.startsWith('SELECT MAX(retry_after)'))throw Error('readback unavailable');
+  return original(sql);
+ };
+ let sent=0;
+ const a=approval('openrouter',cfg,{canary_id:'canary-openrouter-new'});
+ const out=await runCanary({provider:'openrouter',cfg,env,approval:a,now:received,clock:()=>received,
+  fetcher:async()=>{sent++;throw Error('held');}});
+ assert.deepEqual(out,{status:'denied',reason:'shared_pool_or_stop_admission',provider:'openrouter'});
+ assert.equal(sent,0);
+});

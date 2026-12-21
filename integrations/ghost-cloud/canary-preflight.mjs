@@ -58,6 +58,34 @@ async function sha256(text) {
  return [...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 
+// Accept only unambiguous delay-seconds or a round-tripping HTTP date. Never
+// expose raw provider headers, mistake a malformed value for a reset, or cap
+// a provider's requested wait at our rolling quota window.
+function retryDeadline(headers,received){
+ const raw=headers?.get?.('Retry-After');
+ if(!raw||!Number.isSafeInteger(received))return null;
+ let until;
+ if(/^\d+$/.test(raw)){
+   until=received+Number(raw)*1000;
+ }else{
+   until=Date.parse(raw);
+   if(!Number.isFinite(until)||new Date(until).toUTCString()!==raw||until<=received)return null;
+   const serverDate=headers.get('Date');
+   if(serverDate!==null){
+     const server=Date.parse(serverDate);
+     if(!Number.isFinite(server)||new Date(server).toUTCString()!==serverDate||server>=until)return null;
+     until+=Math.max(0,received-server);
+   }
+ }
+ return Number.isSafeInteger(until)&&until>received&&until<=8640000000000000?until:null;
+}
+
+function holdDetails(until){
+ return until===Number.MAX_SAFE_INTEGER
+   ?{pool_retry_after:until,operator_review_required:true}
+   :{pool_retry_after:until};
+}
+
 export async function runCanary({provider,cfg,env,approval,fetcher=(...args)=>globalThis.fetch(...args),now=Date.now(),clock=Date.now}) {
  const denied=preflight(provider,cfg,env,approval,now);
  if(denied)return {status:'denied',reason:denied,provider};
@@ -98,8 +126,17 @@ export async function runCanary({provider,cfg,env,approval,fetcher=(...args)=>gl
    now-DAY,cfg.pool,now-DAY,cfg.requests_per_day,
    cfg.pool,now-DAY,reservation,cfg.tokens_per_day,
    cfg.pool,now-cfg.min_interval_ms,now,cfg.pool,cfg.pool).first();
- if(!attempt)return {status:'denied',reason:'shared_pool_or_stop_admission',provider};
+ if(!attempt){
+   const denial={status:'denied',reason:'shared_pool_or_stop_admission',provider};
+   // Read only after the atomic refusal. Diagnostics never reopen the claim.
+   try{
+     const hold=await dbq(db,'SELECT MAX(retry_after) AS until FROM ghost_cloud_attempts WHERE pool=? AND retry_after>?',cfg.pool,now).first();
+     if(hold?.until)return {...denial,...holdDetails(hold.until)};
+   }catch{} // The refusal stands if secondary readback is unavailable.
+   return denial;
+ }
  let status='uncertain',error_code='transport_or_response_failure',actual_model=null;
+ let providerRetry=null;
  let tokens_input=null,tokens_output=null,canary_sha256=null,retry_after=null;
  // STOP is checked again after the atomic reservation and before any HTTPS request.
  if((await dbq(db,'SELECT enabled FROM ghost_cloud_control WHERE id=1').first())?.enabled!==1){
@@ -112,16 +149,24 @@ export async function runCanary({provider,cfg,env,approval,fetcher=(...args)=>gl
      const response=await fetcher(...requestFor(provider,requestCfg,env,prompt));
      if(!response.ok){
        error_code=response.status===429?'rate_limited':response.status===401||response.status===403?'auth_rejected':'upstream_http';
-       // A rate-limited canary cannot authorize more requests; require operator review.
-       if(response.status===429)retry_after=Number.MAX_SAFE_INTEGER;
-       status='failed';await response.body?.cancel();
+       if(response.status===429){
+         retry_after=Number.MAX_SAFE_INTEGER;
+         const received=Math.max(now,clock());
+         providerRetry=retryDeadline(response.headers,received);
+         // All previously issued route evidence expires within DAY. A finite
+         // wait must outlive it, so a 429 never reactivates an old approval.
+         if(providerRetry!==null&&received+DAY<=8640000000000000)retry_after=Math.max(providerRetry,received+DAY);
+       }
+       status='failed';
+       try{await response.body?.cancel();}catch{} // HTTP status is already final.
      }else{
        const data=await boundedResponse(response),choice=data?.choices?.[0];
        actual_model=typeof data?.model==='string'&&data.model.length<=200?data.model:null;
        tokens_input=count(data?.usage?.prompt_tokens);
        tokens_output=count(data?.usage?.completion_tokens);
        if(actual_model!==cfg.model){status='failed';error_code='model_mismatch';}
-       else if(choice?.finish_reason!=='stop'||choice?.message?.content!==marker){
+       else if(choice?.finish_reason!=='stop'||typeof choice?.message?.content!=='string'||
+        choice.message.content.trim()!==marker){
          status='failed';error_code='canary_mismatch';
        }else if(tokens_input===null||tokens_output===null||tokens_input<1||tokens_output<1){
          // A canary without exact positive provider token receipts cannot
@@ -134,12 +179,22 @@ export async function runCanary({provider,cfg,env,approval,fetcher=(...args)=>gl
      }
    }catch{status='uncertain';error_code='transport_or_response_failure';}
  }
- await dbq(db,`UPDATE ghost_cloud_attempts SET status=?,error_code=?,actual_model=?,
-   tokens_input=?,tokens_output=?,output=NULL,retry_after=?,finished_at=?
-   WHERE id=? AND status='running'`,
-   status,error_code,actual_model,tokens_input,tokens_output,retry_after,now,attemptId).run();
+ // Do not publish an eligibility-bearing proof until the immutable claim's
+ // terminal receipt has been durably confirmed. An uncertain write is never replayed.
+ let persisted=false;
+ try{
+   const receipt=await dbq(db,`UPDATE ghost_cloud_attempts SET status=?,error_code=?,actual_model=?,
+     tokens_input=?,tokens_output=?,output=NULL,retry_after=?,finished_at=?
+     WHERE id=? AND status='running'`,
+     status,error_code,actual_model,tokens_input,tokens_output,retry_after,now,attemptId).run();
+   persisted=receipt?.meta?.changes===1;
+ }catch{}
+ if(!persisted){
+   status='uncertain';error_code='canary_receipt_unconfirmed';canary_sha256=null;
+ }
  return {execution_source:'cloud_provider_canary',provider,requested_model:cfg.model,actual_model,
    status,reason:error_code,observed_at:now,tokens_input,tokens_output,
+   ...(persisted&&retry_after!==null?{provider_retry_after:providerRetry,...holdDetails(retry_after)}:{}),
    canary_sha256:status==='needs_review'?canary_sha256:null,
    canary_at:status==='needs_review'?now:null,job_id:approval.canary_id,
    human_review:'not_recorded'};
