@@ -678,6 +678,17 @@ async function refresh(clearNotice=true){
   nativeClock.textContent=validTick?tick.result_state.replaceAll('_',' ').toUpperCase():'NO RECEIPT';
   nativeDetail.textContent=validTick?'Native event '+formatTime(tick.scheduled_at)+
    (tick.inference_completed===1?' · completed job':' · no completed inference'):'No native cron receipt recorded';
+  if(data.execution_transport==='hosted_omniroute'){
+   const h=data.hosted_presence,now=Date.now();
+   const observed=h?.source==='authenticated_private_hosted_policy'&&Number.isSafeInteger(h.last_contact_at)&&
+     h.last_contact_at>0&&h.last_contact_at<=now&&h.inference_proven===false;
+   const live=observed&&h.contact_fresh===true&&now-h.last_contact_at<=120000;
+   nativeClock.textContent=live?(data.enabled?'RAILWAY CONTACT':'RAILWAY · STOPPED'):observed?'CONTACT STALE':'WAITING FOR HOST';
+   nativeDetail.textContent=observed?'Private policy contact '+formatTime(h.last_contact_at)+(live?' · worker polling':' · not current'):'No authenticated hosted contact recorded';
+   if(h?.route==='openrouter/google/gemma-4-31b-it:free'&&Number.isSafeInteger(h.last_route_verified_at)&&h.last_route_verified_at>0&&h.last_route_verified_at<=now)
+    nativeDetail.textContent+=' · free route proof '+formatTime(h.last_route_verified_at)+(h.route_proof_fresh===true&&now-h.last_route_verified_at<=300000?'':' (refreshes when work resumes)');
+   nativeDetail.textContent+=' · contact is not inference';
+  }
   standing.textContent=data.recurring_execution_authorized===true?'ARMED':'NOT ARMED';
   standing.title=data.recurring_execution_authorized===true?'Expires '+formatTime(data.standing_plan?.expires_at):
    'Recurring execution requires a reviewed PASS and standing owner authorization';

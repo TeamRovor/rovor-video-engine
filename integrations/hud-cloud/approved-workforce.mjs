@@ -6,6 +6,7 @@ import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs'
 import {validateJob} from '../ghost-cloud/runtime.mjs';
 import {cloudGeminiChat,geminiModelEvidence} from './cloud-gemini-chat.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
+import {hostedPresence} from './hosted-bootstrap.mjs';
 
 const MODEL='gemini-3.5-flash-lite';
 const MAX_DAILY=3;
@@ -250,6 +251,7 @@ export async function status(db,now=Date.now(),hosted=false){
   return {status:200,body:{source:'existing_cloudflare_hud_gemini_workforce',
     mac_required:false,enabled:gate.enabled===1,configured_model:MODEL,
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
+    hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
     recurring_execution_authorized:recurring,
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,

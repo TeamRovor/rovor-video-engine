@@ -103,10 +103,27 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
      slot>admission.observed_at+86400000:
     slot!==null)
   throw Error('workforce_admission_readback_inconsistent');
+ const h=data.hosted_presence;
+ const transport=data.execution_transport==='hosted_omniroute'?'hosted_omniroute':'direct_gemini';
+ let contactAt=null,routeAt=null,contactFresh=false,routeFresh=false;
+ if(transport==='hosted_omniroute'&&h!==null&&h!==undefined){
+  const validAt=t=>t===null||(Number.isSafeInteger(t)&&t>0&&t<=admission.observed_at);
+  if(h.source!=='authenticated_private_hosted_policy'||h.inference_proven!==false||
+    !validAt(h.last_contact_at)||!validAt(h.last_route_verified_at)||
+    h.contact_fresh!==(h.last_contact_at!==null&&admission.observed_at-h.last_contact_at<=120000)||
+    h.route_proof_fresh!==(h.last_route_verified_at!==null&&admission.observed_at-h.last_route_verified_at<=300000)||
+    h.route!==(h.last_route_verified_at===null?null:'openrouter/google/gemma-4-31b-it:free'))
+    throw Error('hosted_contact_readback_invalid');
+  contactAt=h.last_contact_at;routeAt=h.last_route_verified_at;
+  contactFresh=h.contact_fresh;routeFresh=h.route_proof_fresh;
+ }
  const exact=exactItems.length;
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
   writer_only_tick_verified:true,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
+  execution_transport:transport,hosted_contact_fresh:contactFresh,
+  hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
+  hosted_route_proof_fresh:routeFresh,hosted_last_route_verified_at:routeAt===null?null:new Date(routeAt).toISOString(),
   pending_reviews:admission.pending_reviews,
   passed_reviews:data.items.filter(x=>x.human_review==='passed').length,
   recurring_authorized:data.recurring_execution_authorized===true,

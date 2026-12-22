@@ -54,3 +54,23 @@ export async function activateBootstrap(env,body,now=Date.now()){
   return result.meta?.changes===1?ret(200,{activated:true,scope:'public_repository_only',stop_unchanged:true,inference_sent:false}):ret(409,{error:'bootstrap_policy_not_current'});
  }catch{return ret(503,{error:'bootstrap_activation_unconfirmed'});}
 }
+
+
+// Authenticated policy contact is separate from route admission and inference.
+// Throttle persisted observations to one per minute, never store credentials.
+export async function recordHostedContact(db,now=Date.now()){
+ if(!Number.isSafeInteger(now)||now<=0)return false;
+ await db.prepare(`INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)
+   ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at
+   WHERE observed_at<=excluded.observed_at-60000`).bind(now).run();
+ return true;
+}
+export async function hostedPresence(db,now=Date.now()){
+ const row=await db.prepare('SELECT observed_at FROM hud_hosted_worker_contact WHERE id=1').first();
+ const bootstrap=await db.prepare('SELECT activated_at,verified_at FROM hud_hosted_bootstrap_route WHERE id=1').first();
+ const observed=Number.isSafeInteger(row?.observed_at)&&row.observed_at>0&&row.observed_at<=now?row.observed_at:null;
+ const verified=Number.isSafeInteger(bootstrap?.activated_at)&&bootstrap.activated_at>0&&Number.isSafeInteger(bootstrap?.verified_at)&&bootstrap.verified_at>0&&bootstrap.verified_at<=now?bootstrap.verified_at:null;
+ return {source:'authenticated_private_hosted_policy',last_contact_at:observed,contact_fresh:observed!==null&&now-observed<=120000,
+   last_route_verified_at:verified,route_proof_fresh:verified!==null&&now-verified<=FRESH,
+   route:verified===null?null:BOOTSTRAP_ROUTE,inference_proven:false};
+}

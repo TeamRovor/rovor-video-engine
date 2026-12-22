@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
+import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE,recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
+import {status} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {policyResponse,claimHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
@@ -30,6 +31,27 @@ test('reject paid, different provider, fake route or unverified key',async()=>{
  assert.equal((await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:false},NOW)).status,400);
  const anon=await handle(new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/hosted-worker/bootstrap',{method:'POST',body:JSON.stringify(proof)}),f.env,NOW);
  assert.equal(anon.status,401);
+});
+test('hosted policy contact is throttled, expires separately, and never claims an inference',async()=>{
+ const f=setup();
+ assert.equal((await hostedPresence(f.DB,NOW)).last_contact_at,null);
+ await prepareBootstrap(f.env,proof,NOW,price());
+ await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ await recordHostedContact(f.DB,NOW);
+ await recordHostedContact(f.DB,NOW+10000);
+ let h=await hostedPresence(f.DB,NOW+10000);
+ assert.equal(h.last_contact_at,NOW);assert.equal(h.contact_fresh,true);
+ assert.equal(h.last_route_verified_at,NOW);assert.equal(h.inference_proven,false);
+ assert(!JSON.stringify(h).includes(id));assert(!JSON.stringify(h).includes(marker));
+ await recordHostedContact(f.DB,NOW+61000);
+ assert.equal((await hostedPresence(f.DB,NOW+61000)).last_contact_at,NOW+61000);
+ assert.equal((await hostedPresence(f.DB,NOW+182000)).contact_fresh,false);
+ await recordHostedContact(f.DB,NOW+360000);
+ const state=(await status(f.DB,NOW+360000,true)).body;
+ assert.equal(state.execution_transport,'hosted_omniroute');assert.equal(state.hosted_presence.contact_fresh,true);
+ assert.equal(state.hosted_presence.route_proof_fresh,false);assert.equal(state.hosted_presence.inference_proven,false);
+ assert.equal(state.enabled,false);assert.equal(state.items.length,0);
+ assert.equal((await status(f.DB,NOW+360000,false)).body.hosted_presence,null);
 });
 test('legacy Cloudflare compatibility accepts manual fetch but never follows or admits redirects',async()=>{
  const f=setup();let calls=0;

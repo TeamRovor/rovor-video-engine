@@ -15,7 +15,7 @@ import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
   from './approved-workforce.mjs';
-import {prepareBootstrap,activateBootstrap,bootstrapMode} from './hosted-bootstrap.mjs';
+import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from './hosted-workforce.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
@@ -417,7 +417,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(!allowed.has(op))return response(404,{error:'unknown_private_worker_operation'});
       const inner=new Request(url.origin+'/api/hud/workforce/hosted/'+op,{method:'POST',
         headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
-      return await handle(inner,env,now,fetcher);
+      const result=await handle(inner,env,now,fetcher);
+      // A successful policy call from the registered scoped companion proves
+      // contact with Cloudflare only. Never count it as a model/job receipt.
+      if(op==='policy'&&result.ok)try{await recordHostedContact(env.DB,now);}catch{}
+      return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
   }
   if(url.pathname==='/api/hud/omniroute/console-channel'){
