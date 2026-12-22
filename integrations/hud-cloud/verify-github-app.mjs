@@ -207,10 +207,10 @@ export async function verifyDeployedOwnerSession(env,send=fetch){
 // Verify the *deployed* private Worker after secret-bulk, not merely the
 // permission returned to GitHub's runner. No model requests or repository writes.
 // The exact single-repository App scope is checked separately by --patch-effective.
-export async function verifyGithubPatchWorker(env,send=fetch,{attempts=5,pause=delay,intervalMs=2000}={}){
+export async function verifyGithubPatchWorker(env,send=fetch,{attempts=16,pause=delay,intervalMs=4000}={}){
  const token=env?.ROVOR_HUD_READER_TOKEN;
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('private_reader_secret_missing');
- if(!Number.isInteger(attempts)||attempts<1||attempts>8)throw Error('invalid_patch_readback_attempts');
+ if(!Number.isInteger(attempts)||attempts<1||attempts>16)throw Error('invalid_patch_readback_attempts');
  const expectedEnabled=env.ROVOR_GITHUB_PATCH_ENABLED==='true';
  const expectedProof=env.ROVOR_GITHUB_PATCH_SCOPE_VERIFIED_AT;
  const enforceProof=expectedProof!==undefined;
@@ -254,7 +254,13 @@ export async function verifyGithubPatchWorker(env,send=fetch,{attempts=5,pause=d
     allowed_path_count:data.allowed_paths.length,allowlist_matches_deployment:true,
     permitted_action:'owner_approved_draft_pr_only',merges_allowed:false,
     repository_written_by_verifier:false};
-  if(attempt===attempts-1)throw Error('github_patch_worker_config_mismatch');
+  // Cloudflare secret-bulk creates an independent version. Wait for exact
+  // edge readback (never accept an old scope timestamp or loosen allowlists).
+  // Fixed safe booleans make a real mismatch diagnosable without paths/keys.
+  if(attempt===attempts-1){
+   const readiness=['write_scope_verified_at_deployment','configuration_complete_write_scope_unverified','write_scope_unavailable','disabled_by_owner','app_credentials_missing','allowlist_missing_or_invalid'].includes(data.readiness)?data.readiness:'unknown';
+   throw Error('github_patch_worker_config_mismatch configured='+String(data.configured===expectedEnabled)+' proof='+String(proofMatches)+' allowlist='+String(JSON.stringify(data.allowed_paths)===JSON.stringify(expectedPaths))+' readiness='+readiness);
+  }
   await pause(intervalMs);
  }
  throw Error('github_patch_worker_readback_unavailable');
