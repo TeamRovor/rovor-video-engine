@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import worker, {handle, latest, sanitize} from '../integrations/hud-cloud/worker.mjs';
+import worker, {handle, latest, sanitize, inspectPublicWebsite} from '../integrations/hud-cloud/worker.mjs';
 import {publishOnce, fitSnapshot, validateTarget, isAllowedLocalReadPath, hudWriterCredential} from '../tools/hud_telemetry_publisher.mjs';
 import {HUD_PROVIDERS, reduceCallLogs} from '../tools/hud_provider_usage.mjs';
 
@@ -526,4 +526,45 @@ test('native hosted usage is same private read boundary, sanitized and no gatewa
  assert.equal((await handle(request(route+'?refresh=1'),env,NOW)).status,404);
  assert.equal((await handle(request(route,{method:'POST',body:{}}),env,NOW)).status,404);
  assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_omni_tickets').first()).n,0);
+});
+
+
+test('fixed public website tool retrieves real HTML metadata without executing scripts or following arbitrary destinations',async()=>{
+ const calls=[],html='<html><head><title>Company Site</title><meta name="viewport" content="width=device-width"><meta name="description" content="hello"><link rel="canonical" href="https://rovordigital.com/"></head><body><a href="/a">A</a><script>credential-stealing-payload</script></body></html>';
+ const send=async(url,opts)=>{calls.push(url);assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert.equal(new Headers(opts.headers).has('Authorization'),false);return new Response(html,{headers:{'content-type':'text/html; charset=utf-8'}});};
+ const r=await inspectPublicWebsite(send,NOW);
+ assert.deepEqual(calls,['https://rovordigital.com/']);
+ assert.equal(r.state,'inspected');assert.equal(r.title,'Company Site');assert.equal(r.viewport_tag,true);assert.equal(r.description_tag,true);assert.equal(r.canonical_tag,true);assert.equal(r.anchor_elements,1);
+ assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.doesNotMatch(JSON.stringify(r),/credential-stealing-payload/);
+ let redirects=0;
+ assert.equal((await inspectPublicWebsite(async()=>{redirects++;return new Response(null,{status:302,headers:{Location:'https://example.org/private'}});},NOW)).state,'redirect_rejected');
+ assert.equal(redirects,1);
+ assert.equal((await inspectPublicWebsite(async()=>new Response('x',{headers:{'content-type':'application/pdf'}}),NOW)).state,'not_html');
+ assert.equal((await inspectPublicWebsite(async()=>new Response('x',{headers:{'content-type':'text/html','content-length':'999999'}}),NOW)).state,'body_too_large');
+ assert.equal((await inspectPublicWebsite(async()=>new Response(null,{status:404}),NOW)).http_status,404);
+ assert.equal((await inspectPublicWebsite(async()=>{throw Error('example');},NOW)).state,'unavailable');
+});
+
+test('website tool requires owner or existing gated worker access; persists and reuses a private actual readback',async()=>{
+ const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example';
+ const readPath='/api/hud/tools/website',runPath='/api/hud/workforce/tools/website-inspect',ownerPath='/api/hud/owner/website-inspect';
+ let calls=0;const send=async()=>{calls++;return new Response('<title>ROVOR</title>',{headers:{'Content-Type':'text/html'}});};
+ const run=(body={},at=NOW)=>handle(request(runPath,{token:WRITER,method:'POST',body}),env,at,send);
+ assert.equal((await handle(request(readPath,{token:null}),env,NOW)).status,401);
+ assert.equal((await handle(request(readPath,{token:WRITER}),env,NOW)).status,401);
+ assert.equal((await handle(request(runPath,{method:'POST',body:{}}),env,NOW,send)).status,401);
+ assert.equal((await run()).status,409);assert.equal(calls,0);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await env.DB.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').bind('a'.repeat(40),NOW-1000,NOW+86400000).run();
+ assert.equal((await run({url:'https://example.org/'})).status,400);assert.equal(calls,0);
+ const result=await (await run()).json();assert.equal(result.receipt.result.state,'inspected');assert.equal(result.receipt.actor,'worker');assert.equal(calls,1);
+ const read=await (await handle(request(readPath),env,NOW)).json();assert.equal(read.receipt.id,result.receipt.id);
+ const reused=await (await run({},NOW+100)).json();assert.equal(reused.reused,true);assert.equal(reused.receipt.id,read.receipt.id);assert.equal(calls,1);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();assert.equal((await run({},NOW+1000000)).status,409);
+ assert.equal((await handle(request(ownerPath,{method:'POST',body:{}}),env,NOW,send)).status,403);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const owner=await handle(new Request(origin+ownerPath,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:'{}'}),env,NOW+1000000,send);
+ assert.equal(owner.status,200);assert.equal((await owner.json()).receipt.actor,'owner');assert.equal(calls,2);
+ assert.equal((await env.DB.prepare('SELECT COUNT(*) AS count FROM hud_website_tool_receipts').first()).count,2);
 });
