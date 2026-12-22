@@ -44,6 +44,30 @@ export function selectRepoSnapshot(snapshot,path){
    path,commit:snapshot.commit,text:entry.text,truncated:entry.truncated,
    fetched_live:false,can_write:false,mac_required:false}};
 }
+// A UTF-16 code unit needs at most three UTF-8 bytes. Keep the existing
+// character budget while bounding the stream before JSON parsing.
+async function readBoundedSnapshot(asset){
+ const reader=asset.body?.getReader();
+ if(!reader)throw Error('repo_snapshot_unavailable');
+ const decoder=new TextDecoder('utf-8',{fatal:true});
+ let bytes=0,raw='';
+ try{
+   while(true){
+     const {done,value}=await reader.read();
+     if(done)break;
+     bytes+=value.byteLength;
+     if(bytes>MAX_BUNDLE*3)throw Error('repo_snapshot_too_large');
+     raw+=decoder.decode(value,{stream:true});
+     if(raw.length>MAX_BUNDLE)throw Error('repo_snapshot_too_large');
+   }
+   raw+=decoder.decode();
+   if(!raw||raw.length>MAX_BUNDLE)throw Error('repo_snapshot_unavailable');
+   return raw;
+ }catch(e){
+   try{await reader.cancel();}catch{}
+   throw e;
+ }finally{reader.releaseLock();}
+}
 export async function getRepoSource(env,request,path){
  if(!REPO_SOURCE_FILES.includes(path))return DENIED;
  if(!env?.ASSETS?.fetch)return {status:503,body:{error:'repo_snapshot_unavailable'}};
@@ -51,8 +75,7 @@ export async function getRepoSource(env,request,path){
  try{
    asset=await env.ASSETS.fetch(new Request(new URL('/rovor-repo-source.json',request.url),{method:'GET',redirect:'manual'}));
    if(asset.status!==200)return {status:503,body:{error:'repo_snapshot_unavailable'}};
-   const raw=await asset.text();
-   if(!raw||raw.length>MAX_BUNDLE)return {status:503,body:{error:'repo_snapshot_unavailable'}};
+   const raw=await readBoundedSnapshot(asset);
    return selectRepoSnapshot(JSON.parse(raw),path);
  }catch{return {status:503,body:{error:'repo_snapshot_unavailable'}};}
 }
