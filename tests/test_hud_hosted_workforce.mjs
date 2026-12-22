@@ -137,3 +137,89 @@ test('print mode reads exact approved route catalog, does not claim or infer',as
  const ids=await f.worker.listEligible();assert.deepEqual(ids,[rule.route,rule2.route]);assert.equal(f.posts.length,0);
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued');
 });
+
+test('standing approval expiring between claim and authorization never starts a provider call',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('a'.repeat(40),NOW-1000,NOW+1000);
+ const job=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
+ assert.equal(job.id,id);f.setNow(NOW+1001);
+ const a=await(await f.request(path+'authorize',{job_id:id,lease_token:job.lease_token,proof:proof(rule,NOW+1001)})).json();
+ assert.equal(a.authorized,false);
+ assert.equal(f.sqlite.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).authorized_at,null);
+ const row=f.sqlite.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(row.state,'failed');assert.equal(row.error_code,'standing_approval_expired');assert.equal(f.posts.length,0);
+});
+
+test('concurrent rotation wins over a stale completed response; only the current exact receipt can finish',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ const first=(await(await f.request(path+'claim',{proofs:[proof(),proof(rule2)]})).json()).job;
+ const old={job_id:id,lease_token:first.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...old,proof:proof()})).json()).authorized,true);
+ const result=(r,lease,request_id)=>({...lease,state:'complete',provider:r.provider,requested_model:r.route,actual_model:r.actual_model,
+   tokens_input:7,tokens_output:5,cost_usd:0,request_id,output:'A reviewable draft'});
+ const original=f.DB.batch.bind(f.DB);let rotated;
+ f.DB.batch=async stmts=>{
+  f.DB.batch=original;
+  rotated=(await(await f.request(path+'retry',{...old,http_status:429,error:'chat_rate_limited',proofs:[proof(rule2)]})).json()).job;
+  assert(rotated);
+  return original(stmts);
+ };
+ const stale=await f.request(path+'result',result(rule,old,'old-req'));
+ assert.equal(stale.status,409);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'running');
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ const current={job_id:id,lease_token:rotated.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...current,proof:proof(rule2)})).json()).authorized,true);
+ assert.equal((await f.request(path+'result',result(rule2,current,'new-req'))).status,200);
+ const receipt=f.sqlite.prepare('SELECT provider,request_id FROM hud_hosted_workforce_usage WHERE job_id=?').get(id);
+ assert.equal(receipt.provider,rule2.provider);assert.equal(receipt.request_id,'new-req');
+});
+
+test('a delayed failure cannot terminate a newly rotated lease',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ const first=(await(await f.request(path+'claim',{proofs:[proof(),proof(rule2)]})).json()).job;
+ const old={job_id:id,lease_token:first.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...old,proof:proof()})).json()).authorized,true);
+ const original=f.DB.prepare.bind(f.DB);let rotated;
+ f.DB.prepare=q=>{
+  const stmt=original(q);
+  if(q.startsWith('UPDATE hud_cloud_workforce_jobs SET state=?,finished_at=?,error_code=?')){
+   const run=stmt.run.bind(stmt);
+   stmt.run=async()=>{
+    f.DB.prepare=original;
+    rotated=(await(await f.request(path+'retry',{...old,http_status:429,error:'chat_rate_limited',proofs:[proof(rule2)]})).json()).job;
+    assert(rotated);return run();
+   };
+  }
+  return stmt;
+ };
+ const stale=await f.request(path+'result',{...old,state:'failed',error:'chat_upstream_failed'});
+ assert.equal(stale.status,409);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'running');
+ assert.equal((await(await f.request(path+'authorize',{job_id:id,lease_token:rotated.lease_token,proof:proof(rule2)})).json()).authorized,true);
+});
+
+test('a stale authorization racing an authorized 429 rotation cannot open the newer lease',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ const first=(await(await f.request(path+'claim',{proofs:[proof(),proof(rule2)]})).json()).job;
+ const old={job_id:id,lease_token:first.lease_token};
+ const original=f.DB.prepare.bind(f.DB);let rotated;
+ f.DB.prepare=q=>{
+  const stmt=original(q);
+  if(q.startsWith('UPDATE hud_hosted_workforce_claims SET authorized_at=?')){
+   const run=stmt.run.bind(stmt);
+   stmt.run=async()=>{
+    f.DB.prepare=original;
+    assert.equal((await(await f.request(path+'authorize',{...old,proof:proof()})).json()).authorized,true);
+    rotated=(await(await f.request(path+'retry',{...old,http_status:429,error:'chat_rate_limited',proofs:[proof(rule2)]})).json()).job;
+    assert(rotated);return run();
+   };
+  }
+  return stmt;
+ };
+ const stale=await(await f.request(path+'authorize',{...old,proof:proof()})).json();
+ assert.equal(stale.authorized,false);
+ const claim=f.sqlite.prepare('SELECT route,authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(id);
+ assert.equal(claim.route,rule2.route);assert.equal(claim.authorized_at,null);
+ assert.equal((await(await f.request(path+'authorize',{job_id:id,lease_token:rotated.lease_token,proof:proof(rule2)})).json()).authorized,true);
+});
