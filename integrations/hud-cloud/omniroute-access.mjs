@@ -304,7 +304,7 @@ export async function usageScreen(db,report,now,view){
  const rows=Object.keys(names).map(id=>{
   const r=saved?.rows.find(x=>x.provider===id);
   const d=current?day(u.providers.find(x=>x.provider===(id==='cloudflare-ai'?'cloudflare':id))):null;
-  const v=cloud?hosted?.rows.find(x=>x.provider===id):!archive?d:!r?null:mode==='history'?{calls:r.calls,ok:r.ok,tokens:r.ti+r.to}:{calls:r.daily,ok:r.completed,tokens:r.dt};
+  const v=cloud?hosted?.rows.find(x=>x.provider===id):!archive?d:!r?null:mode==='history'?{calls:r.calls,ok:r.ok,tokens:r.ti+r.too}:{calls:r.daily,ok:r.completed,tokens:r.dt};
   return {id,...v,detail:cloud?snapshot?.model_details.find(d=>d.provider===id):null};
  }).sort((a,b)=>(b.calls||0)-(a.calls||0));
  const total=k=>rows.every(r=>count(r[k]))?rows.reduce((n,r)=>n+r[k],0):null;
@@ -317,7 +317,7 @@ export async function usageScreen(db,report,now,view){
    '<p><a href="https://rovor-private-hud.mm98z652cq.chatgpt.site" rel="noreferrer">OpenRouter account report</a> · Separate private account source; check its current reading.</p>':'';
  const directory=cloud?'<details class="connection-directory"><summary>Provider connections &amp; model catalog</summary><div class="directory-grid">'+rows.map(r=>'<article id="provider-'+r.id+'"><b>'+names[r.id]+'</b><a href="'+entry+'">Manage connection</a>'+(r.detail?modelReport(r.detail):'')+'</article>').join('')+'</div></details>':'';
  const aggregate=cloud?(hosted?fmt(hosted.rows.reduce((sum,r)=>sum+r.calls,0))+' model calls · '+fmt(hosted.rows.reduce((sum,r)=>sum+r.tokens,0))+' tokens across reported connections':'No hosted call log available'):
-  (total('calls')!==null&&total('tokens')!==null?fmt(total('calls'))+' model calls · '+fmt(total('tokens'))+' tokens':'No complete recorded totals');
+  ([total('calls')===null?null:fmt(total('calls'))+' model calls',total('tokens')===null?null:fmt(total('tokens'))+' tokens'].filter(Boolean).join(' · ')||'No complete recorded totals');
  const tabs=[['day','Daily log'],['cloud','Cloud'],['24h','Saved 24h'],['history','History']].map(([key,label])=>'<a href="/usage?view='+key+'"'+(key===mode?' aria-current="page"':'')+'>'+label+'</a>').join('');
  const balance=meter?'<aside><small>OPENROUTER · ACCOUNT READING</small><h2>'+fmt(meter.remaining)+' of '+fmt(meter.limit)+' left</h2><meter min="0" max="'+meter.limit+'" value="'+meter.remaining+'"></meter><p>'+fmt(meter.used)+' used · '+stamp(meter.observed_at)+' · Saved daily balance. Reset time unavailable.</p></aside>':'';
  const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>API usage · ROVOR</title>'+
