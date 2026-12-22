@@ -6760,9 +6760,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T08:29:00Z",
-      "next_update": "Two exact production patch-scope verifications failed after secret bulk; extend bounded exact proof wait and report only safe mismatch booleans. No security relaxation.",
-      "next_action": "Actual setup: existing Railway private network, scoped companion service credential not full HUD writer, fixed independently verified public $0 OpenRouter candidate, automatically create and verify dedicated restricted key privately, no manual plaintext transfer. Actual worker bootstrap and private readback with STOP unchanged; no public inference, no paid fallback.",
+      "updated_at": "2026-12-22T09:04:00Z",
+      "next_update": "Exact production #540 solved legacy Worker redirect handling; hosted price validation, scoped native key/catalog, and one eligible route verified. Continuous private worker booted and respected STOP. No inference yet.",
+      "next_action": "Surface authenticated hosted worker contact in existing private review UI, preserve STOP and review admission. Owner must review pending drafts and arm recurring authorization before actual job. Verify exact durable employee receipt when permitted.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 535,
@@ -6770,7 +6770,11 @@
         "release_fix_pr": 536,
         "release_merge": "5ff14d69b4764b972d269012930633a870d0561a",
         "verified_run": 51009454128,
-        "deploy_job": 157482398644
+        "deploy_job": 157482398644,
+        "bootstrap_fix_pr": 540,
+        "bootstrap_fix_merge": "32be7ef6abcd4a1fec9864b5aa245664aebfe511",
+        "bootstrap_protected_run": 51016841419,
+        "protected_deploy_job": 157507288302
       }
     }
   ]
