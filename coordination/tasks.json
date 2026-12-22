@@ -6790,11 +6790,11 @@
       "evidence": {
         "draft562_followup_review": {
           "pr": 562,
-          "head": "0fef6ff07e3bdc1e50fd49074acb6d26bea4d99b",
+          "head": "8e774e0ca67d9d582826049053b2c083eb3ef9a2",
           "status": "draft; no production cutover",
-          "checks": "86 targeted + 106 broader local tests passed, 22/23 exact-head Actions checks successful, shared project loop queued. Public pricing helper verified exact Google Gemma 31B and Prime Intellect 4 free endpoint metadata without inference.",
-          "review": "Current deployed worker continues to contact the private gateway with one eligible route via scoped bootstrap. Missing static variables are by design, not proof the current service is offline. Corrected private gateway address and exact leased model dispatch via stable reviewed multi-member combos, rejected unauthorized account members, required exact zero-price pinned OpenRouter upstream and independent private-chat policy. No credentials or account changes.",
-          "activation_guard": "Keep PR draft until secure static credential provisioning, exact policy verification, scope approval and actual zero-cost receipt. Do not disable current scoped bootstrap before verified cutover."
+          "checks": "88 targeted + 106 broader local tests passed after scoped auth improvement. Prior head had 22/23 exact Actions successful; current head must pass exact hosted CI.",
+          "review": "Current deployed worker continues to contact the private gateway with one eligible route via scoped bootstrap. Missing static variables are by design, not proof the current service is offline. Corrected private gateway address and exact leased model dispatch via stable reviewed multi-member combos, rejected unauthorized account members, required exact zero-price pinned OpenRouter upstream and independent private-chat policy. No credentials or account changes. Explicit optional employee-only scoped channel reuses existing registered companion secret without transferring the general HUD writer; static key and ID still required. Draft retains explicit owner review and STOP. Manual chat not performed by scoped mode.",
+          "activation_guard": "Keep PR draft until private static inference credentials, exact account policy, scope approval and real zero-cost receipt. Do not disable current scoped bootstrap before verified cutover. General writer token not required for employee-only scoped mode."
         },
         "os_artifact_pr": 555,
         "os_artifact_merge": "33491248583d128717c5811919cceb39fcfbbd0c",
