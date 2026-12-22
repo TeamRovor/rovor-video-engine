@@ -4691,10 +4691,9 @@
       "id": "hud-persistent-telemetry-20261024",
       "title": "Add durable private HUD telemetry ingestion and outbound collector without temporary tunnel links",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Codex / Amar persistent HUD telemetry release continuation 2026-10-28",
-      "updated_at": "2026-10-28T08:27:34.744Z",
-      "next_update": "After actual manual production deployment and current-asset readback",
+      "updated_at": "2026-12-22T06:03:26.144Z",
       "branch": "fix/hud-release-asset-readback-20261028",
       "scopes": [
         "integrations/hud-cloud",
@@ -4712,7 +4711,7 @@
         "tests/test_hud_github_deployment.mjs"
       ],
       "depends_on": [],
-      "next_action": "PR276 merged at ccc77076, all24 PR workflows passed. Main run40656588203 passed verify-existing but deploy skipped; manual workflow_dispatch needed for Cloudflare update, separate Site source DNS still blocked. PR277 merged at c5bd89e3 adds exact authenticated quota-asset readback;9 local Node24 tests and both hosted CI workflows passed. Run manual Cloudflare workflow on main; stale asset now fails release verification. No deployment, new provider inference or host changes.",
+      "next_action": "The production release and exact asset readback outstanding after PR #277 are verified by the current main release. Preserve the existing collector and separately track hosted gateway access.",
       "acceptance": "No temporary tunnels or pairing links in the outbound reporting transport; separate writer/reader credentials, bounded sanitized telemetry, durable ordered snapshots, explicit freshness and retained history, authenticated read-only MCP status, focused tests. Distinguish source verified from deployed and host installed.",
       "evidence": [
         {
@@ -4761,7 +4760,8 @@
           "platform": "Native cloud automation recorded runtime status",
           "check": "Peek matched immediate Mike/Gus attempts after request",
           "result": "Both immediate attempts recorded FAILED within seconds at22:38 UTC, no chat/result/diagnostic provided. Enabled hourly schedules are configuration only; do not claim these roles are successfully executing. No manual replay requested.",
-          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/187"
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/187",
+          "commit": "PR #187 reference head 7e634582d8d2960f872b42a1a98ece50122dac39 (runtime revision unreported)"
         },
         {
           "commit": "342b6fd4e846fb49ce476c98f530aaf5b629c760",
@@ -4776,6 +4776,13 @@
           "check": "node --test tests/test_hud_github_deployment.mjs; main release job inspection",
           "result": "9 local tests and both hosted workflows passed. PR277 merged at c5bd89e3. Main prior release deploy skipped; no production update claimed.",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/277"
+        },
+        {
+          "commit": "a02950f787b1b958892a4a6a035f3358bdab0d68",
+          "platform": "Cloudflare Worker with D1 via GitHub Actions",
+          "check": "verify-github-deploy.mjs on production after #521",
+          "result": "Private auth, D1, exact quota and chat assets, and advancing telemetry snapshots passed. This closes the prior release readback checkpoint only.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50984300923"
         }
       ],
       "links": [
@@ -6463,6 +6470,32 @@
       "next_update": "After real interactive responsive preview and protected release verification",
       "next_action": "Owner rejected flat dashboard. Rebuild composition around actual existing interactive Earth and command controls, coherent glass instruments, compact provider/employee and workforce readouts; visually check phone and laptop. Preserve prior validated data, quota and access controls.",
       "acceptance": "Native actual HUD with prominent interactive Earth, reachable Ask/AI, workforce/review, all six instrument modules and navigation; complete desktop and phone layout, 44px touch targets, reduced-motion, no synthetic data/live claim, existing private authorization, <=450KB initial HTML and protected release checks."
+    },
+    {
+      "id": "hud-private-hosted-omniroute-20261222",
+      "title": "Connect the private HUD owner to a hosted OmniRoute instance without exposing a model proxy",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Astra hosted gateway 20261222",
+      "branch": "feat/private-omniroute-access-20261222",
+      "scopes": [
+        "integrations/hud-cloud/worker.mjs",
+        "integrations/hud-cloud/schema.sql",
+        "integrations/hud-cloud/omniroute-access.mjs",
+        "integrations/hud-cloud/omniroute-door.mjs",
+        "dashboard/command-center/native-v8-9/live-quota-board.js",
+        "tests/test_hud_cloud.mjs",
+        "integrations/hud-cloud/verify-github-deploy.mjs",
+        "integrations/hud-cloud/OMNIROUTE-CLOUD.md"
+      ],
+      "depends_on": [
+        "hud-operator-redesign-20261222",
+        "hud-persistent-telemetry-20261024"
+      ],
+      "updated_at": "2026-12-22T06:03:26.144Z",
+      "next_update": "After owner-only launch checks and deployment readback",
+      "next_action": "Connect a privately networked pinned gateway to an authenticated launch from the existing Workload view. Keep provider migration, workforce authorization and inference separate.",
+      "acceptance": "Owner-only expiring access with fixed destination and one-use redemption, anonymous and reader denial, no model proxy or provider-key disclosure, native runtime health check and ordered off-device handoff."
     }
   ]
 }
