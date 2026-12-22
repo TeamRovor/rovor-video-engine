@@ -6788,6 +6788,10 @@
       "next_action": "Allow bounded D1 retry to settle. Verify a second hard-free provider account before enabling rotation. Inspect D1 usage, Walter decision and GitHub draft receipt before declaring success.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
+        "os_artifact_pr": 555,
+        "os_artifact_merge": "33491248583d128717c5811919cceb39fcfbbd0c",
+        "os_artifact_protected_run": 51163487127,
+        "os_artifact_deploy_job": 158015108285,
         "os_activity_pr": 554,
         "os_activity_merge": "b1bf5c547d827b3a56d782c65814cc8cca94055d",
         "os_activity_protected_run": 51157100896,
