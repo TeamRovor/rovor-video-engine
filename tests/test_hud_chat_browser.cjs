@@ -48,8 +48,13 @@ async function main(){
       if(route==='/operator-workspace-start.mjs')body=body.replace("const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev'","const PRIVATE='127.0.0.1'");
       res.writeHead(200,{'Content-Type':route.endsWith('.css')?'text/css':'text/javascript'});return res.end(body);
     }
-    if(route==='/api/hud/omniroute/hosted-usage')return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
-      connection_checks_excluded:true,observed_at:Date.now(),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:Date.now()+3600000,currency:null}]}]});
+    if(route==='/api/hud/omniroute/hosted-usage'){
+      const at=Date.now();
+      return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
+       connection_checks_excluded:true,observed_at:at,providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:at+3600000,currency:null}]}],
+       model_details:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
+        catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
+    }
     if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
       enabled:false,admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3},items:[]});
     if(route==='/home-layout'){
@@ -165,6 +170,14 @@ async function main(){
     const provider=width<=350?'.rw .ma-row':'.rw .ma-node';
     await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
+    await evaluate('const b=[...document.querySelectorAll(".rw-actions button")].find(x=>x.textContent.includes("Search hosted model catalog"));b.click();return true');
+    assert.equal(await evaluate('return document.querySelector(".ma-model-details").open'),true);
+    await evaluate('const field=document.querySelector(".ma-model-search");field.value="high";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("gr/model-a-high")&&document.querySelectorAll(".ma-model-item").length===1'));
+    assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("model allowance unknown")'));
+    await evaluate('const tab=[...document.querySelectorAll(".ma-model-tab")].find(b=>b.textContent==="Logged usage");tab.click();return true');
+    assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("3 in / 6 out")'));
+    await evaluate('document.querySelector(".ma-model-details").open=false;return true');
     await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="List");b.click();return true');
     assert(await evaluate('return [...document.querySelectorAll(".ma-row-allowance")].some(x=>x.textContent.includes("16 / 20"))'));
     if(width>350)await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="Network");b.click();return true');

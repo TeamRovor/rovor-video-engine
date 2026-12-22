@@ -29,3 +29,15 @@ test('hosted source retains true zero, absent providers, and dated allowance wit
   assert.equal(deriveHostedAtlas(bad,now).attempts,null);
  }
 });
+
+test('hosted detail is attached only to matching provider observation, exact logs reconcile',()=>{
+ const report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now,
+  providers:[{provider:'groq',calls:2,ok:1,tokens:9,limits:[]}],
+  model_details:[{provider:'groq',at:now,usage:{coverage:'complete',models:[{id:'actual',calls:2,ok:1,input_tokens:4,output_tokens:5}]},
+   catalog:{reported:2,complete:true,models:[{id:'gr/actual',free_tag:true},{id:'gr/other',free_tag:false}]}}]};
+ const row=atlasProvider(deriveHostedAtlas(report,now),'groq');
+ assert.equal(row.modelUsage[0].id,'actual');assert.equal(row.catalog.models.length,2);
+ assert.equal(atlasProvider(deriveHostedAtlas({...report,model_details:[{...report.model_details[0],at:now-1}]},now),'groq').catalog,null);
+ const bad={...report.model_details[0],usage:{coverage:'complete',models:[]}};
+ assert.equal(atlasProvider(deriveHostedAtlas({...report,model_details:[bad]},now),'groq').modelUsage,null);
+});

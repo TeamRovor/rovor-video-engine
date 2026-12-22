@@ -11,7 +11,7 @@ const headers = {'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-F
 const deny=(status=403)=>new Response(null,{status,headers});
 function screen(status,body,action="'self'"){
  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-  '<title>ROVOR · OmniRoute</title><style>body{background:#040c19;color:#f2f7ff;font:17px/1.5 system-ui;margin:0;padding:7vh 6vw}main{max-width:510px;margin:auto}small,a{color:#75e1fa}h1{font-size:36px;letter-spacing:-1px}p{color:#b4c9df}a,button{display:inline-block;padding:13px 0}button{background:#79e7ff;color:#00192a;border:0;border-radius:12px;font:bold 17px system-ui;padding:15px 22px;width:100%;cursor:pointer}</style>'+
+  '<title>ROVOR · OmniRoute</title><style>body{background:#040c19;color:#f2f7ff;font:17px/1.5 system-ui;margin:0;padding:7vh 6vw}main{max-width:510px;margin:auto}small,a{color:#75e1fa}h1{font-size:36px;letter-spacing:-1px}p{color:#b4c9df}a,button{display:inline-block;padding:13px 0}button{background:#79e7ff;color:#00192a;border:0;border-radius:12px;font:bold 17px system-ui;padding:15px 22px;width:100%;cursor:pointer}.model-detail,.model-note{grid-column:1/-1;text-align:left}.model-detail summary{cursor:pointer;padding:10px 0;color:#91e6ff;font-weight:650;min-height:44px}.model-table>div{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);gap:8px;padding:8px 0;border-bottom:1px solid #31495c;overflow-wrap:anywhere}.model-head{color:#91e6ff}.model-catalog{max-height:300px;overflow:auto;overflow-wrap:anywhere}.model-catalog>div{padding:4px 0;text-align:left}.model-detail p{font-size:12px;color:#abc4d8}</style>'+
   '<main><small>ROVOR DIGITAL &nbsp; / &nbsp; OWNER</small><h1>OmniRoute</h1>'+body+'<p><a href="/">Return to the HUD</a></p></main></html>',
   {status,headers:{...headers,'Content-Type':'text/html; charset=utf-8',
    'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; form-action "+action}});
@@ -63,6 +63,31 @@ export async function channel(request,db,now,read){
   if(r?.origin!==data.origin)return deny();
   await db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report WHERE excluded.observed_at>observed_at')
    .bind(clean.at,JSON.stringify(clean)).run();
+  return deny(204);
+ }
+ if(data.action==='hosted-models'){
+  const registered=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
+  if(registered?.origin!==data.origin)return deny();
+  const current=await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first();
+  let hosted=null;try{hosted=current?hostedReport(JSON.parse(current.report),now):null;}catch{}
+  const provider=hosted?.rows.find(r=>r.provider===data.data?.provider);
+  const detail=provider&&hosted.at===data.data?.at?modelDetail(data.data,provider,hosted.at):null;
+  if(!detail||detail.at<now-180000)return deny(422);
+  await db.prepare('INSERT INTO hud_omni_models(provider,observed_at,report) VALUES(?,?,?) ON CONFLICT(provider) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report WHERE excluded.observed_at>observed_at')
+   .bind(detail.provider,detail.at,JSON.stringify(detail)).run();
+  return deny(204);
+ }
+ if(data.action==='hosted-catalog-part'){
+  const registered=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
+  if(registered?.origin!==data.origin)return deny();
+  const current=await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first();
+  let hosted=null;try{hosted=current?hostedReport(JSON.parse(current.report),now):null;}catch{}
+  const part=catalogPart(data.data,hosted?.at);
+  if(!part||part.at<now-180000||!hosted?.rows.some(r=>r.provider===part.provider))return deny(422);
+  const stored=await db.prepare('SELECT observed_at FROM hud_omni_models WHERE provider=?').bind(part.provider).first();
+  if(stored?.observed_at!==part.at)return deny(422);
+  await db.prepare('INSERT INTO hud_omni_model_catalog_parts(provider,part,observed_at,report) VALUES(?,?,?,?) ON CONFLICT(provider,part) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report WHERE excluded.observed_at>observed_at')
+   .bind(part.provider,part.index,part.at,JSON.stringify(part)).run();
   return deny(204);
  }
  if(!['redeem','read-ticket'].includes(data.action)||typeof data.ticket!=='string'||!/^[a-f0-9]{64}$/.test(data.ticket))return deny(400);
@@ -143,15 +168,86 @@ export function hostedReport(data,now){
  }
  return {at:data.at,rows};
 }
+const exactModelId=v=>typeof v==='string'&&v!=='-'&&/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(v);
+export function modelDetail(data,parent,at){
+ if(!parent||data?.provider!==parent.provider||data.at!==at||!Object.hasOwn(names,data.provider)||!count(at))return null;
+ let usage=null,catalog=null;
+ if(data.usage!==null){
+  if(data.usage?.coverage!=='complete'||!Array.isArray(data.usage.models)||data.usage.models.length>250)return null;
+  const models=[],seen=new Set();let calls=0,ok=0,tokens=0;
+  for(const m of data.usage.models){
+   if(!exactModelId(m?.id)||seen.has(m.id)||![m.calls,m.ok,m.input_tokens,m.output_tokens].every(count)||!m.calls||m.ok>m.calls)return null;
+   seen.add(m.id);calls+=m.calls;ok+=m.ok;tokens+=m.input_tokens+m.output_tokens;
+   if(![calls,ok,tokens].every(count))return null;
+   models.push({id:m.id,calls:m.calls,ok:m.ok,input_tokens:m.input_tokens,output_tokens:m.output_tokens});
+  }
+  if(calls!==parent.calls||ok!==parent.ok||tokens!==parent.tokens)return null;
+  usage={coverage:'complete',models};
+ }
+ if(data.catalog!==null){
+  if(!count(data.catalog?.reported)||typeof data.catalog.complete!=='boolean'||!Array.isArray(data.catalog.models)||
+     data.catalog.models.length>1600||data.catalog.reported<data.catalog.models.length||
+     (data.catalog.complete&&data.catalog.reported!==data.catalog.models.length))return null;
+  const models=[],seen=new Set();
+  for(const m of data.catalog.models){
+   if(!exactModelId(m?.id)||seen.has(m.id)||typeof m.free_tag!=='boolean')return null;
+   seen.add(m.id);models.push({id:m.id,free_tag:m.free_tag});
+  }
+  catalog={reported:data.catalog.reported,complete:data.catalog.complete,models};
+ }
+ return {at,provider:parent.provider,usage,catalog};
+}
+export function catalogPart(data,at){
+ if(!data||!count(at)||data.at!==at||!Object.hasOwn(names,data.provider)||
+    !count(data.parts)||data.parts<1||data.parts>16||!count(data.index)||data.index>=data.parts||
+    !count(data.reported)||typeof data.complete!=='boolean'||!Array.isArray(data.models)||
+    !data.models.length||data.models.length>1600||data.reported<data.models.length)return null;
+ const seen=new Set(),models=[];
+ for(const m of data.models){
+  if(!exactModelId(m?.id)||seen.has(m.id)||typeof m.free_tag!=='boolean')return null;
+  seen.add(m.id);models.push({id:m.id,free_tag:m.free_tag});
+ }
+ return {at,provider:data.provider,index:data.index,parts:data.parts,reported:data.reported,complete:data.complete,models};
+}
+export function assembleCatalog(parts,at,provider,reported){
+ if(!Array.isArray(parts)||!parts.length||parts.length>16)return null;
+ const ordered=parts.map(p=>catalogPart(p,at)).sort((a,b)=>(a?.index??-1)-(b?.index??-1));
+ const first=ordered[0];
+ if(!first||first.reported!==reported||ordered.length!==first.parts||ordered.some((p,i)=>!p||p.provider!==provider||p.index!==i||p.parts!==first.parts||p.reported!==reported||p.complete!==first.complete))return null;
+ const models=ordered.flatMap(p=>p.models);
+ if(models.length>1600||models.length>reported||new Set(models.map(m=>m.id)).size!==models.length||
+    (first.complete&&models.length!==reported))return null;
+ return {reported,complete:first.complete,models};
+}
 // Same sanitized D1 aggregate used by the authenticated Cloud usage page.
  // No gateway wake, credentials, connection IDs, model requests, or mutation.
 export async function hostedUsageSnapshot(db,now){
  const record=await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first();
  let hosted=null;
  try{if(record)hosted=hostedReport(JSON.parse(record.report),now);}catch{}
+ const model_details=[];
+ if(hosted){
+  try{
+   const stored=await db.prepare('SELECT report FROM hud_omni_models WHERE observed_at=?').bind(hosted.at).all();
+   for(const row of stored.results||[]){
+    try{const data=JSON.parse(row.report),parent=hosted.rows.find(r=>r.provider===data.provider);
+      const clean=modelDetail(data,parent,hosted.at);
+      if(clean&&!model_details.some(x=>x.provider===clean.provider))model_details.push(clean);
+    }catch{}
+   }
+  }catch{} // An older deployment with no details table still serves aggregates.
+  try{
+   const stored=await db.prepare('SELECT report FROM hud_omni_model_catalog_parts WHERE observed_at=?').bind(hosted.at).all();
+   const parts=(stored.results||[]).flatMap(row=>{try{return [JSON.parse(row.report)];}catch{return [];}});
+   for(const d of model_details)if(d.catalog&&!d.catalog.complete){
+    const expanded=assembleCatalog(parts.filter(p=>p.provider===d.provider),hosted.at,d.provider,d.catalog.reported);
+    if(expanded&&expanded.models.length>=d.catalog.models.length)d.catalog=expanded;
+   }
+  }catch{}
+ }
  return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
   connection_checks_excluded:true,observed_at:hosted?.at??null,
-  providers:hosted?.rows??[]};
+  providers:hosted?.rows??[],model_details};
 }
 function allowance(row){
  return (row.limits||[]).map(q=>'<div class="allowance">'+buckets[row.id][q.key]+
@@ -160,6 +256,15 @@ function allowance(row){
    (q.reset?'Reset '+stamp(q.reset):'Reset unavailable')+'</div>').join('');
 }
 
+function modelReport(detail){
+ if(!detail)return '<p class="model-note">No hosted model-detail reading for this provider.</p>';
+ const u=detail.usage,c=detail.catalog;
+ const logs=u?(u.models.length?'<div class="model-table" role="table" aria-label="Retained model usage"><div class="model-head" role="row"><b>Logged model ID</b><b>Calls / 2xx</b><b>Input / output tokens</b></div>'+
+   u.models.map(m=>'<div role="row"><span>'+m.id+'</span><span>'+fmt(m.calls)+' / '+fmt(m.ok)+'</span><span>'+fmt(m.input_tokens)+' / '+fmt(m.output_tokens)+'</span></div>').join('')+'</div>':'<p>No model calls in the retained hosted log at this reading.</p>'):'<p>Exact model breakdown unavailable. Provider totals remain separate.</p>';
+ const catalog=c?'<details><summary>'+fmt(c.models.length)+' / '+fmt(c.reported)+' listed chat routes'+(c.complete?'':' · partial')+'</summary><div class="model-catalog">'+
+  c.models.map(m=>'<div>'+m.id+(m.free_tag?' <small>Free-tagged, unverified</small>':'')+'</div>').join('')+'</div></details>':'<p>Hosted model catalog not available.</p>';
+ return '<details class="model-detail"><summary>Model usage &amp; hosted catalog</summary>'+logs+catalog+'<p>Per-model allowance unknown unless separately reported. Listed routes and free tags are not verified inference entitlement.</p></details>';
+}
 export async function usageScreen(db,report,now,view){
  const row=await db.prepare('SELECT report FROM hud_omni_import WHERE id=1').first();
  const saved=row?importSummary(JSON.parse(row.report),now):null;
@@ -178,11 +283,11 @@ export async function usageScreen(db,report,now,view){
   const r=saved?.rows.find(x=>x.provider===id);
   const d=current?day(u.providers.find(x=>x.provider===(id==='cloudflare-ai'?'cloudflare':id))):null;
   const v=cloud?hosted?.rows.find(x=>x.provider===id):!archive?d:!r?null:mode==='history'?{calls:r.calls,ok:r.ok,tokens:r.ti+r.to}:{calls:r.daily,ok:r.completed,tokens:r.dt};
-  return {id,...v};
+  return {id,...v,detail:cloud?snapshot?.model_details.find(d=>d.provider===id):null};
  }).sort((a,b)=>(b.calls||0)-(a.calls||0));
  const total=k=>rows.every(r=>count(r[k]))?rows.reduce((n,r)=>n+r[k],0):null;
  const meter=cloud?null:saved?.meter;
- const cards=rows.map(r=>(cloud?'<article id="provider-'+r.id+'">':'<article>')+'<b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+(cloud?' other':' failed')+'</div><div>'+fmt(r.tokens)+' tokens</div>'+allowance(r)+'</article>').join('');
+ const cards=rows.map(r=>(cloud?'<article id="provider-'+r.id+'">':'<article>')+'<b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+(cloud?' other':' failed')+'</div><div>'+fmt(r.tokens)+' tokens</div>'+allowance(r)+(cloud?modelReport(r.detail):'')+'</article>').join('');
  const tabs=[['day','Daily log'],['cloud','Cloud'],['24h','Saved 24h'],['history','History']].map(([key,label])=>'<a href="/usage?view='+key+'"'+(key===mode?' aria-current="page"':'')+'>'+label+'</a>').join('');
  const balance=meter?'<aside><small>OPENROUTER · ACCOUNT READING</small><h2>'+fmt(meter.remaining)+' of '+fmt(meter.limit)+' left</h2><meter min="0" max="'+meter.limit+'" value="'+meter.remaining+'"></meter><p>'+fmt(meter.used)+' used · '+stamp(meter.observed_at)+' · Saved daily balance. Reset time unavailable.</p></aside>':'';
  const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>API usage · ROVOR</title>'+

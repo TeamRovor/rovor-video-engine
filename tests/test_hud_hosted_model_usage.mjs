@@ -1,0 +1,104 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+import {exactModelUsage,hostedCatalog,fitModelDetail,catalogChunks,hostedCounts} from '../integrations/hud-cloud/omniroute-door.mjs';
+import {modelDetail,assembleCatalog,hostedUsageSnapshot,usageScreen} from '../integrations/hud-cloud/omniroute-access.mjs';
+const NOW=Date.parse('2026-12-22T07:00:00Z');
+const row=(id,model,status,input,output)=>({id,model,status,provider:'groq',connectionId:'internal-id',path:'/v1/chat/completions',tokens:{in:input,out:output},requestedModel:'not-the-actual-model',apiKeyId:'not-for-export',account:'do-not-export'});
+const raw=[row('a','model-a',200,2,7),row('b','model-a-high',429,0,0),row('c','model-a',201,4,6)];
+const totals={count:3,inputTokens:6,outputTokens:13};
+test('exact model grouping does not conflate requested aliases, similarly named IDs or raw fields',()=>{
+ const result=exactModelUsage(raw,totals,2,'groq','internal-id');
+ assert.deepEqual(result,{coverage:'complete',models:[
+  {id:'model-a',calls:2,ok:2,input_tokens:6,output_tokens:13},
+  {id:'model-a-high',calls:1,ok:0,input_tokens:0,output_tokens:0}]});
+ assert.doesNotMatch(JSON.stringify(result),/internal-id|not-for-export|do-not-export|not-the-actual-model/);
+});
+test('exact model evidence rejects incomplete, mixed or malformed reports, ignores verified in-memory extras',()=>{
+ for(const rows of [raw.slice(0,2),[...raw.slice(0,2),raw[0]],
+  [...raw.slice(0,2),{...raw[2],connectionId:'other'}],
+  [...raw.slice(0,2),{...raw[2],path:'/api/providers/test'}],
+  [...raw.slice(0,2),{...raw[2],model:'<unsafe>'}],
+  [...raw.slice(0,2),{...raw[2],active:true}]])assert.equal(exactModelUsage(rows,totals,2,'groq','internal-id'),null);
+ assert.equal(exactModelUsage(raw,{...totals,inputTokens:7},2,'groq','internal-id'),null);
+ assert.equal(exactModelUsage(raw,totals,3,'groq','internal-id'),null);
+ assert.deepEqual(exactModelUsage([...raw,{...raw[0],id:'transient',completed:true}],totals,2,'groq','internal-id'),exactModelUsage(raw,totals,2,'groq','internal-id'));
+ assert.deepEqual(exactModelUsage([],{count:0,inputTokens:0,outputTokens:0},0,'groq','internal-id'),{coverage:'complete',models:[]});
+});
+test('catalog exposes validated IDs only, never promotes a conflicting free tag or hides partial coverage',()=>{
+ const result=hostedCatalog({catalog:{groq:{models:[{id:'gr/a',free:true,type:'chat',secret:'hidden'},
+  {id:'gr/a',free:false},{id:'gr/b',free:true},{id:'gr/image',type:'image'},{id:'<invalid>'}]}}},'groq');
+ assert.deepEqual(result,{reported:2,complete:false,models:[{id:'gr/a',free_tag:false},{id:'gr/b',free_tag:true}]});
+ const large={at:NOW,provider:'groq',usage:{coverage:'complete',models:[]},catalog:{reported:1600,complete:true,models:Array.from({length:1600},(_,i)=>({id:'gr/model-'+i+'-'.repeat(45),free_tag:false}))}};
+ const limited=fitModelDetail(large);
+ assert.equal(limited.catalog.complete,false);assert.equal(limited.catalog.reported,1600);
+ assert(new TextEncoder().encode(JSON.stringify(limited)).length<=26000);
+});
+test('hosted gateway uses one bounded exact row query and separately reads configured catalog, never inference',async()=>{
+ const paths=[];
+ const read=async p=>{paths.push(p);
+   if(p==='/api/providers')return {connections:[{provider:'groq',id:'internal-id',isActive:true}]};
+   if(p==='/api/models/catalog?configuredOnly=1')return {catalog:{groq:{models:[{id:'gr/model-a',free:true}]}}};
+   if(p==='/api/usage/internal-id')return {quotas:{}};
+   return {rows:raw,totals:p.includes('status=ok')?{...totals,count:2}:totals};
+ };
+ const report=await hostedCounts(read,()=>NOW,{includeModels:true});
+ assert.deepEqual(report.rows,[{provider:'groq',calls:3,ok:2,tokens:19,limits:[]}]);
+ assert.deepEqual(report.details[0].usage,exactModelUsage(raw,totals,2,'groq','internal-id'));
+ assert.equal(report.details[0].catalog.models[0].id,'gr/model-a');
+ assert(paths.some(p=>p.includes('excludeTests=1&limit=250'))&&paths.every(p=>/^\/api\/(?:providers|usage\/|models\/catalog)/.test(p)));
+ assert.doesNotMatch(JSON.stringify(report),/internal-id|not-for-export|do-not-export/);
+});
+function dbFixture(){
+ const sql=new DatabaseSync(':memory:');sql.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ return {prepare(query){const stmt=sql.prepare(query);let args=[];const api={bind(...a){args=a;return api},async first(){return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}}};return api;}};
+}
+test('only same observation and provider model details persist through the existing private gateway channel',async()=>{
+ const db=dbFixture(),credential='c'.repeat(64),pin=createHash('sha256').update(credential).digest('hex'),origin='https://test-models.up.railway.app';
+ const code=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8').replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+ const send=(data,key=credential,from=origin)=>channel(new Request('https://hud.example/api/hud/omniroute/console-channel',{method:'POST',headers:{Authorization:'Bearer '+key},body:JSON.stringify({...data,origin:from})}),db,NOW,r=>r.json());
+ assert.equal((await send({action:'register',healthy:true})).status,204);
+ const parent={provider:'groq',calls:3,ok:2,tokens:19,limits:[]};
+ assert.equal((await send({action:'hosted',data:{at:NOW,rows:[parent]}})).status,204);
+ const data={at:NOW,provider:'groq',usage:exactModelUsage(raw,totals,2,'groq','internal-id'),catalog:{reported:1,complete:true,models:[{id:'gr/model-a',free_tag:true,secret:'not-for-export'}]}};
+ assert.equal(modelDetail({...data,at:NOW-1},parent,NOW),null);
+ assert.equal((await send({action:'hosted-models',data},'a'.repeat(64))).status,401);
+ assert.equal((await send({action:'hosted-models',data},credential,'https://wrong-origin.up.railway.app')).status,403);
+ assert.equal((await send({action:'hosted-models',data:{...data,at:NOW-1}})).status,422);
+ assert.equal((await send({action:'hosted-models',data:{...data,usage:{coverage:'complete',models:[]}}})).status,422);
+ assert.equal((await send({action:'hosted-models',data})).status,204);
+ const result=await hostedUsageSnapshot(db,NOW);assert.equal(result.model_details.length,1);assert.equal(result.model_details[0].usage.models.length,2);
+ assert.doesNotMatch(JSON.stringify(result),/not-for-export|internal-id/);
+ const html=await (await usageScreen(db,null,NOW,'cloud')).text();
+ assert.match(html,/model-a-high/);assert.match(html,/gr\/model-a/);assert.match(html,/Per-model allowance unknown/);
+ // Old detail cannot be blended with a newer aggregate read.
+ await db.prepare('UPDATE hud_omni_hosted SET observed_at=?,report=? WHERE id=1').bind(NOW+1,JSON.stringify({at:NOW+1,rows:[parent]})).run();
+ assert.deepEqual((await hostedUsageSnapshot(db,NOW+1)).model_details,[]);
+});
+
+test('large provider catalogs reassemble completely from bounded chunks while missing chunks stay partial',async()=>{
+ const provider='groq',at=NOW,catalog={reported:700,complete:true,models:Array.from({length:700},(_,i)=>({id:'gr/model-'+i+'-'.repeat(80),free_tag:false}))};
+ const parts=catalogChunks(at,provider,catalog);
+ assert(parts.length>1&&parts.every(p=>new TextEncoder().encode(JSON.stringify(p)).length<26000));
+ assert.deepEqual(assembleCatalog([...parts].reverse(),at,provider,catalog.reported),catalog);
+ assert.equal(assembleCatalog(parts.slice(1),at,provider,catalog.reported),null);
+ assert.equal(assembleCatalog([parts[0],parts[0],...parts.slice(2)],at,provider,catalog.reported),null);
+ const db=dbFixture(),credential='d'.repeat(64),pin=createHash('sha256').update(credential).digest('hex'),origin='https://catalog-tests.up.railway.app';
+ const code=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8').replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+ const send=data=>channel(new Request('https://private.example/api/hud/omniroute/console-channel',{method:'POST',headers:{Authorization:'Bearer '+credential},body:JSON.stringify({...data,origin})}),db,NOW,r=>r.json());
+ await send({action:'register',healthy:true});
+ await send({action:'hosted',data:{at,rows:[{provider,calls:0,ok:0,tokens:0,limits:[]}]}});
+ const detail=fitModelDetail({at,provider,usage:{coverage:'complete',models:[]},catalog:{...catalog,models:[...catalog.models]}});
+ assert.equal(detail.catalog.complete,false);
+ assert.equal((await send({action:'hosted-models',data:detail})).status,204);
+ assert.equal((await send({action:'hosted-catalog-part',data:{...parts[0],at:at-1}})).status,422);
+ for(const part of parts.slice(0,-1))assert.equal((await send({action:'hosted-catalog-part',data:part})).status,204);
+ assert.equal((await hostedUsageSnapshot(db,NOW)).model_details[0].catalog.complete,false);
+ assert.equal((await send({action:'hosted-catalog-part',data:parts.at(-1)})).status,204);
+ const full=(await hostedUsageSnapshot(db,NOW)).model_details[0].catalog;
+ assert.deepEqual(full,catalog);
+});

@@ -209,8 +209,23 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
          ![p.calls,p.ok,p.tokens].every(n=>Number.isSafeInteger(n)&&n>=0)||p.ok>p.calls||!Array.isArray(p.limits)||
          p.limits.some(q=>Object.keys(q).sort().join(',')!=='currency,key,left,reset,total,used')))
       throw Error('private_hosted_usage_readback_invalid');
+    if(!Array.isArray(doc.model_details)||doc.model_details.length>doc.providers.length||
+       new Set(doc.model_details.map(d=>d.provider)).size!==doc.model_details.length||
+       doc.model_details.some(d=>d.at!==doc.observed_at||!doc.providers.some(p=>p.provider===d.provider)||
+         Object.keys(d).sort().join(',')!=='at,catalog,provider,usage'||
+         (d.usage!==null&&(d.usage?.coverage!=='complete'||!Array.isArray(d.usage.models)||
+           d.usage.models.some(m=>Object.keys(m).sort().join(',')!=='calls,id,input_tokens,ok,output_tokens')))||
+         (d.catalog!==null&&(!Array.isArray(d.catalog?.models)||!Number.isSafeInteger(d.catalog.reported)||
+           d.catalog.reported<d.catalog.models.length||d.catalog.models.some(m=>Object.keys(m).sort().join(',')!=='free_tag,id')))))
+      throw Error('private_hosted_model_detail_invalid');
     hostedHome={hosted_home_readback_verified:true,hosted_home_provider_count:doc.providers.length,
-      hosted_home_observed_at:doc.observed_at,hosted_home_allowance_count:doc.providers.reduce((n,p)=>n+p.limits.length,0)};
+      hosted_home_observed_at:doc.observed_at,hosted_home_allowance_count:doc.providers.reduce((n,p)=>n+p.limits.length,0),
+      hosted_model_detail_count:doc.model_details.length,
+      hosted_exact_model_usage_providers:doc.model_details.filter(d=>d.usage!==null).length,
+      hosted_logged_model_count:doc.model_details.reduce((n,d)=>n+(d.usage?.models.length||0),0),
+      hosted_catalog_provider_count:doc.model_details.filter(d=>d.catalog!==null).length,
+      hosted_catalog_route_count:doc.model_details.reduce((n,d)=>n+(d.catalog?.models.length||0),0),
+      hosted_catalog_complete_providers:doc.model_details.filter(d=>d.catalog?.complete===true).length};
   }
 
   const script = await read('/hud-quota.js', true);

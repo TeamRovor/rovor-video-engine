@@ -14,23 +14,93 @@ const random=()=>crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().repl
 const tracked=['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'];
 const tracks={groq:['requests_per_day','tokens_per_minute'],'cloudflare-ai':['neurons'],mistral:['API Budget']};
 const natural=n=>Number.isSafeInteger(n)&&n>=0;
-export async function hostedCounts(read,clock=Date.now){
+// v3.8.55 /call-logs model filters match actual AND requested names with
+// SQL LIKE. Aggregate exact persisted model IDs from one bounded connection
+// scan; if the rows and independent totals disagree, no model claim is made.
+const MAX_MODEL_SCAN=250,MAX_CATALOG=1600,MAX_DETAIL_BYTES=26000;
+const modelId=v=>typeof v==='string'&&v!=='-'&&/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(v);
+export function exactModelUsage(rows,totals,ok,provider,connectionId){
+ if(!Array.isArray(rows)||![totals?.count,totals?.inputTokens,totals?.outputTokens,ok].every(natural)||
+    totals.count>MAX_MODEL_SCAN||ok>totals.count)return null;
+ const persisted=rows.filter(r=>r?.active!==true&&r?.completed!==true&&r?.detailState!=='in-memory');
+ if(persisted.length!==totals.count)return null;
+ const seen=new Set(),models=new Map();let successes=0,input=0,output=0;
+ for(const r of persisted){
+  if(typeof r?.id!=='string'||!r.id||seen.has(r.id)||r.connectionId!==connectionId||r.provider!==provider||
+     !modelId(r.model)||!/^\/(?:api\/)?v1\//.test(r.path||'')||
+     !natural(r.status)||r.status>599||![r.tokens?.in,r.tokens?.out].every(natural))return null;
+  seen.add(r.id);
+  const good=r.status>=200&&r.status<300;
+  const m=models.get(r.model)||{id:r.model,calls:0,ok:0,input_tokens:0,output_tokens:0};
+  m.calls++;m.ok+=Number(good);m.input_tokens+=r.tokens.in;m.output_tokens+=r.tokens.out;
+  successes+=Number(good);input+=r.tokens.in;output+=r.tokens.out;
+  if(![m.input_tokens,m.output_tokens,input,output].every(natural))return null;
+  models.set(r.model,m);
+ }
+ if(successes!==ok||input!==totals.inputTokens||output!==totals.outputTokens)return null;
+ return {coverage:'complete',models:[...models.values()].sort((a,b)=>b.calls-a.calls||a.id.localeCompare(b.id))};
+}
+// The management catalog includes configured routes and aliases, not proof
+// of current inference entitlement or per-model remaining allowance.
+export function hostedCatalog(data,provider){
+ const bucket=data?.catalog?.[provider];
+ if(!bucket||!Array.isArray(bucket.models)||bucket.models.length>10000)return null;
+ const ids=new Map();let invalid=false;
+ for(const row of bucket.models){
+  if(row?.type&&row.type!=='chat')continue;
+  if(!modelId(row?.id)){invalid=true;continue;}
+  const previous=ids.get(row.id);
+  // A conflicting tag is never promoted to free.
+  ids.set(row.id,{id:row.id,free_tag:previous?previous.free_tag&&row.free===true:row.free===true});
+ }
+ const models=[...ids.values()].sort((a,b)=>a.id.localeCompare(b.id));
+ return {reported:models.length,complete:!invalid&&models.length<=MAX_CATALOG,models:models.slice(0,MAX_CATALOG)};
+}
+export function fitModelDetail(detail){
+ const size=()=>new TextEncoder().encode(JSON.stringify(detail)).length;
+ // Preserve exact usage. If a very large catalog exceeds the Worker body
+ // limit, retain a bounded list and explicitly report the omitted coverage.
+ if(detail.usage&&new TextEncoder().encode(JSON.stringify(detail.usage)).length>MAX_DETAIL_BYTES-1000)detail.usage=null;
+ if(detail.catalog&&size()>MAX_DETAIL_BYTES){
+   const all=detail.catalog.models;let lo=0,hi=all.length;
+   detail.catalog.complete=false;
+   while(lo<hi){const mid=Math.ceil((lo+hi)/2);detail.catalog.models=all.slice(0,mid);
+    if(size()<=MAX_DETAIL_BYTES)lo=mid;else hi=mid-1;}
+   detail.catalog.models=all.slice(0,lo);
+ }
+ if(size()>MAX_DETAIL_BYTES)detail.usage=null;
+ return detail;
+}
+export function catalogChunks(at,provider,catalog){
+ if(!catalog||!catalog.models.length)return [];
+ const pieces=[];let rows=[],bytes=0;
+ for(const model of catalog.models){
+  const n=new TextEncoder().encode(JSON.stringify(model)).length+1;
+  if(rows.length&&bytes+n>24000){pieces.push(rows);rows=[];bytes=0;}
+  rows.push(model);bytes+=n;
+ }
+ if(rows.length)pieces.push(rows);
+ if(pieces.length>16)return []; // preserve the explicit partial detail instead
+ return pieces.map((models,index)=>({at,provider,index,parts:pieces.length,reported:catalog.reported,
+   complete:catalog.complete,models}));
+}
+export async function hostedCounts(read,clock=Date.now,{includeModels=false}={}){
  const {connections}=await read('/api/providers');
  if(!Array.isArray(connections))throw Error('inventory');
- const rows=[];
+ const rows=[],detailByProvider=new Map();
  // Bound concurrent private reads; a single unavailable provider must not
  // hide the other eight. Never fabricate zero usage for an unreadable row.
  async function readProvider(provider){
   const items=connections.filter(c=>c.provider===provider&&c.isActive!==false);
   if(items.length!==1||!/^[a-zA-Z0-9_-]{1,128}$/.test(items[0]?.id||''))return null;
   const id=items[0].id;
-  const path='/api/usage/call-logs?excludeTests=1&limit=1&includeTotals=1&connectionId='+id;
+  const path='/api/usage/call-logs?excludeTests=1&limit='+(includeModels?MAX_MODEL_SCAN:1)+'&includeTotals=1&connectionId='+id;
   try{
-   const totals=(await read(path)).totals;
+   const sample=await read(path),totals=sample.totals;
    if(![totals?.count,totals?.inputTokens,totals?.outputTokens].every(natural))return null;
    const tokens=totals.inputTokens+totals.outputTokens;
    if(!natural(tokens))return null;
-   const ok=totals.count?(await read(path+'&status=ok')).totals.count:0;
+   const ok=totals.count?(await read(path.replace(/limit=\d+/,'limit=1')+'&status=ok')).totals.count:0;
    if(!natural(ok)||ok>totals.count)return null;
    const limits=[];
    if(Object.hasOwn(tracks,provider)){
@@ -46,6 +116,7 @@ export async function hostedCounts(read,clock=Date.now){
      }
     }catch{} // Missing usage permissions are not an inference failure.
    }
+   if(includeModels)detailByProvider.set(provider,exactModelUsage(sample.rows,totals,ok,provider,id));
    return {provider,calls:totals.count,ok,tokens,limits};
   }catch{return null;}
  }
@@ -54,7 +125,20 @@ export async function hostedCounts(read,clock=Date.now){
   rows.push(...batch.filter(Boolean));
  }
  if(!rows.length)throw Error('usage unavailable');
- return {at:clock(),rows};
+ let catalog=null;
+ if(includeModels){try{catalog=await read('/api/models/catalog?configuredOnly=1');}catch{}}
+ const at=clock();
+ if(!includeModels)return {at,rows};
+ const details=[],catalogParts=[];
+ for(const row of rows){
+   const full=hostedCatalog(catalog,row.provider);
+   const detail=fitModelDetail({at,provider:row.provider,usage:detailByProvider.get(row.provider)??null,
+     catalog:full?{...full,models:[...full.models]}:null});
+   details.push(detail);
+   if(full&&detail.catalog.models.length<full.models.length)
+     catalogParts.push(...catalogChunks(at,row.provider,full));
+ }
+ return {at,rows,details,catalogParts};
 }
 
 export function consoleServer(env,send=fetch,clock=Date.now){
@@ -104,10 +188,22 @@ export function consoleServer(env,send=fetch,clock=Date.now){
     if(!r.ok)throw Error('read');
     return r.json();
   };
-  const data=await hostedCounts(read,clock);
-  const result=await contact({action:'hosted',data});
-  if(result===204)lastRead=clock();
-  console.log('console_start usage_'+result+'_rows_'+data.rows.length+'_limits_'+data.rows.reduce((n,r)=>n+r.limits.length,0));
+  const data=await hostedCounts(read,clock,{includeModels:true});
+  const result=await contact({action:'hosted',data:{at:data.at,rows:data.rows}});
+  let details=0;
+  if(result===204){
+   // Publish one small sanitized provider detail per existing registered
+   // gateway. Aggregate read remains successful if a detail cannot persist.
+   const published=await Promise.allSettled(data.details.map(d=>contact({action:'hosted-models',data:d})));
+   details=published.filter(p=>p.status==='fulfilled'&&p.value===204).length;
+   const eligible=new Set(data.details.filter((_,i)=>published[i].status==='fulfilled'&&published[i].value===204).map(d=>d.provider));
+   const parts=data.catalogParts.filter(p=>eligible.has(p.provider));
+   // Separate bounded messages preserve full catalogs without raising the
+   // Worker's global body cap or resending raw provider data.
+   for(let i=0;i<parts.length;i+=4)await Promise.allSettled(parts.slice(i,i+4).map(p=>contact({action:'hosted-catalog-part',data:p})));
+   lastRead=clock();
+  }
+  console.log('console_start usage_'+result+'_rows_'+data.rows.length+'_limits_'+data.rows.reduce((n,r)=>n+r.limits.length,0)+'_model_detail_'+details);
   return result;
  }
  async function update(){
