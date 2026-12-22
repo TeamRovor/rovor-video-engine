@@ -128,6 +128,10 @@ async function main(){
   assert(!info.overflow,name+' horizontal overflow');
   assert(info.buttons.every(h=>h>=44),name+' tap targets too small');
   assert.equal(info.history,false);assert.equal(info.details,false);assert.equal(info.images,0);
+  const artifact=await evaluate('return [...document.querySelectorAll("#jobs .download-result")].map(x=>({href:x.getAttribute("href"),name:x.download}))');
+  assert.equal(artifact.length,2);
+  assert(artifact.some(a=>a.href==='/api/hud/workforce/artifact/gc-rec-one/'+hash(output)&&a.name==='rovor-gc-rec-one.txt'));
+
   assert(await evaluate('return document.querySelector("#first-pr-state").textContent.includes("No write or permission is assumed")'),
    name+' no false permission claim when the mock Worker lacks a write proof');
   const skipped=await evaluate('return document.querySelector("#history").textContent');

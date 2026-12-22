@@ -81,3 +81,27 @@ test('protected verifier reports only renderable activity count, no job details'
  assert.equal(invalid.native_activity_readback_verified,false);
  assert.equal(invalid.native_activity_rows,null);
 });
+
+test('protected verifier checks anonymous denial and exact saved file bytes without logging output',async()=>{
+ const output='Exact owner report — text only\n';
+ const bytes=new TextEncoder().encode(output);
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ const item={...job,output_sha256:digest,title:'Private test result',employee:'Mike',created_at:now-2000};
+ const answer=({tamper=false,expose=false}={})=>verifyWorkforce({now,token,verifyArtifact:true,send:async(url,init)=>{
+   const isArtifact=url.includes('/artifact/');
+   if(init.method==='POST'||!init.headers.Authorization){
+    if(isArtifact&&expose)return new Response(output,{status:200});
+    return new Response(null,{status:401});
+   }
+   if(isArtifact)return new Response(tamper?output+'tampered':output,{headers:{
+    'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="rovor-'+item.id+'.txt"',
+    'X-ROVOR-Output-SHA256':digest,'Cache-Control':'private, no-store'}});
+   return Response.json({...base,items:[item]});
+ }});
+ const proof=await answer();
+ assert.equal(proof.private_saved_artifact_verified,true);
+ assert.ok(!JSON.stringify(proof).includes(output));
+ assert.ok(!JSON.stringify(proof).includes(item.id));
+ await assert.rejects(()=>answer({tamper:true}),/saved_artifact_readback_digest_mismatch/);
+ await assert.rejects(()=>answer({expose:true}),/anonymous_artifact_exposed/);
+});

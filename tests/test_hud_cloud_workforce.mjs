@@ -639,3 +639,35 @@ test('hosted owner PASS qualifies for START only with the matching authorized ze
  assert.equal((await control(s.DB,false,null,now+1000)).status,200);
  assert.equal((await status(s.DB,now+1000,true)).body.enabled,false);
 });
+
+test('private artifact export authenticates, pins exact SHA, returns inert UTF-8 bytes and never writes',async()=>{
+ const s=setup();await intake(s.DB,packet,now);
+ const value='Exact private report — שלום 🎬\n<script>never active</script>\n';
+ const bytes=new TextEncoder().encode(value);
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+ const path='/api/hud/workforce/artifact/'+job.id+'/'+sha;
+ const fetcher=()=>{throw Error('no upstream call allowed')};
+ assert.equal((await handle(jsonRequest(path,null),s.env,now,fetcher)).status,401);
+ assert.equal((await handle(jsonRequest(path,writer),s.env,now,fetcher)).status,401);
+ assert.equal((await handle(jsonRequest(path,reader),s.env,now,fetcher)).status,409);
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET state=?,output=?,output_sha256=?,actual_model=?,started_at=?,finished_at=? WHERE id=?')
+  .run('needs_review',value,sha,model,now,now+10,job.id);
+ const result=await handle(jsonRequest(path,reader),s.env,now+20,fetcher);
+ assert.equal(result.status,200);
+ assert.equal(result.headers.get('Content-Type'),'text/plain; charset=utf-8');
+ assert.equal(result.headers.get('Content-Disposition'),'attachment; filename="rovor-'+job.id+'.txt"');
+ assert.equal(result.headers.get('X-ROVOR-Output-SHA256'),sha);
+ assert.match(result.headers.get('Cache-Control'),/no-store/);
+ assert.equal(result.headers.get('X-Content-Type-Options'),'nosniff');
+ assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);
+ const browser=await handle(new Request(origin+path,{headers:{Cookie:'rovor_hud_reader='+reader}}),s.env,now+20,fetcher);
+ assert.equal(browser.status,200);assert.equal(await browser.text(),value);
+ for(const bad of [path+'?download=1',path.replace(sha,'a'.repeat(63)),path.replace(job.id,'bad%2Fpath')])
+  assert.equal((await handle(jsonRequest(bad,reader),s.env,now+20,fetcher)).status,400);
+ assert.equal((await handle(jsonRequest(path.replace(sha,'0'.repeat(64)),reader),s.env,now+20,fetcher)).status,409);
+ assert.equal((await handle(jsonRequest(path,reader,'POST',{}),s.env,now+20,fetcher)).status,405);
+ assert.equal((await draft(s.DB,job.id)).body.human_review,'not_recorded');
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run(value+'tampered',job.id);
+ assert.equal((await handle(jsonRequest(path,reader),s.env,now+20,fetcher)).status,409);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+});
