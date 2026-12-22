@@ -6737,7 +6737,7 @@
       "priority": 1,
       "status": "active",
       "owner": "ROVOR / Dot hosted worker integration 20261222",
-      "branch": "feat/railway-hosted-workforce-20261222",
+      "branch": "feat/railway-hosted-429-rotation-20261222",
       "scopes": [
         "integrations/hud-cloud/railway-worker.mjs",
         "integrations/hud-cloud/hosted-workforce.mjs",
@@ -6747,14 +6747,16 @@
         "dashboard/command-center/native-v8-9/workforce-review.js",
         "tests/test_hud_hosted_workforce.mjs",
         "tests/test_hud_cloud_workforce.mjs",
-        "integrations/hud-cloud/build-sites.mjs"
+        "integrations/hud-cloud/build-sites.mjs",
+        "integrations/hud-cloud/github-patch-gateway.mjs",
+        "tests/test_rovor_github_patch.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T08:07:01Z",
+      "updated_at": "2026-12-22T08:14:05Z",
       "next_update": "Actual restricted hosted route + job receipt or specific unavoidable account blocker",
-      "next_action": "Private hosted claim/result and permanent worker shipped; activate only after verified hard-free account policy, restricted key, and actual Railway execution budget. Preserve STOP until current owner-approved safe job; never replay uncertain jobs.",
+      "next_action": "User changed priority: remove quota endpoint dependency; exact permanent verified hard-free production account policy, durable 429 rotation to another provider with fresh job lease, and queue owner-PASS'd scoped hosted patches through existing draft PR pipeline. Preserve STOP, approval window, attempt and review limits, no paid or trial-only production routes; print exact verified policy route list without secrets.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 534,
