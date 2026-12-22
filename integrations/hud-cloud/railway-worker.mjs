@@ -103,12 +103,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   // re-admitted once; the quota refresh itself never requires manual edits.
   return typeof c?.apiKey==='string'&&c.apiKey.includes('****')&&await sha(c.apiKey)===route.connection_key_marker_sha256;
  }
- async function keyPolicy(policy){
+ async function keyPolicy(policy,exact=false){
   const k=await management('/api/keys/'+encodeURIComponent(config.keyId));
   const models=new Set(policy.map(r=>r.route)),connections=new Set(policy.map(r=>r.connection_id));
   return k?.key===config.key.slice(0,8)+'****'+config.key.slice(-4)&&k.isActive===true&&k.isBanned!==true&&
    k.modelAccessMode==='restricted'&&Array.isArray(k.allowedModels)&&k.allowedModels.length>0&&k.allowedModels.every(m=>models.has(m))&&
    Array.isArray(k.allowedConnections)&&k.allowedConnections.length>0&&k.allowedConnections.every(c=>connections.has(c))&&
+   (!exact||(new Set(k.allowedModels).size===models.size&&new Set(k.allowedConnections).size===connections.size))&&
    k.allowAutoCombos===false&&k.autoResolve===false&&Array.isArray(k.allowedCombos)&&!k.allowedCombos.length&&!k.forcedModel&&
    (!Array.isArray(k.scopes)||!k.scopes.some(x=>x==='manage'||x==='admin'))?k:null;
  }
@@ -123,39 +124,67 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   if(config.key&&now-bootstrapAt<240000&&now<keyExpires-600000)return;
   lastBootstrapAttempt=now;safeLog('bootstrap_begin');
   const {connections}=await management('/api/providers');
-  const matches=connections?.filter(c=>c.provider==='openrouter'&&c.isActive!==false&&CONNECTION.test(c.id||'')&&typeof c.apiKey==='string'&&/^[^*]{8}\*{4}[^*]{4}$/.test(c.apiKey));
-  if(matches?.length!==1)throw Error('bootstrap_connection_ambiguous');
-  const c=matches[0],marker=await sha(c.apiKey);safeLog('bootstrap_connection_bound');
+  if(!Array.isArray(connections))throw Error('invalid_inventory');
   const full=await management('/api/models/catalog?configuredOnly=1&prefix=canonical');
-  if(!full?.catalog?.openrouter?.models?.some(m=>(m.id===BOOTSTRAP_ROUTE||m.id===BOOTSTRAP_MODEL||m.id==='or/'+BOOTSTRAP_MODEL)&&(!m.type||m.type==='chat')))throw Error('bootstrap_candidate_not_listed');
-  safeLog('bootstrap_candidate_listed');
-  const prepared=await rpc(PRIVATE+'bootstrap',{route:BOOTSTRAP_ROUTE,connection_id:c.id,connection_key_marker_sha256:marker,catalog_listed:true});
-  const r=prepared.route;
-  if(r?.route!==BOOTSTRAP_ROUTE||r.connection_id!==c.id||r.connection_key_marker_sha256!==marker)throw Error('bootstrap_policy_mismatch');
-  safeLog('bootstrap_price_verified');
-  if(!config.key||now>=keyExpires-600000){
-   // Native one-time key is generated and kept solely in this private process.
-   // No key value is stored in Cloudflare, Railway logs, GitHub, or chat.
+  const listedCandidate=(r)=>full?.catalog?.[r.provider]?.models?.some(m=>
+   (m.id===r.route||m.id===r.actual_model||(r.route===BOOTSTRAP_ROUTE&&m.id==='or/'+BOOTSTRAP_MODEL))&&(!m.type||m.type==='chat'));
+  // Independently reviewed policy rows remain usable if the OpenRouter public
+  // price endpoint or one native account is unavailable. No route becomes
+  // eligible merely because its key/model appears in the catalog.
+  let prepared=null,bootstrapFailure=null;
+  try{
+   const matches=connections.filter(c=>c.provider==='openrouter'&&c.isActive!==false&&CONNECTION.test(c.id||'')&&typeof c.apiKey==='string'&&/^[^*]{8}\*{4}[^*]{4}$/.test(c.apiKey));
+   if(matches.length!==1)throw Error('bootstrap_connection_ambiguous');
+   const c=matches[0],marker=await sha(c.apiKey);safeLog('bootstrap_connection_bound');
+   if(!listedCandidate({route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:BOOTSTRAP_MODEL}))throw Error('bootstrap_candidate_not_listed');
+   safeLog('bootstrap_candidate_listed');
+   const result=await rpc(PRIVATE+'bootstrap',{route:BOOTSTRAP_ROUTE,connection_id:c.id,connection_key_marker_sha256:marker,catalog_listed:true});
+   const r=result.route;
+   if(r?.route!==BOOTSTRAP_ROUTE||r.provider!=='openrouter'||r.actual_model!==BOOTSTRAP_MODEL||r.connection_id!==c.id||r.connection_key_marker_sha256!==marker)throw Error('bootstrap_policy_mismatch');
+   prepared=r;safeLog('bootstrap_price_verified');
+  }catch(e){bootstrapFailure=e;}
+  const policy=await rpc(PREFIX+'policy',{});
+  if(!Array.isArray(policy.routes)||policy.routes.length>100)throw Error('invalid_inventory');
+  // This private companion is public-task-only. For OpenRouter it may send
+  // only the specific independently price-checked, upstream-pinned alias.
+  const proposed=[...(prepared?[prepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'):[])];
+  const pool=[],seen=new Set();
+  for(const r of proposed){
+   if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
+      !CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
+      r.route!==r.provider+'/'+r.actual_model||!listedCandidate(r)||!await boundConnection(r,connections))continue;
+   pool.push(r);seen.add(r.route);
+  }
+  if(!pool.length)throw bootstrapFailure||Error('restricted_key_route_not_listed');
+  const models=pool.map(r=>r.route),bound=[...new Set(pool.map(r=>r.connection_id))];
+  const existing=config.key&&now<keyExpires-600000?await keyPolicy(pool,true):null;
+  if(!existing){
+   // Generate a new exact multi-route key in this process, and retire the
+   // previous key only after the replacement policy is independently read.
+   const priorId=config.keyId||null;
    const expiresAt=new Date(now+86400000).toISOString();
    const name='rovor-worker-'+config.serviceId.slice(-12)+'-'+now;
-   const created=await management('/api/keys','POST',{name,modelAccessMode:'restricted',allowedModels:[r.route],allowedCombos:[],allowedConnections:[r.connection_id],scopes:['inference'],noLog:true,expiresAt});
+   const created=await management('/api/keys','POST',{name,modelAccessMode:'restricted',allowedModels:models,allowedCombos:[],allowedConnections:bound,scopes:['inference'],noLog:true,expiresAt});
    if(!secret(created?.key)||!CONNECTION.test(created?.id||''))throw Error('restricted_key_creation_unconfirmed');
    const id=created.id;safeLog('bootstrap_key_created');
    try{
-    await management('/api/keys/'+encodeURIComponent(id),'PATCH',{modelAccessMode:'restricted',allowedModels:[r.route],connectionAccessMode:'restricted',allowedConnections:[r.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
+    await management('/api/keys/'+encodeURIComponent(id),'PATCH',{modelAccessMode:'restricted',allowedModels:models,connectionAccessMode:'restricted',allowedConnections:bound,allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
     config.key=created.key;config.keyId=id;keyExpires=now+86400000;
-    if(!await keyPolicy([r]))throw Error('restricted_key_policy_unverified');
+    if(!await keyPolicy(pool,true))throw Error('restricted_key_policy_unverified');
     safeLog('bootstrap_key_restricted');
    }catch(e){const why=typeof e?.message==='string'&&/^(?:native_keys_[1-5][0-9]{2}|restricted_key_policy_unverified)$/.test(e.message)?e.message:'restricted_key_creation_failed';log({event:'bootstrap_key_restriction_failed',reason:why});config.key=null;config.keyId=null;keyExpires=0;try{await management('/api/keys/'+encodeURIComponent(id),'DELETE');}catch{};throw Error('restricted_key_creation_failed');}
+   if(priorId&&priorId!==id)try{await management('/api/keys/'+encodeURIComponent(priorId),'DELETE');}catch{safeLog('previous_key_retirement_unconfirmed');}
   }
-  if(!await keyPolicy([r]))throw Error('restricted_key_policy_unverified');
+  if(!await keyPolicy(pool,true))throw Error('restricted_key_policy_unverified');
   const catalog=await native('/v1/models?prefix=canonical');
   if(!catalog.ok){await catalog.body?.cancel();throw Error('restricted_key_catalog_unavailable');}
   const listed=(await json(catalog,8*1024*1024)).data;
-  if(!Array.isArray(listed)||!listed.some(m=>m.id===r.route&&m.owned_by==='openrouter'))throw Error('restricted_key_route_not_listed');
-  safeLog('bootstrap_key_catalog_verified');
-  const activated=await rpc(PRIVATE+'activate',{route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,key_id:config.keyId,restricted_key_verified:true});
-  if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('bootstrap_activation_unconfirmed');
+  if(!Array.isArray(listed)||pool.some(r=>listed.filter(m=>m.id===r.route&&m.owned_by===r.provider&&(!m.type||m.type==='chat')).length!==1))throw Error('restricted_key_route_not_listed');
+  safeLog('bootstrap_key_catalog_verified',pool.length);
+  if(prepared&&seen.has(prepared.route)){
+   const activated=await rpc(PRIVATE+'activate',{route:prepared.route,connection_id:prepared.connection_id,connection_key_marker_sha256:prepared.connection_key_marker_sha256,key_id:config.keyId,restricted_key_verified:true});
+   if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('bootstrap_activation_unconfirmed');
+  }
   bootstrapAt=clock();safeLog('bootstrap_restricted_key_verified');
  }
  async function publish(){if(config.bootstrap)return; const d=await rpc('/api/hud/chat/bridge',{models:[...routes.keys()]});if(d.accepted!==true||d.count!==routes.size)throw Error('bridge_unconfirmed');}
@@ -189,7 +218,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
  async function execute(route,request){
   let r;
   try{
-   const payload=config.bootstrap?{...request,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:request;
+   const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...request,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:request;
    r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},75000);
    if(!r.ok){await r.body?.cancel();if(r.status===429){for(const [id,c] of routes)if(c.connection_id===route.connection_id){cooldown.set(id,clock()+120000);routes.delete(id);}return {...failure('chat_rate_limited'),http_status:429};}return failure('chat_upstream_failed');}
    return completionReceipt(await json(r,512*1024),r.headers,route);
