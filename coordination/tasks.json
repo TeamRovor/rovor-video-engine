@@ -6632,6 +6632,31 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50991063512/job/157422790808"
         }
       ]
+    },
+    {
+      "id": "hud-hosted-first-usage-home-20261222",
+      "title": "Make the native HUD home report hosted provider usage and actual allowance readings without the Mac",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot native hosted usage 20261222",
+      "branch": "feat/hud-hosted-first-usage-home-20261222",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/native-v8-9/workload-popup.js",
+        "dashboard/command-center/native-v8-9/workload-popup.css",
+        "tests/test_hud_provider_overview_layout.cjs",
+        "dashboard/command-center/tests/workload-popup.test.cjs",
+        "integrations/hud-cloud/omniroute-access.mjs",
+        "integrations/hud-cloud/worker.mjs",
+        "tests/test_hud_cloud.mjs"
+      ],
+      "depends_on": [
+        "hud-private-hosted-omniroute-20261222"
+      ],
+      "updated_at": "2026-12-22T06:41:26.294Z",
+      "next_update": "After private cached cloud report endpoint and home readback verified",
+      "next_action": "Reuse already sanitized private hosted aggregate report, same reader authorization, no new inference or automatic gateway wake. Native home uses hosted-only retained data and separately labeled account limits; missing connections and stale readings unknown. One tap to existing hosted usage owner refresh. No Mac fallback or connection-test counts.",
+      "acceptance": "Private viewer-authorized cached hosted usage only, anonymous/writer rejected, no secret or raw log exposure. Nine provider slots, exact recorded counts, unit-specific dated allowance and unknown/missing/stale state. Real browser flows and protected native release verification; no billing or workforce STOP mutation."
     }
   ]
 }
