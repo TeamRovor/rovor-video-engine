@@ -9,10 +9,10 @@ const vm=require('node:vm');
 const boardSource=fs.readFileSync(path.join(__dirname,'../dashboard/command-center/native-v8-9/live-quota-board.js'),'utf8');
 const workload=fs.readFileSync(path.join(__dirname,'../dashboard/command-center/native-v8-9/workload-popup.css'),'utf8');
 const providers=['groq','gemini','cloudflare-ai','mistral','nvidia','openrouter','sambanova','cohere','huggingface'];
-function render(data,live,cloud=null) {
+function render(data,live,cloud=null,providerCatalog=null) {
  const window={}, document={getElementById:()=>({})};
  vm.runInNewContext(boardSource,{window,document,Date,Math,Number,String,Array,Map,Set});
- return window.ROVOR_QUOTA_BOARD.render(data,live,cloud);
+ return window.ROVOR_QUOTA_BOARD.render(data,live,cloud,null,null,null,null,providerCatalog);
 }
 function nine() {
  return providers.map(provider=>({provider,name:provider,connection_count:1,enabled_count:1}));
@@ -98,6 +98,30 @@ test('cloud status with no configured credentials retains nine unknown-safe mete
  assert.match(html,/Cloud usage not reported/);
  assert.match(html,/QUOTA UNKNOWN/);
  assert.doesNotMatch(html,/0 recorded cloud requests/);
+});
+
+test('authenticated OpenRouter free-model daily requests appear in nine-provider HUD without Mac',()=>{
+ const now=Date.now(),reset=(Math.floor(now/86400000)+1)*86400000;
+ const catalog={source:'cloudflare_site_catalog_bridge',mac_required:false,
+  providers:providers.map(provider=>provider==='openrouter'?{
+   provider,catalog_source:'direct_provider',status:'catalog_received',
+   direct_setup_blocker:null,free_model_daily_requests:{
+    used:12,limit:50,remaining:38,observed_at:now,resets_at:reset,
+    source:'authenticated_openrouter_key_free_model_daily_requests',
+    scope:'provider_account'}
+  }:{provider,free_model_daily_requests:null})};
+ const html=render(null,false,null,catalog);
+ assert.equal((html.match(/class="rvq-overview-tile"/g)||[]).length,9);
+ assert.match(html,/--rvq-angle:24.0%/);
+ assert.match(html,/38 requests left/);
+ assert.match(html,/CLOUD ACCOUNT LIMIT/);
+ assert.equal((html.match(/role="progressbar"/g)||[]).length,2);
+ const bogus={...catalog,providers:catalog.providers.map(p=>p.provider==='openrouter'?{
+   ...p,free_model_daily_requests:{...p.free_model_daily_requests,remaining:39}}:p)};
+ assert.doesNotMatch(render(null,false,null,bogus),/--rvq-angle:24.0%/);
+ const stale={...catalog,providers:catalog.providers.map(p=>p.provider==='openrouter'?{
+   ...p,free_model_daily_requests:{...p.free_model_daily_requests,observed_at:now-16*60000}}:p)};
+ assert.doesNotMatch(render(null,false,null,stale),/--rvq-angle:24.0%/);
 });
 
 test('fresh observed empty Mac connections never turn into fake live connection slots',()=>{
