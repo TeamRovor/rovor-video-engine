@@ -420,7 +420,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       const result=await handle(inner,env,now,fetcher);
       // A successful policy call from the registered scoped companion proves
       // contact with Cloudflare only. Never count it as a model/job receipt.
-      if(op==='policy'&&result.ok)try{await recordHostedContact(env.DB,now);}catch{}
+      if(op==='policy'&&result.ok){
+        let recorded=false;try{recorded=await recordHostedContact(env.DB,now);}catch{}
+        return response(200,{...await result.json(),contact_recorded:recorded});
+      }
       return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
   }
