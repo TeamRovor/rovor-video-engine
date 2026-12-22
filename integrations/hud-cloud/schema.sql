@@ -307,3 +307,7 @@ CREATE TABLE IF NOT EXISTS hud_omni_tickets (
 CREATE TABLE IF NOT EXISTS hud_omni_import (
  id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL, report TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS hud_omni_hosted (
+ id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL, report TEXT NOT NULL
+);

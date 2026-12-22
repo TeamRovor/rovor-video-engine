@@ -1,4 +1,4 @@
-import {usageScreen,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';
+import {usageScreen,requestCounts,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
 import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';
@@ -36,7 +36,7 @@ const LOGIN = `<!doctype html><meta name="viewport" content="width=device-width"
 <body style="background:#020916;color:#bde5ff;font:16px system-ui;padding:32px"><h1>ROVOR · HUD</h1>
 <p>Sign in with your private viewing key, or your separate owner key to control workforce execution.</p>
 <form id="login"><label>HUD access key <input id="key" type="password" autocomplete="current-password" required></label> <button>Sign in</button></form>
-<p id="status" role="status"></p><script>document.getElementById('login').onsubmit=async e=>{e.preventDefault();const key=document.getElementById('key');try{const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value})});key.value='';if(r.ok){const params=new URLSearchParams(location.search),next=params.get('next');location.replace(next==='/usage'||next==='/api/hud/owner/omniroute'?next:params.get('next')==='/workforce-review.html'?'/workforce-review.html':'/');}else document.getElementById('status').textContent='Sign-in failed.'}catch{document.getElementById('status').textContent='Connection unavailable.'}}</script>`;
+<p id="status" role="status"></p><script>document.getElementById('login').onsubmit=async e=>{e.preventDefault();const key=document.getElementById('key');try{const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value})});key.value='';if(r.ok){const params=new URLSearchParams(location.search),next=params.get('next');location.replace(['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history'].includes(next)||next==='/api/hud/owner/omniroute'?next:params.get('next')==='/workforce-review.html'?'/workforce-review.html':'/');}else document.getElementById('status').textContent='Sign-in failed.'}catch{document.getElementById('status').textContent='Connection unavailable.'}}</script>`;
 const CLOUD_START = `<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><script>document.getElementById('connectOmniRoute')?.remove();window.ROVOR_OMNIROUTE_REQUEST=(resource,opts)=>fetch(resource,{...opts,credentials:'same-origin'});window.ROVOR_START_OMNIROUTE?.();window.ROVOR_QUOTA_BOARD?.start?.();</script>`;
 const response = (status, body) => Response.json(body, {status, headers: {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -416,14 +416,17 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
     } catch {}
   }
   if (!await authorized(authRequest, ingest || chatWriter || discoveryWriter || workforceWriter ? env.HUD_WRITER_TOKEN : env.HUD_READER_TOKEN)) {
-    if(request.method==='GET'&&url.pathname==='/usage')return Response.redirect(url.origin+'/login?next=%2Fusage',303);
+    if(request.method==='GET'&&url.pathname==='/usage'){
+      const v=url.searchParams.get('view');
+      return Response.redirect(url.origin+'/login?next='+encodeURIComponent('/usage'+(['cloud','24h','history'].includes(v)?'?view='+v:'')),303);
+    }
     if(request.method==='GET'&&url.pathname==='/api/hud/owner/omniroute')
       return Response.redirect(url.origin+'/login?next=%2Fapi%2Fhud%2Fowner%2Fomniroute',303);
     if (request.method === 'GET' && url.pathname === '/workforce-review.html')
@@ -435,6 +438,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
+    if(url.pathname==='/api/hud/owner/omniroute-usage')
+      return await requestCounts(request,env.DB,await ownerSession(request,env,now),now);
     if(url.pathname==='/api/hud/owner/omniroute')
       return await launchConsole(request,env.DB,await ownerSession(request,env,now),now);
     if (ingest && request.method === 'POST') {

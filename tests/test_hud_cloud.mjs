@@ -429,3 +429,45 @@ test('private API usage separates connection checks, calls and recorded tokens',
    freshness:'fresh',observed_at:new Date(NOW).toISOString(),pacific_day_reset:new Date(NOW+10000).toISOString()}}},NOW);
  const text=await log.text();assert.ok(text.includes('9 model calls · 99 tokens')&&text.includes('27 connection checks excluded'));
 });
+
+test('owner-only cloud usage keeps tickets separate and never exports key IDs or call rows',async()=>{
+ const env=environment(),domain='test-private.up.railway.app',origin='https://hud.private.workers.dev';
+ const {requestCounts,hostedReport,usageScreen}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ const credential='f'.repeat(64),pin=createHash('sha256').update(credential).digest('hex');
+ const source=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8')
+  .replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const send=async(url,opts)=>{
+  if(url.startsWith(origin)){
+   assert.ok(!opts.body.includes('private-id')&&!opts.body.includes('ignored-payload'));
+   return channel(new Request(url,opts),env.DB,NOW,r=>r.json());
+  }
+  if(url.endsWith('/api/health'))return new Response('ok');
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{headers:{'Set-Cookie':'auth_token=test; Path=/'}});
+  assert.ok(!opts.method||opts.method==='GET');
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:'private-id',provider:'groq',isActive:true}]});
+  if(url.endsWith('/api/usage/private-id'))return Response.json({quotas:{requests_per_day:{used:1,total:20,remaining:19}}});
+  assert.ok(url.includes('/api/usage/call-logs?excludeTests=1')&&url.includes('connectionId=private-id'));
+  return Response.json({rows:['ignored-payload'],totals:{count:url.includes('status=ok')?2:3,inputTokens:7,outputTokens:6}});
+ };
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,RAILWAY_PUBLIC_DOMAIN:domain,CONSOLE_SERVICE_SECRET:credential,
+  CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>NOW);
+ assert.equal(await gate.register(),'registered_204');
+ const req=new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Origin:origin}});
+ let captured;
+ const call=async(url,opts)=>{
+  captured=opts.body;
+  const wrong=await gate.fetch(new Request('https://'+domain+'/enter',{method:'POST',headers:{Origin:origin,
+   'Content-Length':'71','Content-Type':'application/x-www-form-urlencoded'},body:'ticket='+captured}));
+  assert.equal(wrong.status,403);
+  return gate.fetch(new Request(url,{...opts,headers:{...opts.headers,'Content-Length':'64'}}));
+ };
+ assert.equal((await requestCounts(req,env.DB,false,NOW,call)).status,403);
+ assert.equal((await requestCounts(req,env.DB,true,NOW,call)).status,303);
+ assert.equal((await gate.fetch(new Request('https://'+domain+'/usage-refresh',{method:'POST',
+  headers:{'Content-Type':'text/plain','Content-Length':'64'},body:captured}))).status,403);
+ const out=await (await usageScreen(env.DB,null,NOW,'cloud')).text();
+ assert.ok(out.includes('3 calls')&&out.includes('13 tokens')&&out.includes('19 of 20 left')&&out.includes('1 of 9'));
+ assert.ok(!out.includes('private-id')&&!out.includes('ignored-payload'));
+ assert.equal(hostedReport({at:NOW,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[{key:'bad'}]}]},NOW),null);
+});

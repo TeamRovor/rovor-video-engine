@@ -25,3 +25,9 @@ Deploy omniroute-door.mjs as a single Railway Function with private networking t
 5. Prove a scheduled job completes with the laptop off, STOP blocks the next claim, and a restart retains the output without replay. Validate 24 hours of scheduled receipts, sleep recovery, usage and remaining host allowance. Then expand to other approved routes and roles. If no eligible route or work exists, wait for a change and show one reason.
 
 Rollback is scoped to this integration. Restore the previous HUD assets and disable the console service, keeping the original collector, D1 records, and gateway volume. No provider or DNS changes are necessary for rollback.
+
+### Reading cloud usage with the laptop off
+
+Open the Cloud tab under API usage. Refresh cloud usage requires an owner session. A single-use read ticket is separate from a console ticket. It can request only aggregate counts for the nine known providers. Repeated reads within one minute reuse the last successful result. To seed a deployment, set SAMPLE_ON_RELEASE to 1 for that release only. Registration itself requires no provider access.
+
+For each provider with exactly one active connection the gateway reads the retained OmniRoute call log, restricted to that connection and excluding tests. HTTP 2xx counts and recorded input plus output tokens are separate from the imported history. Missing or ambiguous connections stay unknown. Groq catalog headers, Cloudflare analytics and Mistral API budgets are optional. Cloudflare usage can be delayed or sampled. Its reference allowance is an estimate. The saved OpenRouter account reading stays on the historical views because the new host's own free request counter cannot measure prior activity elsewhere. No provider inference, scheduled probes, STOP changes or automatic job approvals occur during refresh.
