@@ -6783,7 +6783,7 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T22:39:05Z",
+      "updated_at": "2026-12-22T23:01:06Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
       "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
@@ -6897,8 +6897,8 @@
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
         "product_scope_register": {
-          "revision": "2026-12-22-r2",
-          "scope": "Owner-approved product direction; verification states remain separate from implementations. Ordered gates, not parallel claims. Do not replace or restart active task.",
+          "revision": "2026-12-22-r3",
+          "scope": "Owner-approved comprehensive ROVOR OS direction, including the detailed Organize AI Providers product vision. Implementation and live acceptance remain separate. One completed employee assignment is baseline functioning, not the end goal. Preserve all open features and do not replace the active task.",
           "roadmap": [
             {
               "gate": "P0 / hosted foundation",
@@ -6924,8 +6924,8 @@
                 [
                   "chat",
                   "Usable hosted Ask interface, exact model picker, conversations, stream/cancel/export",
-                  "UI exists; bootstrap employee-only",
-                  "authorized cloud chat returns real response and exact receipt"
+                  "partial; actual inline AI workspace and export controls deployed; private idea inbox verified; hosted chat route not admitted, no actual hosted answer",
+                  "authorized cloud-only chat returns actual response and exact receipt, searchable models, pinned choices, conversation history and export, real cancellation and clear failure; backend must prove hosted-only transport rather than generic Mac relay"
                 ],
                 [
                   "queue",
@@ -6976,7 +6976,7 @@
                 ],
                 [
                   "storage",
-                  "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery",
+                  "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery; file tagging, duplicate detection, project/assignment association, sharing permissions and full-text search",
                   "TeraBox local only; official refresh rotation retains original 30-day expiry; not suitable as sole unattended primary. Persistent Google Drive authorization pending.",
                   "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
                 ],
@@ -6994,13 +6994,13 @@
                 ],
                 [
                   "specialists",
-                  "Walter, Gus, Mike, Jesse, Gale, Jane, Saul, Hank persistent role profiles and tool permissions",
+                  "Walter, Gus, Mike, Jesse, Gale, Jane, Saul, Hank persistent role profiles and tool permissions; owner employee setup wizard, role-specific resource budget, collaboration, handoffs and escalation",
                   "partial",
-                  "role-specific tasks, handoffs, review and resumed work"
+                  "owner creates and configures employee with role/tool scopes and budget, assigns real task, employee hands off/reviews and resumes without losing knowledge"
                 ],
                 [
                   "knowledge",
-                  "Company, department, employee, project, assignment and owner-approved memory",
+                  "Company, department, employee, project, assignment and owner-approved memory; brand guidelines, business objectives, approved marketing language, prior projects and operating procedures",
                   "unverified",
                   "retrieval of authorized relevant knowledge and persistent handoff, no secret disclosure"
                 ],
@@ -7020,7 +7020,7 @@
                   "resource",
                   "Real compute/storage/bandwidth/inference limits, health, costs, degraded state and notifications",
                   "partial",
-                  "measured resources and hard guardrails, no surprise spend"
+                  "measured account/model capacity, hosting/compute/storage/bandwidth cost and health with source and timestamps, spend guards, actionable degraded states and no surprise spend"
                 ]
               ]
             },
@@ -7035,7 +7035,7 @@
                 ],
                 [
                   "projects",
-                  "Business projects, milestones, priorities, deadlines, assignments and dependencies",
+                  "Business projects, milestones, priorities, deadlines, assignments and dependencies; objective feasibility, planning, execution, quality verification, owner review, delivery and knowledge retention as distinct lifecycle stages",
                   "partial",
                   "owner creates project and opens its delivered artifacts"
                 ],
@@ -7043,13 +7043,13 @@
                   "approval",
                   "Universal approval inbox across code, media, email, publishing and file changes",
                   "partial",
-                  "scoped review and safe revision or authorized action, immutable receipt"
+                  "scoped review and safe revision or authorized action, immutable receipt; separate creating, completing, reviewing and actual publishing"
                 ],
                 [
                   "workspace",
                   "Adaptive native-style desktop and phone layout, multiple windows/tabs, dock, split view, keyboard shortcuts, drag/drop",
-                  "partial",
-                  "responsive keyboard/touch journeys and restored workspace state"
+                  "partial; native AI inline workspace verified on phone and desktop, other application functions and cross-device workspace restore incomplete",
+                  "responsive keyboard/touch journeys, no typing zoom or layout shifts, multi-window/tab/split/dock control and restored workspace state across devices"
                 ],
                 [
                   "search",
@@ -7091,7 +7091,7 @@
                   "access",
                   "Invite-only employee role access, revocation and least-privileged security",
                   "partial owner private",
-                  "server prevents unauthorized access/secret extraction and owner-only actions"
+                  "server prevents unauthorized access/secret extraction and owner-only actions; malicious instructions in external webpage, email, document or repository cannot disclose secrets, expand approved tools or delete/publish/send without permission"
                 ],
                 [
                   "recovery",
@@ -7142,6 +7142,15 @@
           "hosted_inference": "0 matched receipts, 0 model calls and 0 pending reviews at protected release. No employee output or PR proven.",
           "draft562_head": "8b19ad24a4f5d87ebd905daa86da39cb71a45367",
           "draft562_gate": "Keep separate draft; static restricted credentials and exact reviewed policy not yet provisioned."
+        },
+        "native_ai_workspace_20261222_2301": {
+          "pr": 564,
+          "merge": "aacd12f79ac740d50eec15347a9a2ace16187d74",
+          "protected_run": 51192386768,
+          "deploy_job": 158114972623,
+          "observed_at": "2026-12-22T23:01:06Z",
+          "proof": "Protected private native workspace assets and chat asset match exact checkout. Authenticated private idea inbox readback verified. Hosted Chromium tested 320/390/820/1440 and classic phones/tablets/desktops, exact hosted fixture route, no implicit inference, persisted draft during navigation, unavailable generic relay rejected, idea submission plus readback mock only. Production no new hosted model calls or matched receipts. Worker contact fresh and route proof fresh.",
+          "remaining": "Inline composer, model search/pins, device-local history/export and cloud idea intake are not proof of live hosted chat. Existing worker is employee-only, and server must prove hosted-only chat catalog and claim provenance before manual dispatch. No direct unverified inference or duplicate Mac relay. Other 31 product features remain in their actual partial/unverified states."
         }
       }
     }
