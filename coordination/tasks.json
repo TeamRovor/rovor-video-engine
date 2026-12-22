@@ -6757,15 +6757,14 @@
         "integrations/hud-cloud/Dockerfile.railway-worker",
         "tests/test_hud_hosted_bootstrap.mjs",
         "integrations/hud-cloud/verify-cloud-workforce.mjs",
-        "tests/test_hud_native_inference_proof.mjs",
-        ".github/workflows/cloud-gemini-workforce.yml"
+        "tests/test_hud_native_inference_proof.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T09:11:00Z",
-      "next_update": "Hosted presence UI and protected readback deployed #541. First read 6s after deploy had no contact yet; use existing status-only workflow for actual current readback rather than redeploy.",
-      "next_action": "Surface authenticated hosted worker contact in existing private review UI, preserve STOP and review admission. Owner must review pending drafts and arm recurring authorization before actual job. Verify exact durable employee receipt when permitted.",
+      "updated_at": "2026-12-22T09:15:00Z",
+      "next_update": "Private HUD now reports authenticated fresh Railway contact, independently verified on protected D1 readback; current worker acknowledges persisted contact and STOP. Route proof refreshes only when STOP opens.",
+      "next_action": "Owner reviews pending results and arms recurring work; verify one actual hosted job with exact positive-token $0 receipt. In parallel evaluate additional independently verified hard-free provider routes, retaining one canonical dispatch pipeline and no paid fallback.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 535,
@@ -6777,7 +6776,13 @@
         "bootstrap_fix_pr": 540,
         "bootstrap_fix_merge": "32be7ef6abcd4a1fec9864b5aa245664aebfe511",
         "bootstrap_protected_run": 51016841419,
-        "protected_deploy_job": 157507288302
+        "protected_deploy_job": 157507288302,
+        "contact_pr": 541,
+        "contact_merge": "54e43a93e2736f175d78139f3a31683acd25922b",
+        "contact_ack_pr": 542,
+        "contact_ack_merge": "99365c3da8244082cae7bf4181fb52c320dd1408",
+        "contact_verified_run": 51019346012,
+        "contact_deploy_job": 157515488591
       }
     }
   ]
