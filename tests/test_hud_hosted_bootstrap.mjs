@@ -80,7 +80,7 @@ test('bootstrap creates and verifies scoped native key in process only, no infer
    const op=url.split('/').at(-1),body=JSON.parse(opt.body);let r;
    if(op==='bootstrap')r=await prepareBootstrap(f.env,body,NOW,price());
    else if(op==='activate')r=await activateBootstrap(f.env,body,NOW);
-   else if(op==='policy')r=await policyResponse(f.env,NOW);
+   else if(op==='policy'){r=await policyResponse(f.env,NOW);r.body.contact_recorded=await recordHostedContact(f.DB,NOW);}
    else if(op==='claim'){claims++;r=await claimHosted(f.env,body,NOW);}
    else throw Error('unexpected worker op');
    return Response.json(r.body,{status:r.status});
@@ -102,7 +102,16 @@ test('bootstrap creates and verifies scoped native key in process only, no infer
  assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(claims,0);
  assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(nativeReads,before);
  assert.equal(logs.filter(x=>x.event==='worker_idle_stop').length,1);
+ assert.equal(logs.filter(x=>x.event==='worker_contact_confirmed').length,1);
  assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+});
+test('failed private policy read is not misreported as confirmed STOP or contact',async()=>{
+ const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ let logs=[],calls=0;
+ const worker=createWorker(conf,{clock:()=>NOW,log:x=>logs.push(x),send:async(url)=>{calls++;assert(url.endsWith('/api/hud/hosted-worker/policy'));return new Response('{}',{status:503});}});
+ assert.equal((await worker.runOnce()).state,'policy_unavailable');
+ assert.equal((await worker.runOnce()).state,'policy_unavailable');
+ assert.equal(calls,2);assert.deepEqual(logs,[{event:'worker_policy_unavailable'}]);
 });
 test('fresh dynamic route uses canonical employee claims and exact D1 results when owner has enabled work',async()=>{
  const f=setup();
