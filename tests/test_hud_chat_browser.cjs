@@ -196,6 +196,17 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=work] button")].find(x=>x.textContent.includes("Open task queue"));b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#screen").hidden===false && document.querySelector("#drawerTitle").textContent.includes("TASK")'),'actual legacy task drawer');
     await evaluate('document.querySelector("#screen .close").click();return true');
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
+    assert(await evaluate('return document.querySelector(".rw [data-view-section=system]").dataset.level==="management"'));
+    assert(await evaluate('return document.querySelector("[data-app=drive]").textContent.includes("Not verified") && document.querySelector("[data-app=drive]").querySelector("button,a")===null'));
+    assert(await evaluate('return document.querySelector("[data-app=google]").querySelector("button,a")===null'));
+    await evaluate('document.querySelector(".rw-workspace-switch button:last-child").click();return true');
+    assert(await evaluate('return document.querySelector(".rw [data-view-section=system]").dataset.level==="developer" && document.querySelector("[data-app=gateway]").textContent.includes("Hosted contact")'));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'developer view overflow '+width);
+    assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'developer touch targets '+width);
+    await evaluate('document.querySelector(".rw-workspace-switch button:first-child").click();return true');
+    assert(await evaluate(`return document.querySelector(".rw").dataset.rwView==="overview" && !!document.querySelector(".rw [data-app=assign] a[href='/workforce-review.html#first-pr']")`));
+    assert.equal(submits,0,'workspace navigation must never dispatch inference');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
   }
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&layout=classic'});
