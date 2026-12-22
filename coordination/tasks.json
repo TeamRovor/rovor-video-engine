@@ -6776,9 +6776,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T12:07:30Z",
-      "next_update": "Private owner review desk supports explicit no-replay closure of an expired authorized hosted attempt with unknown outcome. Additive audit preserves the original uncertainty and leaves STOP, human verdict and attempt limits intact. Protected production exact private review asset and D1 readback verified.",
-      "next_action": "Await owner review and explicit START; verify actual hosted employee receipt. Resume second hard-free route account probe only after pending file approval. No repeated tests or fake usage data.",
+      "updated_at": "2026-12-22T12:35:00Z",
+      "next_update": "Actual private repository task preparation is directly accessible from workforce home, with numbered verified source previews, previous/next pages, short-file support and exact public-safe consent. Protected exact HUD and review assets verified.",
+      "next_action": "Await owner review and explicit START; owner can prepare a specific permitted repository task from the HUD. Verify actual hosted employee receipt and proceed with independent free provider account proof only after pending approval.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 535,
@@ -6822,7 +6822,11 @@
         "unknown_recovery_pr": 549,
         "unknown_recovery_merge": "4d77eba69ae3dea529638c1e46948186ac8fece7",
         "unknown_recovery_protected_run": 51053071552,
-        "unknown_recovery_deploy_job": 157630178975
+        "unknown_recovery_deploy_job": 157630178975,
+        "source_navigator_pr": 550,
+        "source_navigator_merge": "90f2ff737ed98902acbcaccec4f006e69f27d36c",
+        "source_navigator_protected_run": 51058417643,
+        "source_navigator_deploy_job": 157648646016
       }
     }
   ]
