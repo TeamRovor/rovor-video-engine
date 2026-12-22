@@ -6783,7 +6783,7 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T21:01:30Z",
+      "updated_at": "2026-12-22T21:13:46Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
       "next_action": "Allow bounded D1 retry to settle. Verify a second hard-free provider account before enabling rotation. Inspect D1 usage, Walter decision and GitHub draft receipt before declaring success.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
@@ -6882,7 +6882,12 @@
         "os_command_focus_merge": "18e6280245d2ff6f69f62f6d6b0892915a84344d",
         "os_command_focus_protected_run": 51168437649,
         "os_command_focus_deploy_job": 158032279182,
-        "os_command_focus_note": "Command Center now surfaces private worker contact, actual usage evidence, current workforce next action and five direct workflows; browser-tested mock fixture and protected deployment verified assets/files, zero hosted matched model calls."
+        "os_command_focus_note": "Command Center now surfaces private worker contact, actual usage evidence, current workforce next action and five direct workflows; browser-tested mock fixture and protected deployment verified assets/files, zero hosted matched model calls.",
+        "os_measured_only_pr": 559,
+        "os_measured_only_merge": "f9f767fea2c07d2fd769ca36df898b040196380a",
+        "os_measured_only_protected_run": 51170973685,
+        "os_measured_only_deploy_job": 158041264258,
+        "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference."
       }
     }
   ]
