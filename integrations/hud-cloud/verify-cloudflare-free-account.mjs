@@ -63,7 +63,16 @@ export function classifyWorkersPlan(rows){
 export async function probeCloudflareFreeAccount(env,send=fetch){
  const account=env?.CLOUDFLARE_ACCOUNT_ID,aiKey=env?.ROVOR_CLOUD_CLOUDFLARE_AI_API_KEY||env?.CLOUDFLARE_AI_API_KEY,
    billingKey=env?.CLOUDFLARE_API_TOKEN;
- if(!ID.test(account||'')||!validKey(aiKey))return safe('missing_account_or_ai_credential');
+ if(!ID.test(account||''))return safe('missing_account_or_ai_credential');
+ // Existing deployment credential may establish account-level billing evidence
+ // even when the AI key resides only in private OmniRoute. Never use it for
+ // inference/model discovery, nor mark this an eligible bound AI route.
+ if(!validKey(aiKey)){
+  if(!validKey(billingKey))return safe('missing_account_or_ai_credential');
+  const billing=await subscriptions(send,account,billingKey);
+  if(billing.status!=='ok')return safe('billing_'+billing.status);
+  return safe(classifyWorkersPlan(billing.rows),{billing_read:'deployment_credential'});
+ }
  const model=await get(send,account,'/ai/models/search?search='+encodeURIComponent(CLOUDFLARE_FREE_CANDIDATE)+'&per_page=20',aiKey);
  const listed=model.status==='ok'&&model.doc.result.filter(x=>x?.name===CLOUDFLARE_FREE_CANDIDATE).length===1;
  let billing=await subscriptions(send,account,aiKey),billingRead='ai_credential';
