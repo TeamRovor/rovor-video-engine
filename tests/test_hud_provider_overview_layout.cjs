@@ -358,3 +358,88 @@ test('quota coverage counts observed connection slots, not provider names or str
  assert.match(html,/Limit records: 2/);
  assert.doesNotMatch(html,/3 \/ 3/);
 });
+
+function modelUsageFixture(){
+ const now=Date.now();
+ const data=homeFixture(now);
+ const u=data.request_usage;
+ u.pacific_day_start=new Date(now-3600000).toISOString();
+ u.pacific_day_reset=new Date(now+3600000).toISOString();
+ for(const p of u.providers)p.models=[];
+ const m={model_id:'sample/model:free',attempts_pacific_day:2,successes_pacific_day:1,failures_pacific_day:1,
+   input_tokens_recorded_pacific_day:17,input_tokens_coverage_pacific_day:'partial',
+   output_tokens_recorded_pacific_day:null,output_tokens_coverage_pacific_day:'unknown'};
+ u.providers.find(p=>p.provider==='cloudflare').models=[m];
+ u.providers.find(p=>p.provider==='cloudflare').attempts_pacific_day=2;
+ const catalog={source:'cloudflare_site_catalog_bridge',mac_required:false,providers:providers.map(provider=>({
+   provider,status:'catalog_received',freshness:'fresh',checked_at:new Date(now).toISOString(),
+   models:provider==='cloudflare-ai'||provider==='groq'?[m.model_id]:[]
+ }))};
+ const panel=()=>render(data,true,null,catalog).split('id="rvq-models"')[1].split('</details>')[0];
+ return {data,u,m,catalog,panel};
+}
+test('model search pairs exact provider and ID, preserves missing tokens and never promotes a catalog entry',()=>{
+ const {panel,u,m}=modelUsageFixture();
+ const html=panel();
+ assert.match(html,/1–2 of 2 models/);
+ assert.match(html,/Cloudflare Workers AI · Catalog.*2 attempts · 1 succeeded · 1 failed/);
+ assert.match(html,/Tokens in 17 \(partial\) · out —/);
+ assert.match(html,/Groq · Catalog.*Usage not reported/);
+ assert.doesNotMatch(html,/quota used|requests left|online verified/i);
+ m.successes_pacific_day=0;m.failures_pacific_day=0;m.attempts_pacific_day=0;
+ m.input_tokens_recorded_pacific_day=0;m.input_tokens_coverage_pacific_day='complete';
+ assert.match(panel(),/0 attempts · 0 succeeded · 0 failed.*Tokens in 0/);
+ m.failures_pacific_day=1;
+ assert.doesNotMatch(panel(),/0 attempts/);
+ u.providers[0]=u.providers[1];
+ assert.match(panel(),/Daily call log unavailable/);
+});
+test('model search discards stale totals, expired days, bad rows and unsafe identifiers',()=>{
+ for(const mutate of [
+   ({data})=>data.transport.connection='stale',
+   ({u})=>u.pacific_day_reset=new Date(Date.now()-1).toISOString(),
+   ({u})=>u.observed_at=new Date(Date.now()-3600000).toISOString(),
+   ({m})=>m.failures_pacific_day=9,
+   ({m})=>m.model_id='connection-test',
+   ({m})=>m.model_id='<script>alert(0)</script>'
+ ]){
+   const f=modelUsageFixture();mutate(f);
+   assert.doesNotMatch(f.panel(),/2 attempts|<script>|connection-test/);
+ }
+});
+test('in-memory history supports search, pagination, validation and removal without a network call',async()=>{
+ const listeners={},window={},box={innerHTML:'',querySelectorAll:()=>[]},panel={innerHTML:''};
+ const document={getElementById:()=>null,createElement:()=>({}),head:{append(){}},
+   addEventListener:(name,cb)=>(listeners[name]??=[]).push(cb),querySelector:()=>panel};
+ vm.runInNewContext(boardSource,{window,document,Date,Math,Number,String,Array,Map,Set});
+ window.ROVOR_QUOTA_BOARD.render(null,false);
+ const root={querySelector:()=>box};
+ const field=selector=>({closest:()=>root,matches:s=>s===selector});
+ const file=field('[data-model-file]');
+ const usage={attempts:3,succeeded:2,failed:1,input_tokens:10,output_tokens:15,tokens:25};
+ const doc={schema:'rovor.omniroute.usage-snapshot.v1',mode:'read_only_snapshot',generated_at:new Date().toISOString(),
+   counts:{ids_in_report:9},totals:{provider_models:{attempts:27,succeeded:18,failed:9,input_tokens:90,output_tokens:135}},
+   models:providers.map((provider,i)=>({provider,model:'test-'+i,usage,private_field:'NEVER_RENDER'}))};
+ const load=async value=>{
+   file.files=[{size:1000,text:async()=>JSON.stringify(value)}];
+   await listeners.change[0]({target:file});
+ };
+ await load({...doc,models:[...doc.models.slice(1),doc.models[1]]});
+ assert.match(panel.innerHTML,/role="alert"/);
+ await load({...doc,totals:{}});
+ assert.match(panel.innerHTML,/role="alert"/);
+ await load(doc);
+ assert.match(panel.innerHTML,/History only.*27 attempts.*1–8 of 9 models/);
+ assert.doesNotMatch(panel.innerHTML,/NEVER_RENDER/);
+ const press=(modelAct,offset)=>{
+   const button={closest:()=>root,dataset:{modelAct,offset}};
+   for(const handler of listeners.click)handler({target:{closest:s=>s==='[data-model-act]'?button:null}});
+ };
+ press('next',8);
+ assert.match(box.innerHTML,/9–9 of 9 models/);
+ listeners.input[0]({target:{...field('[data-model-query]'),value:'TEST-5'}});
+ assert.match(box.innerHTML,/1–1 of 1 models.*OpenRouter.*test-5/);
+ assert.doesNotMatch(box.innerHTML,/test-4/);
+ press('clear');
+ assert.doesNotMatch(panel.innerHTML,/History only|test-5/);
+});

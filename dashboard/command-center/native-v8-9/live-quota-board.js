@@ -73,6 +73,7 @@ function listenForQuotaInteraction(){
    const target=id?[...board.querySelectorAll('[id]')].find(el=>el.id===id):null;
    if(!target)return;
    event.preventDefault();
+   if(id==='rvq-models'){target.open=true;modelView.open=true;}
    target.scrollIntoView?.({block:'start',behavior:'auto'});
  });
 }
@@ -694,6 +695,192 @@ function localEmployeeSection(workforce,live){
   dispatchInfo(workforce,live)+
   '<ul class="rvq-staff-list">'+rows+'</ul></section>';
 }
+// Search only the readings already sent to this drawer. Catalog membership is
+// independent from call logs, account quota and route admission.
+const modelView={open:false,query:'',provider:'',used:false,offset:0,archive:null,error:'',load:0};
+const modelPageSize=8;
+const modelProvider=id=>id==='cloudflare'?'cloudflare-ai':MONITORED_PROVIDER_IDS.includes(id)?id:null;
+const modelId=id=>typeof id==='string'&&/^[A-Za-z0-9@._:/+-]{1,200}$/.test(id)&&id!=='connection-test';
+const validCount=n=>Number.isSafeInteger(n)&&n>=0;
+function dailyModels(data,live,catalog,now=Date.now()){
+ const records=new Map();
+ const row=(provider,id)=>{
+   const key=provider+'|'+id;
+   if(!records.has(key))records.set(key,{provider,id});
+   return records.get(key);
+ };
+ const recent=(stamp,age)=>{
+   const t=Date.parse(stamp);
+   return Number.isFinite(t)&&t<=now+5000&&now-t<=age;
+ };
+ if(catalog?.source==='cloudflare_site_catalog_bridge'&&catalog.mac_required===false&&
+    Array.isArray(catalog.providers)&&catalog.providers.length===9){
+   for(const entry of catalog.providers){
+     const provider=modelProvider(entry?.provider);
+     if(!provider||entry.status!=='catalog_received'||!Array.isArray(entry.models)||entry.models.length>20)continue;
+     const current=entry.freshness==='fresh'&&recent(entry.checked_at,15*60000);
+     for(const id of entry.models)if(modelId(id))row(provider,id).listing=current?'Catalog':'Earlier catalog';
+   }
+ }
+ const u=data?.request_usage;
+ const valid=live&&data?.source==='local_omniroute_read_only_bridge'&&data.period==='24h'&&
+   recent(data.snapshot_at,15000)&&(!data.transport||data.transport.connection==='fresh')&&
+   u?.source==='omniroute_durable_call_logs'&&u.freshness==='fresh'&&['complete','partial'].includes(u.coverage)&&
+   recent(u.observed_at,15*60000)&&Date.parse(u.pacific_day_start)<=now&&Date.parse(u.pacific_day_reset)>now&&
+   Array.isArray(u.providers)&&u.providers.length===9&&u.providers.every(p=>modelProvider(p?.provider))&&
+   new Set(u.providers.map(p=>modelProvider(p.provider))).size===9;
+ if(valid)for(const p of u.providers){
+   if(!Array.isArray(p.models)||p.models.length>500)continue;
+   const provider=modelProvider(p.provider);
+   const seen=new Set();
+   for(const m of p.models){
+     const id=m?.model_id;
+     if(!modelId(id))continue;
+     const a=m.attempts_pacific_day,s=m.successes_pacific_day,f=m.failures_pacific_day;
+     const rec=row(provider,id);
+     if(seen.has(id)){delete rec.counts;continue;}
+     seen.add(id);
+     if(![a,s,f].every(validCount)||s+f!==a||!validCount(p.attempts_pacific_day)||a>p.attempts_pacific_day)continue;
+     const token=side=>{
+       const n=m[side+'_tokens_recorded_pacific_day'],coverage=m[side+'_tokens_coverage_pacific_day'];
+       return validCount(n)&&['complete','partial'].includes(coverage)?fmt(n)+(coverage==='partial'?' (partial)':''):'—';
+     };
+     rec.counts={a,s,f,input:token('input'),output:token('output')};
+   }
+ }
+ return {rows:[...records.values()],note:valid?
+   'Pacific day · '+u.coverage+' call log · observed '+prettyTime(u.observed_at):
+   'Daily call log unavailable. Catalog entries have no verified usage here.'};
+}
+// A file is an optional, separate view for this page only. Keep only the
+// allowlisted per-model fields. Never read credentials, routes or quotas from it.
+function modelArchive(doc,now=Date.now()){
+ const check=ok=>{if(!ok)throw Error('Invalid usage snapshot')};
+ check(doc?.schema==='rovor.omniroute.usage-snapshot.v1'&&doc.mode==='read_only_snapshot'&&
+   typeof doc.generated_at==='string'&&Number.isFinite(Date.parse(doc.generated_at))&&
+   Date.parse(doc.generated_at)<=now+5000&&Array.isArray(doc.models)&&doc.models.length>0&&
+   doc.models.length<=5000&&doc.counts?.ids_in_report===doc.models.length);
+ const seen=new Set();
+ const total={attempts:0,succeeded:0,failed:0,input_tokens:0,output_tokens:0};
+ const rows=doc.models.map(m=>{
+   const provider=modelProvider(m?.provider),id=m?.model,c=m?.usage;
+   check(provider&&modelId(id)&&!seen.has(provider+'|'+id));
+   seen.add(provider+'|'+id);
+   for(const k of Object.keys(total)){
+     check(validCount(c?.[k]));
+     total[k]+=c[k];
+     check(validCount(total[k]));
+   }
+   check(c.succeeded+c.failed===c.attempts&&c.input_tokens+c.output_tokens===c.tokens&&validCount(c.tokens));
+   return {provider,id,counts:{a:c.attempts,s:c.succeeded,f:c.failed,input:fmt(c.input_tokens),output:fmt(c.output_tokens)}};
+ });
+ for(const k of Object.keys(total))check(total[k]===doc.totals?.provider_models?.[k]);
+ return {rows,note:'History only · '+new Date(doc.generated_at).toLocaleString()+
+   ' · '+fmt(total.attempts)+' attempts · '+fmt(total.succeeded)+' succeeded · '+fmt(total.failed)+' failed'};
+}
+let latestModels={rows:[],note:''};
+function modelResults(source,view){
+ const needle=view.query.trim().toLowerCase();
+ const rows=source.rows.filter(r=>(!view.provider||view.provider===r.provider)&&
+   (!view.used||r.counts?.a>0)&&(!needle||[r.provider,pretty(r.provider),r.id].join(' ').toLowerCase().includes(needle)))
+   .sort((a,b)=>(b.counts?.a??-1)-(a.counts?.a??-1)||a.provider.localeCompare(b.provider)||a.id.localeCompare(b.id));
+ const start=Math.min(view.offset,Math.max(0,Math.floor((rows.length-1)/modelPageSize)*modelPageSize));
+ const end=Math.min(rows.length,start+modelPageSize);
+ const info=rows.length?(start+1)+'–'+end+' of '+fmt(rows.length)+' models':
+   source.rows.length?'No matching models. Clear the filters to see more.':'Waiting for model records';
+ return '<div class="rvq-model-meta"><span role="status">'+esc(info)+'</span>'+
+   (rows.length>modelPageSize?'<button type="button" data-model-act="prev" data-offset="'+(start-modelPageSize)+'"'+(start===0?' disabled':'')+'>Previous</button>'+
+   '<button type="button" data-model-act="next" data-offset="'+end+'"'+(end===rows.length?' disabled':'')+'>Next</button>':'')+'</div>'+
+   '<div class="rvq-model-list">'+rows.slice(start,end).map(r=>{
+     const c=r.counts;
+     return '<article><span>'+esc(pretty(r.provider))+(r.listing?' · '+esc(r.listing):'')+'</span><strong>'+esc(r.id)+'</strong>'+
+       (c?'<span>'+fmt(c.a)+' attempts · '+fmt(c.s)+' succeeded · '+fmt(c.f)+' failed</span><span>Tokens in '+esc(c.input)+' · out '+esc(c.output)+'</span>':
+       '<span>Usage not reported</span>')+'</article>';
+   }).join('')+'</div>';
+}
+function modelPanel(){
+ const source=modelView.archive||latestModels;
+ return '<div class="rvq-model-note">'+esc(source.note)+'</div>'+
+   (modelView.error?'<div role="alert">'+esc(modelView.error)+'</div>':'')+
+   '<div class="rvq-model-tools"><input type="search" data-model-query maxlength="200" placeholder="Find a model or provider" aria-label="Find a model or provider" value="'+esc(modelView.query)+'">'+
+   '<select data-model-provider aria-label="Filter model provider"><option value="">All providers</option>'+
+   MONITORED_PROVIDER_IDS.map(p=>'<option value="'+p+'"'+(p===modelView.provider?' selected':'')+'>'+esc(pretty(p))+'</option>').join('')+'</select>'+
+   '<label><input type="checkbox" data-model-used'+(modelView.used?' checked':'')+'> With attempts</label></div>'+
+   '<div data-model-results>'+modelResults(source,modelView)+'</div>'+
+   '<div class="rvq-model-foot">'+(modelView.archive?
+     '<button type="button" data-model-act="clear">Close history</button>':
+     '<label class="rvq-model-file">Open usage JSON<input type="file" accept=".json,application/json" data-model-file></label>')+
+   '<span>'+(modelView.archive?'History stays in this tab. Zero means no retained attempts.':'Optional history stays in this tab. A dash means unknown.')+
+   ' Account quotas are separate.</span></div>';
+}
+function modelExplorer(data,live,catalog){
+ latestModels=dailyModels(data,live,catalog);
+ return '<details id="rvq-models"'+(modelView.open?' open':'')+'><summary>Model usage <span>Search &amp; filter</span></summary><div data-model-panel>'+modelPanel()+'</div></details>';
+}
+function listenForModels(){
+ const root=el=>el?.closest?.('#rvq-models');
+ document.addEventListener('toggle',e=>{
+   if(e.target?.id==='rvq-models'&&e.target.isConnected)modelView.open=e.target.open;
+ },true);
+ function paint(panel,action){
+   const box=panel?.querySelector('[data-model-results]');
+   if(!box)return;
+   box.innerHTML=modelResults(modelView.archive||latestModels,modelView);
+   if(action){
+     const buttons=[...box.querySelectorAll('button:not(:disabled)')];
+     (buttons.find(b=>b.dataset.modelAct===action)||buttons[0])?.focus({preventScroll:true});
+   }
+ }
+ function redraw(){
+   const panel=document.querySelector('#rovor-workload-popup [data-model-panel]');
+   if(panel)panel.innerHTML=modelPanel();
+ }
+ document.addEventListener('input',e=>{
+   const panel=root(e.target);
+   if(!panel||!e.target.matches?.('[data-model-query]'))return;
+   modelView.query=e.target.value.slice(0,200);
+   modelView.offset=0;
+   paint(panel);
+ });
+ document.addEventListener('change',async e=>{
+   const el=e.target,panel=root(el);
+   if(!panel)return;
+   if(el.matches?.('[data-model-file]')){
+     const file=el.files?.[0];
+     if(!file)return;
+     const generation=++modelView.load;
+     try{
+       if(file.size>3*1024*1024)throw Error('File too large');
+       const archive=modelArchive(JSON.parse(await file.text()));
+       if(generation!==modelView.load)return;
+       Object.assign(modelView,{archive,offset:0,query:'',provider:'',used:false,error:''});
+     }catch{
+       if(generation!==modelView.load)return;
+       modelView.error='Select an original ROVOR OmniRoute usage JSON snapshot up to 3 MB.';
+     }
+     redraw();
+     return;
+   }
+   if(el.matches?.('[data-model-provider]'))modelView.provider=el.value;
+   else if(el.matches?.('[data-model-used]'))modelView.used=el.checked;
+   else return;
+   modelView.offset=0;
+   paint(panel);
+ });
+ document.addEventListener('click',e=>{
+   const b=e.target?.closest?.('[data-model-act]'),panel=root(b);
+   if(!panel||b.disabled)return;
+   const action=b.dataset.modelAct;
+   if(action==='clear'){
+     Object.assign(modelView,{archive:null,offset:0,query:'',provider:'',used:false,error:'',load:modelView.load+1});
+     redraw();
+     return;
+   }
+   modelView.offset=Math.max(0,Number(b.dataset.offset)||0);
+   paint(panel,action);
+ });
+}
+
 const css=`
 #rovor-workload-popup .rvq-review-entry{display:grid;gap:7px;margin:0 0 14px;padding:12px 14px;border:1px solid rgba(99,183,227,.45);border-radius:9px;background:rgba(6,36,65,.75);color:#b0d7ea;font:12px/1.45 system-ui}
 #rovor-workload-popup .rvq-review-entry strong{color:#e1f7ff;font-size:12px}
@@ -943,10 +1130,35 @@ const css=`
 #rovor-workload-popup .rvq-glance-unknown{margin-top:6px;font:11px system-ui;color:#9ccbe7}
 #rovor-workload-popup .rvq-glance-unknown summary{cursor:pointer}
 #rovor-workload-popup .rvq-glance-unknown ul{margin:4px 0 0;padding-left:16px}
+#rovor-workload-popup #rvq-models{margin:10px 0 15px;border:1px solid #28536e;border-radius:14px;background:#071c30;color:#d4edff;font:400 0.9375rem/1.45 system-ui;overflow-wrap:anywhere}
+#rvq-models summary{padding:13px 15px;cursor:pointer;font-size:1rem;font-weight:650;color:#e8faff}
+#rvq-models summary span{font-size:.875rem;margin-left:8px;color:#83e3ff}
+#rvq-models [data-model-panel]{padding:0 14px 14px}
+#rvq-models .rvq-model-note,#rvq-models .rvq-model-foot{font-size:.875rem;color:#bcd6ea}
+#rvq-models [role=alert]{color:#ffd283}
+#rvq-models .rvq-model-tools,#rvq-models .rvq-model-foot,#rvq-models .rvq-model-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+#rvq-models .rvq-model-meta{font-variant-numeric:tabular-nums;margin-bottom:10px}
+#rvq-models .rvq-model-meta span{flex:1 1 124px}
+#rvq-models label{display:flex;align-items:center;min-height:44px;gap:8px;cursor:pointer}
+#rvq-models input[type=checkbox]{accent-color:#62e0ff;width:19px;height:19px}
+#rvq-models :is(button,select,input[type=search],.rvq-model-file){border-radius:9px;min-height:44px;padding:8px 11px;color:#e9f9ff;background:#0d314c;border:1px solid #3c6780;font:500 1rem/1.3 system-ui;box-sizing:border-box;max-width:100%;min-width:0}
+#rvq-models :is(button,.rvq-model-file){font-size:.875rem;cursor:pointer}
+#rvq-models button:disabled{opacity:.5;cursor:default}
+#rvq-models input[type=search]{flex:2 1 215px;background:#031322}
+#rvq-models select{flex:1 1 165px;color-scheme:dark}
+#rvq-models .rvq-model-file{position:relative;overflow:hidden}
+#rvq-models input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#rvq-models :focus-visible,#rvq-models .rvq-model-file:focus-within{outline:2px solid #72deff;outline-offset:2px}
+#rvq-models .rvq-model-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:8px}
+#rvq-models article{padding:12px;border-radius:10px;border:1px solid #254760;background:#0c263f;display:grid;gap:3px;align-content:start;font-variant-numeric:tabular-nums}
+#rvq-models article strong{font:600 1rem/1.4 system-ui;color:#fff;overflow-wrap:anywhere;margin-bottom:3px}
+#rvq-models article span:first-child{font-size:.875rem;color:#83e3ff}
+#rvq-models article span:last-child{color:#bed5e9}
 `;
 function mount(){
  if(document.getElementById('rvq-style'))return;
  listenForQuotaInteraction();
+ listenForModels();
  const s=document.createElement('style');s.id='rvq-style';s.textContent=css;document.head.append(s);
 }
 function reportAgeLabel(timestamp){
@@ -1103,8 +1315,8 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
      ' / '+(Number.isSafeInteger(groqCloud.last_completion_tokens)?fmt(groqCloud.last_completion_tokens):'—')+'</span>':
      '<span>Independent cloud Groq status unavailable. This does NOT mean the Mac must be online.</span>')+quotaInfo+'</section>';
  return '<section class="wl-card rvq-board"><div class="rvq-head"><div><span class="rvq-eyebrow">ROVOR DIGITAL / OMNIROUTE INTELLIGENCE</span><h3 class="rvq-heading">All configured AI connections</h3><p class="rvq-sub">Nine provider connections, exact recorded traffic, and verified quotas, kept separate. Tap a provider for the complete technical report.</p></div><span class="rvq-status">'+(live?'FRESH OMNIROUTE INVENTORY':cloudFresh?'CLOUD LEDGER ONLY':identityFallback?'NO FRESH REPORT · IDENTITIES ONLY':'MAC REPORT STALE')+'</span></div>'+
- '<nav class="rvq-jump-nav" aria-label="Workload dashboard sections"><a href="#rvq-connections">CONNECTIONS</a><a href="#rvq-review">REVIEW'+(review.known&&review.pending.length?' · '+fmt(review.pending.length)+'+':'')+'</a><a href="#rvq-team">WORKERS</a><a href="#rvq-reports">REPORTS</a></nav>'+
- cloudGroqPanel+cloudGeminiPanel()+summary+macFreshness+macRecovery+'<p class="rvq-sub" style="margin:0 0 12px">Enabled according to gateway: '+(enabled===null?'Unknown':fmt(enabled)+' / '+fmt(slots.length))+checked+'. Gateway quota cache and verified cloud ledger limits are separate scopes; do not add their counters.</p>'+
+ '<nav class="rvq-jump-nav" aria-label="Workload dashboard sections"><a href="#rvq-connections">CONNECTIONS</a><a href="#rvq-models">MODELS</a><a href="#rvq-review">REVIEW'+(review.known&&review.pending.length?' · '+fmt(review.pending.length)+'+':'')+'</a><a href="#rvq-team">WORKERS</a><a href="#rvq-reports">REPORTS</a></nav>'+
+ modelExplorer(data,live,providerCatalog)+cloudGroqPanel+cloudGeminiPanel()+summary+macFreshness+macRecovery+'<p class="rvq-sub" style="margin:0 0 12px">Enabled according to gateway: '+(enabled===null?'Unknown':fmt(enabled)+' / '+fmt(slots.length))+checked+'. Gateway quota cache and verified cloud ledger limits are separate scopes; do not add their counters.</p>'+
  workerBanner(data?.workforce,live)+ (slots.length?quotaGlance(slots,quota,live,cloudProviders)+(attentionCount&&attentionCount<slots.length?'<div class="rvq-overview-controls" role="group" aria-label="Provider filter"><button type="button" data-rvq-filter="all" aria-pressed="'+(overviewFilter==='all')+'">ALL '+fmt(slots.length)+'</button><button type="button" data-rvq-filter="attention" aria-pressed="'+(overviewFilter==='attention')+'">SETUP / REVIEW '+fmt(attentionCount)+'</button><span class="rvq-filter-note" aria-live="polite">'+(overviewFilter==='attention'?'Showing '+fmt(attentionCount)+' connections with setup or human-review gates':'Showing all '+fmt(slots.length)+' configured connections')+'</span></div>':'')+'<div id="rvq-connections" class="rvq-overview" aria-label="Configured provider overview. Select any provider for its complete report">'+slots.map((slot,i)=>overviewSlot(slot,quota,live,cloudProviders.get(slot.group.provider),i,providerActivity(activity,slot.group.provider),providerActivity(hourActivity,slot.group.provider),providerActivity(minuteActivity,slot.group.provider))).join('')+'</div>':'')+
  '<div id="rvq-review" class="rvq-review-entry"><strong>OWNER PASS / FAIL REVIEWS</strong>'+reviewPulse(review)+
  '<p>This Cloudflare usage viewer is read-only and cannot save owner decisions. Open your existing owner-private Site to view drafts and record PASS or FAIL; controls appear after the draft loads.</p>'+
@@ -1131,8 +1343,14 @@ function captureState(root){
  }
  const other=[...board.querySelectorAll('.rvq-staff-list,.rvq-emp-grid')];
  other.forEach((node,i)=>{if(node.scrollTop)state.scrolls.push({key:'$other',index:i,top:node.scrollTop})});
+ const modelBox=board.querySelector?.('#rvq-models');
+ if(modelBox)state.modelsOpen=modelBox.open;
  const active=document.activeElement;
  if(active&&board.contains(active)){
+  if(modelBox?.contains?.(active)){
+   const inputs=[...modelBox.querySelectorAll('summary,input,select,button')];
+   state.modelFocus={index:inputs.indexOf(active),start:active.selectionStart,end:active.selectionEnd};
+  }
   if(active.matches?.('button[data-rvq-filter]'))state.focusedFilter=active.getAttribute('data-rvq-filter');
   if(active.matches?.('a[data-rvq-open-slot]'))state.focusedSlot=active.getAttribute('data-rvq-open-slot');
   if(active.matches?.('.rvq-jump-nav a'))state.focusedJump=active.getAttribute('href');
@@ -1158,6 +1376,19 @@ function restoreState(root,state){
   const els=item.key==='$other'?[...board.querySelectorAll('.rvq-staff-list,.rvq-emp-grid')]:
     [...(getCard(item.key)?.querySelectorAll('.rvq-job-list')||[])];
   if(els[item.index])els[item.index].scrollTop=item.top;
+ }
+ const modelBox=board.querySelector?.('#rvq-models');
+ if(modelBox){
+   if(typeof state.modelsOpen==='boolean')modelBox.open=state.modelsOpen;
+   // Pending telemetry can predate a query, page change or file selection.
+   const panel=modelBox.querySelector('[data-model-panel]');
+   if(panel)panel.innerHTML=modelPanel();
+   const pos=state.modelFocus;
+   if(pos){
+     const el=modelBox.querySelectorAll('summary,input,select,button')[pos.index];
+     el?.focus({preventScroll:true});
+     if(el?.type==='search'&&Number.isInteger(pos.start))el.setSelectionRange(pos.start,pos.end);
+   }
  }
  if(state.focusedFilter){
   const button=[...board.querySelectorAll('button[data-rvq-filter]')].find(b=>b.getAttribute('data-rvq-filter')===state.focusedFilter);
