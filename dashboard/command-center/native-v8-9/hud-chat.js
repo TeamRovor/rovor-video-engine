@@ -376,9 +376,11 @@
 `}));
     const fab=el('button',{id:'rvc-fab',type:'button',textContent:'ASK ROVOR',title:'Chat with your models and check on your employees'});
     fab.setAttribute('aria-expanded','false');fab.setAttribute('aria-controls','rvc');
+    const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';
     const sourceSelect=el('select',{id:'rvc-source',className:'rvc-source'});
     sourceSelect.setAttribute('aria-label','Inference source');
-    for(const [value,label] of [['gemini','Google Gemini · Cloud'],['groq','Groq · Cloud Direct'],['cloudflare','Cloudflare AI'],['omniroute','OmniRoute · optional Mac']]) sourceSelect.append(el('option',{value,textContent:label}));
+    if(reviewHost)sourceSelect.append(el('option',{value:'omniroute',textContent:'OmniRoute · Railway'}));
+    else for(const [value,label] of [['gemini','Google Gemini · Cloud'],['groq','Groq · Cloud Direct'],['cloudflare','Cloudflare AI'],['omniroute','OmniRoute · optional Mac']]) sourceSelect.append(el('option',{value,textContent:label}));
     const select=el('select',{id:'rvc-model',className:'rvc-model'});select.setAttribute('aria-label','Model');
     const modelBrowse=el('button',{type:'button',className:'rvc-model-browse',textContent:'⌕',title:'Search available models',disabled:true});
     modelBrowse.setAttribute('aria-label','Search available models');
@@ -434,7 +436,6 @@
     stateLabel.setAttribute('aria-live','polite');
     const refreshButton=el('button',{type:'button',className:'rvc-refresh',textContent:'↻ Check',title:'Refresh model availability and provider telemetry'});
     refreshButton.setAttribute('aria-label','Refresh model availability and provider status');
-    const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';
     const reviewLink=el('a',{className:'rvc-review-link',href:'/workforce-review.html',
       textContent:'REVIEW CLOUD DRAFTS',hidden:!reviewHost,
       title:'Open private D1 review desk for completed cloud worker drafts'});
@@ -492,7 +493,7 @@
     const context=el('input',{type:'checkbox',checked:true,id:'rvc-ctx'});
     const input=el('textarea',{placeholder:'Message… (Enter to send, Shift+Enter for a new line)'});input.setAttribute('aria-label','Message');
     const send=el('button',{type:'submit',textContent:'Send'});
-    const queueIdea=el('button',{type:'button',className:'rvc-queue-idea',textContent:'Queue idea',title:'Store this idea in the private cloud inbox for owner review. No model or GitHub job runs.'});
+    const queueIdea=el('button',{type:'button',className:'rvc-queue-idea',textContent:reviewHost?'Save idea':'Queue idea',title:'Store this idea in the private cloud inbox for owner review. No model or GitHub job runs.'});
     queueIdea.setAttribute('aria-label','Queue idea for owner review without starting a model');
     const ideaFeedback=el('div',{className:'rvc-idea-feedback',textContent:'Ideas are private and need owner approval before any model or GitHub work. Do not include secrets.'});
     ideaFeedback.setAttribute('role','status');
@@ -583,7 +584,7 @@
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
-        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:'Send asks a model; Queue idea saves a draft for owner review only. No automatic GitHub writes or AI execution.'}),form)));
+        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),form)));
     panel.setAttribute('aria-label','ROVOR chat');
     panel.dataset.open='false';
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
@@ -740,7 +741,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;save();currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();};
+        b.onclick=()=>{if(busy)return;save();currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -751,7 +752,7 @@
         if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       }})));
       const n=el('div',{className:'rvc-welcome'},el('h2',{},'Intelligence, your way.'),
-        el('p',{},'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
+        el('p',{},reviewHost?'Select a verified hosted model to chat, or write an idea and save it for review without inference.':'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
     };
     const redraw=(preserveScroll=false)=>{
       const paint=()=>{log.textContent='';if(!history.length)welcome();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m));};
