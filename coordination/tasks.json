@@ -6722,14 +6722,21 @@
       "next_update": "Complete scoped readback; do not treat catalog as remaining quota.",
       "next_action": "Shipped exact hosted model readback and searchable catalog. Actual private protected readback verified all nine provider detail and catalog slots; quota coverage and employee execution are separate unfinished milestones.",
       "acceptance": "Per-model aggregation verified against exact provider totals and private source, invalid/truncated logs show unavailable, no fuzzy model queries or fake zero, no raw metadata exposure, authorized viewer reads only, zero provider inference from usage refresh. Validate hosted gateway and actual private HUD, never depend on Mac or claim all models eligible.",
-      "evidence": {
-        "pr": 531,
-        "merge": "5affe324e9e7623782a828f20176b54bef5a416b",
-        "workflow_run": 50997520710,
-        "workflow_deploy_job": 157442861506,
-        "railway_source_deploy": "success",
-        "record_publish": "9 accepted provider detail records, two allowance readings only; coverage pending independent readback"
-      }
+      "evidence": [
+        {
+          "commit": "5affe324e9e7623782a828f20176b54bef5a416b",
+          "platform": "Railway and Cloudflare",
+          "check": "Hosted model readback and catalog publication",
+          "result": "9 accepted provider detail records, two allowance readings only; coverage pending independent readback",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50997520710/job/157442861506",
+          "pr": 531,
+          "merge": "5affe324e9e7623782a828f20176b54bef5a416b",
+          "workflow_run": 50997520710,
+          "workflow_deploy_job": 157442861506,
+          "railway_source_deploy": "success",
+          "record_publish": "9 accepted provider detail records, two allowance readings only; coverage pending independent readback"
+        }
+      ]
     },
     {
       "id": "hud-hosted-worker-employee-dispatch-20261222",
@@ -6826,7 +6833,15 @@
         "source_navigator_pr": 550,
         "source_navigator_merge": "90f2ff737ed98902acbcaccec4f006e69f27d36c",
         "source_navigator_protected_run": 51058417643,
-        "source_navigator_deploy_job": 157648646016
+        "source_navigator_deploy_job": 157648646016,
+        "production_checkpoint": {
+          "session": "Astra production verification 20261222",
+          "observed_at": "2026-12-22T16:11:00Z",
+          "status": "blocked",
+          "scope": "Hosted employee proof only. Preserve Dot's implementation claim. Do not dispatch duplicate work.",
+          "evidence": "Production D1 STOP enabled (control=0), worker heartbeat 16:10:55 UTC, no queued job, 0 hosted claims, 0 hosted usage, 0 patch jobs. Three primary reviews fill the limit. Walter escalated the old documentation proposal.",
+          "next_action": "Owner sign-in, review disposition, one exact public-safe source authorization and bounded START. Require fresh free pricing and D1 receipt before draft PR review."
+        }
       }
     }
   ]
