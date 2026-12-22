@@ -11,7 +11,7 @@ const make=(tag,className,text)=>{
 };
 const jobs=byId('jobs'),history=byId('history'),message=byId('message'),state=byId('page-status'),guidance=byId('inbox-guidance');
 const deferred=new Set();
-let refreshGeneration=0;
+let refreshGeneration=0,handledJobFragment=null;
 const pending=byId('pending'),reviewed=byId('reviewed'),stop=byId('stop-state');
 const refreshButton=byId('refresh');
 const catalogSummary=byId('cloud-provider-summary'),catalogGrid=byId('cloud-provider-grid');
@@ -729,6 +729,8 @@ async function refresh(clearNotice=true){
   guidance.textContent+=' '+admissionGuidance(data.admission);
   jobs.textContent='';history.textContent='';
   const pendingLoads=[],evidenceLoads=[];
+  const requested=/^#job-([a-z0-9][a-z0-9-]{0,149})$/.exec(location.hash)?.[1]||null;
+  const follow=requested&&handledJobFragment!==requested;let chosen=null,chosenLoad=null;
   const ordered=rows.slice().sort((a,b)=>{
    const ap=a.state==='uncertain'||a.hosted_uncertain_closable===1?2:needsOwner(a)?1:0;
    const bp=b.state==='uncertain'||b.hosted_uncertain_closable===1?2:needsOwner(b)?1:0;
@@ -738,7 +740,8 @@ async function refresh(clearNotice=true){
   if(!rows.some(x=>!(needsOwner(x))))
    history.append(make('p','history-summary','No past reviews or other jobs yet.'));
   for(const entry of ordered){
-   const card=make('article','job');
+   const card=make('article','job');card.id='job-'+entry.id;
+   if(follow&&entry.id===requested){chosen=card;card.tabIndex=-1;}
    const header=make('div','job-header');
    const heading=make('div'),context=reviewContext(entry);
    const awaiting=needsOwner(entry);
@@ -803,6 +806,7 @@ async function refresh(clearNotice=true){
     const inspectButton=actionButton(awaiting?'Load saved work':'View saved result',()=>inspect(entry,card,inspectButton,generation));
     actions.append(inspectButton);card.append(actions);
     if(awaiting)pendingLoads.push(()=>inspect(entry,card,inspectButton,generation));
+    if(chosen===card&&!awaiting)chosenLoad=()=>inspect(entry,card,inspectButton,generation);
     if(!awaiting)card.append(receiptDetails(entry));
     if(!awaiting&&ownerActive&&patchConfigured&&entry.human_review==='passed'&&entry.kind==='code_review'&&entry.id.startsWith('gc-patch-src-')){
      const actions=make('div','actions');
@@ -845,6 +849,14 @@ async function refresh(clearNotice=true){
   await Promise.all(pendingLoads.slice(0,3).map(load=>load()));
   if(generation!==refreshGeneration)return;
   message.textContent=pendingCount===1?'1 result needs your decision':pendingCount+' results need your decision';
+  if(follow){
+   handledJobFragment=requested;
+   if(chosen){
+    const past=chosen.closest('details');if(past)past.open=true;
+    if(chosenLoad)await chosenLoad();
+    if(generation===refreshGeneration&&chosen.isConnected){chosen.focus({preventScroll:true});chosen.scrollIntoView({block:'start',behavior:'auto'});}
+   }else message.textContent+=' · Requested job is not in the latest available records.';
+  }
  }catch(error){
   if(generation!==refreshGeneration)return;
   message.textContent=errorMessage(error);
