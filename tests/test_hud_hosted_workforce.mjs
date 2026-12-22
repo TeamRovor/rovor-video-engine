@@ -223,3 +223,21 @@ test('a stale authorization racing an authorized 429 rotation cannot open the ne
  assert.equal(claim.route,rule2.route);assert.equal(claim.authorized_at,null);
  assert.equal((await(await f.request(path+'authorize',{job_id:id,lease_token:rotated.lease_token,proof:proof(rule2)})).json()).authorized,true);
 });
+
+test('an expired never-authorized claim is consumed without blocking the next job; authorized expiry remains uncertain',async()=>{
+ const f=setup(),id=await f.enqueue(1),second=await f.enqueue(2);await control(f.DB,true,null,NOW);
+ const first=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
+ assert.equal(first.id,id);f.setNow(NOW+120001);
+ const next=(await(await f.request(path+'claim',{proofs:[proof(rule,NOW+120001)]})).json()).job;
+ assert.equal(next.id,second);
+ const abandoned=f.sqlite.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(abandoned.state,'failed');assert.equal(abandoned.error_code,'hosted_claim_expired_before_authorization');
+ assert.equal((await f.request(path+'authorize',{job_id:id,lease_token:first.lease_token,proof:proof(rule,NOW+120001)})).status,409);
+ const a=await(await f.request(path+'authorize',{job_id:second,lease_token:next.lease_token,proof:proof(rule,NOW+120001)})).json();
+ assert.equal(a.authorized,true);f.setNow(NOW+240002);await f.enqueue(3);
+ const blocked=(await(await f.request(path+'claim',{proofs:[proof(rule,NOW+240002)]})).json());
+ assert.equal(blocked.job,null);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(second).state,'uncertain');
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal(f.posts.length,0);
+});
