@@ -2,6 +2,7 @@
 // one-file text replacement; only separately authorized, human-PASS'd output
 // can be queued. Native cron never merges, deploys, executes code, or retries.
 import {githubAppConfigured,mintGithubPatchToken,mintGithubReadToken} from './github-app.mjs';
+import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {validateJob} from '../ghost-cloud/runtime.mjs';
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
@@ -252,6 +253,9 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
+ if(pathPolicy(env).includes(MOBILE)&&await bootstrapMode(db)){
+  try{await maintainMobileDraft(env,now,send);}catch{console.warn('mobile_draft_maintenance_failed');}
+ }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until a human reconciles them. One patch attempt per rolling day.
  const claim=await db.prepare(`UPDATE hud_github_patch_jobs SET state='running',started_at=?
