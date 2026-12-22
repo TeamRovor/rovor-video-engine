@@ -6412,7 +6412,7 @@
       "id": "hud-operator-redesign-20261222",
       "title": "Release responsive lightweight command center and preserve provider usage evidence",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot HUD redesign 20261222",
       "branch": "feat/hud-operator-redesign-20261222",
       "scopes": [
@@ -6425,10 +6425,25 @@
       "depends_on": [
         "hud-account-windows-20261222"
       ],
-      "updated_at": "2026-12-22T05:39:36.653590Z",
-      "next_update": "After protected production release and authenticated source readback",
-      "next_action": "Reconcile legacy presentation assertions with the intended lighter shell while retaining rollback/assets, accessibility navigation and same-drawer guarantees; then complete protected release.",
-      "acceptance": "Nine provider identities and legitimate account windows preserved, usable mobile and desktop controls, honest unknown states, reduced initial payload, private authentication, no provider inference or routing changes; source tests, PR checks and authenticated protected deployment readback."
+      "updated_at": "2026-12-22T05:52:19.945Z",
+      "next_action": "PR #521 merged; protected private HUD deployment and authenticated exact-source readback succeeded. No inference or admission change. Follow-up separately: live account quota coverage, usability refinements and Mac-independent workforce execution.",
+      "acceptance": "Nine provider identities and legitimate account windows preserved, usable mobile and desktop controls, honest unknown states, reduced initial payload, private authentication, no provider inference or routing changes; source tests, PR checks and authenticated protected deployment readback.",
+      "evidence": [
+        {
+          "commit": "724e64d02431261d1ae212c642ff1370b1be3867",
+          "platform": "Linux Node 24 and GitHub Actions",
+          "check": "Protected deployment safety suite; native layout, popup, one-hour budget, existing Ask Chromium and responsive source fixture",
+          "result": "All nine PR workflows passed; 367 protected unit tests and seven local responsive viewport checks passed; 72% smaller initial HTML. Mocked inference only.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/521"
+        },
+        {
+          "commit": "a02950f787b1b958892a4a6a035f3358bdab0d68",
+          "platform": "Cloudflare private Worker deployment",
+          "check": "Protected release and authenticated quota/readback, mobile root and private auth",
+          "result": "Deployment, exact quota/chat asset match, pinned repo source and advancing nine-provider usage readback verified; no inference or STOP changes. Initial transient asset readback mismatch resolved on one exact release retry.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50984300923/job/157400650118"
+        }
+      ]
     }
   ]
 }
