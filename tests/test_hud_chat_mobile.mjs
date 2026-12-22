@@ -323,3 +323,23 @@ test('Ask ROVOR draft viewer can inspect but cannot see PASS/FAIL without a sign
   assert.match(src,/item\.append\(output,decision\);\s*return;/,
     'unverified owner must return before building any PASS or FAIL control');
 });
+
+test('model library pins are bounded, source-specific and not a route admission mechanism',()=>{
+  const part=src.slice(src.indexOf("  const AUTO_ROUTE="),src.indexOf('  // Lightweight selection heuristics'));
+  const {modelPinKey,normalizeModelPins,modelLibraryRows}=vm.runInNewContext(part+'\n({modelPinKey,normalizeModelPins,modelLibraryRows})');
+  const id='openrouter/example:free',same='groq/test';
+  const pins=normalizeModelPins([['omniroute',id],['cloudflare',same],['groq','__rovor_smart_route__'],[{},'bad'],['omniroute','x\nkey']]);
+  assert.equal(pins.size,2);
+  assert.equal(modelPinKey('omniroute','__rovor_smart_route__'),null);
+  assert.equal(normalizeModelPins(Array.from({length:100},(_,i)=>['omniroute','model-'+i])).size,40);
+  const rows=[{value:id,textContent:id+' · VERIFIED reply (7d)',parentElement:{tagName:'OPTGROUP',label:'OpenRouter'}},
+    {value:same,textContent:same+' · listed, unverified',parentElement:{tagName:'OPTGROUP',label:'Groq'}}];
+  assert.deepEqual(Array.from(modelLibraryRows(rows,{source:'omniroute',pins,pinnedOnly:true,ready:true}),r=>r.value),[id]);
+  assert.deepEqual(Array.from(modelLibraryRows(rows,{source:'omniroute',query:'verified reply',ready:true}),r=>r.value),[id]);
+  assert.deepEqual(Array.from(modelLibraryRows(rows,{source:'omniroute',group:'Groq',ready:true}),r=>r.value),[same]);
+  assert.equal(modelLibraryRows(rows,{source:'omniroute',pins,pinnedOnly:true,ready:false}).length,0);
+  assert.equal(modelLibraryRows([],{source:'omniroute',pins,pinnedOnly:true,ready:true}).length,0);
+  assert.match(src,/option\.textContent&&option\.textContent!==option\.value/);
+  assert.match(src,/readySource!==src\|\|sourceSelect\.value!==src/);
+  assert.match(src,/not currently advertised/);
+});

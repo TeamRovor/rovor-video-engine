@@ -41,6 +41,8 @@ async function main(){
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js);}
     if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel]});
+    if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-fixture'],verified_model_count:1,model_evidence:[{model:'gemini-fixture',verification:'verified_recent_reply'}]});
+    if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
     if(route==='/api/chat/models')return respond(res,{models:['@cf/meta/llama-3.1-8b-instruct','groq/openai/gpt-oss-20b']});
     if(route==='/api/chat/groq/status')return respond(res,{source:'cloud_direct_groq',model:'groq/openai/gpt-oss-20b',ready:true,mac_required:false,locally_admitted_today:1,last_cloud_completion_at:new Date().toISOString()});
     if(route==='/api/hud/omniroute')return respond(res,{snapshot_at:new Date().toISOString(),
@@ -128,6 +130,12 @@ async function main(){
     await evaluate('document.querySelector("#rvc-fab").click();return true');
     if(name==='iPhone'){
       assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'gemini','new conversations default to Mac-independent cloud');
+      await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="gemini-fixture")'),'Gemini catalog evidence');
+      await evaluate('document.querySelector(".rvc-model-browse").click();return true');
+      assert.match(await evaluate('return document.querySelector(".rvc-route-evidence").textContent'),/VERIFIED reply \(7d\).*3 replies today/);
+      const libraryTargets=await evaluate('return Array.from(document.querySelectorAll(".rvc-library-filter select,.rvc-library-segments button,.rvc-route-pin")).map(x=>x.getBoundingClientRect().height)');
+      assert(libraryTargets.every(h=>h>=44),'model library filters and pins must have 44px touch targets: '+JSON.stringify(libraryTargets));
+      await evaluate('document.querySelector(".rvc-model-sheet-close").click();return true');
       await evaluate('const p=document.querySelector("#rvc-source");p.value="groq";p.dispatchEvent(new Event("change",{bubbles:true}));return true');
       await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="groq/openai/gpt-oss-20b")'),'Groq direct cloud route');
       await waitFor(()=>evaluate('return document.querySelector(".rvc-provider-inspect summary").textContent.includes("NO MAC REQUIRED")'),'Groq direct no Mac');
@@ -157,6 +165,15 @@ async function main(){
         assert(groups.some(s=>s.startsWith(name)),name+': missing provider family in model browser');
       assert.equal(await evaluate('return document.querySelectorAll(".rvc-model-notready").length'),7,
         'seven unadvertised providers must not appear as callable routes');
+      await evaluate('const f=document.querySelector(".rvc-model-provider");f.value=Array.from(f.options).find(x=>x.textContent==="Mistral").value;f.dispatchEvent(new Event("change",{bubbles:true}));return true');
+      assert.equal(await evaluate('return document.querySelectorAll(".rvc-model-option").length'),1,'provider filter must select only the advertised Mistral route');
+      await evaluate('document.querySelector(".rvc-route-pin").click();return true');
+      assert.equal(await evaluate('return document.querySelector(".rvc-route-pin").getAttribute("aria-pressed")'),'true');
+      assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_hud_model_pins_v1")).length'),1);
+      await evaluate('document.querySelector(".rvc-library-pinned").click();return true');
+      assert.equal(await evaluate('return document.querySelectorAll(".rvc-model-option").length'),1,'pinned view contains selected exact eligible route only');
+      assert.equal(submits,0,'pinning and filtering must not submit any inference');
+      await evaluate('document.querySelector(".rvc-library-all").click();const f=document.querySelector(".rvc-model-provider");f.value="";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
       await evaluate('document.querySelector(".rvc-model-search").value="mistral";document.querySelector(".rvc-model-search").dispatchEvent(new Event("input",{bubbles:true}));return true');
       const result=await evaluate('return Array.from(document.querySelectorAll(".rvc-model-option")).map(x=>x.textContent)');
       assert.equal(result.length,1,'provider search should filter to one available route');
@@ -168,12 +185,21 @@ async function main(){
     await evaluate('document.querySelector("#rvc button[aria-label=\\"Close chat\\"]").click();return true');
     assert.equal(await evaluate('return document.querySelector("#rvc").dataset.open'),'false');
   }
+  await evaluate('const p=JSON.parse(localStorage.getItem("rovor_hud_model_pins_v1"));p.push(["omniroute","missing/route"]);localStorage.setItem("rovor_hud_model_pins_v1",JSON.stringify(p));return true');
   await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await cmd('Page.navigate',{url:origin+'/conversation'});
   await waitFor(()=>evaluate('return !!document.querySelector("#rvc-fab")'),'conversation launcher');
   await evaluate('document.querySelector("#rvc-fab").click();return true');
   await evaluate('const source=document.querySelector("#rvc-source");source.value="omniroute";source.dispatchEvent(new Event("change",{bubbles:true}));return true');
   await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model option[value=\\"openrouter/example:free\\"]")'),'conversation catalog');
+  await evaluate('document.querySelector(".rvc-model-browse").click();document.querySelector(".rvc-library-pinned").click();return true');
+  assert.equal(await evaluate('return document.querySelectorAll(".rvc-model-option").length'),1,'pin persisted across reload, stale pin is not an available option');
+  assert.match(await evaluate('return document.querySelector(".rvc-library-stale").textContent'),/missing\/route.*not currently advertised/);
+  await evaluate('document.querySelector(".rvc-library-stale button").click();return true');
+  assert.equal(await evaluate('return document.querySelectorAll(".rvc-library-stale").length'),0);
+  assert.equal(submits,0,'search, pin and stale removal never send a prompt');
+  await evaluate('document.querySelector(".rvc-model-sheet-close").click();return true');
+
   await evaluate('document.querySelector("#rvc-repo-file").value="integrations/hud-cloud/worker.mjs";document.querySelector("#rvc textarea").value="Say hello";document.querySelector("#rvc form").requestSubmit();return true');
   await waitFor(()=>evaluate('return !!document.querySelector(".rvc-receipt")&&document.querySelector(".rvc-receipt").textContent.includes("REPLY RECEIVED")'),'confirmed receipt');
   assert.equal(submits,1,'one chat submission expected');
