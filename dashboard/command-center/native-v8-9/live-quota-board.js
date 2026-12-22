@@ -690,13 +690,13 @@ function overviewSlot(slot,quota,live,cloud,index,activity,hourly,minute){
  const traffic=activity?usageRing(activity.share,'Mac 24-hour recorded request share for '+name,'activity'):'';
  const alertLabel=setupReviewLabel(cloud);
  const attention=Boolean(alertLabel);
- return '<a class="rvq-overview-tile" href="#rvq-reports" data-rvq-attention="'+String(attention)+'"'+(overviewFilter==='attention'&&!attention?' hidden':'')+' data-rvq-open-slot="'+esc(slot.group.provider+':'+slot.account_slot)+'" aria-label="View '+esc(name)+' connection '+fmt(slot.account_slot)+' full report · '+evidence+(attention?' · setup or review required':'')+'">'+
+ return '<a class="rvq-overview-tile" href="#rvq-reports" data-rd-empty="'+String(pct===null&&!activity&&cloudCount===null&&!hourly&&!minute)+'" data-rvq-attention="'+String(attention)+'"'+(overviewFilter==='attention'&&!attention?' hidden':'')+' data-rvq-open-slot="'+esc(slot.group.provider+':'+slot.account_slot)+'" aria-label="View '+esc(name)+' connection '+fmt(slot.account_slot)+' full report · '+evidence+(attention?' · setup or review required':'')+'">'+
    '<span class="rvq-overview-name">'+esc(name)+'</span>'+
    // Prioritize the real 24h usage ring in each of the nine connection tiles.
    // Unknown account quota remains a separate visible ring; never present traffic as quota.
    '<div class="rvq-overview-rings">'+(activity?'<span class="rvq-overview-ring-group">'+traffic+'<span class="rvq-ring-label">MAC TRAFFIC</span></span>':'')+'<span class="rvq-overview-ring-group">'+usageRing(pct,evidence+' for '+name)+'<span class="rvq-ring-label">QUOTA USED</span></span></div>'+
    (attention?'<span class="rvq-overview-alert">'+esc(alertLabel)+'</span>':'')+
-   '<span class="rvq-overview-source">'+evidence+(localLimits.length>1&&!verified?' · '+fmt(localLimits.length)+' separate limits':'')+'</span>'+
+   '<span class="rvq-overview-source rd-quota-evidence">'+evidence+(localLimits.length>1&&!verified?' · '+fmt(localLimits.length)+' separate limits':'')+'</span>'+
    '<span class="rvq-overview-source">'+esc(catalogConnectionLabel(cloud))+'</span>'+ (local&&typeof local.model_id==='string'?'<span class="rvq-overview-model" title="'+esc(local.model_id)+'">MODEL · '+esc(local.model_id)+'</span>':'')+
    '<span class="rvq-overview-requests">'+(activity?fmt(activity.requests)+' Mac request'+(activity.requests===1?'':'s')+' / 24h':'Mac requests unverified')+'</span>'+
    '<span class="rvq-overview-requests">'+(cloudCount===null?'Cloud usage not reported':fmt(cloudCount)+' recorded cloud request'+(cloudCount===1?'':'s')+' / 24h')+'</span>'+
@@ -1420,9 +1420,9 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
      '<span>Independent cloud Groq status unavailable. This does NOT mean the Mac must be online.</span>')+quotaInfo+'</section>';
  return '<section class="wl-card rvq-board"><div class="rvq-head"><div><span class="rvq-eyebrow">ROVOR DIGITAL / OMNIROUTE INTELLIGENCE</span><h3 class="rvq-heading">All configured AI connections</h3><p class="rvq-sub">Nine provider connections, exact recorded traffic, and verified quotas, kept separate. Tap a provider for the complete technical report.</p></div><span class="rvq-status">'+(live?'FRESH OMNIROUTE INVENTORY':cloudFresh?'CLOUD LEDGER ONLY':identityFallback?'NO FRESH REPORT · IDENTITIES ONLY':'MAC REPORT STALE')+'</span></div>'+
  '<nav class="rvq-jump-nav" aria-label="Workload dashboard sections"><a href="#rvq-connections">CONNECTIONS</a><a href="#rvq-models">MODELS</a><a href="#rvq-review">REVIEW'+(review.known&&review.pending.length?' · '+fmt(review.pending.length)+'+':'')+'</a><a href="#rvq-team">WORKERS</a><a href="#rvq-reports">REPORTS</a></nav>'+
- accountWindows(slots,slotQuota,cloudProviders,providerCatalog,quotaSource)+
- modelExplorer(data,live,providerCatalog)+cloudGroqPanel+cloudGeminiPanel()+summary+macFreshness+macRecovery+'<p class="rvq-sub" style="margin:0 0 12px">Enabled according to gateway: '+(enabled===null?'Unknown':fmt(enabled)+' / '+fmt(slots.length))+checked+'. Gateway quota cache and verified cloud ledger limits are separate scopes; do not add their counters.</p>'+
  workerBanner(data?.workforce,live)+ (slots.length?quotaGlance(slots,quota,live,cloudProviders)+(attentionCount&&attentionCount<slots.length?'<div class="rvq-overview-controls" role="group" aria-label="Provider filter"><button type="button" data-rvq-filter="all" aria-pressed="'+(overviewFilter==='all')+'">ALL '+fmt(slots.length)+'</button><button type="button" data-rvq-filter="attention" aria-pressed="'+(overviewFilter==='attention')+'">SETUP / REVIEW '+fmt(attentionCount)+'</button><span class="rvq-filter-note" aria-live="polite">'+(overviewFilter==='attention'?'Showing '+fmt(attentionCount)+' connections with setup or human-review gates':'Showing all '+fmt(slots.length)+' configured connections')+'</span></div>':'')+'<div id="rvq-connections" class="rvq-overview" aria-label="Configured provider overview. Select any provider for its complete report">'+slots.map((slot,i)=>overviewSlot(slot,quota,live,cloudProviders.get(slot.group.provider),i,providerActivity(activity,slot.group.provider),providerActivity(hourActivity,slot.group.provider),providerActivity(minuteActivity,slot.group.provider))).join('')+'</div>':'')+
+ accountWindows(slots,slotQuota,cloudProviders,providerCatalog,quotaSource)+
+ modelExplorer(data,live,providerCatalog)+'<details class="rd-detail-group" id="rd-cloud-diagnostics"><summary>Cloud and gateway diagnostics</summary>'+cloudGroqPanel+cloudGeminiPanel()+summary+macFreshness+macRecovery+'<p class="rvq-sub" style="margin:0 0 12px">Enabled according to gateway: '+(enabled===null?'Unknown':fmt(enabled)+' / '+fmt(slots.length))+checked+'. Gateway quota cache and verified cloud ledger limits are separate scopes; do not add their counters.</p></details>'+
  '<div id="rvq-review" class="rvq-review-entry"><strong>OWNER PASS / FAIL REVIEWS</strong>'+reviewPulse(review)+
  '<p>This Cloudflare usage viewer is read-only and cannot save owner decisions. Open your existing owner-private Site to view drafts and record PASS or FAIL; controls appear after the draft loads.</p>'+
  '<a href="https://rovor-private-hud.mm98z652cq.chatgpt.site/" target="_blank" rel="noopener noreferrer">Open authenticated owner review queue</a></div>'+
@@ -1449,6 +1449,7 @@ function captureState(root){
  const other=[...board.querySelectorAll('.rvq-staff-list,.rvq-emp-grid')];
  other.forEach((node,i)=>{if(node.scrollTop)state.scrolls.push({key:'$other',index:i,top:node.scrollTop})});
  const modelBox=board.querySelector?.('#rvq-models');
+ const diagnostics=board.querySelector?.('#rd-cloud-diagnostics');if(diagnostics)state.diagnosticsOpen=diagnostics.open;
  if(modelBox)state.modelsOpen=modelBox.open;
  const active=document.activeElement;
  if(active&&board.contains(active)){
@@ -1483,6 +1484,7 @@ function restoreState(root,state){
   if(els[item.index])els[item.index].scrollTop=item.top;
  }
  const modelBox=board.querySelector?.('#rvq-models');
+ const diagnostics=board.querySelector?.('#rd-cloud-diagnostics');if(diagnostics&&typeof state.diagnosticsOpen==='boolean')diagnostics.open=state.diagnosticsOpen;
  if(modelBox){
    if(typeof state.modelsOpen==='boolean')modelBox.open=state.modelsOpen;
    // Pending telemetry can predate a query, page change or file selection.
@@ -1518,7 +1520,11 @@ function updateBoard(target,markup,findBoard){
  const state=captureState(target);
  target.outerHTML=markup;
  const next=findBoard();
- if(next){renderedMarkup.set(next,markup);restoreState(next,state);}
+ if(next){
+   // The verified provider view is the first private AI surface, ahead of the legacy local gateway details.
+   const host=next.parentElement;if(host?.id==='rovor-workload-popup'&&host.firstElementChild!==next)host.prepend(next);
+   renderedMarkup.set(next,markup);restoreState(next,state);
+ }
  return true;
 }
 let started=false;

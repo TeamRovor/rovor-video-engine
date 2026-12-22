@@ -7,8 +7,9 @@ const html=readFileSync(new URL('../dashboard/command-center/native-v8-9/index.h
 const css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
 const worker=readFileSync(new URL('../integrations/hud-cloud/worker.mjs',import.meta.url),'utf8');
 
-test('existing 1MB+ native HUD is syntactically valid after surgical scroll fix',()=>{
- assert(html.length>1200000);
+test('native HUD retains core controls within the reduced initial payload budget',()=>{
+ assert(Buffer.byteLength(html,'utf8')<450000,'initial HUD HTML must remain below 450 KB');
+ for(const id of ['hud','glance','tasksPanel','workloadPanel','activityPanel','systemsList','quotaPreview','sourcePreview','interactiveEarth','coreButton','screen','drawerBody'])assert.match(html,new RegExp('id="'+id+'"'));
  const scripts=[...html.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/g)];
  assert(scripts.length>0);
  for(const [i,m] of scripts.entries())new Script(m[1],{filename:'original-hud-'+i+'.js'});
