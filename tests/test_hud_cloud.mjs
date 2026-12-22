@@ -540,9 +540,23 @@ test('fixed public website tool retrieves real HTML metadata without executing s
  assert.equal((await inspectPublicWebsite(async()=>{redirects++;return new Response(null,{status:302,headers:{Location:'https://example.org/private'}});},NOW)).state,'redirect_rejected');
  assert.equal(redirects,1);
  assert.equal((await inspectPublicWebsite(async()=>new Response('x',{headers:{'content-type':'application/pdf'}}),NOW)).state,'not_html');
- assert.equal((await inspectPublicWebsite(async()=>new Response('x',{headers:{'content-type':'text/html','content-length':'999999'}}),NOW)).state,'body_too_large');
+ assert.equal((await inspectPublicWebsite(async()=>new Response('x',{headers:{'content-type':'text/html','content-length':'999999'}}),NOW)).state,'inspected');
  assert.equal((await inspectPublicWebsite(async()=>new Response(null,{status:404}),NOW)).http_status,404);
  assert.equal((await inspectPublicWebsite(async()=>{throw Error('example');},NOW)).state,'unavailable');
+});
+
+test('large public HTML is inspected as an explicitly bounded prefix, never as a full page',async()=>{
+ const limit=512*1024,enc=new TextEncoder();
+ let cancelled=false;
+ const head=`<html><head><title>Actual website</title><meta name="viewport"><script>const fake='<meta name="description">';</script></head><body>`;
+ const stream=new ReadableStream({start(c){c.enqueue(enc.encode(head));c.enqueue(enc.encode('x'.repeat(limit)));},cancel(){cancelled=true;}});
+ const r=await inspectPublicWebsite(async()=>new Response(stream,{headers:{'content-type':'text/html','content-length':String(limit*4)}}),NOW);
+ assert.equal(r.state,'inspected_prefix');assert.equal(r.title,'Actual website');assert.equal(r.sample_bytes,limit);assert.equal(r.head_complete,true);
+ assert.equal(r.viewport_tag,true);assert.equal(r.description_tag,false);assert.equal(r.canonical_tag,false);assert.match(r.sample_sha256,/^[a-f0-9]{64}$/);
+ assert.equal(r.sha256,undefined);assert.equal(r.anchor_elements,undefined);assert.equal(r.bytes,undefined);assert.equal(cancelled,true);
+ const truncated=await inspectPublicWebsite(async()=>new Response('<head><title>Known</title><script>'+'x'.repeat(limit),{headers:{'content-type':'text/html'}}),NOW);
+ assert.equal(truncated.state,'inspected_prefix');assert.equal(truncated.title,'Known');assert.equal(truncated.head_complete,false);
+ assert.equal(truncated.viewport_tag,null);assert.equal(truncated.canonical_tag,null);
 });
 
 test('website tool requires owner or existing gated worker access; persists and reuses a private actual readback',async()=>{
