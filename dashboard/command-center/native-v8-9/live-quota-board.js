@@ -578,6 +578,7 @@ function slotQuotaState(slot,quota,live,cloud){
 }
 function overviewSlot(slot,quota,live,cloud,index,activity,hourly,minute){
   const {localLimits,local,verified,pct,evidence}=slotQuotaState(slot,quota,live,cloud);
+ const cloudCount=Number.isSafeInteger(cloud?.recorded_24h?.requests)&&cloud.recorded_24h.requests>=0?cloud.recorded_24h.requests:null;
  const name=pretty(slot.group.name||slot.group.provider);
  const traffic=activity?usageRing(activity.share,'Mac 24-hour recorded request share for '+name,'activity'):'';
  const alertLabel=setupReviewLabel(cloud);
@@ -591,6 +592,7 @@ function overviewSlot(slot,quota,live,cloud,index,activity,hourly,minute){
    '<span class="rvq-overview-source">'+evidence+(localLimits.length>1&&!verified?' · '+fmt(localLimits.length)+' separate limits':'')+'</span>'+
    '<span class="rvq-overview-source">'+esc(catalogConnectionLabel(cloud))+'</span>'+ (local&&typeof local.model_id==='string'?'<span class="rvq-overview-model" title="'+esc(local.model_id)+'">MODEL · '+esc(local.model_id)+'</span>':'')+
    '<span class="rvq-overview-requests">'+(activity?fmt(activity.requests)+' Mac request'+(activity.requests===1?'':'s')+' / 24h':'Mac requests unverified')+'</span>'+
+   '<span class="rvq-overview-requests">'+(cloudCount===null?'Cloud usage not reported':fmt(cloudCount)+' recorded cloud request'+(cloudCount===1?'':'s')+' / 24h')+'</span>'+
    '<span class="rvq-overview-intervals"><span class="rvq-overview-hourly">'+(hourly?fmt(hourly.requests)+' / 1h':'1h unverified')+'</span>'+
    '<span class="rvq-overview-minute">'+(minute?fmt(minute.requests)+' / 1m':'1m unverified')+'</span></span><span class="rvq-overview-drill">VIEW DETAILS</span></a>';
 }
@@ -988,12 +990,13 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  // When the Mac is off, cloud provider credentials and past gateway inventory
  // remain distinguishable: this is NOT a live Mac connection.
  const inventoryObserved=Array.isArray(data?.connections);
- const identityFallback=!inventoryObserved&&!cloudFresh;
+ // Cloud credentials and Mac connection inventory are independent evidence.
+ // Even 0/9 cloud credentials must not hide nine monitored provider meters.
+ // These are labels, not an assertion that a Mac connection is online.
+ const identityFallback=!inventoryObserved;
  const connections=inventoryObserved?data.connections:
-   cloudFresh?cloud.providers.filter(p=>p?.credentials_configured===true&&typeof p.provider==='string')
-     .map(p=>({provider:p.provider,name:p.provider,connection_count:1,enabled_count:0})) :
-     MONITORED_PROVIDER_IDS.map(provider=>({provider,name:provider,connection_count:1,
-       enabled_count:0,monitor_only:true}));
+   MONITORED_PROVIDER_IDS.map(provider=>({provider,name:provider,connection_count:1,
+     enabled_count:0,monitor_only:true}));
  const activity=macActivity(data,live);
  const requestUsage=live?data?.request_usage:null;
  // The one-hour aggregate has its own signed report and completeness gate.
@@ -1019,7 +1022,7 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  const next=resets.length?new Date(Math.min(...resets)).toISOString():null;
  const enabled=live&&observedSlots?slots.filter(s=>s.enabled===true).length:null;
  const coverage=live?new Set(slotQuota.map(q=>q.provider+':'+q.account_slot)).size:null;
- const attentionCount=identityFallback?0:slots.filter(slot=>needsSetupReview(cloudProviders.get(slot.group.provider))).length;
+ const attentionCount=cloudFresh?slots.filter(slot=>needsSetupReview(cloudProviders.get(slot.group.provider))).length:0;
  if(!attentionCount||attentionCount===slots.length)overviewFilter='all';
  const summary='<div class="rvq-stats"><div class="rvq-stat"><span class="rvq-stat-label">REPORTED CONNECTION SLOTS</span><strong class="rvq-stat-value">'+(identityFallback?'—':fmt(slots.length))+'</strong></div>'+
  '<div class="rvq-stat"><span class="rvq-stat-label">CONNECTION SLOTS WITH MAC LIMIT DATA</span><strong class="rvq-stat-value">'+(coverage===null?'—':fmt(coverage)+' / '+fmt(slots.length))+'</strong><span class="rvq-stat-secondary">Limit records: '+(live?fmt(slotQuota.length):'—')+'</span></div>'+
