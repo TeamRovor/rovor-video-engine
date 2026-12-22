@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>ROVOR operator workspace — research lab</title><link rel="stylesheet" href="./workspace-lab.css"></head>
+<body data-variant="atlas">
+<div class="lab-control"><span>DESIGN RESEARCH · SYNTHETIC QA DATA</span><div role="group" aria-label="Prototype composition"><button data-variant="mission" aria-pressed="false">Mission</button><button data-variant="atlas" aria-pressed="true">Atlas</button><button data-variant="studio" aria-pressed="false">Studio</button></div><label>Evidence <select id="fixture-state"><option>Fresh</option><option>Partial</option><option>Stale</option><option>Missing</option></select></label></div>
+<div class="app">
+ <aside class="sidebar">
+  <div class="wordmark"><span class="mark">R</span><div>ROVOR<small>Intelligence workspace</small></div></div>
+  <nav aria-label="Workspace">
+   <button data-nav="mission"><svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10h-6v-6H9v6H3z"/></svg><span>Overview</span></button>
+   <button data-nav="atlas" class="selected"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/><circle cx="20.5" cy="12" r="1.5"/><circle cx="12" cy="20.5" r="1.5"/><path d="M12 5v4m0 6v4M5 12h4m6 0h4"/></svg><span>AI network</span></button>
+   <button data-nav="studio"><svg viewBox="0 0 24 24"><path d="M6 5h15M6 12h15M6 19h15M3 5h.01M3 12h.01M3 19h.01"/></svg><span>Providers</span></button>
+   <button data-nav="work"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 5V3h8v2m-8 7 2 2 4-4"/></svg><span>Workforce</span><small>1</small></button>
+   <button data-nav="system"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>System</span></button>
+  </nav>
+  <div class="sidebar-foot"><span class="status-orb"></span><div>QA fixture<small>Not a connected account</small></div></div>
+ </aside>
+ <main>
+ <header class="toolbar"><div class="breadcrumb">Workspace <span>›</span> <strong id="location-label">AI network</strong></div><button id="ask" class="ask"><svg viewBox="0 0 24 24"><path d="M12 2 14.8 9.2 22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8z"/></svg> Ask ROVOR <kbd>⌘ K</kbd></button></header>
+ <div class="workspace">
+  <div class="hero"><div class="hero-content"><p class="eyebrow" id="context-label">OPERATIONS / NETWORK</p><h1 id="page-title">AI network</h1><p class="subtitle" id="page-subtitle">Understand where work flows. Select a provider to inspect the evidence.</p></div><span class="date-chip"><span class="tiny-dot"></span> Fixture · retained cloud log</span></div>
+  <section class="mission-only" aria-label="Mission attention">
+   <div class="command-block"><div><span class="eyebrow">START HERE</span><h2>What should ROVOR work on?</h2><p>Use the private model chat or review the next ready item. No prompt is sent in this design lab.</p></div><button id="mission-ask">Open command <span>↗</span></button></div>
+   <div class="attention-block"><span class="eyebrow">NEEDS YOUR ATTENTION</span><button id="mission-review"><strong>1</strong><span>Review-ready report<small>QA fixture · awaiting decision</small></span><b>›</b></button><button id="mission-stop"><i></i><span>Workforce stopped<small>Fixture state · no new claims</small></span><b>›</b></button></div>
+  </section>
+  <div class="metrics" aria-label="Recorded traffic summary"><div><span>Logged calls</span><strong id="metric-calls">—</strong><small>Retained cloud log</small></div><div><span>Logged successes</span><strong id="metric-success">—</strong><small>Recorded outcomes</small></div><div><span>Other logged outcomes</span><strong id="metric-other">—</strong><small>Attempts minus successes</small></div></div>
+  <div class="primary-layout"><section class="canvas" id="atlas"></section><aside id="inspector" class="inspector" aria-label="Selected provider detail"></aside></div>
+  <div class="bottom-note"><span>Evidence-first interface. Unknown is not zero. No model calls, job claims, security or quota state are changed in this workspace prototype.</span></div>
+ </div>
+ </main>
+</div>
+<div id="lab-dialog" hidden role="dialog" aria-modal="true" aria-label="Prototype action"><div><p class="eyebrow">DESIGN RESEARCH</p><h2 id="dialog-title"></h2><p id="dialog-text"></p><button id="dialog-close">Close</button></div></div>
+<script type="module" src="./workspace-lab.mjs"></script></body></html>

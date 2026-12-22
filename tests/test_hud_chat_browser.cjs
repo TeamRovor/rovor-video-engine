@@ -33,6 +33,25 @@ const respond=(res,data,status=200)=>{res.writeHead(status,{'Content-Type':'appl
 async function main(){
   server=http.createServer(async(req,res)=>{
     const route=new URL(req.url,'http://127.0.0.1').pathname;
+    const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
+    if(route==='/'&&new URL(req.url,'http://127.0.0.1').searchParams.has('workspaceFixture')){
+      const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
+      const inject='<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>';
+      res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'self'"});
+      return res.end(home.replace('</body>',inject+'</body>'));
+    }
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+      const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
+      let body=fs.readFileSync(path.join(assets,file),'utf8');
+      // The source guard remains exact in production. Only this localhost QA
+      // fixture substitutes its own host to exercise otherwise identical UI.
+      if(route==='/operator-workspace-start.mjs')body=body.replace("const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev'","const PRIVATE='127.0.0.1'");
+      res.writeHead(200,{'Content-Type':route.endsWith('.css')?'text/css':'text/javascript'});return res.end(body);
+    }
+    if(route==='/api/hud/omniroute/hosted-usage')return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
+      connection_checks_excluded:true,observed_at:Date.now(),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:Date.now()+3600000,currency:null}]}]});
+    if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
+      enabled:false,admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3},items:[]});
     if(route==='/home-layout'){
       const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
@@ -123,6 +142,45 @@ async function main(){
     if(width<=780 || (mobile && height<=560))assert(layout.touch,'HUD expand targets at '+width);
     console.log('PASS actual HUD home layout '+width+'x'+height);
   }
+  for(const [width,height] of [[320,667],[390,844],[820,1180],[1440,900]]){
+    const mobile=width<900;
+    await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
+    await cmd('Emulation.setTouchEmulationEnabled',{enabled:mobile});
+    await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
+    await waitFor(()=>evaluate('return document.body.classList.contains("rw-active") && document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'native workspace ledger '+width);
+    await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
+    assert.equal(await evaluate('return document.querySelector("#hud").hidden'),true);
+    assert.equal(await evaluate('return document.querySelector("#hud").inert'),true);
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'workspace overflow at '+width);
+    assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'workspace touch targets at '+width);
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
+    if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'overview-'+width+'.png'),Buffer.from(shot.data,'base64'));}
+    await evaluate('document.querySelector(".rw-ask").focus();document.querySelector(".rw-ask").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("#rvc").dataset.open==="true"'),'real native model composer '+width);
+    assert.equal(submits,0,'opening composer must not invoke any model');
+    await evaluate(`document.querySelector('#rvc button[aria-label="Close chat"]').click();return true`);
+    await waitFor(()=>evaluate('return document.querySelector("#rvc").dataset.open==="false" && document.activeElement.classList.contains("rw-ask")'),'chat closed and focus returned');
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("AI network"));b.click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"'),'actual network view');
+    const provider=width<=350?'.rw .ma-row':'.rw .ma-node';
+    await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
+    assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
+    await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="List");b.click();return true');
+    assert(await evaluate('return [...document.querySelectorAll(".ma-row-allowance")].some(x=>x.textContent.includes("16 / 20"))'));
+    if(width>350)await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="Network");b.click();return true');
+    if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'network-'+width+'.png'),Buffer.from(shot.data,'base64'));}
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
+    assert(await evaluate('return document.querySelector(".rw [data-view-section=work]").textContent.includes("STOP active")'));
+    assert(await evaluate(`return !!document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
+    await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=work] button")].find(x=>x.textContent.includes("Open task queue"));b.click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("#screen").hidden===false && document.querySelector("#drawerTitle").textContent.includes("TASK")'),'actual legacy task drawer');
+    await evaluate('document.querySelector("#screen .close").click();return true');
+    console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
+  }
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&layout=classic'});
+  await waitFor(()=>evaluate('return document.readyState==="complete" && !!document.querySelector("#rvc-fab")'),'classic same-home fallback');
+  assert.equal(await evaluate('return document.body.classList.contains("rw-active")'),false);
+  assert.equal(await evaluate('return document.querySelector("#hud").hidden'),false);
   await cmd('Emulation.setTouchEmulationEnabled',{enabled:false});
   for(const [width,height,name] of views){
     await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name!=='Windows/Mac desktop'});
@@ -194,7 +252,7 @@ async function main(){
       assert.equal(await evaluate('return document.querySelector(".rvc-model-sheet").hidden'),true);
       await evaluate('const select=document.querySelector("#rvc-model");select.value="openrouter/example:free";select.dispatchEvent(new Event("change",{bubbles:true}));return true');
     }
-    await evaluate('document.querySelector("#rvc button[aria-label=\\"Close chat\\"]").click();return true');
+    await evaluate(`document.querySelector('#rvc button[aria-label="Close chat"]').click();return true`);
     assert.equal(await evaluate('return document.querySelector("#rvc").dataset.open'),'false');
   }
   await evaluate('const p=JSON.parse(localStorage.getItem("rovor_hud_model_pins_v1"));p.push(["omniroute","missing/route"]);localStorage.setItem("rovor_hud_model_pins_v1",JSON.stringify(p));return true');
