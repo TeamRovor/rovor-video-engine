@@ -241,3 +241,23 @@ test('an expired never-authorized claim is consumed without blocking the next jo
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
  assert.equal(f.posts.length,0);
 });
+
+test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceiling',async()=>{
+ const {retryScopedRejection}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=setup(),db=f.sqlite,id='gc-patch-src-retry';
+ db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run('a'.repeat(40),NOW,NOW+86400000);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Mike','code_review','CSS','Edit',?,'v2',?,'queued')").run(id,id,'a'.repeat(40),NOW);
+ const state=()=>db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state;
+ for(let i=0;i<3;i++){
+  const n=NOW+i*1000000;
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='chat_rate_limited',started_at=?,finished_at=? WHERE id=?").run(n,n+1,id);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,String(i).repeat(64),n+120000,'route','provider','model','connection',n);
+  db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,'route','provider','connection',n+1,n+120001);
+  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  await retryScopedRejection(f.DB,n+950000,NOW);assert.equal(state(),'failed');
+  db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+  await retryScopedRejection(f.DB,n+150000,NOW);assert.equal(state(),'failed');
+  await retryScopedRejection(f.DB,n+950000,NOW);assert.equal(state(),i<2?'queued':'failed');
+ }
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,2);
+});

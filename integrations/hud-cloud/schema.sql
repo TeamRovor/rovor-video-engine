@@ -391,3 +391,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_uncertain_closures (
  original_finished_at INTEGER,
  original_authorized_at INTEGER NOT NULL
 );
+
+-- Persist the original lease and rejection before rotating a confirmed 429.
+CREATE TABLE IF NOT EXISTS hud_hosted_retry_history (
+ job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ lease_digest TEXT NOT NULL, route TEXT NOT NULL, provider TEXT NOT NULL,
+ connection_id TEXT NOT NULL, actual_model TEXT NOT NULL, authorized_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL, rejected_at INTEGER NOT NULL, cooldown_until INTEGER NOT NULL,
+ requeued_at INTEGER NOT NULL, PRIMARY KEY(job_id,lease_digest)
+);
+CREATE INDEX IF NOT EXISTS hosted_retry_time ON hud_hosted_retry_history(rejected_at);

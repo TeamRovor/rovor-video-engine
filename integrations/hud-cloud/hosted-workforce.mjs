@@ -87,6 +87,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   await db.prepare(`UPDATE hud_cloud_workforce_jobs AS w SET state='failed',finished_at=?,error_code='owner_review_recorded'
     WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
     WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
+  if(plan?.active===1&&await bootstrapMode(db))await retryScopedRejection(db,now,plan.approved_at);
   const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY);
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   const id=picked.next.id,leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
@@ -96,7 +97,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND (id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?
+     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(now,id,now,now-DAY,now-DAY,MAX_DAILY,id);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
@@ -156,7 +157,7 @@ export async function retryHosted(env,body,now=Date.now()){
    return value(409,{error:'definitive_rate_limit_receipt_required'});
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id);
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
-  const budget=await db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1) AS n`).bind(now-DAY,now-DAY).first();
+  const budget=await db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?) AS n`).bind(now-DAY,now-DAY).first();
   const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<MAX_DAILY?eligible[0]:null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
@@ -167,7 +168,7 @@ export async function retryHosted(env,body,now=Date.now()){
   const change=next?db.prepare(`UPDATE hud_hosted_workforce_claims SET lease_digest=?,expires_at=?,route=?,provider=?,actual_model=?,connection_id=?,authorized_at=NULL
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND changes()=1
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?
+    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`)
     .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,MAX_DAILY,c.job_id):null;
   const mark=next?db.prepare(`UPDATE hud_hosted_workforce_rejections SET rerouted=1 WHERE job_id=? AND route=? AND changes()=1`).bind(c.job_id,c.route):null;
@@ -243,4 +244,37 @@ export async function closeHostedUncertain(db,id,now=Date.now()){
   if(result[0].meta?.changes!==1||result[1].meta?.changes!==1)return value(409,{error:'stopped_expired_uncertain_hosted_job_required'});
   return value(200,{job_id:id,state:'failed',inference_outcome:'unknown',closed_at:now,replayed:false,stop_preserved:true});
  }catch{return value(503,{error:'uncertain_closure_unconfirmed'});}
+}
+
+export async function retryScopedRejection(db,now,approvedAt){
+ if(!Number.isSafeInteger(approvedAt))return;
+ const prior=await db.prepare(`SELECT j.id,c.lease_digest FROM hud_cloud_workforce_jobs j
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+ JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route
+ WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%') AND j.created_at>=? AND j.state='failed'
+ AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.human_review='not_recorded'
+ AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND (SELECT COUNT(*) FROM hud_hosted_retry_history WHERE job_id=j.id)<2
+ AND r.rejected_at + CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_retry_history WHERE job_id=j.id)
+ THEN 900000 ELSE 300000 END<=?
+ ORDER BY r.rejected_at LIMIT 1`).bind(approvedAt,now,now).first();
+ if(!prior)return;
+ const {id,lease_digest:key}=prior;
+ await db.batch([
+  db.prepare(`INSERT OR IGNORE INTO hud_hosted_retry_history
+   SELECT c.job_id,c.lease_digest,c.route,c.provider,c.connection_id,c.actual_model,c.authorized_at,
+    c.expires_at,r.rejected_at,r.cooldown_until,?
+   FROM hud_hosted_workforce_claims c JOIN hud_hosted_workforce_rejections r ON c.job_id=r.job_id AND r.route=c.route
+   JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE c.job_id=? AND c.lease_digest=? AND j.state='failed' AND j.error_code='chat_rate_limited'
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)`).bind(now,id,key,approvedAt,now),
+  db.prepare(`DELETE FROM hud_hosted_workforce_rejections WHERE job_id=? AND rerouted=0 AND changes()=1
+   AND route=(SELECT route FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(id,id),
+  db.prepare('DELETE FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=? AND changes()=1').bind(id,key),
+  db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL,finished_at=NULL,error_code=NULL
+   WHERE id=? AND changes()=1`).bind(id)
+ ]);
 }
