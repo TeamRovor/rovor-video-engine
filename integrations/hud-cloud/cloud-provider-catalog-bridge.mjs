@@ -192,12 +192,12 @@ export async function catalogBridgeStatus(env,now=Date.now()){
   // never promoted to authentication or inference when a key is newly added.
   directSetupBlocker=directCatalogSetupBlocker(env,provider);
   const checked=validTime(row?.checked_at)?row.checked_at:null;
-  // Fail closed after 15 minutes or a UTC-day boundary. This is a private
+  // Fail closed after 60 minutes or a UTC-day boundary. This is a private
   // D1-backed quota observation only; Site fleet admission remains unchanged.
   const freshOpenRouterRequests=provider==='openrouter'&&
    catalogSource==='direct_provider'&&directSetupBlocker===null&&
    row?.status==='catalog_received'&&storedOpenRouterRequests!==null&&
-   checked!==null&&checked<=now&&now-checked<=15*60000&&
+   checked!==null&&checked<=now&&now-checked<=60*60000&&
    Math.floor(checked/86400000)===Math.floor(now/86400000)?
    {...storedOpenRouterRequests,observed_at:checked,
     resets_at:(Math.floor(checked/86400000)+1)*86400000,
