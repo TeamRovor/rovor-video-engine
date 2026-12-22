@@ -1025,7 +1025,7 @@
         if(((omni||requestedSource==='gemini')&&info.online!==true)||!Array.isArray(models)||!models.length)throw Error('catalog_unavailable');
         const currentModel=select.value;
         select.textContent='';
-        if(omni&&(!reviewHost||models.length>1)){
+        if(omni&&!reviewHost){
           const smart=el('optgroup',{label:'ROVOR task routing'});
           smart.append(el('option',{value:AUTO_ROUTE,textContent:'✦ Smart routing · by task'}));
           select.append(smart);
@@ -1053,9 +1053,9 @@
         if(!select.options.length)throw Error('catalog_unavailable');
         const preferred=sessions.find(s=>s.id===currentId)?.model;
         const saved=localStorage.getItem(KEY+'_model_'+requestedSource);
-        if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE&&(!reviewHost||models.length>1))))select.value=currentModel;
-        else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE&&(!reviewHost||models.length>1))))select.value=preferred;
-        else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE&&(!reviewHost||models.length>1))))select.value=saved;
+        if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE&&!reviewHost)))select.value=currentModel;
+        else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE&&!reviewHost)))select.value=preferred;
+        else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE&&!reviewHost)))select.value=saved;
         else if(explicitHosted)select.value='';
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
