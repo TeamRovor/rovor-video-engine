@@ -39,9 +39,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
     'const workforceStatus=__cloudflareOnlyWorkforce, workforceDraft=__cloudflareOnlyWorkforce;',
     'const workforceReview=__cloudflareOnlyWorkforce, workforceTick=__cloudflareOnlyWorkforce;'
   ].join('\n')+'\n';
-  const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,finishHosted} from './hosted-workforce.mjs';";
+  const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from './hosted-workforce.mjs';";
   if(core.split(hostedWorkerImport).length!==2)throw Error('Unexpected hosted workforce import');
-  const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce;\n';
+  const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce;\n';
   const groqImport = "import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';";
   const groqProbeImport = "import {probeGroqCatalogue} from './groq-quota-monitor.mjs';";
   const groqCatalogImport = "import {groqCatalogEvidence,recordGroqCompletionQuota,groqCompletionQuotaEvidence} from './groq-quota-monitor.mjs';";
@@ -57,9 +57,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const reviewEvidenceImport = "import {reviewEvidence} from './review-evidence.mjs';";
   if(core.split(reviewEvidenceImport).length!==2)throw Error('Unexpected review evidence import');
   const reviewEvidenceUnavailable = "const reviewEvidence=()=>({status:404,body:{error:'cloudflare_only'}});\n";
-  const githubPatchImport = "import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask} from './github-patch-gateway.mjs';";
+  const githubPatchImport = "import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from './github-patch-gateway.mjs';";
   if(core.split(githubPatchImport).length!==2)throw Error('Unexpected GitHub patch import');
-  const githubPatchUnavailable = "const queueGithubPatch=()=>({status:404,body:{error:'cloudflare_only'}}),githubPatchStatus=()=>({source:'cloudflare_only',configured:false,items:[]}),previewGithubPatchSource=queueGithubPatch,queueGithubPatchTask=queueGithubPatch;\n";
+  const githubPatchUnavailable = "const queueGithubPatch=()=>({status:404,body:{error:'cloudflare_only'}}),githubPatchStatus=()=>({source:'cloudflare_only',configured:false,items:[]}),previewGithubPatchSource=queueGithubPatch,queueGithubPatchTask=queueGithubPatch,queueOwnerPassedHostedPatch=()=>null;\n";
   if(core.split(nativeDiscoveryImport).length!==2)throw Error('Unexpected native discovery import');
   const nativeDiscoveryUnavailable = "const nativeDiscoveryStatus=()=>({source:'cloudflare_only',configured:false,enabled:false});\n";
   const discoveryValidatorImport = "import {validateIdea} from './idea-inbox.mjs';";
