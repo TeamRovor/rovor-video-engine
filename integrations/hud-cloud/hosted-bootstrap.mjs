@@ -7,8 +7,11 @@ const ENDPOINT='https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/e
 const FRESH=300000, TOKEN=/^[a-f0-9]{64}$/, ID=/^[a-zA-Z0-9_-]{1,128}$/;
 const ret=(status,body)=>({status,body});
 async function checkPrice(send){
- const r=await send(ENDPOINT,{method:'GET',redirect:'error',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
- if(!r.ok){await r.body?.cancel();return false;}
+ // Workers' 2026-10-24 compatibility date does not support redirect:'error'.
+ // Use manual mode and reject every non-200/redirected response instead.
+ // The exact fixed public endpoint receives no credentials or job data.
+ const r=await send(ENDPOINT,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+ if(r.status!==200||r.redirected===true){await r.body?.cancel();return false;}
  const text=await r.text();
  if(text.length>100000)return false;
  const d=JSON.parse(text)?.data;
