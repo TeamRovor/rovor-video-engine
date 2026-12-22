@@ -16,6 +16,7 @@ on:
       - 'integrations/hud-cloud/schema.sql'
       - 'tools/cloud_gemini_workforce_control.mjs'
       - 'tests/test_hud_cloud_workforce.mjs'
+      - 'tests/test_hud_native_standing_expiry.mjs'
 
 permissions:
   contents: read
@@ -35,7 +36,7 @@ jobs:
         run: |
           node --check tools/cloud_gemini_workforce_control.mjs
           node --check integrations/hud-cloud/approved-workforce.mjs
-          node --test tests/test_hud_cloud_workforce.mjs
+          node --test tests/test_hud_cloud_workforce.mjs tests/test_hud_native_standing_expiry.mjs
 
   activate-reviewed-standing-plan:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

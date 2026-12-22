@@ -327,7 +327,17 @@ export async function selectPreflightJob(db,plan,now,checkFreshness){
  return {next,staleDiscarded,blocked:null};
 }
 
-export async function tick(env,now=Date.now(),send=fetch){
+export function standingSeriesMatches(expected,current,now){
+ return Number.isSafeInteger(now)&&now>0&&expected?.active===1&&current?.active===1&&
+  /^[a-f0-9]{40}$/.test(expected.source_commit||'')&&current.source_commit===expected.source_commit&&
+  Number.isSafeInteger(expected.approved_at)&&expected.approved_at>0&&expected.approved_at<=now&&
+  current.approved_at===expected.approved_at&&Number.isSafeInteger(expected.expires_at)&&
+  current.expires_at===expected.expires_at&&expected.expires_at>now;
+}
+
+export async function tick(env,now=Date.now(),send=fetch,clock=Date.now){
+ const wallStart=clock();
+ const currentTime=()=>now+Math.max(0,clock()-wallStart);
  const db=env?.DB;
  if(!db)return {status:503,body:{error:'private_workforce_store_unavailable'}};
  try{
@@ -352,13 +362,24 @@ export async function tick(env,now=Date.now(),send=fetch){
    verifyDiscoveryJobFreshness(env,taskId,now,send));
   if(picked.blocked)return {status:200,body:picked.blocked};
   const next=picked.next,staleDiscarded=picked.staleDiscarded;
+  const recurring=next.id.startsWith('gc-rec-');
+  // The asynchronous GitHub preflight can cross the standing approval deadline.
+  // Recheck the exact series before claiming, and bind it to the atomic claim.
+  const freshSeries=recurring?await seriesState(db):null;
+  const claimAt=recurring?currentTime():now;
+  if(recurring&&!standingSeriesMatches(plan,freshSeries,claimAt))
+   return {status:200,body:{state:'standing_approval_unavailable_before_claim',dispatched:0}};
   const claim=await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
     WHERE id=? AND state='queued'
     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND (id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series
+      WHERE id=1 AND active=1 AND source_commit=? AND source_commit=hud_cloud_workforce_jobs.source_commit
+       AND approved_at=? AND expires_at=? AND expires_at>?))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)<?
-    RETURNING id,prompt`).bind(now,next.id,now-DAY,MAX_DAILY).first();
+    RETURNING id,prompt`).bind(claimAt,next.id,plan?.source_commit??null,plan?.approved_at??null,
+     plan?.expires_at??null,claimAt,claimAt-DAY,MAX_DAILY).first();
   if(!claim)return {status:200,body:{state:'idle_or_safety_limited',dispatched:0}};
   // STOP can change while admission reads model health or D1 claims the job.
   // Re-read the persistent gate AFTER claiming, immediately before inference.
@@ -372,12 +393,28 @@ export async function tick(env,now=Date.now(),send=fetch){
    return {status:200,body:{state:'stopped_after_claim',dispatched:0,
     id:claim.id,model:null,inference_completed:false}};
   }
+  // A recurring claim must still belong to the exact approved series immediately
+  // before the provider call. Expired or replaced authorizations consume the claim.
+  let requestNow=now;
+  if(recurring){
+   const lastSeries=await seriesState(db);
+   const finalGate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
+   const finalNow=currentTime();
+   if(finalGate?.enabled!==1||!standingSeriesMatches(plan,lastSeries,finalNow)){
+    const reason=finalGate?.enabled!==1?'stopped_after_claim':'standing_approval_unavailable_after_claim';
+    const aborted=await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code=?
+     WHERE id=? AND state='running'`).bind(finalNow,reason,claim.id).run();
+    if(aborted.meta.changes!==1)return {status:503,body:{state:'stop_receipt_unconfirmed',dispatched:0}};
+    return {status:200,body:{state:reason,dispatched:0,id:claim.id,model:null,inference_completed:false}};
+   }
+   requestNow=finalNow;
+  }
   // After the durable claim, NO retry even if upstream response is uncertain.
   let state='uncertain',error_code='no_verified_response',output=null,actual_model=null,output_sha256=null;
  let tokensInput=null,tokensOutput=null;
   try{
    const response=await cloudGeminiChat({model:MODEL,messages:[{role:'user',content:claim.prompt}]},
-    env,now,send);
+    env,requestNow,send);
    if(!response.ok){
     state='failed';error_code='gemini_http_'+response.status;
    }else if(response.headers.get('X-ROVOR-Provider')!=='google-gemini-cloud'||
