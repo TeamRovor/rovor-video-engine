@@ -30,7 +30,7 @@ test('compact nine-provider rings remain readable at desktop, tablet and phone w
 test('cloud Workload paints nine unknown-safe provider tiles immediately before async refresh',()=>{
  const source=boardSource.slice(boardSource.indexOf(' async function sync(){'));
  const immediate=source.indexOf('updateBoard(original,render(null,false,null),slot)');
- const network=source.indexOf("read('/api/hud/omniroute?period=24h'");
+ const network=source.indexOf("read('/api/hud/state'");
  assert(immediate>=0,'must paint placeholder using the same read-only nine-provider renderer');
  assert(network>immediate,'unknown-safe UI must appear before waiting for network reads');
  const html=render(null,false,null);

@@ -26,20 +26,18 @@ const document={
  addEventListener:(name,fn)=>events.set(name,[...(events.get(name)||[]),fn])
 };
 const fetch=async url=>{
- if(!String(url).includes('/api/hud/omniroute'))return {ok:false};
- reads++;
- const hour=String(url).includes('period=1h');
- const minute=String(url).includes('period=1m');
- if(minute)minuteReads++;else if(hour)hourReads++;else dayReads++;
- return {ok:true,json:async()=>({
-   period:minute?'1m':hour?'1h':'24h',request_count:requests,usage_coverage:'complete_aggregate',
+ assert.equal(url,'/api/hud/state');
+ reads++;minuteReads++;hourReads++;dayReads++;
+ const windowReport=period=>({
+   period,request_count:requests,usage_coverage:'complete_aggregate',
    models:[{provider:'groq',name:'openai/gpt-oss-120b',requests,tokens:10}],
    source:'local_omniroute_read_only_bridge',
    snapshot_at:new Date(clock).toISOString(),
    connections:[{provider:'groq',name:'groq',connection_count:1,enabled_count:1}],
    connection_slots:[{provider:'groq',account_slot:1,enabled:true}],
    quota:{records:[]},workforce:{employees:[]}
- })};
+ });
+ return {ok:true,json:async()=>({periods:Object.fromEntries(['1m','1h','24h'].map(p=>[p,windowReport(p)])),limits:[]})};
 };
 const context={window:{},document,fetch,MutationObserver:Observe,
  setInterval:(fn,ms)=>{assert.equal(ms,10000);intervals.push(fn);},
@@ -54,7 +52,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
  board.start();
  await flush();await flush();
- assert.equal(reads,3);assert.equal(dayReads,1);assert.equal(hourReads,1);assert.equal(minuteReads,1);assert.equal(writes,2,'one immediate unknown-safe paint, one settled report');
+ assert.equal(reads,1);assert.equal(dayReads,1);assert.equal(hourReads,1);assert.equal(minuteReads,1);assert.equal(writes,2,'one immediate unknown-safe paint, one settled report');
  assert.equal(isBoard,true);
  assert.equal(intervals.length,1);
  board.start();
@@ -65,13 +63,12 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  clock+=11000;
  intervals[0]();
  await flush();await flush();
- assert.equal(reads,6,'rendered panel must refresh 24h, 1h and 1m');
+ assert.equal(reads,2,'rendered panel must refresh 24h, 1h and 1m');
  assert.equal(writes,2,'identical visible evidence must not replace the board');
  requests=2;clock+=11000;intervals[0]();await flush();await flush();
- assert.equal(reads,9,'skipping an unchanged paint must not stop future polling');
+ assert.equal(reads,3,'skipping an unchanged paint must not stop future polling');
  assert.equal(writes,3,'changed measured requests must replace the rendered board');
- // Once a validated 24h report is already in the main HUD, reuse it instead
- // of requesting exactly the same source from the server a second time.
+ // A stale side-channel snapshot cannot override the canonical state.
  clock+=11000;
  context.window.ROVOR_LIVE_OMNIROUTE_SNAPSHOT=()=>({
    source:'local_omniroute_read_only_bridge',period:'24h',
@@ -81,22 +78,22 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
    quota:{records:[]}
  });
  intervals[0]();await flush();await flush();
- assert.equal(reads,11,'verified shared 24h snapshot avoids duplicate 24h polling; minute and hourly still fetched');
- assert.equal(dayReads,3);assert.equal(hourReads,4);assert.equal(minuteReads,4);
- assert.equal(writes,4,'shared telemetry still refreshes the rendered popup');
+ assert.equal(reads,4,'only a single state read is made per interval');
+ assert.equal(dayReads,4);assert.equal(hourReads,4);assert.equal(minuteReads,4);
+ assert.equal(writes,3,'local data cannot replace canonical evidence');
  document.hidden=true;clock+=11000;
  intervals[0]();await flush();
- assert.equal(reads,11,'hidden HUD must not poll');
+ assert.equal(reads,4,'hidden HUD must not poll');
  document.hidden=false;
  drawer.hidden=true;clock+=11000;
  intervals[0]();await flush();
- assert.equal(reads,11,'closed Workload drawer must not keep polling seven private endpoints');
+ assert.equal(reads,4,'closed Workload drawer must not keep polling seven private endpoints');
  drawer.hidden=false;clock+=11000;
  board.refresh();board.refresh();
  await flush();await flush();
- assert.equal(reads,13,'reopening Workload immediately refreshes the two missing windows once');
+ assert.equal(reads,5,'reopen issues one state request');
  assert.equal(hourReads,5);assert.equal(minuteReads,5);
- assert.equal(dayReads,3,'reopen must reuse the valid shared 24h snapshot');
+ assert.equal(dayReads,5,'reopen refreshes all windows together');
  // A touched provider must not get replaced mid-gesture, even as verified
  // counters move. The newest queued report paints once idle; hidden stays idle.
  context.window.ROVOR_LIVE_OMNIROUTE_SNAPSHOT=null;
@@ -104,7 +101,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  const touched={target:{closest:()=>({})}},beforeWrites=writes;
  events.get('pointerdown')[0](touched);
  intervals[0]();await flush();await flush();
- assert.equal(reads,16,'authenticated polling continues during pointer gesture');
+ assert.equal(reads,6,'authenticated polling continues during pointer gesture');
  assert.equal(writes,beforeWrites,'DOM must not be replaced during a held touch');
  events.get('pointerup')[0](touched);
  clock+=2200;

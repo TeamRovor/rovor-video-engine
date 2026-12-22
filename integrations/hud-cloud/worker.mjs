@@ -831,7 +831,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       }
       return response(200,await cloudGroqStatus(env,env.DB,now));
     }
-    if (request.method === 'POST' && url.pathname === '/api/chat') return response(410,{error:'use_hosted_chat_submit'});
+    if (request.method === 'POST' && url.pathname === '/api/chat') {
+      if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
+      return response(410,{error:'use_hosted_chat_submit'});
+    }
     if (url.pathname === '/api/hud/gemini/project-quota') {
       if (request.method !== 'GET') return response(405, {error: 'method_not_allowed'});
       // Reader auth has already been validated; NEVER expose secrets or proxy arbitrary URLs.

@@ -17,7 +17,7 @@ test('actual Cloudflare cron is wired to the isolated lanes without new scheduli
  assert.match(worker,/workforce:startedAt=>workforceTick\(env,startedAt\)/);
  assert.match(worker,/recordNativeTick\(env\.DB,event\.scheduledTime,startedAt,finishedAt,result\)/);
  assert.match(worker,/if\(gate\?\.enabled===1\)await refreshCatalogBridge\(env,Date\.now\(\)\)/);
- assert.match(worker,/patch:\(\)=>githubPatchTick\(env,Date\.now\(\)\)/);
+ assert.match(worker,/patch:\(\)=>env\.ROVOR_HOSTED_WORKFORCE==='1'\?undefined:githubPatchTick\(env,Date\.now\(\)\)/);
 });
 
 test('GitHub patch and catalog work start while a slow Gemini inference is pending',async()=>{
