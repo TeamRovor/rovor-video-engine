@@ -486,3 +486,26 @@ test('a sleeping private container gets time to wake before any native login',as
  assert.equal(await gate.register(),'registered_204');
  assert.equal(probes,2);assert.equal(loginCalls,0);assert.equal(registrations,1);
 });
+
+test('hosted usage preserves readable rows when other providers or limits fail',async()=>{
+ const {hostedCounts}=await import('../integrations/hud-cloud/omniroute-door.mjs');
+ const {hostedReport}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ const seen=[];
+ const read=async path=>{
+  seen.push(path);
+  if(path==='/api/providers')return {connections:['groq','gemini','mistral','openrouter'].map(provider=>({provider,id:provider,isActive:true}))};
+  if(path==='/api/usage/groq')return {quotas:{requests_per_day:{total:20,used:1,remaining:21},tokens_per_minute:{total:100,used:3,remaining:97}}};
+  if(path.includes('connectionId=gemini'))throw Error('unavailable');
+  if(path.includes('connectionId=mistral'))return {totals:{count:1,inputTokens:Number.MAX_SAFE_INTEGER,outputTokens:1}};
+  return {totals:{count:path.includes('status=ok')?2:3,inputTokens:7,outputTokens:6}};
+ };
+ const result=await hostedCounts(read,()=>NOW);
+ assert.deepEqual(result.rows.map(r=>r.provider),['openrouter','groq']);
+ assert.deepEqual(result.rows[1].limits.map(q=>q.key),['tokens_per_minute']);
+ assert.deepEqual(hostedReport(result,NOW),result);
+ assert.ok(seen.every(p=>p==='/api/providers'||p.startsWith('/api/usage/')));
+ await assert.rejects(hostedCounts(async path=>{
+  if(path==='/api/providers')return {connections:[{provider:'groq',id:'groq'}]};
+  throw Error('unavailable');
+ },()=>NOW),/usage unavailable/);
+});
