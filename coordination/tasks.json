@@ -6769,14 +6769,16 @@
         "dashboard/command-center/native-v8-9/operator-workspace.css",
         "dashboard/command-center/tests/operator-workspace.test.mjs",
         "tests/test_hud_chat_browser.cjs",
-        "integrations/hud-cloud/verify-github-deploy.mjs"
+        "integrations/hud-cloud/verify-github-deploy.mjs",
+        "tests/test_rovor_owner_control.mjs",
+        "tests/test_hud_review_browser.cjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T11:38:00Z",
-      "next_update": "Hosted provider rotation and terminal receipts now atomically require the exact current authorized lease. Unstarted expired jobs are consumed without falsely blocking new distinct work; authorized uncertain attempts remain blocked. Both protected private Worker deployments verified.",
-      "next_action": "Await owner review and explicit START; verify an actual hosted employee receipt. Continue independently verified hard-free provider admission after the pending new-file approval; preserve STOP and no replay.",
+      "updated_at": "2026-12-22T12:07:30Z",
+      "next_update": "Private owner review desk supports explicit no-replay closure of an expired authorized hosted attempt with unknown outcome. Additive audit preserves the original uncertainty and leaves STOP, human verdict and attempt limits intact. Protected production exact private review asset and D1 readback verified.",
+      "next_action": "Await owner review and explicit START; verify actual hosted employee receipt. Resume second hard-free route account probe only after pending file approval. No repeated tests or fake usage data.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 535,
@@ -6816,7 +6818,11 @@
         "unstarted_expiry_pr": 548,
         "unstarted_expiry_merge": "231f0674111b3e5fae4848d3d01b4e3937ed6128",
         "unstarted_expiry_protected_run": 51047499765,
-        "unstarted_expiry_deploy_job": 157611362427
+        "unstarted_expiry_deploy_job": 157611362427,
+        "unknown_recovery_pr": 549,
+        "unknown_recovery_merge": "4d77eba69ae3dea529638c1e46948186ac8fece7",
+        "unknown_recovery_protected_run": 51053071552,
+        "unknown_recovery_deploy_job": 157630178975
       }
     }
   ]
