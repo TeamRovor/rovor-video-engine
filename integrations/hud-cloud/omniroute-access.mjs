@@ -38,6 +38,15 @@ export async function launch(request,db,owner,now){
  page.headers.set('Referrer-Policy','origin');
  return page;
 }
+// The companion process uses the existing scoped gateway credential, never
+// the broad HUD writer token. Restrict it to the registered private gateway.
+export async function authenticateConsoleWorker(request,db){
+ if(request.method!=='POST'||request.headers.has('Origin')||new URL(request.url).search)return false;
+ const bearer=/^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('Authorization')||'');
+ const origin=request.headers.get('X-ROVOR-Console-Origin');
+ if(!bearer||await hash(bearer[1])!==verifier||!trusted(origin))return false;
+ return (await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first())?.origin===origin;
+}
 export async function channel(request,db,now,read){
  if(request.method!=='POST'||request.headers.has('Origin')||new URL(request.url).search)return deny();
  const bearer=/^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('Authorization')||'');
