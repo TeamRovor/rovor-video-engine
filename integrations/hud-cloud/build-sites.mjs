@@ -42,6 +42,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const bootstrapImport="import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';";
   if(core.split(bootstrapImport).length!==2)throw Error('Unexpected bootstrap import');
   const bootstrapUnavailable='const prepareBootstrap=__cloudflareOnlyWorkforce,activateBootstrap=__cloudflareOnlyWorkforce,bootstrapMode=()=>false,recordHostedContact=()=>false;\n';
+  const runtimeImport="import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';";
+  if(core.split(runtimeImport).length!==2)throw Error('Unexpected hosted runtime import');
+  const runtimeUnavailable='const recordHostedRuntime=()=>false;\n';
   const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';";
   if(core.split(hostedWorkerImport).length!==2)throw Error('Unexpected hosted workforce import');
   const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce,closeHostedUncertain=__cloudflareOnlyWorkforce;\n';
@@ -115,9 +118,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    workforceUnavailable + bootstrapUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    workforceUnavailable + bootstrapUnavailable + runtimeUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(bootstrapImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(bootstrapImport, '').replace(runtimeImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +
