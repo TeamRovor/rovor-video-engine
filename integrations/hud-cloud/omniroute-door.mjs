@@ -18,22 +18,27 @@ export async function hostedCounts(read,clock=Date.now){
  const {connections}=await read('/api/providers');
  if(!Array.isArray(connections))throw Error('inventory');
  const rows=[];
- for(const provider of tracked){
-   const items=connections.filter(c=>c.provider===provider&&c.isActive!==false);
-   if(items.length!==1||!/^[a-zA-Z0-9_-]{1,128}$/.test(items[0]?.id||''))continue;
-   const id=items[0].id;
-   const path='/api/usage/call-logs?excludeTests=1&limit=1&includeTotals=1&connectionId='+id;
+ // Bound concurrent private reads; a single unavailable provider must not
+ // hide the other eight. Never fabricate zero usage for an unreadable row.
+ async function readProvider(provider){
+  const items=connections.filter(c=>c.provider===provider&&c.isActive!==false);
+  if(items.length!==1||!/^[a-zA-Z0-9_-]{1,128}$/.test(items[0]?.id||''))return null;
+  const id=items[0].id;
+  const path='/api/usage/call-logs?excludeTests=1&limit=1&includeTotals=1&connectionId='+id;
+  try{
    const totals=(await read(path)).totals;
-   if(![totals?.count,totals?.inputTokens,totals?.outputTokens].every(natural))throw Error('totals');
+   if(![totals?.count,totals?.inputTokens,totals?.outputTokens].every(natural))return null;
+   const tokens=totals.inputTokens+totals.outputTokens;
+   if(!natural(tokens))return null;
    const ok=totals.count?(await read(path+'&status=ok')).totals.count:0;
-   if(!natural(ok)||ok>totals.count)throw Error('count');
+   if(!natural(ok)||ok>totals.count)return null;
    const limits=[];
    if(Object.hasOwn(tracks,provider)){
     try{
      const {quotas}=await read('/api/usage/'+id);
      for(const key of tracks[provider]){
        const q=quotas?.[key];
-       if(!q||q.unlimited||![q.total,q.used,q.remaining].every(n=>Number.isFinite(n)&&n>=0)||q.total===0)continue;
+       if(!q||q.unlimited||![q.total,q.used,q.remaining].every(n=>Number.isFinite(n)&&n>=0&&n<1e15)||q.total===0||q.remaining>q.total)continue;
        if(key==='API Budget'&&!/^[A-Z]{3}$/.test(q.currency||''))continue;
        const reset=Date.parse(q.resetAt);
        limits.push({key,used:q.used,total:q.total,left:q.remaining,reset:natural(reset)?reset:null,
@@ -41,8 +46,14 @@ export async function hostedCounts(read,clock=Date.now){
      }
     }catch{} // Missing usage permissions are not an inference failure.
    }
-   rows.push({provider,calls:totals.count,ok,tokens:totals.inputTokens+totals.outputTokens,limits});
+   return {provider,calls:totals.count,ok,tokens,limits};
+  }catch{return null;}
  }
+ for(let i=0;i<tracked.length;i+=3){
+  const batch=await Promise.all(tracked.slice(i,i+3).map(readProvider));
+  rows.push(...batch.filter(Boolean));
+ }
+ if(!rows.length)throw Error('usage unavailable');
  return {at:clock(),rows};
 }
 
