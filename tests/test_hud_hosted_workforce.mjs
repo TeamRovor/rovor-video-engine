@@ -5,12 +5,12 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
-import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
-const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://railway.internal';
+import {createWorker,readConfig,verifyOpenRouterEndpoint} from '../integrations/hud-cloud/railway-worker.mjs';
+const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
 const NOW=Date.parse('2026-12-22T07:55:00Z');
 const writer='w'.repeat(48),reader='r'.repeat(48),key='k'.repeat(48),password='p'.repeat(64);
 const marker='test****1234',markerHash=createHash('sha256').update(marker).digest('hex');
-const rule={free_plan:true,connection_key_marker_sha256:markerHash,route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test-connection',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+const rule={free_plan:true,private_chat_verified:true,connection_key_marker_sha256:markerHash,route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test-connection',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
 const rule2={free_plan:true,neuron_hard_cap:10000,connection_key_marker_sha256:markerHash,route:'cloudflare-ai/@cf/example',provider:'cloudflare-ai',actual_model:'@cf/example',connection_id:'test-connection-2',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
 const prompt='Draft a bounded public engineering research plan.';
 const proof=(r=rule,now=NOW)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:markerHash,observed_at:now});
@@ -27,15 +27,15 @@ function setup(){
   if(path==='/api/auth/login')return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=only-in-test; Path=/'}});
   if(path==='/api/keys/test-key-id')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[rule.route,rule2.route],allowedConnections:[rule.connection_id,rule2.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:['rovor-prod-free'],forcedModel:null,scopes:['inference']});
   if(path==='/api/combos'){
-   const member=posts.length&&(fault==='429-first'||fault==='429'||posts.includes(rule2.route)||now>NOW+3600000)?rule2:rule;
-   return Response.json({combos:[{name:'rovor-prod-free',models:fault==='mixed'?[member.route,'paid/other']:[member.route]}]});
+   // One stable combo throughout: rotation must never require rewriting it.
+   return Response.json({combos:[{name:'rovor-prod-free',models:fault==='mixed'?[rule.route,'paid/other']:[{kind:'model',model:rule.route,providerId:rule.provider,connectionId:rule.connection_id,allowedConnectionIds:fault==='unsafe-account'?[rule.connection_id,'foreign-account']:[rule.connection_id]},{kind:'model',model:rule2.route,providerId:rule2.provider,connectionId:rule2.connection_id}]}]});
   }
   if(path==='/api/providers')return Response.json({connections:[{id:rule.connection_id,provider:rule.provider,isActive:true,apiKey:marker},{id:rule2.connection_id,provider:rule2.provider,isActive:true,apiKey:marker}]});
   if(path.startsWith('/api/usage/'))throw Error('quota API must not be called');
   if(path==='/v1/models?prefix=canonical')return Response.json({data:[{id:rule.route,owned_by:rule.provider},{id:rule2.route,owned_by:rule2.provider}]});
   assert.equal(path,'/v1/chat/completions');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.headers['X-OmniRoute-No-Cache'],'true');
   const req=JSON.parse(opts.body),r=[rule,rule2].find(x=>x.connection_id===opts.headers['x-omniroute-connection']);
-  assert.equal(req.model,'rovor-prod-free');
+  assert.equal(req.model,r.route);
   assert.equal(opts.headers['x-omniroute-connection'],r.connection_id);posts.push(r.route);
   if(fault==='429'||(fault==='429-first'&&r.provider==='groq'))return new Response('',{status:429});
   const headers={'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':fault==='cost'?'0.0000000001':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-'+posts.length};
@@ -126,7 +126,31 @@ test('unapproved plans, paid suffixes and cross-lane combo members are refused',
  }
  const g=setup();await g.enqueue(1);await control(g.DB,true,null,NOW);g.setFault('mixed');
  await g.worker.runOnce();assert.deepEqual(g.posts,[]);
+ const h=setup();await h.enqueue(1);await control(h.DB,true,null,NOW);h.setFault('unsafe-account');
+ await h.worker.runOnce();assert.deepEqual(h.posts,[]);
+ h.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([rule,{...rule,route:'groq/other',actual_model:'other',connection_id:'foreign-account'}]);
+ assert.deepEqual((await(await h.request(path+'policy')).json()).routes,[]);
 });
+test('OpenRouter public price verification pins exact upstream and rejects other eligible variants',async()=>{
+ const r={provider:'openrouter',route:'openrouter/prime-intellect/intellect-4:free',actual_model:'prime-intellect/intellect-4:free',openrouter_upstream_tag:'primeintellect/mxfp8'};
+ const ep={model_id:r.actual_model,tag:r.openrouter_upstream_tag,status:0,pricing:{prompt:'0',completion:'0',discount:0}};
+ let calls=0;const response=rows=>async(url,opts)=>{calls++;assert.equal(url,'https://openrouter.ai/api/v1/models/prime-intellect/intellect-4%3Afree/endpoints');assert.equal(opts.method,'GET');assert.equal(new Headers(opts.headers).has('Authorization'),false);return Response.json({data:{id:r.actual_model,endpoints:rows}});};
+ assert.equal(await verifyOpenRouterEndpoint(r,response([ep])),true);
+ assert.equal(await verifyOpenRouterEndpoint(r,response([{...ep,pricing:{...ep.pricing,request:'0.01'}}])),false);
+ assert.equal(await verifyOpenRouterEndpoint(r,response([ep,{...ep,tag:ep.tag+'/region'}])),false);
+ assert.equal(await verifyOpenRouterEndpoint(r,response([{...ep,tag:'other'}])),false);
+ assert.equal(await verifyOpenRouterEndpoint({...r,openrouter_upstream_tag:undefined},response([ep])),false);
+ assert.equal(calls,4);
+});
+
+test('unverified private chat does not expose a free account to arbitrary prompts',async()=>{
+ const f=setup();await control(f.DB,true,null,NOW);
+ f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([{...rule,private_chat_verified:false},rule2]);
+ await f.worker.runOnce();
+ const q=await handle(new Request(HUD+'/api/hud/chat/submit',{method:'POST',headers:{Authorization:'Bearer '+reader,Origin:HUD,'Content-Type':'application/json'},body:JSON.stringify({model:rule.route,messages:[{role:'user',content:'hello'}],context:false})}),f.env,NOW);
+ assert.notEqual(q.status,202);assert.deepEqual(f.posts,[]);
+});
+
 test('STOP between definitive 429 and rotation prevents another provider claim',async()=>{
  const f=setup();const id=await f.enqueue(1);await control(f.DB,true,null,NOW);
  const j=(await(await f.request(path+'claim',{proofs:[proof(),proof(rule2)]})).json()).job;
@@ -139,7 +163,7 @@ test('STOP between definitive 429 and rotation prevents another provider claim',
 });
 test('print mode reads exact approved route catalog, does not claim or infer',async()=>{
  const f=setup();const id=await f.enqueue(1);await control(f.DB,true,null,NOW);
- const ids=await f.worker.listEligible();assert.deepEqual(ids,[rule.route]);assert.equal(f.posts.length,0);
+ const ids=await f.worker.listEligible();assert.deepEqual(ids,[rule.route,rule2.route]);assert.equal(f.posts.length,0);
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued');
 });
 

@@ -158,7 +158,7 @@ test('owner-approved exact source becomes one real workforce job, mocked inferen
  s.env.GEMINI_API_KEY='g'.repeat(38);s.env.ROVOR_GEMINI_FREE_TIER_VERIFIED='confirmed';
  s.sqlite.prepare('INSERT INTO hud_gemini_model_health(model,last_success_at,success_count) VALUES(?,?,1)').run('gemini-3.5-flash-lite',NOW-1000);
  const result=await hostedAttempt(s.env,NOW+2,async(url,options)=>{
-  assert.equal(url,'http://railway.internal/v1/chat/completions');
+  assert.equal(url,'http://omniroute.railway.internal:20128/v1/chat/completions');
   const raw=JSON.stringify(JSON.parse(options.body));assert(raw.includes('source_excerpt'));assert(raw.includes(original));
   return Response.json({text:JSON.stringify(proposal),input:44,output:50});
  });

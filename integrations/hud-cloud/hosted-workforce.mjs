@@ -19,19 +19,24 @@ export function routePolicies(env){
  if(env.ROVOR_HOSTED_WORKFORCE!=='1')return [];
  let rows;try{rows=JSON.parse(env.ROVOR_HOSTED_ROUTE_POLICY||'[]');}catch{return [];}
  if(!Array.isArray(rows)||rows.length>100)return [];
- const out=[],seen=new Set();
+ const out=[],seen=new Set(),connections=new Map();
  for(const r of rows){
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
-    !PROVIDERS.has(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
+    !PROVIDERS.has(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&(!r.route.endsWith(':free')||!/^[a-z0-9-]+(?:\/[a-z0-9-]+){0,3}$/.test(r.openrouter_upstream_tag||'')))||
     r.hard_zero_cost!==true||(r.production_terms_verified!==true&&!['nvidia','mistral','sambanova','cohere'].includes(r.provider))||
     (r.provider==='gemini'&&(!['gemini-2.5-flash','gemini-2.5-flash-lite'].includes(r.actual_model)||r.unbilled_project!==true))||
     (r.provider==='cloudflare-ai'&&(r.free_plan!==true||r.neuron_hard_cap!==10000))||
     (r.provider==='groq'&&r.free_plan!==true)||
     (['nvidia','mistral','sambanova','cohere'].includes(r.provider)&&r.internal_trial_verified!==true)||r.restricted_connection!==true||r.no_fallback!==true||seen.has(r.route))return [];
+  // Native credential retry may drop a forced account pin. Do not admit
+  // multiple accounts for the same provider under one restricted worker key.
+  if(connections.has(r.provider)&&connections.get(r.provider)!==r.connection_id)return [];
+  connections.set(r.provider,r.connection_id);
   seen.add(r.route);out.push({route:r.route,provider:r.provider,actual_model:r.actual_model,
    connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,
    free_plan:r.free_plan===true,internal_trial_verified:r.internal_trial_verified===true,
+   private_chat_verified:r.private_chat_verified===true,openrouter_upstream_tag:r.provider==='openrouter'?r.openrouter_upstream_tag:undefined,
    unbilled_project:r.unbilled_project===true,neuron_hard_cap:r.provider==='cloudflare-ai'?10000:undefined});
  }
  return out;

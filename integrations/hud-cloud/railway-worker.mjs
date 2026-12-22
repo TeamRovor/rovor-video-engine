@@ -4,7 +4,8 @@ import {runTool} from './storage-router.mjs';
 const combo=r=>['nvidia','cohere','mistral','sambanova'].includes(r.provider)?'rovor-rnd-free':'rovor-prod-free';
 import {pathToFileURL} from 'node:url';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
-const OMNI='http://railway.internal';
+// Existing deployed service-specific private host; never fall back to a public gateway.
+const OMNI='http://omniroute.railway.internal:20128';
 const PREFIX='/api/hud/workforce/hosted/';
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -38,6 +39,27 @@ async function json(r,max=1024*1024){
  try{for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>max)throw Error('oversized_response');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}
  const bytes=new Uint8Array(size);let pos=0;for(const c of chunks){bytes.set(c,pos);pos+=c.byteLength;}
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+}
+// The unauthenticated exact public pricing endpoint is metadata, not
+// inference or a quota API. Base provider slugs can match additional variants;
+// reject that ambiguity and any non-zero pricing field before dispatch.
+export async function verifyOpenRouterEndpoint(route,send=fetch){
+ const model=route?.actual_model,tag=route?.openrouter_upstream_tag;
+ const match=/^([a-zA-Z0-9._-]+)\/([a-zA-Z0-9._-]+:free)$/.exec(model||'');
+ if(route?.provider!=='openrouter'||!match||route.route!=='openrouter/'+model||
+    !/^[a-z0-9-]+(?:\/[a-z0-9-]+){0,3}$/.test(tag||''))return false;
+ try{
+  const r=await send('https://openrouter.ai/api/v1/models/'+encodeURIComponent(match[1])+'/'+encodeURIComponent(match[2])+'/endpoints',
+   {method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:'application/json'}});
+  if(!r.ok||r.redirected){await r.body?.cancel();return false;}
+  const d=(await json(r,100000))?.data;
+  if(d?.id!==model||!Array.isArray(d.endpoints))return false;
+  const matches=d.endpoints.filter(e=>typeof e?.tag==='string'&&(e.tag===tag||e.tag.startsWith(tag+'/')));
+  if(matches.length!==1)return false;
+  const e=matches[0],p=e.pricing;
+  return e.tag===tag&&e.model_id===model&&e.status===0&&p&&p.prompt==='0'&&p.completion==='0'&&
+   Object.entries(p).every(([k,v])=>k==='discount'?v===0:(typeof v==='string'||typeof v==='number')&&/^0(?:\.0+)?$/.test(String(v)));
+ }catch{return false;}
 }
 export function validatedRequest(job){
  if(!job||!UUID.test(job.id||'')||!ID.test(job.model||'')||job.request?.model!==job.model)return null;
@@ -107,21 +129,42 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   if(!await boundConnection(route,connections))return null;
   return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:clock()};
  }
+ const priceProof=new Map();
+ async function currentFreePrice(r){
+  if(r.provider!=='openrouter')return true;
+  const id=r.route+':'+r.openrouter_upstream_tag,prior=priceProof.get(id);
+  if(Number.isSafeInteger(prior)&&prior<=clock()&&clock()-prior<300000)return true;
+  if(!await verifyOpenRouterEndpoint(r,send))return false;
+  priceProof.set(id,clock());return true;
+ }
  async function admitted(r,policy){
+  // A policy edit must not leave a cached route/price/privacy proof usable.
+  const fields=['route','provider','actual_model','connection_id','connection_key_marker_sha256','free_plan','internal_trial_verified','unbilled_project','neuron_hard_cap','openrouter_upstream_tag','private_chat_verified'];
+  if(!Array.isArray(policy)||!policy.some(p=>fields.every(f=>p[f]===r[f])))return false;
   const key=await keyPolicy(policy);
   const name=combo(r);
   if(!key?.allowedCombos.includes(name)||!key.allowedModels.includes(r.route)||!key.allowedConnections.includes(r.connection_id))return false;
   const {combos}=await management('/api/combos');
-  const rows=combos.filter(c=>c.name===name);
-  const c=rows[0];
-  // One exact member per named combo. Fail closed on nested combos, overrides
-  // or fallback paths that could defeat the D1 connection/receipt binding.
-  if(rows.length!==1||c.isActive===false||c.models?.length!==1||c.routes?.length||c.config?.fallbackModel)return false;
-  const member=c.models[0];
-  return member===r.route||(member?.model===r.route&&!member.combo&&(!member.connectionId||member.connectionId===r.connection_id));
+  const rows=combos.filter(c=>c.name===name),c=rows[0];
+  // The named combo is a reviewed lane membership manifest. Never send a
+  // combo name as a model: its independent routing could choose a different
+  // connection from the D1 lease. Every member must be explicitly approved.
+  if(rows.length!==1||c.isActive===false||!Array.isArray(c.models)||!c.models.length||
+     c.models.length>100||c.routes?.length||c.config?.fallbackModel)return false;
+  const members=new Set();
+  for(const member of c.models){
+   const model=typeof member==='string'?member:member?.model;
+   if(!ID.test(model||'')||member?.combo||(member?.kind&&member.kind!=='model')||member?.schedule||member?.fallbackOnlyOnQuotaExhaustion===true||member?.prompt||members.has(model))return false;
+   const matches=policy.filter(p=>p.route===model&&combo(p)===name&&
+     (!member?.providerId||member.providerId===p.provider)&&(!member?.connectionId||member.connectionId===p.connection_id)&&
+     (member?.allowedConnectionIds==null||(Array.isArray(member.allowedConnectionIds)&&member.allowedConnectionIds.every(id=>id===p.connection_id))));
+   if(matches.length!==1)return false;
+   members.add(model);
+  }
+  return members.has(r.route)&&await currentFreePrice(r);
  }
  async function publish(){
-  const models=[...routes.values()].filter(r=>combo(r)==='rovor-prod-free'&&r.provider!=='gemini').map(r=>r.route);
+  const models=[...routes.values()].filter(r=>combo(r)==='rovor-prod-free'&&r.provider!=='gemini'&&r.private_chat_verified===true).map(r=>r.route);
   const d=await rpc('/api/hud/chat/bridge',{models});
   if(!d.accepted||d.count!==models.length)throw Error('bridge_unconfirmed');
  }
@@ -161,8 +204,8 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
  async function execute(route,request){
   let r;
   try{
-   const payload={...request,model:combo(route)};
-   if(route.provider==='openrouter')payload.provider={allow_fallbacks:false,max_price:{prompt:0,completion:0}};
+   const payload={...request,model:route.route};
+   if(route.provider==='openrouter')payload.provider={only:[route.openrouter_upstream_tag],allow_fallbacks:false,max_price:{prompt:0,completion:0,request:0}};
    r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},75000);
    if(!r.ok){await r.body?.cancel();if(r.status===429){for(const [id,c] of routes)if(c.connection_id===route.connection_id){cooldown.set(id,clock()+120000);routes.delete(id);}return {...failure('chat_rate_limited'),http_status:429};}return failure('chat_upstream_failed');}
    return completionReceipt(await json(r,512*1024),r.headers,route);
@@ -251,9 +294,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   else if(!req||!r)answer=failure('model_not_available');
   else {let proof=null;try{
    const policy=await rpc(PREFIX+'policy',{});
-   if(combo(r)==='rovor-prod-free'&&r.provider!=='gemini'&&policy.routes.some(x=>x.route===r.route)&&await admitted(r,policy.routes))proof=await connectionProof(r);
+   if(combo(r)==='rovor-prod-free'&&r.provider!=='gemini'&&r.private_chat_verified===true&&policy.routes.some(x=>x.route===r.route)&&await admitted(r,policy.routes))proof=await connectionProof(r);
    const latest=await rpc(PREFIX+'policy',{});
-   if(!latest.enabled||!latest.stop_open||latest.blocked_connections.includes(r.connection_id))proof=null;
+   if(!latest.enabled||!latest.stop_open||!latest.routes.some(p=>p.route===r.route&&p.private_chat_verified===true&&p.connection_id===r.connection_id&&p.connection_key_marker_sha256===r.connection_key_marker_sha256&&p.openrouter_upstream_tag===r.openrouter_upstream_tag)||latest.blocked_connections.includes(r.connection_id))proof=null;
   }catch{proof=null;}answer=proof?await execute(r,req):failure('model_not_available');}
   const wire=answer.state==='complete'?{state:'complete',output:answer.output}:failure(answer.error==='invalid_receipt'?'chat_upstream_failed':answer.error);
   try{const done=await rpc('/api/hud/chat/result/'+j.id,wire);if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}

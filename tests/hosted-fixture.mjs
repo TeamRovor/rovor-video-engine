@@ -12,7 +12,7 @@ export async function hostedAttempt(env,now,send){
  const lease={job_id:j.id,lease_token:j.lease_token};
  const auth=await authorizeHosted(config,{...lease,proof},now);
  if(!auth.body.authorized)return {status:auth.status,body:{...auth.body,dispatched:0}};
- const response=await send('http://railway.internal/v1/chat/completions',{method:'POST',body:JSON.stringify({model:'rovor-prod-free',messages:[{role:'user',content:j.prompt}]})});
+ const response=await send('http://omniroute.railway.internal:20128/v1/chat/completions',{method:'POST',body:JSON.stringify({model:rule.route,messages:[{role:'user',content:j.prompt}]})});
  if(response.status===429){
   const retry=await retryHosted(config,{...lease,proofs:[],http_status:429,error:'chat_rate_limited'},now);
   if(retry.status!==200)throw Error('failed rejection');

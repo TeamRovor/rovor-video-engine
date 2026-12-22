@@ -46,8 +46,8 @@ function approved(s){
 function inference(sendCalls,upstream=200){
  return async (url,options)=>{
   sendCalls.push({url,method:options.method});
-  assert.equal(url,'http://railway.internal/v1/chat/completions');
-  assert.equal(JSON.parse(options.body).model,'rovor-prod-free');
+  assert.equal(url,'http://omniroute.railway.internal:20128/v1/chat/completions');
+  assert.equal(JSON.parse(options.body).model,'groq/test-only');
   return upstream===200?Response.json({text:'A concrete proposed website brief for owner review.',input:18,output:12}):new Response('',{status:upstream});
  };
 }

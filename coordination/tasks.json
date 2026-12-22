@@ -7137,7 +7137,10 @@
           "observed_at": "2026-12-22T22:06:00Z",
           "scope": "After Astra completed draft #562, review exact private gateway address and genuine safe multi-member production lane rotation. Keep draft unmerged; no account/secret or production mutation. Preserve existing claim.",
           "acceptance": "Actual service endpoint pin, static key/approved route membership, exact per-job connection dispatch and independently approved rotation after 429, tests without artificial combo switching.",
-          "next": "Test targeted worker, policy, and D1 receipt paths; record exact head and remaining activation requirements."
+          "next": "Test targeted worker, policy, and D1 receipt paths; record exact head and remaining activation requirements.",
+          "state": "tested_draft_not_live",
+          "verified": "86 targeted code tests + 106 broader tests passed. Independent public pricing metadata helper returned true for exact Google Gemma 31B and Prime Intellect models. Current hosted worker uses a scoped bootstrap and receives eligible route contact; absence of static vars is intentional in current release. Corrected existing service-specific private host, rotated exact leased models in a stable multi-member lane, rejected mixed/duplicate/nested/other-account members and stale policy; explicit privacy verification required for manual chat. No inference, production deploy, or credential changes.",
+          "remaining": "Static restricted OmniRoute key and scoped HUD writer must be privately provisioned and actual free-account policy verified; current bootstrap runtime must not be broken by merging this draft prematurely."
         }
       }
     }
