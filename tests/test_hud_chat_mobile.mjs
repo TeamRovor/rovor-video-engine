@@ -343,3 +343,20 @@ test('model library pins are bounded, source-specific and not a route admission 
   assert.match(src,/readySource!==src\|\|sourceSelect\.value!==src/);
   assert.match(src,/not currently advertised/);
 });
+
+test('Smart Gemini requires a matching currently advertised verified direct route',()=>{
+  const start=src.indexOf('    function catalogRoutes(');
+  const end=src.indexOf('    async function load(',start);
+  const routes=vm.runInNewContext(src.slice(start,end)+'\ncatalogRoutes');
+  const catalog={models:['gemini-auto-free','model-a'],verified_model_count:1,model_evidence:[{model:'model-a',verification:'verified_recent_reply'}]};
+  const get=info=>Array.from(routes(info,'gemini'));
+  assert.deepEqual(get(catalog),['gemini-auto-free','model-a']);
+  for(const info of [{...catalog,verified_model_count:0},{...catalog,model_evidence:[]},
+    {...catalog,model_evidence:[{model:'not-listed',verification:'verified_recent_reply'}]},
+    {...catalog,model_evidence:[{model:'model-a',verification:'provider_cooldown'}]}]){
+    assert.deepEqual(get(info),['model-a']);
+  }
+  assert.deepEqual(Array.from(routes({models:['@cf/meta/llama-3.1-8b-instruct','@cf/google/gemma-3-12b-it','groq/openai/gpt-oss-20b','@cf/mistralai/mistral-small-3.1-24b-instruct']},'cloudflare')),['@cf/mistralai/mistral-small-3.1-24b-instruct']);
+  assert.match(src,/readySource!==sourceSelect.value/);
+  assert.match(src,/if\(explicitGemini\)select.value=''/);
+});

@@ -49,7 +49,7 @@
   function modelLibraryRows(options,{source,query='',group='',pinnedOnly=false,pins=new Set(),ready=false}={}){
     const q=String(query).trim().toLowerCase();
     if(!ready)return [];
-    const all=[...options].filter(o=>typeof o.value==='string'&&o.value);
+    const all=[...options].filter(o=>typeof o.value==='string'&&o.value&&!o.disabled);
     return all.filter(o=>{
       const provider=o.parentElement?.tagName==='OPTGROUP'?String(o.parentElement.label||''):'Other models';
       const label=String(o.textContent||'');
@@ -458,11 +458,14 @@
     const providerDetails=el('details',{className:'rvc-provider-inspect'});
     const providerSummary=el('summary',{textContent:'OMNIROUTE PROVIDERS · CHECKING TELEMETRY'});
     const providerList=el('div',{className:'rvc-provider-list'});
-    providerDetails.append(providerSummary,providerList);
+    const ownerAccess=el('a',{className:'rvc-owner-access',href:'/api/hud/owner/omniroute',
+      target:'_blank',rel:'noopener',textContent:'Open OmniRoute · access checked by server',hidden:!reviewHost});
+    providerDetails.append(providerSummary,ownerAccess,providerList);
     document.head.append(el('style',{textContent:`
 #rvc .rvc-provider-inspect{flex-shrink:0;border-bottom:1px solid #1d4264;background:#05152a;color:#a4c8e6}
 #rvc .rvc-provider-inspect>summary{cursor:pointer;padding:9px 18px;font-size:11px;letter-spacing:.07em;list-style:revert;touch-action:manipulation}
 #rvc .rvc-provider-inspect>summary:focus-visible{outline:2px solid #85cbff;outline-offset:-2px}
+#rvc .rvc-owner-access:not([hidden]){display:flex;align-items:center;min-height:44px;margin:0 12px 8px;padding:0 12px;border:1px solid #234869;border-radius:9px;color:#d6f1ff;text-decoration:none;font-size:12px}
 #rvc .rvc-provider-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:7px;max-height:160px;overflow:auto;padding:0 12px 12px}
 #rvc .rvc-provider-item{padding:8px 10px;background:#091f39;border:1px solid #234869;border-radius:9px;font-size:12px}
 #rvc .rvc-provider-item small{display:block;color:#8daec8;font-size:10px;margin-top:3px}
@@ -772,6 +775,16 @@
     window.visualViewport?.addEventListener('resize',syncVisualViewport);
     window.visualViewport?.addEventListener('scroll',syncVisualViewport);
     window.addEventListener('orientationchange',syncVisualViewport);
+    async function refreshOwnerAccess(){
+      if(!reviewHost)return;
+      try{
+        const response=await fetch('/api/hud/owner/session',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(!response.ok)throw Error('session_unavailable');
+        const session=await response.json();
+        ownerAccess.textContent=ownerReviewCapability(session)?'Owner · Open OmniRoute ↗':
+          session?.configured===true&&session?.owner_authenticated===false?'Viewer · Sign in as owner ↗':'Open OmniRoute · access checked by server ↗';
+      }catch{ownerAccess.textContent='Open OmniRoute · access checked by server ↗';}
+    }
     async function refreshReviewShortcut(){
       if(!reviewHost)return;
       try{
@@ -816,7 +829,7 @@
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
-      if(open){load();refreshProviderInventory();void refreshReviewShortcut();
+      if(open){load();refreshProviderInventory();void refreshReviewShortcut();void refreshOwnerAccess();
         if(!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
@@ -948,6 +961,19 @@
       }
     }
     let loadEpoch=0,readySource=null;
+    function catalogRoutes(info,source){
+      const listed=Array.isArray(info?.models)?info.models.filter(id=>typeof id==='string'&&id):[];
+      if(source==='groq')return listed.filter(id=>id==='groq/openai/gpt-oss-20b');
+      if(source==='cloudflare')return listed.filter(id=>!id.startsWith('groq/')&&
+        !['@cf/google/gemma-3-12b-it','@cf/meta/llama-3.1-8b-instruct'].includes(id));
+      if(source==='gemini'){
+        const smartReady=Number.isSafeInteger(info.verified_model_count)&&info.verified_model_count>0&&
+          Array.isArray(info.model_evidence)&&info.model_evidence.some(row=>row?.model!=='gemini-auto-free'&&
+            listed.includes(row?.model)&&row.verification==='verified_recent_reply');
+        return listed.filter(id=>id!=='gemini-auto-free'||smartReady);
+      }
+      return listed;
+    }
     async function load({background=false}={}){
       const epoch=++loadEpoch, requestedSource=sourceSelect.value;
       const previousModel=select.value;
@@ -961,7 +987,7 @@
         const catalogPath=omni?'/api/hud/chat/models':requestedSource==='gemini'?'/api/hud/gemini/models':'/api/chat/models';
         const r=await fetch(catalogPath,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
         if(!r.ok)throw Error('catalog_unavailable');
-        const info=await r.json(),models=requestedSource==='groq'?(Array.isArray(info.models)?info.models.filter(id=>id==='groq/openai/gpt-oss-20b'):[]):info.models;
+        const info=await r.json(),models=catalogRoutes(info,requestedSource);
         let geminiUsage=null;
         if(requestedSource==='gemini')try{
           const usageResp=await fetch('/api/hud/gemini/usage',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -976,6 +1002,8 @@
           smart.append(el('option',{value:AUTO_ROUTE,textContent:'✦ Smart routing · by task'}));
           select.append(smart);
         }
+        const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free');
+        if(explicitGemini)select.append(el('option',{value:'',textContent:'Choose a Gemini model',disabled:true}));
         // Native grouped selection remains fully keyboard and touch accessible.
         const groups=new Map();
         for(const id of models){
@@ -1000,9 +1028,10 @@
         else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE)))select.value=saved;
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
+        else if(explicitGemini)select.value='';
         stateLabel.textContent=omni?('Mac bridge reported · '+select.options.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
-             ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN':
+             ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
           ('Cloudflare AI · '+select.options.length+' hosted models listed · allowance unverified');
         modelSheetInfo.textContent=omni
@@ -1023,7 +1052,8 @@
       }
     }
     function currentPlan(message=input.value.trim()){
-      if(sourceSelect.value!=='omniroute')return {routes:select.value?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
+      if(!ready||readySource!==sourceSelect.value)return {routes:[],error:'Check model availability first.'};
+      if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
       return planRoutes(message,Array.from(select.options).map(o=>o.value),select.value,{allowTeam:teamInput.checked});
     }
     function updatePlan(){
@@ -1033,13 +1063,13 @@
         ?plan.error
         :plan.routes.length
           ?(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason
-          :'No available route. Check the Mac connection.';
+          :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.';
       if(!busy)send.disabled=!ready||!!plan.error||!plan.routes.length;
       return plan;
     }
     input.addEventListener('input',()=>{if(!busy)updatePlan();});
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
-    refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();}};
+    refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();void refreshOwnerAccess();}};
     sourceSelect.onchange=()=>{if(!busy){
       repoRow.hidden=false;repoSelect.disabled=false;
       teamRow.hidden=sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;
@@ -1168,7 +1198,7 @@
       }
     }
     async function ask(text){
-      if(!ready||busy)return;
+      if(!ready||busy||readySource!==sourceSelect.value)return;
       const platform=sourceSelect.value,plan=currentPlan(text);
       if(plan.error||!plan.routes.length){
         stateLabel.textContent='NO REQUEST SENT · '+(plan.error||'No eligible route');
