@@ -21,6 +21,21 @@ const REPO='https://github.com/TeamRovor/rovor-video-engine';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const validId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(id);
 const verifiedCount=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,15})$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
+// Shared authoritative predicate for START and its read-only readiness.
+// Legacy direct Gemini owner PASS remains valid. An OmniRoute draft must
+// have a matching authorized claim and an immutable exact hard-$0 receipt;
+// a catalog entry, model self-review, or output hash alone is not evidence.
+const priorOwnerPassSql=`j.state='needs_review' AND j.human_review='passed'
+ AND LENGTH(j.output_sha256)=64 AND j.reviewed_at>0
+ AND ((j.actual_model=? AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id)
+       AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id))
+ OR EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u JOIN hud_hosted_workforce_claims c ON c.job_id=u.job_id
+   WHERE u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
+     AND c.actual_model=u.actual_model AND c.route=u.requested_model AND c.provider=u.provider
+     AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND LENGTH(u.request_id)>0
+     AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at
+     AND u.recorded_at=j.finished_at AND j.reviewed_at>=u.recorded_at))`;
+
 const digest=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),
  b=>b.toString(16).padStart(2,'0')).join('');
 
@@ -55,7 +70,7 @@ export async function intake(db,body,now=Date.now()){
 
 // Standing approval is independent from the transient one-shot pilot gate.
 // A protected owner workflow must supply its exact checked-out main SHA, and
-// D1 itself requires a previously human-PASS'd real Gemini draft.
+// D1 itself requires a previously human-PASS'd direct or exact hosted draft.
 export async function control(db,enabled,seriesCommit=null,now=Date.now()){
  if(typeof enabled!=='boolean'||(seriesCommit!==null&&
     (!enabled||typeof seriesCommit!=='string'||!/^[a-f0-9]{40}$/.test(seriesCommit)||
@@ -88,9 +103,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
      approved_at=?,expires_at=?
      WHERE id=1 AND active=0
      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=0
-     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE
-       state='needs_review' AND human_review='passed' AND actual_model=?
-       AND LENGTH(output_sha256)=64 AND reviewed_at>0)
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE ${priorOwnerPassSql})
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE
        state IN ('queued','running','uncertain'))`)
      .bind(seriesCommit,now,until,MODEL),
@@ -229,9 +242,8 @@ export async function status(db,now=Date.now(),hosted=false){
       WHERE j.task_id='cloud-discovery-'||d.discovery_key)`).bind(now-DISCOVERY_MAX_AGE,now).first();
   // This read is the actual standing authorization prerequisite, not an
   // inference from the most recent 50 visible drafts in the review desk.
-  const prior=await db.prepare(`SELECT 1 AS accepted FROM hud_cloud_workforce_jobs
-    WHERE state='needs_review' AND human_review='passed' AND actual_model=?
-    AND LENGTH(output_sha256)=64 AND reviewed_at>0 LIMIT 1`).bind(MODEL).first();
+  const prior=await db.prepare(`SELECT 1 AS accepted FROM hud_cloud_workforce_jobs j
+    WHERE ${priorOwnerPassSql} LIMIT 1`).bind(MODEL).first();
   const recurring=gate.enabled===1&&plan?.active===1&&plan.expires_at>now;
   const observed=[];
   if(gate.enabled!==1)observed.push('stop_closed');
