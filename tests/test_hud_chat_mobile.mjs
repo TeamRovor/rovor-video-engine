@@ -41,7 +41,7 @@ function catalogHarness(){
   const sourceSelect={value:'cloudflare'},select={value:'model-a',children:[],
     get options(){return this.children.flatMap(group=>group.options?.length?group.options:[group]);},
     set textContent(value){this.children=[];},append(group){this.children.push(group);}};
-  const context={ready:true,busy:false,send,modelBrowse,stateLabel,sourceSelect,select,
+  const context={ready:true,busy:false,reviewHost:false,send,modelBrowse,stateLabel,sourceSelect,select,
     closeModelSheet(){},modelSheetInfo:{textContent:''},sessions:[],currentId:'chat',
     localStorage:{getItem:()=>null},KEY:'test',AUTO_ROUTE:'auto',updatePlan(){},
     el:(tag,props)=>({...props,options:[],append(option){this.options.push(option);}}),
@@ -205,7 +205,7 @@ test('Ask ROVOR GitHub source is explicit, read-only, and touch-safe on phone, i
   assert.match(src,/if\(attachedSource\)payload\.repo_file=attachedSource/);
   assert.match(src,/no repository write access/i);
   assert.match(src,/rvc-repo-file\{[^}]*font-size:16px!important/);
-  assert.match(src,/repoRow\.hidden=false/); // cloud models can explicitly attach one source
+  assert.match(src,/repoRow\.hidden=reviewHost/); // the scoped hosted route cannot accept repository source
   assert.match(src,/repoSelect\.disabled=b/);
 });
 
@@ -267,8 +267,8 @@ test('two-model orchestration requires an explicit opt-in and remains mobile saf
   assert.match(src,/rvc-team-review/);
   assert.match(src,/Two-model review when useful/);
   assert.match(src,/teamInput\.checked/);
-  assert.match(src,/teamInput\.disabled=b\|\|sourceSelect\.value!=='omniroute'/);
-  assert.match(src,/teamRow\.hidden=sourceSelect\.value!=='omniroute'/);
+  assert.match(src,/teamInput\.disabled=b\|\|reviewHost\|\|sourceSelect\.value!=='omniroute'/);
+  assert.match(src,/teamRow\.hidden=reviewHost\|\|sourceSelect\.value!=='omniroute'/);
   assert.match(src,/rvc-team-row/);
   assert.match(src,/width:18px;height:18px/);
   assert.match(src,/No model calls confirmed|no model calls confirmed/);
@@ -359,4 +359,11 @@ test('Smart Gemini requires a matching currently advertised verified direct rout
   assert.deepEqual(Array.from(routes({models:['@cf/meta/llama-3.1-8b-instruct','@cf/google/gemma-3-12b-it','groq/openai/gpt-oss-20b','@cf/mistralai/mistral-small-3.1-24b-instruct']},'cloudflare')),['@cf/mistralai/mistral-small-3.1-24b-instruct']);
   assert.match(src,/readySource!==sourceSelect.value/);
   assert.match(src,/if\(explicitGemini\)select.value=''/);
+});
+
+test('native hosted workspace refuses an unproven or legacy Mac relay catalog',async()=>{
+  const s=catalogHarness();s.context.reviewHost=true;s.sourceSelect.value='omniroute';
+  const pending=s.context.load();s.requests[0].resolve({ok:true,json:async()=>({source:'omniroute_outbound_bridge',online:true,models:['openrouter/example:free']})});
+  await pending;assert.equal(s.context.ready,false);assert.equal(s.send.disabled,true);
+  assert.match(s.stateLabel.textContent,/No hosted chat routes currently available/);
 });

@@ -403,7 +403,7 @@
     const modelFilterBar=el('div',{className:'rvc-library-filter'},modelFilter,
       el('div',{className:'rvc-library-segments'},allModels,pinnedModels));
 
-    const modelSheetInfo=el('p',{className:'rvc-model-sheet-info',textContent:'Only Mac-advertised free-eligible routes are selectable. Listing a route does not prove remaining quota or a completed reply.'});
+    const modelSheetInfo=el('p',{className:'rvc-model-sheet-info',textContent:reviewHost?'Only currently authorized hosted chat routes can be selected. Catalog entries do not prove quota or inference.':'Only Mac-advertised free-eligible routes are selectable. Listing a route does not prove remaining quota or a completed reply.'});
     const modelRows=el('div',{className:'rvc-model-rows'});
     document.head.append(el('style',{textContent:`
 #rvc .rvc-model-notready{border:1px dashed #294966;background:#06162a;padding:9px 12px;border-radius:9px;color:#91b1cc;font-size:11px;line-height:1.5}
@@ -473,6 +473,8 @@
 `}));
     const sessionsList=el('div',{className:'rvc-sessions'});
     const newChat=el('button',{type:'button',className:'rvc-new',textContent:'＋  New conversation'});
+    const exportChat=el('button',{type:'button',className:'rvc-export',textContent:'Export',title:'Download this conversation as text'});
+    exportChat.setAttribute('aria-label','Export current conversation');
     const clear=el('button',{type:'button',textContent:'Clear',title:'Clear this conversation'});
     const mobileMenu=el('button',{type:'button',className:'rvc-mobile-menu',textContent:'☰',title:'Open conversations'});
     mobileMenu.setAttribute('aria-label','Open conversations');
@@ -564,7 +566,7 @@
 #rvc .rvc-team-row[hidden]{display:none!important}
 @media(max-width:760px){#rvc .rvc-team-row small{flex-basis:100%;font-size:10px}}
 `}));
-    const routingNote=el('div',{className:'rvc-routing-note',textContent:'Choose a model, or use Smart routing to select from Mac-advertised routes.'});
+    const routingNote=el('div',{className:'rvc-routing-note',textContent:reviewHost?'Choose a hosted chat route. No request is sent until you press Send.':'Choose a model, or use Smart routing to select from Mac-advertised routes.'});
     routingNote.setAttribute('role','status');
     document.head.append(el('style',{textContent:`
 #rvc .rvc-routing-note{background:#061b30;border:1px solid #204968;border-radius:9px;padding:8px 11px;color:#a9cde7;font:500 11px/1.5 system-ui;overflow-wrap:anywhere}
@@ -573,15 +575,17 @@
 @media(max-width:760px){#rvc .rvc-routing-note{font-size:11px;max-height:70px;overflow:auto}}
 `}));
     const form=el('form',{},input,queueIdea,send,stop);
+    const advanced=el('details',{className:'rvc-workspace-options',hidden:true},el('summary',{textContent:'Advanced options & saved ideas'}));
     const panel=el('section',{id:'rvc'},
       el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
-        el('small',{},'Conversation history is stored on this device. Model text is not proof of employee execution.')),
+        exportChat,el('small',{},'Conversation history is stored on this device. Model text is not proof of employee execution.')),
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
-        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,ideaFeedback,el('div',{className:'rvc-context-note',textContent:'Send asks a model; Queue idea saves a draft for owner review only. No automatic GitHub writes or AI execution.'}),form)));
+        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:'Send asks a model; Queue idea saves a draft for owner review only. No automatic GitHub writes or AI execution.'}),form)));
     panel.setAttribute('aria-label','ROVOR chat');
+    panel.dataset.open='false';
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
     sideBackdrop.setAttribute('aria-label','Close conversation history');
     panel.append(sideBackdrop,modelSheet);
@@ -603,11 +607,12 @@
       const src=sourceSelect.value,query=modelSearch.value.trim().toLowerCase(),usable=ready&&readySource===src&&!busy;
       const advertised=usable?Array.from(select.options).filter(o=>o.value):[];
       const providerName=o=>o.parentElement?.tagName==='OPTGROUP'?o.parentElement.label:'Other models';
+      const routeSuffix=reviewHost?' · Hosted chat routes':' · Mac-advertised chat routes';
       const groupNames=new Set(advertised.map(providerName));
-      if(src==='omniroute')for(const [,label] of PROVIDERS)groupNames.add(label+' · Mac-advertised chat routes');
+      if(src==='omniroute')for(const [,label] of PROVIDERS)groupNames.add(label+routeSuffix);
       const previous=modelFilter.value;modelFilter.textContent='';
       modelFilter.append(el('option',{value:'',textContent:'All providers'}));
-      for(const group of groupNames)modelFilter.append(el('option',{value:group,textContent:group.replace(' · Mac-advertised chat routes','')}));
+      for(const group of groupNames)modelFilter.append(el('option',{value:group,textContent:group.replace(routeSuffix,'')}));
       modelFilter.value=groupNames.has(previous)?previous:'';
       const availablePins=new Set(advertised.map(o=>modelPinKey(src,o.value)).filter(Boolean));
       const sourcePins=[...modelPins].filter(key=>JSON.parse(key)[0]===src);
@@ -662,10 +667,10 @@
         groups.get(group).append(row);
       }
       // Keep provider families visible, never treat a missing family as callable.
-      if(src==='omniroute'&&!query&&!pinnedOnly){
+      if(src==='omniroute'&&!reviewHost&&!query&&!pinnedOnly){
         const existing=new Set(groups.keys());
         for(const [,label] of PROVIDERS){
-          const group=label+' · Mac-advertised chat routes';
+          const group=label+routeSuffix;
           if(existing.has(group)||modelFilter.value&&modelFilter.value!==group)continue;
           const section=el('div',{className:'rvc-model-group'});
           section.append(el('h3',{textContent:label}),
@@ -753,7 +758,7 @@
       if(preserveScroll)paintChatLog(log,paint);else paint();
     };
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b;teamInput.disabled=b||sourceSelect.value!=='omniroute';
+    const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
     };
@@ -805,14 +810,14 @@
         reviewLink.dataset.pending='false';
       }
     }
-    let priorOverflow=null,autoRefresh=null;
+    let priorOverflow=null,autoRefresh=null,workspaceHost=null;
     const toggle=open=>{
+      if(panel.dataset.open===String(open))return;
       panel.dataset.open=String(open);
       if(!open){panel.dataset.sideOpen='false';closeModelSheet();}
       fab.setAttribute('aria-expanded',String(open));
       if(open){
-        priorOverflow=document.body.style.overflow;
-        document.body.style.overflow='hidden';
+        if(!workspaceHost){priorOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
         // Recover automatically if the Mac bridge appears after the HUD opens.
         // Avoid interrupting typing, in-flight jobs or the model browser.
         clearInterval(autoRefresh);
@@ -822,15 +827,14 @@
         },30000);
       }else{
         clearInterval(autoRefresh);autoRefresh=null;
-        document.body.style.overflow=priorOverflow??'';
-        priorOverflow=null;
+        if(priorOverflow!==null){document.body.style.overflow=priorOverflow;priorOverflow=null;}
         input.blur();
       }
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
       if(open){load();refreshProviderInventory();void refreshReviewShortcut();void refreshOwnerAccess();
-        if(!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
+        if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
     async function refreshProviderInventory(){
@@ -936,6 +940,28 @@
         }
         return;
       }
+      if(reviewHost){
+        try{
+          const reply=await fetch('/api/hud/omniroute/hosted-usage',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+          if(!reply.ok)throw Error();
+          const data=await reply.json();
+          if(panel.dataset.open!=='true')return;
+          const valid=data?.source==='hosted_omniroute_saved_usage'&&data.window==='retained_current_connections'&&data.connection_checks_excluded===true&&
+             Number.isSafeInteger(data.observed_at)&&data.observed_at>0&&data.observed_at<=Date.now()+5000&&Array.isArray(data.providers)&&data.providers.length<=9;
+          if(!valid)throw Error();
+          const rows=data.providers.filter(x=>PROVIDERS.some(([id])=>id===x?.provider||(id==='cloudflare-ai'&&x.provider==='cloudflare'))&&
+             [x.calls,x.ok,x.tokens].every(n=>Number.isSafeInteger(n)&&n>=0)&&x.ok<=x.calls);
+          if(rows.length!==data.providers.length||new Set(rows.map(x=>x.provider)).size!==rows.length)throw Error();
+          providerSummary.textContent='HOSTED USAGE · '+(rows.length?rows.length+' reports':'No recorded reports');
+          providerList.replaceChildren();
+          for(const row of rows){
+            const name=PROVIDERS.find(([id])=>id===row.provider||(id==='cloudflare-ai'&&row.provider==='cloudflare'))[1];
+            providerList.append(el('div',{className:'rvc-provider-item',textContent:name},el('small',{textContent:row.calls+' recorded calls · '+row.ok+' successes · '+row.tokens+' tokens'})));
+          }
+          providerList.append(el('small',{textContent:'Saved cloud reading '+new Date(data.observed_at).toLocaleString()+'. Not route admission or remaining allowance.'}));
+        }catch{providerSummary.textContent='HOSTED USAGE UNAVAILABLE';providerList.replaceChildren();}
+        return;
+      }
       try{
         const reply=await fetch('/api/hud/omniroute?period=24h',{credentials:'same-origin',cache:'no-store'});
         if(!reply.ok)throw Error('telemetry_unavailable');
@@ -988,6 +1014,7 @@
         const r=await fetch(catalogPath,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
         if(!r.ok)throw Error('catalog_unavailable');
         const info=await r.json(),models=catalogRoutes(info,requestedSource);
+        if(reviewHost&&omni&&(info.transport!=='hosted_omniroute'||info.mac_required!==false))throw Error('hosted_chat_not_proven');
         let geminiUsage=null;
         if(requestedSource==='gemini')try{
           const usageResp=await fetch('/api/hud/gemini/usage',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -997,18 +1024,20 @@
         if(((omni||requestedSource==='gemini')&&info.online!==true)||!Array.isArray(models)||!models.length)throw Error('catalog_unavailable');
         const currentModel=select.value;
         select.textContent='';
-        if(omni){
+        if(omni&&(!reviewHost||models.length>1)){
           const smart=el('optgroup',{label:'ROVOR task routing'});
           smart.append(el('option',{value:AUTO_ROUTE,textContent:'✦ Smart routing · by task'}));
           select.append(smart);
         }
         const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free');
+        const explicitHosted=reviewHost&&omni;
+        if(explicitHosted)select.append(el('option',{value:'',textContent:'Choose a hosted model',disabled:true}));
         if(explicitGemini)select.append(el('option',{value:'',textContent:'Choose a Gemini model',disabled:true}));
         // Native grouped selection remains fully keyboard and touch accessible.
         const groups=new Map();
         for(const id of models){
           if(typeof id!=='string')continue;
-          const group=omni?routeGroup(id):requestedSource==='gemini'?'Google Gemini · cloud direct':requestedSource==='groq'?'Groq · cloud direct':'Cloudflare AI hosted routes';
+          const group=omni?(reviewHost?routeGroup(id).replace(' · Mac-advertised chat routes',' · Hosted chat routes'):routeGroup(id)):requestedSource==='gemini'?'Google Gemini · cloud direct':requestedSource==='groq'?'Groq · cloud direct':'Cloudflare AI hosted routes';
           if(!groups.has(group)){const optgroup=el('optgroup',{label:group});groups.set(group,optgroup);select.append(optgroup);}
           const measured=geminiUsage?.models?.find(x=>x.model===id);
           const evidence=requestedSource==='gemini'?info.model_evidence?.find(x=>x.model===id):null;
@@ -1023,38 +1052,40 @@
         if(!select.options.length)throw Error('catalog_unavailable');
         const preferred=sessions.find(s=>s.id===currentId)?.model;
         const saved=localStorage.getItem(KEY+'_model_'+requestedSource);
-        if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE)))select.value=currentModel;
-        else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE)))select.value=preferred;
-        else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE)))select.value=saved;
+        if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE&&(!reviewHost||models.length>1))))select.value=currentModel;
+        else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE&&(!reviewHost||models.length>1))))select.value=preferred;
+        else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE&&(!reviewHost||models.length>1))))select.value=saved;
+        else if(explicitHosted)select.value='';
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
-        stateLabel.textContent=omni?('Mac bridge reported · '+select.options.length+' allowed routes · confirm a reply to verify use · optional local execution'):
+        stateLabel.textContent=omni?(reviewHost?models.length+' hosted chat route'+(models.length===1?'':'s')+' advertised · choose a model to send · quota not confirmed':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
              ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
           ('Cloudflare AI · '+select.options.length+' hosted models listed · allowance unverified');
         modelSheetInfo.textContent=omni
-          ?'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.'
+          ?(reviewHost?'Hosted routes only. The server rechecks eligibility at Send; this is not a live quota reading.':'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.')
           :requestedSource==='gemini'?'Direct Google Gemini cloud API. Smart Gemini uses only models with confirmed replies in the past seven days, choosing by task. A manually selected, key-listed route can establish a new verified model. Circular meters show this HUD\'s reserved requests, NOT Google project-wide quota. Free-tier content may be used by Google to improve services.':requestedSource==='groq'?'Direct Groq cloud API; Mac not required. Requires current owner-verified free-tier approval. Quota remaining is unknown.':'Cloudflare-hosted inference is separate from OmniRoute. Its allowance is not guaranteed.';
         ready=true;readySource=requestedSource;send.disabled=false;modelBrowse.disabled=false;updatePlan();
       }catch{
         if(epoch!==loadEpoch||busy)return;
         ready=false;readySource=null;send.disabled=true;
-        modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:'',textContent:'No models available'}));
+        modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:'',textContent:reviewHost?'No hosted chat model verified':'No models available'}));
         modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
         stateLabel.textContent=sourceSelect.value==='omniroute'?
-          'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.':
+          (reviewHost?'No hosted chat routes currently available. You can save an idea for review without sending inference.':'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.'):
           sourceSelect.value==='gemini'?'Cloud Gemini unavailable · cloud key/free-tier configuration required.':
           sourceSelect.value==='groq'?'Groq cloud model may be connected, but chat is paused until owner-approved Free-plan admission. Check Groq details; Mac not needed.':
           'Cloudflare AI unavailable · no hosted model routes confirmed.';
       }
     }
     function currentPlan(message=input.value.trim()){
-      if(!ready||readySource!==sourceSelect.value)return {routes:[],error:'Check model availability first.'};
+      if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
+      if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
-      return planRoutes(message,Array.from(select.options).map(o=>o.value),select.value,{allowTeam:teamInput.checked});
+      return planRoutes(message,Array.from(select.options).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked});
     }
     function updatePlan(){
       const plan=currentPlan();
@@ -1071,8 +1102,8 @@
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
     refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();void refreshOwnerAccess();}};
     sourceSelect.onchange=()=>{if(!busy){
-      repoRow.hidden=false;repoSelect.disabled=false;
-      teamRow.hidden=sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;
+      repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
+      teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
       const active=sessions.find(s=>s.id===currentId);
       if(active){active.source=sourceSelect.value;active.model=null;save();}
       load();refreshProviderInventory();updatePlan();
@@ -1205,7 +1236,7 @@
         return;
       }
       if(platform==='omniroute'&&plan.routes.length>1)return askBoth(text,plan);
-      const target=plan.routes[0],attachedSource=repoSelect.value;
+      const target=plan.routes[0],attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
       const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=target;}
       history.push({role:'user',content:text});add('rvc-user',text);
@@ -1259,8 +1290,8 @@
             const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(ack.job_id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
             const result=await r.json();
-            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,'Queued · waiting for Mac bridge to claim');continue;}
-            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,'Claimed by Mac · waiting for actual model response');continue;}
+            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for Railway to claim':'Queued · waiting for Mac bridge to claim'));continue;}
+            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by Railway · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               recordReceipt(target,'complete',Date.now()-singleStarted);
@@ -1306,10 +1337,10 @@
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
       }catch(e){
         const messages={
-          omniroute_offline:'The Mac bridge is offline. No model call was confirmed.',
-          relay_timeout:'No receipt from Mac. A completed model call was not verified.',
-          stopped_waiting:'You stopped waiting. If the Mac already claimed the request, it might still finish.',
-          user_cancelled:'Request cancelled before the Mac claimed it. No inference started for this request.',
+          omniroute_offline:reviewHost?'Hosted chat unavailable. No model call was confirmed.':'The Mac bridge is offline. No model call was confirmed.',
+          relay_timeout:reviewHost?'No hosted receipt. A completed model call was not verified.':'No receipt from Mac. A completed model call was not verified.',
+          stopped_waiting:reviewHost?'You stopped waiting. A request claimed by Railway might still finish.':'You stopped waiting. If the Mac already claimed the request, it might still finish.',
+          user_cancelled:reviewHost?'Request cancelled before Railway claimed it. No inference started.':'Request cancelled before the Mac claimed it. No inference started for this request.',
           chat_busy:'The private queue is full. No new model call was confirmed.',
           model_not_available:'Route unavailable or not verified eligible for free use.',
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
@@ -1466,9 +1497,9 @@
         ideaFeedback.textContent='Idea not confirmed in private queue. No model or GitHub job was started.';
       }finally{queuingIdea=false;queueIdea.disabled=false;}
     };
-    repoRow.hidden=false;repoSelect.disabled=false;
-    teamRow.hidden=sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;
-    form.onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text||busy||!ready)return;input.value='';ask(text);};
+    repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
+    teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
+    form.onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text||busy||!ready||currentPlan(text).error||!currentPlan(text).routes.length)return;input.value='';ask(text);};
     // Touch keyboards use Return for a newline. Sending always needs an
     // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
@@ -1532,12 +1563,37 @@
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};
     drawSessions();
     mobileMenu.onclick=()=>{panel.dataset.sideOpen=String(panel.dataset.sideOpen!=='true');};
-    close.onclick=()=>toggle(false);fab.onclick=()=>toggle(panel.dataset.open!=='true');
+    exportChat.onclick=()=>{
+      const title=(sessions.find(s=>s.id===currentId)?.title||'Conversation').slice(0,80);
+      const content=history.map(m=>[(m.role==='user'?'You':m.outcome==='failed'?'Request not confirmed':'Model response'),m.content||''].join(':\n')).join('\n\n');
+      const blob=new Blob([title+'\n\n'+content],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob);
+      const a=el('a',{href:url,download:'rovor-conversation.txt'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    };
+    // Only the private workspace host invokes these hooks. Reparent the same
+    // controller and DOM; no duplicate conversation, model or queue.
+    window.ROVOR_HUD_CHAT.mountWorkspace=slot=>{
+      if(!slot?.isConnected||slot.ownerDocument!==document)return false;
+      if(workspaceHost===slot)return true;
+      if(panel.dataset.open==='true')toggle(false);
+      workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
+      close.hidden=true;advanced.hidden=false;
+      advanced.append(teamRow,repoRow,workforceDetails,ideaInbox);
+      toggle(true);return true;
+    };
+    window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
+      if(!workspaceHost)return;
+      toggle(false);workspaceHost=null;delete panel.dataset.workspace;close.hidden=false;
+      const footer=panel.querySelector('footer');
+      footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
+      footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
+      advanced.hidden=true;advanced.open=false;document.body.append(panel);
+    };
+    close.onclick=()=>{if(!workspaceHost)toggle(false);};fab.onclick=()=>{if(!workspaceHost)toggle(panel.dataset.open!=='true');};
     document.addEventListener('keydown',e=>{
       if(e.key!=='Escape'||panel.dataset.open!=='true')return;
       if(!modelSheet.hidden){closeModelSheet();return;}
       if(panel.dataset.sideOpen==='true'){panel.dataset.sideOpen='false';return;}
-      toggle(false);
+      if(!workspaceHost)toggle(false);
     });
     redraw();
   }
