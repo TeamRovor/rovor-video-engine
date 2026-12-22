@@ -106,12 +106,29 @@ export async function authorizeHosted(env,body,now=Date.now()){
   if(!c||c.authorized_at!==null)return value(409,{authorized:false,error:'lease_expired_or_authorized'});
   const p=(await availableRoutes(db,env,[body.proof],now,c.job_id)).find(p=>p.route===c.route&&p.connection_id===c.connection_id);
   if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db)||!p){
-   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_or_admission_revoked' WHERE id=? AND state='running'`).bind(now,c.job_id).run();
+   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_or_admission_revoked'
+    WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
+     WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)`).bind(now,c.job_id,c.job_id,c.lease_digest).run();
    return value(200,{authorized:false,state:'stopped_or_admission_revoked'});
   }
   // A second authorization of the same lease is forbidden; no replay on restart.
-  const r=await db.prepare('UPDATE hud_hosted_workforce_claims SET authorized_at=? WHERE job_id=? AND authorized_at IS NULL AND expires_at>? AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1').bind(now,c.job_id,now).run();
-  return value(200,{authorized:r.meta?.changes===1});
+  const r=await db.prepare(`UPDATE hud_hosted_workforce_claims SET authorized_at=?
+    WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL AND expires_at>?
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')
+    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
+    AND (job_id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))`)
+    .bind(now,c.job_id,c.lease_digest,now,c.job_id,now,now).run();
+  if(r.meta?.changes===1)return value(200,{authorized:true});
+  // An expired standing window must fail an unstarted claim without making
+  // it look like an uncertain provider call. Never touch a newer lease.
+  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='standing_approval_expired'
+    WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
+     WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)
+    AND (EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
+      OR (id LIKE 'gc-rec-%' AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)))`)
+    .bind(now,c.job_id,c.job_id,c.lease_digest,now,now).run();
+  return value(200,{authorized:false});
  }catch{return value(503,{authorized:false,error:'authorization_unconfirmed'});}
 }
 // Only a definitive HTTP 429 from the already-authorized attempt may rotate
@@ -158,7 +175,10 @@ export async function finishHosted(env,body,now=Date.now()){
   if(!c||!n(c.authorized_at)||!c.authorized_at)return value(409,{error:'lease_expired_or_unauthorized'});
   if(body.state!=='complete'){
    if(!['failed','uncertain'].includes(body.state)||!['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','response_too_large','invalid_receipt'].includes(body.error))return value(400,{error:'invalid_result'});
-   const r=await db.prepare('UPDATE hud_cloud_workforce_jobs SET state=?,finished_at=?,error_code=? WHERE id=? AND state=\'running\'').bind(body.state,now,body.error,c.job_id).run();
+   const r=await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state=?,finished_at=?,error_code=?
+    WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
+      WHERE job_id=? AND lease_digest=? AND authorized_at=? AND expires_at>?)`)
+    .bind(body.state,now,body.error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now).run();
    return value(r.meta?.changes===1?200:409,{accepted:r.meta?.changes===1});
   }
   if(body.provider!==c.provider||body.actual_model!==c.actual_model||body.requested_model!==c.route||
@@ -167,12 +187,19 @@ export async function finishHosted(env,body,now=Date.now()){
     typeof body.output!=='string'||!body.output.trim()||body.output.length>12000)return value(400,{error:'invalid_exact_receipt'});
   const digest=await hash(body.output);
   const error=c.job_id.startsWith('wr-')?(/^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(body.output.trim())?'walter_accepted':'walter_escalated'):null;
-  const a=db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',finished_at=?,actual_model=?,output=?,output_sha256=?,error_code=? WHERE id=? AND state='running'").bind(now,c.actual_model,body.output,digest,error,c.job_id);
+  // The lease may rotate while the output is being hashed or reviewed.
+  // Tie the actual state change and receipt to the exact authorized attempt,
+  // not merely to a still-running job with the same ID.
+  const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='needs_review',finished_at=?,actual_model=?,output=?,output_sha256=?,error_code=?
+    WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
+     WHERE job_id=? AND lease_digest=? AND authorized_at=? AND expires_at>?)`)
+    .bind(now,c.actual_model,body.output,digest,error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd)
-   SELECT id,output_sha256,?,?,?,?,?,?,?,0 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review' AND output_sha256=? AND finished_at=?`)
+   SELECT id,output_sha256,?,?,?,?,?,?,?,0 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review' AND output_sha256=? AND finished_at=? AND changes()=1`)
    .bind(c.provider,c.route,c.actual_model,body.tokens_input,body.tokens_output,now,body.request_id,c.job_id,digest,now);
   let review=null;try{review=await prepareWalterReview(env,c.job_id,body.output,digest,now);}catch{}
   const r=await db.batch(review?[a,b,review]:[a,b]);
+  if(r[0].meta?.changes===0)return value(409,{accepted:false,error:'lease_changed_before_result'});
   return value(r.slice(0,2).every(x=>x.meta?.changes===1)?200:503,{accepted:r.slice(0,2).every(x=>x.meta?.changes===1)});
  }catch{return value(503,{error:'result_unconfirmed'});}
 }
