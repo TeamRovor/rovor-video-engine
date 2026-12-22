@@ -587,3 +587,24 @@ test('approved documentation receives one bounded Walter review and keeps human 
  assert.equal(data.admission.rolling_day_attempts,2);
  assert.equal((await tick(s.env,now+121000,send)).body.dispatched,0);
 });
+
+
+test('start readiness uses the full D1 prior PASS and review-capacity ledger, not visible fifty-row history',async()=>{
+ const s=setup();
+ let result=(await status(s.DB,now,true)).body;
+ assert.equal(result.start_readiness.prior_owner_pass,false);assert.equal(result.start_readiness.review_slot_available,true);
+ const insert=s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs
+  (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review,actual_model,output_sha256,reviewed_at)
+  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+ insert.run('gc-old-pass','fixture-old','Hank','research','Old PASS','fixture','a'.repeat(40),'v2',now-10000,'needs_review','passed',model,'a'.repeat(64),now-9000);
+ for(let i=0;i<51;i++)insert.run('gc-filler-'+i,'fixture-'+i,'Hank','research','Newer history','fixture','a'.repeat(40),'v2',now-1000+i,'failed','not_recorded',null,null,null);
+ for(let i=0;i<3;i++)insert.run('gc-pending-'+i,'fixture-pending-'+i,'Hank','research','Awaiting review','fixture','a'.repeat(40),'v2',now-20000+i,'needs_review','not_recorded',model,'b'.repeat(64),null);
+ result=(await status(s.DB,now+10,true)).body;
+ assert(!result.items.some(x=>x.id==='gc-old-pass'));assert.equal(result.items.length,50);
+ assert(result.items.slice(0,3).every(x=>x.id.startsWith('gc-pending-')),'old actionable drafts are not buried behind history');
+ assert.equal(result.start_readiness.prior_owner_pass,true);assert.equal(result.start_readiness.review_slot_available,false);
+ assert.equal(result.start_readiness.queue_clear,true);assert.equal(result.start_readiness.stopped,true);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id='gc-pending-0'").run(now+11);
+ result=(await status(s.DB,now+12,true)).body;
+ assert.equal(result.start_readiness.review_slot_available,true);assert.equal(result.enabled,false);
+});
