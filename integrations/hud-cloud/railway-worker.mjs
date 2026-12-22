@@ -1,12 +1,14 @@
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
  * PRIVATE_HUD_ORIGIN, HUD_WRITER_TOKEN, OMNIROUTE_API_KEY (restricted),
- * OMNIROUTE_MANAGEMENT_PASSWORD, OMNIROUTE_API_KEY_ID, ALLOWED_ROUTES (permanent exact comma list),
+ * OMNIROUTE_MANAGEMENT_PASSWORD, OMNIROUTE_API_KEY_ID, ALLOWED_ROUTES
+ * (permanent exact comma list, or 'policy' to use all server-approved routes),
  * AUTO_FALLBACK=1 (rotate before claim, never replay an uncertain job),
  * POLL_INTERVAL_MS=10000.
  * Cloudflare stores the private, persistent hard-free account policy.
- * Fresh provider quota is read automatically. Missing/expired evidence pauses
- * dispatch, not the process. Never infer zero cost from a combo name or list price.
+ * No quota API/header is required. Fresh connection/key binding and permanent
+ * verified hard-free account/production terms are required. HTTP 429 cools
+ * an account and rotates employee work through a new durable lease.
  */
 import {pathToFileURL} from 'node:url';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
@@ -30,10 +32,11 @@ export function readConfig(env) {
  const poll=Number(env.POLL_INTERVAL_MS||10000);
  if(!Number.isInteger(poll)||poll<10000||poll>30000)throw Error('invalid_poll_interval');
  if(!CONNECTION.test(env.OMNIROUTE_API_KEY_ID||''))throw Error('restricted_key_id_required');
- const routes=(env.ALLOWED_ROUTES||'').split(',').map(s=>s.trim()).filter(Boolean);
- if(!routes.length||routes.length>100||new Set(routes).size!==routes.length||routes.some(r=>!ID.test(r)||!PROVIDERS.has(r.split('/')[0])||!r.includes('/')||/(?:^|\/)auto(?:\/|$)/i.test(r)))throw Error('exact_allowed_routes_required');
+ const usePolicy=env.ALLOWED_ROUTES==='policy';
+ const routes=usePolicy?[]:(env.ALLOWED_ROUTES||'').split(',').map(s=>s.trim()).filter(Boolean);
+ if(!usePolicy&&(!routes.length||routes.length>100||new Set(routes).size!==routes.length||routes.some(r=>!ID.test(r)||!PROVIDERS.has(r.split('/')[0])||!r.includes('/')||/(?:^|\/)auto(?:\/|$)/i.test(r))))throw Error('exact_allowed_routes_required');
  if(!['0','1',undefined].includes(env.AUTO_FALLBACK))throw Error('invalid_fallback_setting');
- return {hud:u.origin,writer:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),rotate:env.AUTO_FALLBACK!=='0'};
+ return {hud:u.origin,writer:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0'};
 }
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');
@@ -98,42 +101,37 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
    k.allowAutoCombos===false&&k.autoResolve===false&&Array.isArray(k.allowedCombos)&&!k.allowedCombos.length&&!k.forcedModel&&
    (!Array.isArray(k.scopes)||!k.scopes.some(x=>x==='manage'||x==='admin'))?k:null;
  }
- async function quotaProof(route){
-  if(!await boundConnection(route))return null;
-  const {quotas}=await management('/api/usage/'+encodeURIComponent(route.connection_id));
-  const q=quotas?.[route.quota_key];
-  if(!q||q.unlimited||![q.total,q.remaining].every(x=>Number.isFinite(x)&&x>=0)||!q.total||q.remaining>q.total||q.remaining<route.min_remaining)return null;
-  const reset=Date.parse(q.resetAt);
-  if(Number.isFinite(reset)&&reset<=clock())return null;
-  return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,quota_key:route.quota_key,remaining:q.remaining,total:q.total,observed_at:clock(),reset_at:Number.isSafeInteger(reset)?reset:null};
+ async function connectionProof(route,connections=null){
+  if(!await boundConnection(route,connections))return null;
+  return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:clock()};
  }
  async function publish(){const d=await rpc('/api/hud/chat/bridge',{models:[...routes.keys()]});if(d.accepted!==true||d.count!==routes.size)throw Error('bridge_unconfirmed');}
- async function refresh(){
+ async function refresh(advertise=true){
   const now=clock();routes=new Map();lastRefresh=now;
   try{
    const policy=await rpc(PREFIX+'policy',{});
-   if(policy.enabled!==true||!Array.isArray(policy.routes)||!policy.routes.length){await publish();return;}
-   const restrictions=await keyPolicy(policy.routes);if(!restrictions){await publish();return;}
+   if(policy.enabled!==true||!Array.isArray(policy.routes)||!policy.routes.length){if(advertise)await publish();return;}
+   const restrictions=await keyPolicy(policy.routes);if(!restrictions){if(advertise)await publish();return;}
    const catalog=await native('/v1/models?prefix=canonical');
    if(!catalog.ok){await catalog.body?.cancel();throw Error('catalog_unavailable');}
    const {data}=await json(catalog,8*1024*1024),{connections}=await management('/api/providers');
    if(!Array.isArray(data)||!Array.isArray(connections)||data.length>10000)throw Error('invalid_inventory');
    for(const r of policy.routes){
-    if(!config.routes.has(r?.route)||!PROVIDERS.has(r.provider)||!CONNECTION.test(r.connection_id||'')||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||
-      !r.route.startsWith(r.provider+'/')||(cooldown.get(r.route)||0)>now)continue;
+    if((!config.usePolicy&&!config.routes.has(r?.route))||!PROVIDERS.has(r.provider)||!CONNECTION.test(r.connection_id||'')||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||
+      !r.route.startsWith(r.provider+'/')||(cooldown.get(r.route)||0)>now||policy.blocked_connections?.includes(r.connection_id))continue;
     if(!restrictions.allowedModels.includes(r.route)||!restrictions.allowedConnections.includes(r.connection_id)||!await boundConnection(r,connections))continue;
     const listed=data.filter(m=>m?.id===r.route&&m.owned_by===r.provider&&(!m.type||m.type==='chat'));
     if(listed.length!==1)continue;
-    try{const proof=await quotaProof(r);if(proof)routes.set(r.route,{...r,proof});}catch{}
+    try{const proof=await connectionProof(r,connections);if(proof)routes.set(r.route,{...r,proof});}catch{}
    }
-   await publish();safeLog('eligible_routes',routes.size);
-  }catch{routes.clear();try{await publish();}catch{};safeLog('admission_unavailable');}
+   if(advertise)await publish();safeLog('eligible_routes',routes.size);
+  }catch{routes.clear();if(advertise)try{await publish();}catch{};safeLog('admission_unavailable');}
  }
  async function execute(route,request){
   let r;
   try{
    r=await native('/v1/chat/completions',request,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},75000);
-   if(!r.ok){await r.body?.cancel();if(r.status===429){cooldown.set(route.route,clock()+60000);routes.delete(route.route);return failure('chat_rate_limited');}return failure('chat_upstream_failed');}
+   if(!r.ok){await r.body?.cancel();if(r.status===429){for(const [id,c] of routes)if(c.connection_id===route.connection_id){cooldown.set(id,clock()+120000);routes.delete(id);}return {...failure('chat_rate_limited'),http_status:429};}return failure('chat_upstream_failed');}
    return completionReceipt(await json(r,512*1024),r.headers,route);
   }catch{return {state:'uncertain',error:'chat_upstream_unavailable'};}
  }
@@ -145,17 +143,38 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   let result;
   try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
   if(result?.job===null)return result.state;
-  const j=result?.job,r=routes.get(j?.route?.route);
-  if(!JOB.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||r.connection_id!==j.route.connection_id||typeof j.prompt!=='string'||!j.prompt.trim()||j.prompt.length>4000){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
-  const lease={job_id:j.id,lease_token:j.lease_token};
-  let proof=null;try{proof=await quotaProof(r);}catch{}
-  let auth;try{auth=await rpc(PREFIX+'authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'employee_authorization_unconfirmed';}
-  if(auth.authorized!==true)return 'employee_not_authorized';
-  const request={model:r.route,stream:false,max_tokens:1024,messages:[{role:'system',content:'Produce the requested bounded employee deliverable as a draft for owner review. No tools, external actions, publication, fabricated execution or private data.'},{role:'user',content:j.prompt}]};
-  const answer=await execute(r,request);rotation++;
-  try{const done=await rpc(PREFIX+'result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'employee_result_unconfirmed';}
-  lastRefresh=0;safeLog(answer.state==='complete'?'employee_completed':'employee_failed');
-  return 'employee_'+answer.state;
+  // Each 429 yields a fresh durable lease and is distinct from an uncertain
+  // request. It never retries the same connection or bypasses STOP.
+  for(let attempt=0;attempt<PROVIDERS.size;attempt++){
+   const j=result?.job,r=routes.get(j?.route?.route);
+   if(!JOB.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||r.connection_id!==j.route.connection_id||typeof j.prompt!=='string'||!j.prompt.trim()||j.prompt.length>4000){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
+   const lease={job_id:j.id,lease_token:j.lease_token};
+   let proof=null;try{proof=await connectionProof(r);}catch{}
+   let auth;try{auth=await rpc(PREFIX+'authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'employee_authorization_unconfirmed';}
+   if(auth.authorized!==true)return 'employee_not_authorized';
+   const request={model:r.route,stream:false,max_tokens:2048,messages:[{role:'system',content:'Produce the requested bounded employee deliverable as a draft for owner review. No tools, external actions, publication, fabricated execution or private data.'},{role:'user',content:j.prompt}]};
+   const answer=await execute(r,request);rotation++;
+   if(answer.http_status===429&&config.rotate){
+    // The old route is already in local cooldown. Refresh exact connection/key
+    // admission only; no balances, model quota headers, or usage probes.
+    await refresh();
+    try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',proofs:[...routes.values()].map(p=>p.proof)});}
+    catch{heldUntil=clock()+120000;return 'employee_rate_limit_unconfirmed';}
+    safeLog('employee_rate_limited');
+    if(result?.job===null)return 'employee_rate_limited';
+    continue;
+   }
+   // AUTO_FALLBACK=0 still durably records a definitive 429 and cooldown.
+   if(answer.http_status===429){
+    try{await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',proofs:[]});}
+    catch{heldUntil=clock()+120000;return 'employee_rate_limit_unconfirmed';}
+    return 'employee_rate_limited';
+   }
+   try{const done=await rpc(PREFIX+'result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'employee_result_unconfirmed';}
+   lastRefresh=0;safeLog(answer.state==='complete'?'employee_completed':'employee_failed');
+   return 'employee_'+answer.state;
+  }
+  heldUntil=clock()+120000;return 'employee_rotation_exhausted';
  }
  async function chat(){
   if(!routes.size)return 'idle';
@@ -167,7 +186,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   let answer;
   if(req?.error)answer=failure(req.error);
   else if(!req||!r)answer=failure('model_not_available');
-  else {let proof=null;try{proof=await quotaProof(r);}catch{};answer=proof?await execute(r,req):failure('model_not_available');}
+  else {let proof=null;try{proof=await connectionProof(r);}catch{};answer=proof?await execute(r,req):failure('model_not_available');}
   const wire=answer.state==='complete'?{state:'complete',output:answer.output}:failure(answer.error==='invalid_receipt'?'chat_upstream_failed':answer.error);
   try{const done=await rpc('/api/hud/chat/result/'+j.id,wire);if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   lastRefresh=0;safeLog(wire.state==='complete'?'chat_completed':'chat_failed');return 'chat_'+wire.state;
@@ -184,10 +203,12 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
    const a=await chat();if(a!=='idle'){rotation++;return {state:a};}return {state:await employee()};
   }finally{busy=false;}
  }
- return {runOnce,async clear(){routes.clear();try{await publish();}catch{}}};
+ return {runOnce,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
 }
 async function main(){
- const config=readConfig(process.env),worker=createWorker(config,{log:e=>console.log(JSON.stringify(e))});let stopping=false;
+ const config=readConfig(process.env),worker=createWorker(config,{log:e=>console.log(JSON.stringify(e))});
+ if(process.argv.includes('--print-routes')){console.log('ALLOWED_ROUTES='+(await worker.listEligible()).join(','));return;}
+ let stopping=false;
  process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
  while(!stopping){try{await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}if(!stopping)await sleep(config.poll);}
  await worker.clear();
