@@ -297,3 +297,22 @@ test('read-only source navigation clamps at EOF but exact queued approval never 
  assert.equal(row.end_line,1);assert.equal(row.snippet,original);
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
+
+test('mobile draft requires independent zero-cost receipts and retains unrecorded human verdict',async()=>{
+ const before='touch-action:pan-x;', after='touch-action:auto;';
+ const s=setup({...proposal,change:{path,blob_sha:blob,before,after}});
+ enable(s);
+ const db=s.sqlite,id='gc-patch-src-'+'1'.repeat(40),hash=s.body.output_sha256;
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET id=?,human_review='not_recorded',reviewed_at=NULL").run(id);
+ db.prepare("INSERT INTO hud_github_patch_task_sources(job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at) VALUES(?,?,?,?,?,?,1,1,?)").run(id,path,base,blob,digest(before),before,NOW);
+ const answer='ACCEPT\nPreserves native gestures.';
+ db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code)
+ VALUES(?,?,'Walter','code_review','Review','Check',?,?,?,'needs_review',?,?,'walter_accepted')`).run('wr-'+id,id,base,hash,NOW,answer,digest(answer));
+ const queue=()=>queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW);
+ const receipt=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ receipt.run(id,hash,NOW,'test-mike');
+ assert.equal((await queue()).status,409);
+ receipt.run('wr-'+id,digest(answer),NOW,'test-walter');
+ assert.equal((await queue()).status,202);
+ assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+});

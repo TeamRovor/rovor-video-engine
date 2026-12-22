@@ -10,7 +10,7 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from './github-patch-gateway.mjs';
+import {maintainMobileDraft,queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
@@ -807,7 +807,10 @@ export default {
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
         if(gate?.enabled===1)await refreshCatalogBridge(env,Date.now());
       },
-      patch:()=>githubPatchTick(env,Date.now())
+      patch:async()=>{
+        try{if(await bootstrapMode(env.DB))await maintainMobileDraft(env);}catch{console.warn('mobile_draft_maintenance_failed');}
+        return githubPatchTick(env,Date.now());
+      }
     });
   }
 };

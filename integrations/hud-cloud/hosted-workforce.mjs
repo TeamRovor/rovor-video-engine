@@ -7,7 +7,7 @@ const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const CONNECTION=/^[a-zA-Z0-9_-]{1,128}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
-const DAY=86400000, MAX_DAILY=3, MAX_REVIEW=3, LEASE=120000;
+const DAY=86400000, MAX_DAILY=24, LEASE=120000;
 // Permanent hard-free account policy, not a quota API. A catalog or 429
 // alone cannot attest a free account or production terms.
 const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
@@ -61,6 +61,15 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
  const db=env.DB;
  try{
   if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db))return value(200,{job:null,state:'stopped_or_disabled'});
+  // Rotate only pre-inference leases on the hosted bootstrap transport.
+  if(await bootstrapMode(db))await db.batch([
+   db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL
+    WHERE state='running' AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=? AND authorized_at IS NULL)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=hud_cloud_workforce_jobs.id)`).bind(now),
+   db.prepare(`DELETE FROM hud_hosted_workforce_claims WHERE expires_at<=? AND authorized_at IS NULL
+    AND job_id IN (SELECT id FROM hud_cloud_workforce_jobs WHERE state='queued')`).bind(now)
+  ]);
   // Never replay a lost claim. If the durable lease was never authorized,
   // there was no possible provider call; consume only that job and let the
   // queue progress. An authorized expired lease remains uncertain and blocks.
@@ -78,7 +87,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   await db.prepare(`UPDATE hud_cloud_workforce_jobs AS w SET state='failed',finished_at=?,error_code='owner_review_recorded'
     WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
     WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
-  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send));
+  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY);
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   const id=picked.next.id,leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
   const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
@@ -88,8 +97,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?
-     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
-     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(now,id,now,now-DAY,now-DAY,MAX_DAILY,MAX_REVIEW,id);
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(now,id,now,now-DAY,now-DAY,MAX_DAILY,id);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)

@@ -157,7 +157,7 @@ export function discoveryPrompt(key,priority){
 // Refill only from fresh, already-recorded GitHub discovery evidence.
 // One unique task per GitHub source across all activation windows; no catch-up
 // or repeated inference about the same evidence. Limit review/backlog pressure.
-export async function refillDiscovery(db,series,now){
+export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
  if(!series||series.active!==1||!/^[a-f0-9]{40}$/.test(series.source_commit||'')||
     !Number.isSafeInteger(series.approved_at)||series.approved_at>now||
     !Number.isSafeInteger(series.expires_at)||series.expires_at<=now)
@@ -192,7 +192,7 @@ export async function refillDiscovery(db,series,now){
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
-   series.approved_at,series.source_commit,now,job.task_id,MAX_PENDING_REVIEWS,now-DAY,now-DAY,MAX_DAILY).run();
+   series.approved_at,series.source_commit,now,job.task_id,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
 }
 
@@ -218,6 +218,7 @@ export async function recordNativeTick(db,scheduledAt,startedAt,finishedAt,resul
 }
 
 export async function status(db,now=Date.now(),hosted=false){
+ const daily=hosted?24:MAX_DAILY;
  try{
   const gate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
   if(!gate)return {status:503,body:{error:'workforce_control_unavailable'}};
@@ -249,11 +250,11 @@ export async function status(db,now=Date.now(),hosted=false){
   if(gate.enabled!==1)observed.push('stop_closed');
   if(!recurring)observed.push('standing_authorization_inactive');
   if(counts.in_flight>0)observed.push('running_or_uncertain_claim');
-  if(counts.rolling_attempts>=MAX_DAILY)observed.push('rolling_day_attempt_limit');
-  if(counts.pending_review>=MAX_PENDING_REVIEWS)observed.push('pending_review_limit');
+  if(counts.rolling_attempts>=daily)observed.push('rolling_day_attempt_limit');
+  if(!hosted&&counts.pending_review>=MAX_PENDING_REVIEWS)observed.push('pending_review_limit');
   if(counts.queued===0)observed.push('no_queued_job');
   if(fresh.n===0)observed.push('no_fresh_unattempted_discovery');
-  const nextSlot=counts.rolling_attempts>=MAX_DAILY&&Number.isSafeInteger(counts.oldest_attempt)
+  const nextSlot=counts.rolling_attempts>=daily&&Number.isSafeInteger(counts.oldest_attempt)
     ?counts.oldest_attempt+DAY:null;
   const rows=await db.prepare(`SELECT j.id,j.task_id,j.employee,j.kind,j.title,j.source_commit,j.created_at,
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
@@ -290,18 +291,18 @@ export async function status(db,now=Date.now(),hosted=false){
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
       queue_clear:counts.queued===0&&counts.in_flight===0,
       review_slot_available:counts.pending_review<MAX_PENDING_REVIEWS,
-      attempt_slot_available:counts.rolling_attempts<MAX_DAILY},
+      attempt_slot_available:counts.rolling_attempts<daily},
 
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
-      rolling_day_limit:MAX_DAILY,pending_review_limit:MAX_PENDING_REVIEWS,
+      rolling_day_limit:daily,pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
       observed_constraints:observed,provider_admission_verified_by_this_read:false},
     standing_plan:{active:plan?.active===1&&plan.expires_at>now,
       expires_at:plan?.active===1?plan.expires_at:null,
-      source:'fresh_github_discovery',max_attempts_per_rolling_day:MAX_DAILY,
+      source:'fresh_github_discovery',max_attempts_per_rolling_day:daily,
       max_pending_reviews:MAX_PENDING_REVIEWS},items:rows.results||[],
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],
       last_tick:(ticks.results||[])[0]||null},
@@ -344,18 +345,18 @@ export async function review(db,body,now=Date.now()){
 
 // Independently testable bounded D1 discovery selection. Freshness checks are
 // supplied by the server, never by a model or browser. No inference runs here.
-export async function selectPreflightJob(db,plan,now,checkFreshness){
+export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY){
  const deadline=Number.isSafeInteger(now)&&now>0;
  if(!deadline||typeof checkFreshness!=='function')throw Error('invalid_preflight_context');
  let next=null,staleDiscarded=0,lastStaleId=null;
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){
-  if(plan?.active===1)await refillDiscovery(db,plan,now);
+  if(plan?.active===1)await refillDiscovery(db,plan,now,daily);
   const candidate=await db.prepare(`SELECT id,task_id FROM hud_cloud_workforce_jobs
     WHERE state='queued'
     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?
-    ORDER BY CASE WHEN id LIKE 'wr-%' THEN 0 ELSE 1 END,created_at,id LIMIT 1`).bind(now-DAY,now-DAY,MAX_DAILY).first();
+    ORDER BY CASE WHEN id LIKE 'wr-%' THEN 0 ELSE 1 END,created_at,id LIMIT 1`).bind(now-DAY,now-DAY,daily).first();
   if(!candidate)break;
   if(!candidate.id.startsWith('gc-rec-')){next=candidate;break;}
   const evidence=await checkFreshness(candidate.task_id);
