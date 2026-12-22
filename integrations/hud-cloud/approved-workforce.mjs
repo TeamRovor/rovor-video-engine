@@ -1,11 +1,9 @@
-import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
-// Bounded, Mac-independent Gemini workforce lane in the existing Cloudflare HUD.
+import {walterAcceptedSql} from './github-patch-gateway.mjs';
+// Shared approval, discovery and receipt ledger. Only the hosted worker runs inference.
 // This does NOT replace the original private Site or its separate D1/reviews.
 // Only a trusted writer can submit GitHub-validated canonical public tasks.
 // STOP starts closed; previously attempted jobs must never be re-enqueued.
 import {validateJob} from '../ghost-cloud/runtime.mjs';
-import {cloudGeminiChat,geminiModelEvidence} from './cloud-gemini-chat.mjs';
-import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 import {hostedPresence} from './hosted-bootstrap.mjs';
 
 const MODEL='gemini-3.5-flash-lite';
@@ -40,8 +38,17 @@ const digest=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('S
  b=>b.toString(16).padStart(2,'0')).join('');
 
 export async function intake(db,body,now=Date.now()){
- let job;
+ let job,plan=null;
  try{
+  if(body&&Object.hasOwn(body,'plan')){
+   const {lane,non_confidential,steps}=body.plan;
+   if(!['prod','rnd'].includes(lane)||typeof non_confidential!=='boolean'||!Array.isArray(steps)||steps.length>16||
+      steps.some(step=>!['document','drive','research','shell_check','ffmpeg','remotion','gmail_draft'].includes(step?.tool)||
+       (step.tool==='research'&&(typeof step.url!=='string'||step.url.length>1024)))||
+      JSON.stringify(steps).length>8192)throw Error('invalid_plan');
+   plan=[lane,Number(non_confidential),JSON.stringify(steps)];
+   body={...body};delete body.plan;
+  }
   if(!body||Object.keys(body).sort().join(',')!=='approval,job,revision'||
      body.approval!=='trusted_canonical_owner_approval_v1'||
      typeof body.revision!=='string'||!/^v(?:[2-9]|[1-9][0-9]+)$/.test(body.revision))
@@ -53,15 +60,19 @@ export async function intake(db,body,now=Date.now()){
  try{
   const old=await db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first();
   if(old){
-   const unchanged=['employee','task_id','kind','title','prompt','source_commit']
+   const stored=await db.prepare('SELECT lane,non_confidential,steps_json FROM hud_job_plans WHERE job_id=?').bind(job.id).first();
+   const prior=stored?[stored.lane,stored.non_confidential,stored.steps_json]:null;
+   const unchanged=JSON.stringify(prior)===JSON.stringify(plan)&&['employee','task_id','kind','title','prompt','source_commit']
      .every(k=>old[k]===job[k])&&old.revision===body.revision;
    return unchanged?{status:200,body:{id:job.id,duplicate:true,queued:false}}:
      {status:409,body:{error:'immutable_job_conflict'}};
   }
-  const result=await db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
+  const insert=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
    (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
    VALUES (?,?,?,?,?,?,?,?,?,'queued','not_recorded')`)
-   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,body.revision,now).run();
+   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,body.revision,now);
+  const result=plan?(await db.batch([insert,db.prepare(`INSERT INTO hud_job_plans(job_id,lane,non_confidential,steps_json)
+    SELECT ?,?,?,? WHERE changes()=1`).bind(job.id,...plan)]))[0]:await insert.run();
   if(result.meta.changes!==1)return {status:409,body:{error:'immutable_job_conflict'}};
   return {status:201,body:{id:job.id,queued:true,mac_required:false,execution_started:false,
     owner_review_required:true}};
@@ -190,9 +201,9 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
-   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
+   AND (? IS NULL OR ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?)`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
-   series.approved_at,series.source_commit,now,job.task_id,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
+   series.approved_at,series.source_commit,now,job.task_id,MAX_PENDING_REVIEWS,daily,now-DAY,now-DAY,daily).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
 }
 
@@ -218,7 +229,7 @@ export async function recordNativeTick(db,scheduledAt,startedAt,finishedAt,resul
 }
 
 export async function status(db,now=Date.now(),hosted=false){
- const daily=hosted?24:MAX_DAILY;
+ const daily=hosted?null:MAX_DAILY;
  try{
   const gate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
   if(!gate)return {status:503,body:{error:'workforce_control_unavailable'}};
@@ -250,11 +261,11 @@ export async function status(db,now=Date.now(),hosted=false){
   if(gate.enabled!==1)observed.push('stop_closed');
   if(!recurring)observed.push('standing_authorization_inactive');
   if(counts.in_flight>0)observed.push('running_or_uncertain_claim');
-  if(counts.rolling_attempts>=daily)observed.push('rolling_day_attempt_limit');
+  if(daily!==null&&counts.rolling_attempts>=daily)observed.push('rolling_day_attempt_limit');
   if(!hosted&&counts.pending_review>=MAX_PENDING_REVIEWS)observed.push('pending_review_limit');
   if(counts.queued===0)observed.push('no_queued_job');
   if(fresh.n===0)observed.push('no_fresh_unattempted_discovery');
-  const nextSlot=counts.rolling_attempts>=daily&&Number.isSafeInteger(counts.oldest_attempt)
+  const nextSlot=daily!==null&&counts.rolling_attempts>=daily&&Number.isSafeInteger(counts.oldest_attempt)
     ?counts.oldest_attempt+DAY:null;
   const rows=await db.prepare(`SELECT j.id,j.task_id,j.employee,j.kind,j.title,j.source_commit,j.created_at,
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
@@ -283,7 +294,7 @@ export async function status(db,now=Date.now(),hosted=false){
        AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
       j.created_at DESC LIMIT 50`).bind(now).all();
   return {status:200,body:{source:'existing_cloudflare_hud_gemini_workforce',
-    mac_required:false,enabled:gate.enabled===1,configured_model:MODEL,
+    mac_required:false,enabled:gate.enabled===1,configured_model:hosted?null:MODEL,
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
     hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
     recurring_execution_authorized:recurring,
@@ -291,7 +302,7 @@ export async function status(db,now=Date.now(),hosted=false){
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
       queue_clear:counts.queued===0&&counts.in_flight===0,
       review_slot_available:counts.pending_review<MAX_PENDING_REVIEWS,
-      attempt_slot_available:counts.rolling_attempts<daily},
+      attempt_slot_available:daily===null?null:counts.rolling_attempts<daily},
 
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
@@ -355,8 +366,8 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     WHERE state='queued'
     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
-    ORDER BY CASE WHEN id LIKE 'wr-%' THEN 0 ELSE 1 END,created_at,id LIMIT 1`).bind(now-DAY,now-DAY,daily).first();
+    AND (? IS NULL OR ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?)
+    ORDER BY CASE WHEN id LIKE 'wr-%' THEN 0 ELSE 1 END,created_at,id LIMIT 1`).bind(daily,now-DAY,now-DAY,daily).first();
   if(!candidate)break;
   if(!candidate.id.startsWith('gc-rec-')){next=candidate;break;}
   const evidence=await checkFreshness(candidate.task_id);
@@ -389,98 +400,6 @@ export async function tick(env,now=Date.now(),send=fetch){
    const closed=await control(db,false);
    return {status:closed.status,body:{state:closed.status===200?'standing_approval_expired':'stop_receipt_unconfirmed',dispatched:0}};
   }
-  if(env.ROVOR_HOSTED_WORKFORCE==='1'||(await db.prepare('SELECT activated_at FROM hud_hosted_bootstrap_route WHERE id=1').first())?.activated_at)return {status:200,body:{state:'hosted_worker_managed',dispatched:0}};
-  if(env.ROVOR_GEMINI_FREE_TIER_VERIFIED!=='confirmed'||!env.GEMINI_API_KEY)
-   return {status:200,body:{state:'free_tier_not_attested',dispatched:0}};
-  // The first real live canary produced a recent per-model D1 completion.
-  // A catalogue listing or owner boolean alone is insufficient to run jobs.
-  const evidence=await geminiModelEvidence(db,now);
-  if(evidence.get(MODEL)?.verification!=='verified_recent_reply')
-   return {status:200,body:{state:'model_reply_evidence_missing',dispatched:0}};
-  await db.prepare(`UPDATE hud_cloud_workforce_jobs AS w SET state='failed',finished_at=?,error_code='owner_review_recorded'
-    WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
-    WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
-  const picked=await selectPreflightJob(db,plan,now,taskId=>
-   verifyDiscoveryJobFreshness(env,taskId,now,send));
-  if(picked.blocked)return {status:200,body:picked.blocked};
-  const next=picked.next,staleDiscarded=picked.staleDiscarded;
-  const claim=await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
-    WHERE id=? AND state='queued'
-    AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
-    AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
-    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
-    RETURNING id,prompt`).bind(now,next.id,now-DAY,now-DAY,MAX_DAILY).first();
-  if(!claim)return {status:200,body:{state:'idle_or_safety_limited',dispatched:0}};
-  // STOP can change while admission reads model health or D1 claims the job.
-  // Re-read the persistent gate AFTER claiming, immediately before inference.
-  // A stopped claim is permanently consumed, never replayed or sent upstream.
-  const lastGate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-  if(lastGate?.enabled!==1){
-   const aborted=await db.prepare(`UPDATE hud_cloud_workforce_jobs
-    SET state='failed',finished_at=?,error_code='stopped_after_claim'
-    WHERE id=? AND state='running'`).bind(Date.now(),claim.id).run();
-   if(aborted.meta.changes!==1)return {status:503,body:{state:'stop_receipt_unconfirmed',dispatched:0}};
-   return {status:200,body:{state:'stopped_after_claim',dispatched:0,
-    id:claim.id,model:null,inference_completed:false}};
-  }
-  // After the durable claim, NO retry even if upstream response is uncertain.
-  let state='uncertain',error_code='no_verified_response',output=null,actual_model=null,output_sha256=null;
- let tokensInput=null,tokensOutput=null;
-  try{
-   const response=await cloudGeminiChat({model:MODEL,messages:[{role:'user',content:claim.prompt}]},
-    env,now,send);
-   if(!response.ok){
-    state='failed';error_code='gemini_http_'+response.status;
-   }else if(response.headers.get('X-ROVOR-Provider')!=='google-gemini-cloud'||
-      response.headers.get('X-ROVOR-Requested-Model')!==MODEL||
-      response.headers.get('X-ROVOR-Resolved-Model')!==MODEL){
-    error_code='wrong_model_or_provider_receipt';
-   }else{
-    tokensInput=verifiedCount(response.headers.get('X-ROVOR-Input-Tokens'));
-    tokensOutput=verifiedCount(response.headers.get('X-ROVOR-Output-Tokens'));
-    if(tokensInput===null||tokensOutput===null)throw Error('missing_exact_token_receipt');
-    const wire=await response.text();
-    if(wire.length>MAX_OUTPUT*2||!wire.includes('data: [DONE]'))throw Error('incomplete_reply');
-    const chunks=[];
-    for(const line of wire.split('\n')){
-     if(!line.startsWith('data: ' )||line==='data: [DONE]')continue;
-     const delta=JSON.parse(line.slice(6))?.choices?.[0]?.delta?.content;
-     if(typeof delta==='string')chunks.push(delta);
-    }
-    const combined=chunks.join('');
-    if(!combined.trim()||combined.length>MAX_OUTPUT)throw Error('invalid_reply');
-    output=combined;actual_model=MODEL;output_sha256=await digest(output);
-    state='needs_review';error_code=null;
-    if(claim.id.startsWith('wr-'))error_code=/^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(output.trim())?'walter_accepted':'walter_escalated';
-   }
-  }catch{state='uncertain';error_code='response_or_receipt_uncertain';}
-  const finishedAt=Date.now();
-  const finish=db.prepare(`UPDATE hud_cloud_workforce_jobs
-    SET state=?,finished_at=?,actual_model=?,output=?,output_sha256=?,error_code=?
-    WHERE id=? AND state='running'`)
-    .bind(state,finishedAt,actual_model,output,output_sha256,error_code,claim.id);
-  if(state==='needs_review'){
-   // One atomic D1 batch binds the verified usage to the exact output digest.
-   // Never infer per-job tokens from the project's cumulative counters.
-   const receipt=db.prepare(`INSERT INTO hud_cloud_workforce_usage
-    (job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at)
-    SELECT id,output_sha256,'google-gemini-cloud',?,?,?,?,?
-    FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review'
-     AND output_sha256=? AND finished_at=?`)
-    .bind(MODEL,MODEL,tokensInput,tokensOutput,finishedAt,claim.id,output_sha256,finishedAt);
-   let review=null;
-   try{review=await prepareWalterReview(env,claim.id,output,output_sha256,finishedAt);}catch{/* Keep Mike’s receipt available for human review. */}
-   const results=await db.batch(review?[finish,receipt,review]:[finish,receipt]);
-   if(results.slice(0,2).some(x=>x.meta?.changes!==1))
-    return {status:503,body:{state:'receipt_unconfirmed',dispatched:1}};
-  }else{
-   const result=await finish.run();
-   if(result.meta.changes!==1)return {status:503,body:{state:'receipt_unconfirmed',dispatched:1}};
-  }
-  return {status:200,body:{state,dispatched:1,id:claim.id,
-   model:state==='needs_review'?MODEL:null,owner_review_required:state==='needs_review',
-   ...(state==='needs_review'?{provider:'google-gemini-cloud',tokens_input:tokensInput,tokens_output:tokensOutput}:{}),
-   inference_completed:state==='needs_review',stale_discarded:staleDiscarded}};
+  return {status:200,body:{state:env.ROVOR_HOSTED_WORKFORCE==='1'?'hosted_worker_managed':'hosted_disabled',dispatched:0}};
  }catch{return {status:503,body:{state:'runtime_or_store_unavailable',dispatched:0}};}
 }

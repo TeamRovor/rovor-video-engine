@@ -21,8 +21,14 @@ function start(){
  }):null;
  try{
   controller=mountOperatorWorkspace(host,{
-   readHostedUsage:signal=>read('/api/hud/omniroute/hosted-usage',signal),
-   readWorkforce:signal=>read('/api/hud/workforce/status',signal),
+   readState:signal=>read('/api/hud/state',signal),
+   readWebsite:signal=>read('/api/hud/tools/website',signal),
+   inspectWebsite:async signal=>{
+    const r=await fetch('/api/hud/owner/website-inspect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(!r.ok)throw Error('website_tool_unavailable');
+    return r.json();
+   },
    getEngineering:()=>native.state,
    openAsk:()=>{if(panel?.dataset.open==='true')return;lastAsk=document.activeElement;chat.click();},
    openNative:view=>native.open(view,document.activeElement)

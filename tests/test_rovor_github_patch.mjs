@@ -1,3 +1,4 @@
+import {hostedAttempt} from './hosted-fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
@@ -5,7 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
-import {tick,review,control} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {review,control} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const base='a'.repeat(40),tree='b'.repeat(40),blob='c'.repeat(40),newTree='d'.repeat(40),commit='e'.repeat(40);
 const ahead='f'.repeat(40),aheadTree='1'.repeat(40),changedBlob='2'.repeat(40),movedAgain='3'.repeat(40);
@@ -156,11 +157,10 @@ test('owner-approved exact source becomes one real workforce job, mocked inferen
  assert(!calls.some(x=>x.url.endsWith('/git/trees')&&x.method==='POST'));
  s.env.GEMINI_API_KEY='g'.repeat(38);s.env.ROVOR_GEMINI_FREE_TIER_VERIFIED='confirmed';
  s.sqlite.prepare('INSERT INTO hud_gemini_model_health(model,last_success_at,success_count) VALUES(?,?,1)').run('gemini-3.5-flash-lite',NOW-1000);
- const result=await tick(s.env,NOW+2,async(url,options)=>{
-  assert(url.includes('generativelanguage.googleapis.com'));
-  if((options.method||'GET')==='GET')return Response.json({models:[{name:'models/gemini-3.5-flash-lite',supportedGenerationMethods:['generateContent']}]});
+ const result=await hostedAttempt(s.env,NOW+2,async(url,options)=>{
+  assert.equal(url,'http://railway.internal/v1/chat/completions');
   const raw=JSON.stringify(JSON.parse(options.body));assert(raw.includes('source_excerpt'));assert(raw.includes(original));
-  return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(proposal)}]}}],usageMetadata:{promptTokenCount:44,candidatesTokenCount:50}});
+  return Response.json({text:JSON.stringify(proposal),input:44,output:50});
  });
  assert.equal(result.body.state,'needs_review');assert.equal(result.body.id,id);
  const outHash=digest(JSON.stringify(proposal));assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:outHash},NOW+3)).status,409);

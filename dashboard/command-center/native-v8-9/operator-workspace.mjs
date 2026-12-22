@@ -67,10 +67,10 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
   {id:'review',name:'Approval inbox',group:'owner',state:ledger?'ledger_observed':'unverified',detail:ledger?ledger.reviews+' results awaiting review':'Review actual recorded output when the ledger is reachable.',action:'review'},
   {id:'projects',name:'Projects & engineering',group:'owner',state:source?'source_verified':'unverified',detail:'Repository tasks are separate from completed AI jobs.',action:'tasks'},
   {id:'workforce',name:'Employees & scheduling',group:'management',state:ledger?'ledger_observed':'unverified',detail:ledger?(ledger.enabled?'Dispatch enabled; provider and approval gates apply.':'STOP active. New claims prevented.'):'No current ledger evidence.',action:'workforce'},
-  {id:'drive',name:'ROVOR Drive / TeraBox',group:'management',state:'unverified',detail:'Authenticated storage usage and file operations are not verified.',action:null},
-  {id:'google',name:'Google / mail / calendar',group:'management',state:'unverified',detail:'Persistent company authorization and scoped tool execution are not verified.',action:null},
-  {id:'creative',name:'Creative & Video Studio',group:'management',state:'unverified',detail:'Cloud rendering and media provider capabilities are not verified.',action:null},
-  {id:'website',name:'Website delivery',group:'management',state:'unverified',detail:'Direct publishing is not verified. Repository drafts use the review gate.',action:null},
+  {id:'drive',name:'R2 / Google Drive',group:'management',state:'unverified',detail:'Authenticated storage usage and file operations are not verified.',disabled:true},
+  {id:'google',name:'Google / mail / calendar',group:'management',state:'unverified',detail:'Persistent company authorization and scoped tool execution are not verified.',disabled:true},
+  {id:'creative',name:'Creative & Video Studio',group:'management',state:'unverified',detail:'Cloud rendering and media provider capabilities are not verified.',disabled:true},
+  {id:'website',name:'Web Studio',group:'management',state:'unverified',detail:'Live read-only website inspection is available. Direct publishing is not verified.',action:'website'},
   {id:'intelligence',name:'Intelligence',group:'developer',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:catalog?catalog.reported+'/9 providers with saved usage reports; not free-route proof.':'Awaiting hosted usage evidence.',action:'network'},
   {id:'gateway',name:'Cloud gateway',group:'developer',state:ledger?.contact==='fresh'?'contact_observed':'unverified',detail:'Private hosted contact is not a successful inference receipt.',action:'gateway'},
   {id:'git',name:'Repository diagnostics',group:'developer',state:source?'source_verified':'unverified',detail:'Inspect verified revision and API capacity.',action:'diagnostics'}
@@ -173,9 +173,9 @@ function time(value){return new Date(value).toLocaleString('en-US',{month:'short
 /** Only approved host controls can be supplied. Mount does GET readbacks on
  *  visible pages, with one bounded per-source read and no automatic gateway
  *  wake. Destroy cancels polls and pending requests. */
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openAsk,openNative,getEngineering,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readState,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,now=()=>Date.now(),
   intervalMs=60000}={}){
- if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
+ if(!host?.ownerDocument||![readState,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
  const doc=host.ownerDocument,win=doc.defaultView;
  const root=make(doc,'div','rw');root.dataset.rwView='overview';
@@ -296,7 +296,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.placeholder='Search files or employees';fileSearch.setAttribute('aria-label','Search saved deliverables');
  const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');
  filePanel.append(fileSearch,fileMeta,fileRows);
- const storage=group(doc,'CLOUD STORAGE','ROVOR Drive / TeraBox','Cloud storage is not connected or verified. The files above are retrieved from the existing private D1 receipt store, not from TeraBox.');
+ const storage=group(doc,'CLOUD STORAGE','R2 / Google Drive','Cloud storage is not connected or verified. The files above are retrieved from the existing private D1 receipt store, not from TeraBox.');
  const storageMetrics=make(doc,'div','rw-metrics');for(const label of ['Used','Total','Free'])storageMetrics.append(metric(doc,label).root);storage.append(storageMetrics);
  files.append(filePanel,storage);
  function paintFiles(model=lastFiles){
@@ -384,7 +384,47 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'span','',detail),make(doc,'small','','Not connected'));toolRows.append(row);
  }
  creativeTools.append(toolRows);creative.append(creativeTools,group(doc,'PROVIDERS','Multimedia providers','Veoaifree-web and Pollinations are candidates, not verified free production routes.'));
- const website=views.get('website'),webTools=group(doc,'SOURCE & REVIEW','Website changes','The existing GitHub workflow can prepare scoped repository changes for review. Live Netlify publishing is not verified.');
+ const website=views.get('website'),webTools=group(doc,'SOURCE & REVIEW','Website changes','Prepare scoped changes for review; production publishing remains unverified.');
+ const websiteTool=group(doc,'CLOUD WEB TOOL','Inspect public website','Read the ROVOR Digital home page from the cloud. No model call, no publishing, no Mac required.');
+ const websiteState=make(doc,'p','rw-source','No saved inspection loaded.'),websiteFacts=make(doc,'div','rw-tool-list');
+ websiteState.setAttribute('role','status');
+ function renderWebsiteReceipt(doc){
+  const receipt=doc?.source==='rovor_website_receipts'?doc.receipt:null;
+  const r=receipt?.result;
+  if(r?.source!=='rovor_public_website_tool'||r.tool!=='website.inspect_home'||
+    !['https://rovordigital.com/','https://www.rovordigital.com/'].includes(r.final_url)||
+    !Number.isSafeInteger(r.observed_at)||r.observed_at>now()+5000){
+    websiteFacts.replaceChildren();websiteState.textContent=doc?.in_progress?'Inspection in progress.':'No verified website inspection recorded.';return;
+  }
+  const descriptions={inspected:'Public HTML retrieved',http_error:'Website returned an HTTP error',redirect_rejected:'Unexpected redirect rejected',not_html:'Response was not an HTML page',body_too_large:'Page exceeds inspection size limit',unavailable:'Website could not be reached',stopped_before_fetch:'STOP blocked the automated inspection'};
+  if(!Object.hasOwn(descriptions,r.state)){websiteState.textContent='Inspection receipt unavailable.';return;}
+  websiteState.textContent=descriptions[r.state]+' · '+time(r.observed_at)+(doc.reused?' · recent receipt reused':'');
+  const rows=[['Checked URL',r.final_url],['HTTP status',Number.isInteger(r.http_status)?String(r.http_status):'No response']];
+  if(r.state==='inspected'){
+    if(typeof r.title==='string'&&r.title)rows.push(['Page title',r.title]);
+    for(const [key,label] of [['description_tag','Description tag'],['viewport_tag','Mobile viewport tag'],['canonical_tag','Canonical link']])if(typeof r[key]==='boolean')rows.push([label,r[key]?'Present':'Not found']);
+    if(Number.isSafeInteger(r.anchor_elements))rows.push(['Link elements',String(r.anchor_elements)+' · not link validation']);
+    if(Number.isSafeInteger(r.bytes))rows.push(['HTML bytes',r.bytes.toLocaleString()]);
+    if(typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256))rows.push(['Content fingerprint',r.sha256]);
+  }
+  websiteFacts.replaceChildren(...rows.map(([label,value])=>{
+   const row=make(docNode,'div','rw-tool-row'),detail=make(docNode,'span','',value);detail.style.overflowWrap='anywhere';row.append(make(docNode,'strong','',label),detail);return row;
+  }));
+ }
+ const docNode=doc;
+ let websitePending=false,websiteController=null;
+ async function loadWebsite(run=false){
+  if(websitePending||destroyed||typeof (run?inspectWebsite:readWebsite)!=='function')return;
+  websitePending=true;websiteButton.disabled=true;websiteController=new AbortController();
+  const timer=win.setTimeout(()=>websiteController?.abort(),22000);
+  if(run)websiteState.textContent='Inspecting the public site…';
+  try{const result=await (run?inspectWebsite:readWebsite)(websiteController.signal);if(!destroyed)renderWebsiteReceipt(result);}
+  catch(err){if(!destroyed)websiteState.textContent=err?.message==='owner_access_required'?'Owner access is needed to start an inspection. Saved results remain available.':'Website tool is unavailable. No result is assumed.';}
+  finally{win.clearTimeout(timer);websitePending=false;websiteController=null;websiteButton.disabled=typeof inspectWebsite!=='function';}
+ }
+ const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
+ websiteTool.append(websiteButton,websiteState,websiteFacts,make(doc,'small','rw-source','Checks returned HTML metadata; it is not a visual rendering, link crawl or deployment verification.'));
+ website.append(websiteTool);
  webTools.append(linked(doc,'Prepare repository change','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Inspect source tasks',()=>openNative('tasks')),linked(doc,'Review pending changes','/workforce-review.html'));
  website.append(webTools,group(doc,'PUBLISH','Netlify','Preview and publish access have not been verified. No deployment action is exposed.'));
  const google=views.get('google'),googleTools=group(doc,'COMPANY ACCOUNT','Google authorization','Persistent cloud OAuth is not verified. Company tools require an authorized scoped connection.');
@@ -400,9 +440,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  }
  let latestLedger=null,latestUsage=null,latestEngineering=null;
  const appNodes=new Map();
- const actions={chat:()=>openAsk(),tasks:()=>openNative('tasks'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems')};
+ const actions={chat:()=>openAsk(),tasks:()=>openNative('tasks'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
  const links={assign:'/workforce-review.html#first-pr',review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
- const actionTitles={chat:'Open AI',assign:'Prepare task',review:'Open inbox',tasks:'Open projects',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway'};
+ const actionTitles={chat:'Open AI',assign:'Prepare task',review:'Open inbox',tasks:'Open projects',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
  function renderCapabilities(){
   for(const app of workspaceCapabilities({workforce:latestLedger,usage:latestUsage,engineering:latestEngineering})){
    let row=appNodes.get(app.id);
@@ -426,6 +466,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
+  if(id==='website')void loadWebsite();
  }
  function renderLedger(box,model){
   box.replaceChildren();
@@ -471,7 +512,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
    const tile=make(doc,'article','rw-measured'),title=make(doc,'h3','',q.name+' · '+q.label);
    const value=make(doc,'strong','rw-measured-value',q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+(q.currency?' '+q.currency:'')+' left');
    const meter=make(doc,'meter','rw-measured-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label',q.name+' '+q.label+' remaining');
-   tile.append(title,value,meter,make(doc,'small','rw-source',q.used.toLocaleString('en-US',{maximumFractionDigits:2})+' used · '+(q.reset===null?'Reset not reported':'Reset '+time(q.reset))+' · Read '+time(q.observedAt)));return tile;
+   tile.append(title,value,meter,make(doc,'small','rw-source',q.used.toLocaleString('en-US',{maximumFractionDigits:2})+' used · '+(q.reset===null?'Reset not reported':'Reset '+time(q.reset))+' · Read '+new Date(q.observedAt).toISOString()));return tile;
   }));
   allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Open the separate private account reading or refresh cloud usage.';
   networkSummary.hidden=m.attempts===null;
@@ -484,16 +525,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   pending=new AbortController();const signal=pending.signal;
   const timer=win.setTimeout(()=>pending?.abort(),10000);
   try{
-   // Workforce controls must not wait for a slower usage catalog.
-   await Promise.allSettled([
-    Promise.resolve().then(()=>readWorkforce(signal)).then(
-     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));paintFiles(workspaceFiles(value,now()));}},
-     ()=>{if(!destroyed){updateLedger(null);updateTimeline(null);paintFiles(null);}}),
-    Promise.resolve().then(()=>readHostedUsage(signal)).then(
-     value=>{if(!destroyed)updateUsage(value);},
-     ()=>{if(!destroyed)updateUsage(null);})
-   ]);
-   if(!destroyed)renderEngineering();
+   const state=await readState(signal).catch(()=>null);
+    if(!destroyed){
+     updateLedger(workforceEvidence(state?.workforce,now()));
+     updateTimeline(workforceTimeline(state?.workforce,now()));
+     paintFiles(workspaceFiles(state?.workforce,now()));
+     updateUsage(state?.hosted??null);
+     renderEngineering();
+    }
   }finally{win.clearTimeout(timer);pending=null;}
  }
  updateLedger(null);updateTimeline(null);paintFiles(null);renderEngineering();updateUsage(null);navigate('overview');
@@ -501,6 +540,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;pending?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;pending?.abort();websiteController?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

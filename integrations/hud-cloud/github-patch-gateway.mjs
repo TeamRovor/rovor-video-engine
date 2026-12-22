@@ -2,7 +2,7 @@
 // one-file text replacement; only separately authorized, human-PASS'd output
 // can be queued. Native cron never merges, deploys, executes code, or retries.
 import {githubAppConfigured,mintGithubPatchToken,mintGithubReadToken} from './github-app.mjs';
-import {bootstrapMode} from './hosted-bootstrap.mjs';
+
 import {validateJob} from '../ghost-cloud/runtime.mjs';
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
@@ -253,7 +253,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
- if(pathPolicy(env).includes(MOBILE)&&await bootstrapMode(db)){
+ if(pathPolicy(env).includes(MOBILE)&&env.ROVOR_HOSTED_WORKFORCE==='1'){
   try{await maintainMobileDraft(env,now,send);}catch{console.warn('mobile_draft_maintenance_failed');}
  }
  // Interrupted claims never replay; unresolved external effects block new
@@ -277,7 +277,8 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   await verifyApprovedSourceScope(db,job.id,p);
   if(p.change.path!==claim.path||claim.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))
    throw Error('patch_proposal_invalid');
-  const token=await mintGithubPatchToken(env,now,send),api=client(token,send);
+  const checkedSend=async(...args)=>{await check();return send(...args);};
+  const token=await mintGithubPatchToken(env,now,checkedSend),api=client(token,checkedSend);
   await check();
   const main=await api('/git/ref/heads/main');
   const currentMain=main.object?.sha;

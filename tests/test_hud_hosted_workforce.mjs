@@ -6,12 +6,12 @@ import {createHash} from 'node:crypto';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
-const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
+const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://railway.internal';
 const NOW=Date.parse('2026-12-22T07:55:00Z');
 const writer='w'.repeat(48),reader='r'.repeat(48),key='k'.repeat(48),password='p'.repeat(64);
 const marker='test****1234',markerHash=createHash('sha256').update(marker).digest('hex');
-const rule={connection_key_marker_sha256:markerHash,route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test-connection',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
-const rule2={connection_key_marker_sha256:markerHash,route:'cloudflare-ai/@cf/example',provider:'cloudflare-ai',actual_model:'@cf/example',connection_id:'test-connection-2',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+const rule={free_plan:true,connection_key_marker_sha256:markerHash,route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test-connection',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+const rule2={free_plan:true,neuron_hard_cap:10000,connection_key_marker_sha256:markerHash,route:'cloudflare-ai/@cf/example',provider:'cloudflare-ai',actual_model:'@cf/example',connection_id:'test-connection-2',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
 const prompt='Draft a bounded public engineering research plan.';
 const proof=(r=rule,now=NOW)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:markerHash,observed_at:now});
 function setup(){
@@ -25,12 +25,17 @@ function setup(){
   if(url.startsWith(HUD)){assert.equal(opts.headers.Authorization,'Bearer '+writer);if(fault==='lost-result'&&url.endsWith('/hosted/result'))throw Error('lost');return handle(new Request(url,opts),env,now);}
   assert(url.startsWith(OMNI));const path=url.slice(OMNI.length);
   if(path==='/api/auth/login')return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=only-in-test; Path=/'}});
-  if(path==='/api/keys/test-key-id')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[rule.route,rule2.route],allowedConnections:[rule.connection_id,rule2.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
+  if(path==='/api/keys/test-key-id')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[rule.route,rule2.route],allowedConnections:[rule.connection_id,rule2.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:['rovor-prod-free'],forcedModel:null,scopes:['inference']});
+  if(path==='/api/combos'){
+   const member=posts.length&&(fault==='429-first'||fault==='429'||posts.includes(rule2.route)||now>NOW+3600000)?rule2:rule;
+   return Response.json({combos:[{name:'rovor-prod-free',models:fault==='mixed'?[member.route,'paid/other']:[member.route]}]});
+  }
   if(path==='/api/providers')return Response.json({connections:[{id:rule.connection_id,provider:rule.provider,isActive:true,apiKey:marker},{id:rule2.connection_id,provider:rule2.provider,isActive:true,apiKey:marker}]});
   if(path.startsWith('/api/usage/'))throw Error('quota API must not be called');
   if(path==='/v1/models?prefix=canonical')return Response.json({data:[{id:rule.route,owned_by:rule.provider},{id:rule2.route,owned_by:rule2.provider}]});
   assert.equal(path,'/v1/chat/completions');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.headers['X-OmniRoute-No-Cache'],'true');
-  const req=JSON.parse(opts.body),r=[rule,rule2].find(x=>x.route===req.model);
+  const req=JSON.parse(opts.body),r=[rule,rule2].find(x=>x.connection_id===opts.headers['x-omniroute-connection']);
+  assert.equal(req.model,'rovor-prod-free');
   assert.equal(opts.headers['x-omniroute-connection'],r.connection_id);posts.push(r.route);
   if(fault==='429'||(fault==='429-first'&&r.provider==='groq'))return new Response('',{status:429});
   const headers={'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':fault==='cost'?'0.0000000001':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-'+posts.length};
@@ -92,7 +97,7 @@ test('hosted reader status includes the exact employee receipt, no prompt, lease
  const j=await res.json();const row=j.items.find(x=>x.id===id);assert.equal(row.transport,'hosted_omniroute');assert.equal(row.provider,'groq');assert.equal(row.tokens_input,7);assert(!JSON.stringify(j).includes(prompt));assert(!JSON.stringify(j).includes(rule.connection_id));
 });
 test('manual chat stays available and is executed using the same private worker',async()=>{
- const f=setup();assert.equal((await f.worker.runOnce()).state,'idle');
+ const f=setup();await control(f.DB,true,null,NOW);assert.equal((await f.worker.runOnce()).state,'idle');
  const req=new Request(HUD+'/api/hud/chat/submit',{method:'POST',headers:{Authorization:'Bearer '+reader,Origin:HUD,'Content-Type':'application/json'},body:JSON.stringify({model:rule.route,messages:[{role:'user',content:'hello'}],context:false})});
  const q=await handle(req,f.env,NOW);assert.equal(q.status,202);const id=(await q.json()).job_id;
  assert.equal((await f.worker.runOnce()).state,'chat_complete');assert.equal(f.sqlite.prepare('SELECT state FROM hud_chat_jobs WHERE id=?').get(id).state,'complete');assert.equal(f.posts.length,1);
@@ -113,14 +118,14 @@ test('read-only account identity cannot be forged by stale or changed connection
  }
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
 });
-test('all nine provider IDs are structurally supported without any quota fields, but trial-only policy is withheld',async()=>{
+test('unapproved plans, paid suffixes and cross-lane combo members are refused',async()=>{
  const f=setup();
- const supported=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
- const rules=supported.map((provider,i)=>({...rule,provider,route:provider+'/'+(provider==='openrouter'?'example/model:free':'example-model'),actual_model:provider==='openrouter'?'example/model:free':'example-model',connection_id:'fixture-'+i}));
- f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify(rules);
- const p=await(await f.request(path+'policy')).json();assert.equal(p.routes.length,9);assert(p.routes.every(r=>!Object.hasOwn(r,'quota_key')));
- f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([{...rules[4],production_terms_verified:false}]);
- assert.equal((await(await f.request(path+'policy')).json()).routes.length,0);
+ for(const [provider,actual_model] of [['groq','other'],['gemini','gemini-2.5-flash'],['openrouter','example/model'],['huggingface','test'],['nvidia','trial']]){
+  f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([{...rule,provider,actual_model,route:provider+'/'+actual_model,free_plan:false}]);
+  assert.deepEqual((await(await f.request(path+'policy')).json()).routes,[]);
+ }
+ const g=setup();await g.enqueue(1);await control(g.DB,true,null,NOW);g.setFault('mixed');
+ await g.worker.runOnce();assert.deepEqual(g.posts,[]);
 });
 test('STOP between definitive 429 and rotation prevents another provider claim',async()=>{
  const f=setup();const id=await f.enqueue(1);await control(f.DB,true,null,NOW);
@@ -134,7 +139,7 @@ test('STOP between definitive 429 and rotation prevents another provider claim',
 });
 test('print mode reads exact approved route catalog, does not claim or infer',async()=>{
  const f=setup();const id=await f.enqueue(1);await control(f.DB,true,null,NOW);
- const ids=await f.worker.listEligible();assert.deepEqual(ids,[rule.route,rule2.route]);assert.equal(f.posts.length,0);
+ const ids=await f.worker.listEligible();assert.deepEqual(ids,[rule.route]);assert.equal(f.posts.length,0);
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued');
 });
 
@@ -260,4 +265,63 @@ test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceil
   await retryScopedRejection(f.DB,n+950000,NOW);assert.equal(state(),i<2?'queued':'failed');
  }
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,2);
+});
+
+test('step receipts fence restarts, preserve completed output and refuse STOP',async()=>{
+ const f=setup(),id=await f.enqueue(1);
+ f.sqlite.prepare('INSERT INTO hud_job_plans(job_id,steps_json) VALUES(?,?)').run(id,JSON.stringify([{tool:'document'},{tool:'drive'}]));
+ await control(f.DB,true,null,NOW);
+ const post=async (op,body)=>(await f.request(path+op,body)).json();
+ const j=(await post('claim',{proofs:[proof()]})).job;
+ assert.equal(j.expires_at,NOW+60000);
+ const lease={job_id:id,lease_token:j.lease_token};
+ assert.equal((await post('authorize',{...lease,proof:proof()})).authorized,true);
+ f.setNow(NOW+30000);
+ assert.equal((await post('heartbeat',lease)).active,true);
+ const answer={state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,
+  output:'One draft',request_id:'unit1',tokens_input:3,tokens_output:2,cost_usd:0};
+ f.setNow(NOW+65000);
+ const step=(step_index,checkpoint)=>post('heartbeat',{...lease,step_index,checkpoint});
+ assert.equal((await step(0,answer)).active,true);
+ assert.equal((await step(2)).active,false);
+ assert.equal((await step(1)).active,true);
+ assert.equal((await step(1)).active,false);
+ assert.equal((await step(1,{key:'saved'})).active,true);
+ assert.equal((await step(1,{key:'overwrite'})).active,false);
+ f.setNow(NOW+90001);
+ const resumed=(await post('claim',{proofs:[]})).job;
+ assert.equal(resumed.completed,1);assert.deepEqual(resumed.answer,answer);
+ assert.notEqual(resumed.lease_token,lease.lease_token);
+ assert.equal((await post('heartbeat',lease)).active,false);
+ const next={job_id:id,lease_token:resumed.lease_token};
+ assert.equal((await post('result',{...next,...answer})).error,'unfinished_steps');
+ await control(f.DB,false,null,NOW+90002);
+ assert.equal((await post('heartbeat',{...next,step_index:2})).active,false);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_job_steps').get().n,2);
+});
+test('authenticated canonical state accepts measured values only and no stale allowance',async()=>{
+ const f=setup();
+ const get=async auth=>handle(new Request(HUD+'/api/hud/state',{headers:{Authorization:'Bearer '+auth}}),f.env,NOW);
+ assert.equal((await get('wrong')).status,401);
+ const report={at:NOW,rows:[{provider:'groq',calls:1,ok:1,tokens:12,limits:[
+  {key:'requests_per_day',used:1,total:2,left:1,currency:null,reset:null}]}]};
+ const reply=await f.request(path+'sample',{report,quota_at:NOW,analytics_requests:1,listed_models:1});
+ assert.equal(reply.status,200);
+ const data=await (await get(reader)).json();
+ assert.equal(data.limits.length,1);assert.equal(data.limits[0].at,NOW);
+ assert.equal(data.observed_at,new Date(NOW).toISOString());
+ assert(!JSON.stringify(data).includes(markerHash));
+ report.at-=900001;f.sqlite.prepare('UPDATE hud_omni_hosted SET report=?').run(JSON.stringify(report));
+ assert.deepEqual((await (await get(reader)).json()).limits,[]);
+});
+test('atomic operator plan is immutable and rejects arbitrary executable tools',async()=>{
+ const f=setup();
+ const packet={approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id:'gc-tool-test',task_id:'tool-test',employee:'Hank',kind:'research',title:'Review',prompt,source_commit:'a'.repeat(40),data_class:'public_repository'},
+  plan:{lane:'prod',non_confidential:true,steps:[{tool:'shell'}]}};
+ assert.equal((await intake(f.DB,packet,NOW)).status,400);
+ packet.plan.steps=[{tool:'document'}];
+ assert.equal((await intake(f.DB,packet,NOW)).status,201);
+ assert.equal((await intake(f.DB,packet,NOW)).status,200);
+ packet.plan.lane='rnd';
+ assert.equal((await intake(f.DB,packet,NOW)).status,409);
 });

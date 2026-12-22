@@ -1626,29 +1626,13 @@ function start(){
        return response.ok?validate(await response.json()):null;
      }catch{return null;}
    };
-   const live=window.ROVOR_LIVE_OMNIROUTE_SNAPSHOT;
-   const fresh=accept(live?.('24h'),'24h')||await read('/api/hud/omniroute?period=24h',d=>accept(d,'24h'));
-   // Independent sources run in parallel so one slow read cannot delay the rest.
-   // A stale or incomplete 1h/1m report must not generate a zero-activity claim.
-   const [hourly,minute,cloud,geminiProject,groqCloud,geminiCatalog,geminiUsage,providerCatalog]=await Promise.all([
-     fresh?read('/api/hud/omniroute?period=1h',d=>accept(d,'1h'),live?.('1h')):null,
-     fresh?read('/api/hud/omniroute?period=1m',d=>accept(d,'1m')):null,
-     read('/api/ghost/status',d=>{
-       // Private same-origin cloud ledger is a separate read-only source.
-       return d?.execution_source==='cloud_provider'&&Number.isFinite(d.observed_at)&&
-         Math.abs(Date.now()-d.observed_at)<=15000&&Array.isArray(d.providers)&&d.providers.length<=20?d:null;
-     }),
-     // Optional route: the original private Site may not have it.
-     read('/api/hud/gemini/project-quota',d=>d?.source==='google_cloud_monitoring'&&typeof d.status==='string'?d:null),
-     read('/api/chat/groq/status?refresh=1',d=>d?.source==='cloud_direct_groq'&&d.mac_required===false&&
-       Number.isFinite(Date.parse(d.observed_at||''))&&Math.abs(Date.now()-Date.parse(d.observed_at))<=15000?d:null),
-     read('/api/hud/gemini/models',d=>d?.source==='google_gemini_cloud_direct'&&d.mac_required===false&&
-       Array.isArray(d.models)&&d.models.length<=20?d:null),
-     read('/api/hud/gemini/usage',d=>d?.source==='cloud_gemini_direct'&&d.mac_required===false&&
-       Array.isArray(d.models)&&d.models.length<=20?d:null),
-     read('/api/hud/provider-catalogs',d=>d?.source==='cloudflare_site_catalog_bridge'&&d.mac_required===false&&
-       Array.isArray(d.providers)&&d.providers.length===9?d:null)
-   ]);
+   const state=await read('/api/hud/state',d=>d?.periods&&Array.isArray(d.limits)?d:null);
+   const fresh=accept(state?.periods['24h'],'24h'),hourly=accept(state?.periods['1h'],'1h'),minute=accept(state?.periods['1m'],'1m');
+   const providerCatalog=state?.providerCatalog??null;
+   const cloud=null,geminiProject=null,groqCloud=null,geminiCatalog=null,geminiUsage=null;
+   const measured=(state?.limits||[]).filter(q=>Number.isSafeInteger(q.at)&&q.at<=Date.now()&&Date.now()-q.at<900000&&
+     q.total>0&&q.left>=0&&q.left<=q.total&&Math.abs(q.used+q.left-q.total)<0.000001&&(!q.reset||q.reset>Date.now()));
+   const readings=measured.map(q=>'<p>'+esc(q.id)+' · '+esc(q.key)+' · '+esc(q.left)+' / '+esc(q.total)+' remaining · '+esc(new Date(q.at).toISOString())+'</p>').join('');
    // Preserve only the last known provider/slot inventory through outages.
    // Never retain or display stale quota percentages as live.
    if(fresh)lastInventory={connections:fresh.connections,connection_slots:fresh.connection_slots,snapshot_at:fresh.snapshot_at};
@@ -1656,7 +1640,8 @@ function start(){
    lastGeminiDirect=geminiCatalog&&geminiUsage?{catalog:geminiCatalog,usage:geminiUsage,at:updated}:null;
    lastExtras={cloud,hourly,minute,geminiProject,groqCloud,providerCatalog,at:updated};
    const target=slot();if(target){
-     const markup=render(fresh||lastInventory,!!fresh,cloud,hourly,minute,geminiProject,groqCloud,providerCatalog);
+     const markup=render(fresh||lastInventory,!!fresh,cloud,hourly,minute,geminiProject,groqCloud,providerCatalog)
+       .replace('<section class="wl-card rvq-board">',tag=>tag+readings);
      if(target.classList.contains('rvq-board')&&inspecting()){
        pendingMarkup=markup;pendingAt=Date.now();
      }else{

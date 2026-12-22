@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T21:13:46Z",
+      "updated_at": "2026-12-22T21:18:30Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
-      "next_action": "Allow bounded D1 retry to settle. Verify a second hard-free provider account before enabling rotation. Inspect D1 usage, Walter decision and GitHub draft receipt before declaring success.",
+      "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "os_artifact_pr": 555,
@@ -6888,7 +6888,223 @@
         "os_measured_only_protected_run": 51170973685,
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
-        "cloud_recovery_review": {"owner":"Amar / Codex cloud recovery","branch":"rovor/unblock-24-7-workforce","updated_at":"2026-12-22T21:17:10.744Z","scope":"Isolated draft only, D1 recovery, static routing, checkpoints, employee tools and measured HUD state. Preserve active dispatch ownership and outstanding job.","acceptance":"SQLite and worker checks, no paid fallback or duplicate effects","next_update":"Draft PR verification and handoff"}
+        "product_scope_register": {
+          "revision": "2026-12-22-r2",
+          "scope": "Owner-approved product direction; verification states remain separate from implementations. Ordered gates, not parallel claims. Do not replace or restart active task.",
+          "roadmap": [
+            {
+              "gate": "P0 / hosted foundation",
+              "features": [
+                [
+                  "cloud-runtime",
+                  "Persistent Mac-free daemon, state and private gateway",
+                  "deployed; productive runtime unverified",
+                  "fresh hosted job and restart receipt without personal device"
+                ],
+                [
+                  "free-routes",
+                  "Verified production-compatible free account routes and capability-based rotation; trial routes isolated",
+                  "one route admitted; successful hosted inference unverified",
+                  "exact eligible model, account binding, positive tokens, $0 receipt; bounded cooldown and STOP"
+                ],
+                [
+                  "capacity",
+                  "Accurate provider/model request/token/spend/reset readings; shared quotas once, no blank gauges",
+                  "measured-only UI deployed; provider coverage incomplete",
+                  "current exact account and model evidence with source/time, no estimates presented as limits"
+                ],
+                [
+                  "chat",
+                  "Usable hosted Ask interface, exact model picker, conversations, stream/cancel/export",
+                  "UI exists; bootstrap employee-only",
+                  "authorized cloud chat returns real response and exact receipt"
+                ],
+                [
+                  "queue",
+                  "One durable scheduler, task claims, dependencies, recurring objectives, automatic refill and bounded retries",
+                  "partial",
+                  "fresh useful job claims, resumes and completes without duplicate"
+                ],
+                [
+                  "policy",
+                  "Role-specific least privilege, persistent STOP, no paid fallback, budget and hosting protection",
+                  "partial",
+                  "authorized/denied action tests and actual cloud spend boundaries"
+                ],
+                [
+                  "patch",
+                  "Repository read/edit, tests, Walter review and scoped draft PR",
+                  "partial",
+                  "one real employee-created draft PR with provenance, no auto merge"
+                ]
+              ]
+            },
+            {
+              "gate": "P1 / execution and operations",
+              "features": [
+                [
+                  "tools",
+                  "Controlled tool executor independent of model provider",
+                  "partial; fixed-target cloud website tool deployed and persisted actual HTTP receipt; metadata extraction limited by response size; autonomous model tool dispatch unverified",
+                  "real tool result with permission, receipt, bounded timeout and STOP"
+                ],
+                [
+                  "terminal",
+                  "Isolated Linux terminal, packages, builds, tests, artifact capture",
+                  "unverified",
+                  "sandboxed allowlisted command succeeds without access to runtime secrets"
+                ],
+                [
+                  "browser",
+                  "Cloud browser navigation, screenshots, QA and public web research",
+                  "unverified",
+                  "bounded real browser/research result with source and artifact receipt"
+                ],
+                [
+                  "google",
+                  "Durable scoped OAuth, mail drafts, Drive, Docs, Sheets, Calendar, People, Analytics, Search Console, approved YouTube publishing",
+                  "unverified",
+                  "authorized cloud operations, refresh, no routine sign-in; external sends require approval"
+                ],
+                [
+                  "storage",
+                  "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery",
+                  "TeraBox local only; official refresh rotation retains original 30-day expiry; not suitable as sole unattended primary. Persistent Google Drive authorization pending.",
+                  "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
+                ],
+                [
+                  "website",
+                  "Actual website inspection, repository edits, previews, QA, Netlify owner-approved publishing and rollback",
+                  "partial; real public website cloud HTTP 200 receipt; page exceeded bounded inspection size; previews/publishing/rollback unverified",
+                  "verified preview and approved release with rollback path"
+                ],
+                [
+                  "media",
+                  "Image generation/editing (Pillow/ImageMagick), audio, video editing/FFmpeg, Remotion, Blender/3D, generation provider capability routing",
+                  "unverified",
+                  "real media files and exact usage/cost, approved storage export; no device requirement"
+                ],
+                [
+                  "specialists",
+                  "Walter, Gus, Mike, Jesse, Gale, Jane, Saul, Hank persistent role profiles and tool permissions",
+                  "partial",
+                  "role-specific tasks, handoffs, review and resumed work"
+                ],
+                [
+                  "knowledge",
+                  "Company, department, employee, project, assignment and owner-approved memory",
+                  "unverified",
+                  "retrieval of authorized relevant knowledge and persistent handoff, no secret disclosure"
+                ],
+                [
+                  "automation",
+                  "Visual/plain-language workflow builder, branches, dependencies, schedules, approval gates, retry budgets and versions",
+                  "unverified",
+                  "recurring multi-step task completes and resumes independently"
+                ],
+                [
+                  "agent-integration",
+                  "Hermes, n8n and Open WebUI compatibility or deliberate consolidation; no production local dependency",
+                  "local components observed; cloud integration unverified",
+                  "one supported cloud execution path, no duplicate scheduler"
+                ],
+                [
+                  "resource",
+                  "Real compute/storage/bandwidth/inference limits, health, costs, degraded state and notifications",
+                  "partial",
+                  "measured resources and hard guardrails, no surprise spend"
+                ]
+              ]
+            },
+            {
+              "gate": "P2 / complete usable private operating system",
+              "features": [
+                [
+                  "unified",
+                  "One canonical protected entry point and backend; progressive owner/management/developer layers",
+                  "partial",
+                  "no redundant credential entry or competing control planes"
+                ],
+                [
+                  "projects",
+                  "Business projects, milestones, priorities, deadlines, assignments and dependencies",
+                  "partial",
+                  "owner creates project and opens its delivered artifacts"
+                ],
+                [
+                  "approval",
+                  "Universal approval inbox across code, media, email, publishing and file changes",
+                  "partial",
+                  "scoped review and safe revision or authorized action, immutable receipt"
+                ],
+                [
+                  "workspace",
+                  "Adaptive native-style desktop and phone layout, multiple windows/tabs, dock, split view, keyboard shortcuts, drag/drop",
+                  "partial",
+                  "responsive keyboard/touch journeys and restored workspace state"
+                ],
+                [
+                  "search",
+                  "Universal find across employee, model, conversation, project, job, file and review",
+                  "partial file/model search",
+                  "one query returns real authorized records"
+                ],
+                [
+                  "voice",
+                  "Voice and natural-language task commands with explicit effect",
+                  "unverified",
+                  "voice or typed instruction produces scoped approved job"
+                ],
+                [
+                  "activity",
+                  "Live progress, chronological activity, exact receipts, notifications and daily briefing",
+                  "partial",
+                  "real job transitions, persistent work, meaningful alert only"
+                ],
+                [
+                  "versioning",
+                  "Project and artifact version history, revision workflow, recovery and export",
+                  "partial",
+                  "retry/restore preserves original and passes digest"
+                ],
+                [
+                  "studio",
+                  "Creative and video timeline, source assets, prompts/scripts, storyboard, audio/captions, revision and vertical/final export",
+                  "unverified",
+                  "end-to-end editable media project"
+                ],
+                [
+                  "business",
+                  "Website agency, software products, research, marketing, CRM/support drafts and scheduled content",
+                  "unverified",
+                  "end-to-end approved business task yields real deliverable"
+                ],
+                [
+                  "access",
+                  "Invite-only employee role access, revocation and least-privileged security",
+                  "partial owner private",
+                  "server prevents unauthorized access/secret extraction and owner-only actions"
+                ],
+                [
+                  "recovery",
+                  "Self-diagnosis, restart checkpoints, safe recovery and no repeated failed tests",
+                  "partial",
+                  "provider, worker, storage, credential and release failures recover within policy"
+                ]
+              ]
+            }
+          ],
+          "storage_research": {
+            "source": "https://www.terabox.com/integrations/docs/chinese",
+            "finding": "Official access token validity two days; refresh token validity 30 days; single-use rotation does not extend original refresh expiry. Do not make archive auth a hard dependency for production."
+          }
+        },
+        "os_website_tool_pr": 560,
+        "os_website_tool_merge": "eeb26c189b72b8a3a535a186f7f0dbf2e7302d39",
+        "os_website_tool_protected_run": 51174073075,
+        "os_website_tool_deploy_job": 158051725898,
+        "os_website_tool_note": "Protected deploy succeeded: authenticated cloud public-home inspection returned HTTP 200 and persisted a receipt; body exceeded bounded inspection limit. Metadata extraction incomplete. No inference or publishing; native hosted contact fresh, zero model calls/receipts.",
+        "cloud_recovery_review": {"owner":"Amar / Codex cloud recovery","branch":"rovor/unblock-24-7-workforce","updated_at":"2026-12-22T21:31:13.894Z","scope":"Isolated draft only, D1 recovery, static routing, checkpoints, employee tools and measured HUD state. Preserve active dispatch ownership and outstanding job.","acceptance":"SQLite and worker checks, no paid fallback or duplicate effects","next_update":"Draft review open pending hosted credentials, DNS, sandbox and release CI. No production replay.","evidence":"Node 24 hosted D1, lease, STOP, state and draft gateway tests on macOS. No production inference or deployment."}
       }
     }
   ]

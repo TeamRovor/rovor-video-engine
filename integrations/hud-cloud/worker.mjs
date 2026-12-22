@@ -1,7 +1,7 @@
-import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
+import {hostedReport,exactHostedLimits,usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
-import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';
+import {cloudGroqStatus} from './groq-cloud-chat.mjs';
 import {probeGroqCatalogue} from './groq-quota-monitor.mjs';
 import {submitIdea,listIdeas} from './idea-inbox.mjs';
 import {submitDiscovery,discoveryStatus} from './discovery-inbox.mjs';
@@ -11,12 +11,12 @@ import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
 import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from './github-patch-gateway.mjs';
-import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
+import {cloudGeminiModels,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
   from './approved-workforce.mjs';
-import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';
+import {recordHostedContact} from './hosted-bootstrap.mjs';
+import {heartbeat,policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -332,49 +332,115 @@ export async function latest(db, period, now = Date.now()) {
     snapshot: expireQuota(JSON.parse(row.body), now)};
 }
 
-const CHAT_MODELS = ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/qwen/qwen2.5-coder-32b-instruct',
-  '@cf/mistralai/mistral-small-3.1-24b-instruct', '@cf/google/gemma-3-12b-it', '@cf/meta/llama-3.1-8b-instruct'];
-const CHAT_SYSTEM = 'You are ROVOR, the assistant inside the Rovor Digital HUD. You can answer questions only. You cannot launch employees, commit code, schedule jobs, or perform background tasks. Never claim an action is running or completed without a real tool receipt. Never promise to deliver work in an hour or later. Be concise, precise, and explicitly acknowledge limitations.';
+async function hudState(env,now){
+  const db=env.DB;
+  const [hosted,work,providers,...windows]=await Promise.all([
+    hostedUsageSnapshot(db,now),workforceStatus(db,now,true),catalogBridgeStatus(env,now).catch(()=>null),
+    ...['24h','1h','1m'].map(period=>latest(db,period,now).catch(()=>null))
+  ]);
+  const limits=exactHostedLimits({at:hosted.observed_at,rows:hosted.providers},now);
+  const periods=Object.fromEntries(windows.map((w,i)=>[['24h','1h','1m'][i],w?.snapshot?
+    {...w.snapshot,transport:{connection:w.connection,received_at:w.received_at}}:null]));
+  return {observed_at:new Date(now).toISOString(),workforce:work.status===200?work.body:null,
+    hosted:{...hosted,providers:hosted.providers.map(p=>({...p,limits:limits.filter(q=>q.id===p.provider)}))},
+    limits,periods,providerCatalog:providers};
+}
 
-async function chat(request, env, now, fetcher = fetch) {
-  if (request.headers.get('Origin') !== new URL(request.url).origin) return response(403, {error: 'origin_denied'});
-  let body; try { body = await boundedJSON(request); } catch { return response(400, {error: 'invalid_chat'}); }
-  if(body?.model===GROQ_CLOUD_ROUTE)return cloudGroqChat(body,env,env.DB,now,fetcher);
-  if (!env.AI) return response(503, {error: 'chat_not_configured'});
-  if (!CHAT_MODELS.includes(body.model) || !Array.isArray(body.messages)) return response(400, {error: 'model_not_available'});
-  const messages = body.messages.slice(-20)
-    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-    .map(m => ({role: m.role, content: m.content.slice(0, 6000)}));
-  if (!messages.length) return response(400, {error: 'invalid_chat'});
-  let system = CHAT_SYSTEM;
-  if (body.context === true) {
-    try {
-      const live = await latest(env.DB, '24h', now);
-      system += ' Latest recorded HUD telemetry (may be stale; say so if connection is not fresh): ' + JSON.stringify(live).slice(0, 6000);
-    } catch {}
+async function recordSample(db,body,now){
+  const data=hostedReport(body?.report,now);
+  const {quota_at,analytics_requests,listed_models}=body||{};
+  if(!data||data.at>now+5000||now-data.at>300000||
+    ![quota_at,analytics_requests,listed_models].every(x=>x===null||Number.isSafeInteger(x)&&x>=0)||
+    quota_at>now+5000)return {status:400,body:{accepted:false}};
+  await db.batch([
+    db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report WHERE excluded.observed_at>observed_at').bind(data.at,JSON.stringify(data)),
+    db.prepare('INSERT INTO hud_native_sampling VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,quota_at=excluded.quota_at,analytics_requests=excluded.analytics_requests,listed_models=excluded.listed_models WHERE excluded.observed_at>observed_at').bind(data.at,quota_at,analytics_requests,listed_models)
+  ]);
+  return {status:200,body:{accepted:true}};
+}
+
+// A deliberately narrow, real web tool. No model call, browser credential,
+// arbitrary URL, proxy, raw HTML export, script execution or external write.
+// The first approved website is the user's existing public company home.
+const WEBSITE_TOOL_URL='https://rovordigital.com/';
+const WEBSITE_TOOL_HOSTS=new Set(['rovordigital.com','www.rovordigital.com']);
+const WEBSITE_TOOL_INTERVAL=15*60000,WEBSITE_TOOL_MAX_BYTES=512*1024;
+const websiteTarget=u=>u.protocol==='https:'&&WEBSITE_TOOL_HOSTS.has(u.hostname)&&!u.port&&
+ !u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash;
+const textOne=(v,max=180)=>String(v||'').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
+/** Read the fixed public home, without transmitting company secrets or running HTML.
+ *  Metadata is observable HTML evidence only, not a rendered-browser QA verdict. */
+export async function inspectPublicWebsite(send=fetch,now=Date.now()){
+ let url=new URL(WEBSITE_TOOL_URL);
+ const base={source:'rovor_public_website_tool',tool:'website.inspect_home',requested_url:WEBSITE_TOOL_URL,
+  observed_at:now};
+ const finish=(fields)=>({...base,final_url:url.href,...fields});
+ try{
+  for(let i=0;i<2;i++){
+   const r=await send(url.href,{method:'GET',redirect:'manual',headers:{Accept:'text/html,application/xhtml+xml'},
+    signal:AbortSignal.timeout(8000)});
+   if(r.redirected){await r.body?.cancel().catch(()=>{});return finish({state:'redirect_rejected',http_status:r.status});}
+   if([301,302,303,307,308].includes(r.status)){
+    const target=r.headers.get('location');await r.body?.cancel().catch(()=>{});
+    let next;try{next=new URL(target||'',url);}catch{}
+    if(i===1||!next||!websiteTarget(next)||next.href===url.href)return finish({state:'redirect_rejected',http_status:r.status});
+    url=next;continue;
+   }
+   if(!r.ok){await r.body?.cancel().catch(()=>{});return finish({state:'http_error',http_status:r.status});}
+   const kind=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+   if(!['text/html','application/xhtml+xml'].includes(kind)){
+    await r.body?.cancel().catch(()=>{});return finish({state:'not_html',http_status:r.status});}
+   if(Number(r.headers.get('content-length'))>WEBSITE_TOOL_MAX_BYTES){
+    await r.body?.cancel().catch(()=>{});return finish({state:'body_too_large',http_status:r.status});}
+   const reader=r.body?.getReader();if(!reader)return finish({state:'unavailable',http_status:r.status});
+   let size=0,chunks=[];
+   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;
+    if(size>WEBSITE_TOOL_MAX_BYTES){await reader.cancel();return finish({state:'body_too_large',http_status:r.status});}
+    chunks.push(value);
+   }}finally{reader.releaseLock();}
+   const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+   const html=new TextDecoder().decode(bytes),title=textOne(/<title(?:\s[^>]*)?>([^<]{0,1000})<\/title\s*>/i.exec(html)?.[1]);
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+   const meta=(name)=>new RegExp('<meta\\b[^>]*\\bname\\s*=\\s*["\']?'+name+'(?:["\'\\s/>])','i').test(html);
+   return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,title:title||null,
+    description_tag:meta('description'),viewport_tag:meta('viewport'),
+    canonical_tag:/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(html),
+    anchor_elements:(html.match(/<a(?:\s|>)/gi)||[]).length});
   }
-  let upstream;
-  try { upstream = await env.AI.run(body.model, {messages: [{role: 'system', content: system}, ...messages], stream: true, max_tokens: 1024}); }
-  catch { return response(502, {error: 'chat_upstream_failed'}); }
-  // Workers AI streams {"response": "..."}; the HUD client reads OpenAI-style deltas.
-  const dec = new TextDecoder(), enc = new TextEncoder(); let buf = '';
-  const out = upstream.pipeThrough(new TransformStream({
-    transform(chunk, ctl) {
-      buf += dec.decode(chunk, {stream: true});
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        if (!line.startsWith('data:')) continue;
-        const data = line.slice(5).trim();
-        if (data === '[DONE]') { ctl.enqueue(enc.encode('data: [DONE]\n\n')); continue; }
-        try {
-          const j = JSON.parse(data), piece = j.response ?? j.choices?.[0]?.delta?.content;
-          if (typeof piece === 'string' && piece) ctl.enqueue(enc.encode('data: ' + JSON.stringify({choices: [{delta: {content: piece}}]}) + '\n\n'));
-        } catch {}
-      }
-    }
-  }));
-  return new Response(out, {headers: {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
+ }catch{return finish({state:'unavailable',http_status:null});}
+ return finish({state:'unavailable',http_status:null});
+}
+async function latestWebsiteInspection(db,now){
+ const row=await db.prepare('SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts ORDER BY started_at DESC LIMIT 1').first();
+ if(!row)return {source:'rovor_website_receipts',receipt:null,in_progress:false};
+ const busy=row.finished_at==null&&row.started_at>now-WEBSITE_TOOL_INTERVAL;
+ const saved=row.finished_at==null?await db.prepare('SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1').first():row;
+ if(!saved)return {source:'rovor_website_receipts',receipt:null,in_progress:busy};
+ const result=JSON.parse(saved.report);
+ return {source:'rovor_website_receipts',in_progress:busy,receipt:{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,actor:saved.actor,result}};
+}
+async function websiteWorkerAllowed(db,now){
+ const enabled=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
+ const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ return enabled?.enabled===1&&plan?.active===1&&Number.isSafeInteger(plan.expires_at)&&plan.expires_at>now;
+}
+async function runWebsiteInspection(db,actor,now,send){
+ const id=crypto.randomUUID(),wallStarted=Date.now(),clock=()=>now+Math.max(0,Date.now()-wallStarted);
+ // Atomic lease. Repeated button clicks, retries, parallel requests and
+ // redeploy verification reuse the last observation, even on HTTP failure.
+ const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor)
+  SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE started_at>?)`)
+  .bind(id,now,actor,now-WEBSITE_TOOL_INTERVAL).run();
+ if(claim.meta?.changes!==1)return {...await latestWebsiteInspection(db,now),reused:true};
+ const report=actor==='worker'&&!await websiteWorkerAllowed(db,clock())?
+  {source:'rovor_public_website_tool',tool:'website.inspect_home',requested_url:WEBSITE_TOOL_URL,final_url:WEBSITE_TOOL_URL,observed_at:clock(),state:'stopped_before_fetch',http_status:null}:
+  await inspectPublicWebsite(send,clock());
+ const save=await db.prepare(`UPDATE hud_website_tool_receipts SET finished_at=?,report=?
+  WHERE id=? AND finished_at IS NULL`).bind(clock(),JSON.stringify(report),id).run();
+ if(save.meta?.changes!==1)throw Error('website_tool_receipt_unconfirmed');
+ const result=await latestWebsiteInspection(db,now);
+ if(result.receipt?.id!==id)throw Error('website_tool_readback_unconfirmed');
+ return {...result,reused:false};
 }
 
 export async function handle(request, env, now = Date.now(), fetcher = fetch) {
@@ -403,15 +469,14 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     return new Response(null,{status:204,headers});
   }
   if(url.pathname.startsWith('/api/hud/hosted-worker/')){
-    // Companion can only perform the employee transport/bootstrap. The broad
-    // writer token remains in Cloudflare, never in Railway or a browser.
+    // Compatibility path for the previously registered console, without key issuance.
     try{
       if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
       const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
-      if(op==='bootstrap'||op==='activate'){
-        const result=op==='bootstrap'?await prepareBootstrap(env,body,now,fetcher):await activateBootstrap(env,body,now);
-        return response(result.status,result.body);
+      if(op==='tools/website-inspect'){
+        const inner=new Request(url.origin+'/api/hud/workforce/tools/website-inspect',{method:'POST',headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
+        return await handle(inner,env,now,fetcher);
       }
       const allowed=new Set(['policy','claim','authorize','retry','result']);
       if(!allowed.has(op))return response(404,{error:'unknown_private_worker_operation'});
@@ -436,14 +501,14 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   // Only the existing distinct server-held writer token can enqueue/dispatch
   // immutable canonical jobs or change STOP. Browser readers cannot.
   const workforceWriter = request.method === 'POST' &&
-    ['/api/hud/workforce/intake','/api/hud/workforce/tick','/api/hud/workforce/control','/api/hud/workforce/github-patch','/api/hud/workforce/repo-catchup/refresh','/api/hud/workforce/hosted/policy','/api/hud/workforce/hosted/claim','/api/hud/workforce/hosted/authorize','/api/hud/workforce/hosted/retry','/api/hud/workforce/hosted/result'].includes(url.pathname);
-  // A separate writer-only channel allows the Mac to report its available
+    ['/api/hud/workforce/intake','/api/hud/workforce/tick','/api/hud/workforce/control','/api/hud/workforce/github-patch','/api/hud/workforce/repo-catchup/refresh','/api/hud/workforce/hosted/draft-pr','/api/hud/workforce/hosted/heartbeat','/api/hud/workforce/hosted/sample','/api/hud/workforce/hosted/policy','/api/hud/workforce/hosted/claim','/api/hud/workforce/hosted/authorize','/api/hud/workforce/hosted/retry','/api/hud/workforce/hosted/result','/api/hud/workforce/tools/website-inspect'].includes(url.pathname);
+  // A separate writer-only channel allows the private worker to report its available
   // routes and execute explicitly submitted chat requests via outbound polling.
   const chatWriter = request.method === 'POST' &&
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -464,7 +529,26 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   // Misconfiguration must not turn viewer credentials into writer credentials.
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
+    if(url.pathname==='/api/hud/tools/website'&&!url.search){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      return response(200,await latestWebsiteInspection(env.DB,now));
+    }
+    if(['/api/hud/owner/website-inspect','/api/hud/workforce/tools/website-inspect'].includes(url.pathname)){
+      if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
+      const isOwner=url.pathname==='/api/hud/owner/website-inspect';
+      if(isOwner){
+        if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      }else{
+        if(request.headers.has('Origin'))return response(403,{error:'origin_denied'});
+        if(!await websiteWorkerAllowed(env.DB,now))
+          return response(409,{error:'stopped_or_standing_inactive'});
+      }
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
+      if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).length!==0)return response(400,{error:'invalid_tool_request'});
+      return response(200,await runWebsiteInspection(env.DB,isOwner?'owner':'worker',now,fetcher));
+    }
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
+    if(request.method==='GET'&&url.pathname==='/api/hud/state')return response(200,await hudState(env,now));
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&!url.search){
       const hosted=await hostedUsageSnapshot(env.DB,now);
       return hosted?response(200,hosted):response(404,{error:'cloudflare_only'});
@@ -506,7 +590,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       catch { return response(400, {error:'invalid_chat_catalog'}); }
     }
     if (request.method === 'POST' && url.pathname === '/api/hud/chat/claim')
-      return response(200, await claimChat(env.DB, now));
+      return response(200,env.ROVOR_HOSTED_WORKFORCE==='1'?await claimChat(env.DB,now):{job:null});
     if (request.method === 'POST' && url.pathname.startsWith('/api/hud/chat/result/')) {
       let data; try { data = await boundedJSON(request); } catch { return response(400, {error:'invalid_chat_result'}); }
       const result = await finishChat(env.DB, url.pathname.slice('/api/hud/chat/result/'.length), data, now);
@@ -602,7 +686,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       return response(result.status,result.body);
     }
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
-      const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB));return response(result.status,result.body);
+      const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1');return response(result.status,result.body);
     }
     // A saved output is a real private file, not a new inference, verdict, or
     // public share. Require the exact immutable digest in the request and
@@ -669,7 +753,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_operation'});}
       const operation=url.pathname.split('/').at(-1);
       let result;
-      if(operation==='policy')result=await policyResponse(env,now);
+      if(operation==='policy'){result=await policyResponse(env,now);await recordHostedContact(env.DB,now);}
+      else if(operation==='draft-pr'){
+        if(env.ROVOR_HOSTED_WORKFORCE!=='1')return response(409,{error:'hosted_disabled'});
+        return response(200,await githubPatchTick(env,now,fetcher));
+      }
+      else if(operation==='heartbeat')result=await heartbeat(env,body,now);
+      else if(operation==='sample')result=await recordSample(env.DB,body,now);
       else if(operation==='claim')result=await claimHosted(env,body,now,fetcher);
       else if(operation==='authorize')result=await authorizeHosted(env,body,now);
       else if(operation==='retry')result=await retryHosted(env,body,now);
@@ -688,7 +778,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     if (request.method === 'POST' && url.pathname === '/api/hud/gemini/chat') {
       if (request.headers.get('Origin') !== url.origin) return response(403,{error:'origin_denied'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_gemini_chat'});}
-      return cloudGeminiChat(body,env,now);
+      return response(410,{error:'use_hosted_chat_submit'});
     }
     // Writer-only, durable GitHub evidence intake. Unlike browser ideas,
     // it requires the existing private writer credential, not a reader cookie.
@@ -731,7 +821,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       return response(result.status,result.body);
     }
     if (request.method === 'GET' && url.pathname === '/api/chat/models')
-      return response(200,{models:[...(env.AI?CHAT_MODELS:[]),...(groqCloudReady(env,now)?[GROQ_CLOUD_ROUTE]:[])]});
+      return response(200,await relayCatalog(env.DB,now));
     if (request.method === 'GET' && url.pathname === '/api/chat/groq/status') {
       // Explicit read-only refresh, D1-throttled once per minute across clients.
       // It reads the pinned model catalogue only; never triggers paid inference.
@@ -741,7 +831,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       }
       return response(200,await cloudGroqStatus(env,env.DB,now));
     }
-    if (request.method === 'POST' && url.pathname === '/api/chat') return chat(request, env, now, fetcher);
+    if (request.method === 'POST' && url.pathname === '/api/chat') return response(410,{error:'use_hosted_chat_submit'});
     if (url.pathname === '/api/hud/gemini/project-quota') {
       if (request.method !== 'GET') return response(405, {error: 'method_not_allowed'});
       // Reader auth has already been validated; NEVER expose secrets or proxy arbitrary URLs.
@@ -832,7 +922,7 @@ export default {
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
         if(gate?.enabled===1)await refreshCatalogBridge(env,Date.now());
       },
-      patch:()=>githubPatchTick(env,Date.now())
+      patch:()=>env.ROVOR_HOSTED_WORKFORCE==='1'?undefined:githubPatchTick(env,Date.now())
     });
   }
 };
