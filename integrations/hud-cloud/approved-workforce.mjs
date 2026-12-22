@@ -176,9 +176,9 @@ export async function refillDiscovery(db,series,now){
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
-   AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)<?`)
+   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
-   series.approved_at,series.source_commit,now,job.task_id,MAX_PENDING_REVIEWS,now-DAY,MAX_DAILY).run();
+   series.approved_at,series.source_commit,now,job.task_id,MAX_PENDING_REVIEWS,now-DAY,now-DAY,MAX_DAILY).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
 }
 
@@ -218,6 +218,10 @@ export async function status(db,now=Date.now(),hosted=false){
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();
+  // Each authorized 429 rotation is an additional bounded attempt.
+  const retry=await db.prepare('SELECT COUNT(*) AS n,MIN(rejected_at) oldest FROM hud_hosted_workforce_rejections WHERE rerouted=1 AND rejected_at>=?').bind(now-DAY).first();
+  counts.rolling_attempts+=retry.n;
+  if(Number.isSafeInteger(retry.oldest))counts.oldest_attempt=Number.isSafeInteger(counts.oldest_attempt)?Math.min(counts.oldest_attempt,retry.oldest):retry.oldest;
   const fresh=await db.prepare(`SELECT COUNT(*) n FROM hud_auto_discovery_inbox d
     WHERE d.created_at>=? AND d.created_at<=?
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
@@ -307,8 +311,8 @@ export async function selectPreflightJob(db,plan,now,checkFreshness){
     WHERE state='queued'
     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)<?
-    ORDER BY CASE WHEN id LIKE 'wr-%' THEN 0 ELSE 1 END,created_at,id LIMIT 1`).bind(now-DAY,MAX_DAILY).first();
+    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?
+    ORDER BY CASE WHEN id LIKE 'wr-%' THEN 0 ELSE 1 END,created_at,id LIMIT 1`).bind(now-DAY,now-DAY,MAX_DAILY).first();
   if(!candidate)break;
   if(!candidate.id.startsWith('gc-rec-')){next=candidate;break;}
   const evidence=await checkFreshness(candidate.task_id);
@@ -361,8 +365,8 @@ export async function tick(env,now=Date.now(),send=fetch){
     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)<?
-    RETURNING id,prompt`).bind(now,next.id,now-DAY,MAX_DAILY).first();
+    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1))<?
+    RETURNING id,prompt`).bind(now,next.id,now-DAY,now-DAY,MAX_DAILY).first();
   if(!claim)return {status:200,body:{state:'idle_or_safety_limited',dispatched:0}};
   // STOP can change while admission reads model health or D1 claims the job.
   // Re-read the persistent gate AFTER claiming, immediately before inference.
