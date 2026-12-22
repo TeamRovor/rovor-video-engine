@@ -37,12 +37,17 @@ const url='http://127.0.0.1:8765/design/hud/prototypes/workspace-lab.html';
     if(w<=620){const bounds=await page.locator('#inspector').boundingBox();assert(bounds.y< h-90,JSON.stringify(bounds));}
     assert.match(await page.locator('.ma-inspector-state').innerText(),/0 logged calls/);
     assert.equal(await page.locator('.ma-stat').filter({hasText:'Logged success rate'}).locator('strong').innerText(),'—');
-    await page.locator('#fixture-state').selectOption('Stale');assert.match(await page.locator('.ma-freshness').innerText(),/No fresh evidence/);
+    await page.locator('#fixture-state').selectOption('Stale');assert.match(await page.locator('.ma-freshness').innerText(),/Saved log · dated/);
+    assert.equal(await page.locator('.ma-hub-value').innerText(),'8/9');
+    await page.locator('#fixture-state').selectOption('Missing');assert.match(await page.locator('.ma-freshness').innerText(),/No reported evidence/);
     assert.equal(await page.locator('.ma-hub-value').innerText(),'—');
     assert.equal(await page.locator('.ma-node[aria-pressed=true] .ma-node-name').textContent(),'NVIDIA');
     assert.equal(await page.locator('.ma-inspector-stats .ma-stat strong').first().innerText(),'—');
     await page.locator('#fixture-state').selectOption('Partial');assert.equal(await page.locator('.ma-inspector-stats .ma-stat strong').last().innerText(),'—');
     await page.locator('#fixture-state').selectOption('Fresh');
+    const groq=page.locator(w<=350?'.ma-row':'.ma-node').filter({hasText:'Groq'});await groq.click();
+    assert.match(await page.locator('.ma-limit-value').innerText(),/989 \/ 1,000 left/);
+    await gpu.click();
     await page.locator('.ma-inspector-open').click();assert.equal(await page.locator('body').getAttribute('data-variant'),'studio');assert.equal(await page.locator('.ma-row[aria-pressed=true] .ma-row-name').innerText(),'NVIDIA');
     await page.locator('#ask').click();assert.equal(await page.locator('#lab-dialog').isVisible(),true);await page.keyboard.press('Escape');assert.equal(await page.locator('#lab-dialog').isVisible(),false);assert.equal(await page.evaluate(()=>document.activeElement.id),'ask');
     assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);assert.deepEqual(external,[]);

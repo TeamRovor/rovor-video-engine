@@ -1,16 +1,22 @@
-import {mountAtlas,PROVIDERS,deriveAtlas,showCount} from '../../../dashboard/command-center/native-v8-9/mission-atlas.mjs';
+import {mountAtlas,PROVIDERS,deriveHostedAtlas,showCount} from '../../../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 const $=id=>document.getElementById(id);
 const sample=[26,11,0,7,14,23,3,1,9]; // synthetic QA fixture, deliberately zero in one slot
 function report(mode){
- const t=Date.now()-(mode==='Stale'?120000:500);
- return {observed_at:t,coverage:mode==='Partial'?'partial':'complete',
-  providers:PROVIDERS.map((p,i)=>({id:p.id,configured:i!==2,attempts:sample[i],successes:Math.max(0,sample[i]-Math.min(sample[i],i%3))}))};
+ if(mode==='Missing')return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:null,providers:[]};
+ const t=Date.now()-(mode==='Stale'?1200000:500);
+ return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,
+  observed_at:t,providers:PROVIDERS.filter(p=>mode!=='Partial'||p.id!=='huggingface').map(p=>{
+   const i=PROVIDERS.findIndex(x=>x.id===p.id);
+   return {provider:p.id==='cloudflare'?'cloudflare-ai':p.id,calls:sample[i],
+    ok:Math.max(0,sample[i]-Math.min(sample[i],i%3)),tokens:sample[i]*70,limits:p.id==='groq'?
+    [{key:'requests_per_day',total:1000,left:989,used:11,reset:Date.now()+3600000,currency:null}]:[]};
+  })};
 }
 const atlas=mountAtlas($('atlas'),{inspector:$('inspector'),
  onSelect(){if(matchMedia('(max-width:620px)').matches)$('inspector').scrollIntoView({block:'start'});},
  onInspect(id){setVariant('studio');atlas.select(id);$('inspector').scrollIntoView({block:'nearest'});}});
 function update(){
- const data=report($('fixture-state').value);const result=deriveAtlas(data);
+ const data=report($('fixture-state').value);const result=deriveHostedAtlas(data);
  atlas.update(data);
  $('metric-calls').textContent=showCount(result.attempts);
  $('metric-other').textContent=result.attempts===null?'—':showCount(result.attempts-result.successes);

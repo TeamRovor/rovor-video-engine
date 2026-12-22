@@ -12,8 +12,8 @@ export const PROVIDERS = Object.freeze([
 const MAX_AGE_MS=90000;
 const validCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
 const byId=new Map(PROVIDERS.map(p=>[p.id,p]));
-const unknown=()=>({fresh:false,coverage:'unknown',observedAt:null,attempts:null,successes:null,active:null,
-  rows:PROVIDERS.map(p=>({...p,configured:null,attempts:null,successes:null,share:null,state:'unknown'}))});
+const unknown=()=>({fresh:false,coverage:'unknown',source:null,observedAt:null,attempts:null,successes:null,active:null,reported:0,
+  rows:PROVIDERS.map(p=>({...p,configured:null,attempts:null,successes:null,tokens:null,limits:[],share:null,state:'unknown'}))});
 
 /** Input shape matches readHomeUsage()'s output after its source validation. */
 export function deriveAtlas(report,now=Date.now()){
@@ -30,12 +30,49 @@ export function deriveAtlas(report,now=Date.now()){
   const attempts=[...seen.values()].reduce((n,p)=>n+p.attempts,0);
   const successes=[...seen.values()].reduce((n,p)=>n+p.successes,0);
   const active=[...seen.values()].filter(p=>p.attempts>0).length;
-  return {fresh:true,coverage:report.coverage,observedAt:report.observed_at,attempts,successes,active,
+  return {fresh:true,coverage:report.coverage,source:'normalized_observed_log',observedAt:report.observed_at,attempts,successes,active,reported:9,
     rows:PROVIDERS.map(p=>{
       const observed=seen.get(p.id);
       return {...p,configured:observed.configured,attempts:observed.attempts,successes:observed.successes,
-        share:report.coverage==='complete'&&attempts>0?observed.attempts/attempts:null,
+        tokens:null,limits:[],share:report.coverage==='complete'&&attempts>0?observed.attempts/attempts:null,
         state:observed.attempts===0?'zero':'recorded'};
+    })};
+}
+// Exact contract of the authenticated hosted-only usage endpoint.
+// Missing connections remain null even when another provider has measured zero.
+const limitUnits={groq:{requests_per_day:'Requests / day',tokens_per_minute:'Tokens / minute'},
+  cloudflare:{neurons:'Estimated neurons / day'},mistral:{'API Budget':'API budget'}};
+export function deriveHostedAtlas(report,now=Date.now()){
+  if(report?.source!=='hosted_omniroute_saved_usage'||report.window!=='retained_current_connections'||
+     report.connection_checks_excluded!==true||!Number.isSafeInteger(report.observed_at)||
+     report.observed_at<1e12||report.observed_at>now+60000||
+     !Array.isArray(report.providers)||report.providers.length<1||report.providers.length>9)return unknown();
+  const seen=new Map();
+  for(const p of report.providers){
+    const id=p?.provider==='cloudflare-ai'?'cloudflare':p?.provider;
+    if(!byId.has(id)||seen.has(id)||![p.calls,p.ok,p.tokens].every(validCount)||p.ok>p.calls||
+       !Array.isArray(p.limits)||p.limits.length>2)return unknown();
+    const limits=[],keys=new Set();
+    for(const q of p.limits){
+      if(!Object.hasOwn(limitUnits[id]||{},q?.key)||keys.has(q.key)||
+         ![q.used,q.total,q.left].every(n=>Number.isFinite(n)&&n>=0&&n<1e15)||q.total===0||q.left>q.total||
+         (q.key==='API Budget'?!/^[A-Z]{3}$/.test(q.currency||''):q.currency!==null)||
+         (q.reset!==null&&(!Number.isSafeInteger(q.reset)||q.reset<0||q.reset>8640000000000000)))return unknown();
+      keys.add(q.key);limits.push({label:limitUnits[id][q.key],used:q.used,total:q.total,left:q.left,
+        currency:q.currency,reset:q.reset,expired:q.reset!==null&&q.reset<=now});
+    }
+    seen.set(id,{attempts:p.calls,successes:p.ok,tokens:p.tokens,limits});
+  }
+  const sum=key=>[...seen.values()].reduce((n,p)=>n+p[key],0);
+  const attempts=sum('attempts'),successes=sum('successes'),reported=seen.size;
+  const fresh=now-report.observed_at<=900000;
+  return {fresh,coverage:reported===9?'complete':'partial',source:report.source,observedAt:report.observed_at,
+    attempts,successes,active:[...seen.values()].filter(p=>p.attempts>0).length,reported,
+    rows:PROVIDERS.map(p=>{
+      const item=seen.get(p.id);
+      return {...p,configured:null,attempts:item?.attempts??null,successes:item?.successes??null,
+        tokens:item?.tokens??null,limits:item?.limits??[],share:reported===9&&attempts>0?item.attempts/attempts:null,
+        state:!item?'unknown':item.attempts===0?'zero':'recorded'};
     })};
 }
 export function atlasProvider(model,id){
@@ -49,7 +86,7 @@ export function edgeWidth(row,model){
   return 1+Math.min(5,Math.log2(1+row.attempts)/1.7);
 }
 export const showCount=value=>value===null?'—':value.toLocaleString('en-US');
-const stateText=row=>row.state==='unknown'?'No fresh evidence':row.state==='zero'?'0 logged calls':'Logged activity';
+const stateText=row=>row.state==='unknown'?'No reported evidence':row.state==='zero'?'0 logged calls':'Logged activity';
 const areaNames=['gemini','groq','nvidia','mistral','cloudflare','openrouter','cohere','sambanova','huggingface'];
 export function nodePosition(index){
   const angle=(-90+index*360/areaNames.length)*Math.PI/180;
@@ -101,7 +138,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const status=element(doc,'small','ma-row-status','No fresh evidence'),amount=element(doc,'strong','ma-row-count','—');
     row.append(status,amount);row.setAttribute('aria-pressed','false');row.addEventListener('click',()=>select(p.id));list.append(row);listNodes.set(p.id,{row,status,amount});
   }
-  const legend=element(doc,'p','ma-legend','Lines represent recorded call volume, not reachability, quota or live execution. — means unknown. Counts use the provider log’s Pacific-day window.');
+  const legend=element(doc,'p','ma-legend','Lines represent recorded model calls, not reachability, quota or live execution. — means unknown.');
   root.append(title,plot,legend,list);
   let current=unknown(),selected=PROVIDERS[0].id;
   let details=null;
@@ -111,17 +148,18 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const state=element(doc,'p','ma-inspector-state','No fresh evidence');
     const stats=element(doc,'div','ma-inspector-stats');
     const stat=(label)=>{const n=element(doc,'div','ma-stat');const value=element(doc,'strong','','—');n.append(element(doc,'span','',label),value);stats.append(n);return value;};
-    const attempts=stat('Logged calls'),successes=stat('Logged successes'),rate=stat('Logged success rate'),share=stat('Share of calls');
+    const attempts=stat('Logged calls'),successes=stat('Logged successes'),rate=stat('Logged success rate'),tokens=stat('Recorded tokens'),share=stat('Share of calls');
+    const allowances=element(doc,'div','ma-allowances');
     const source=element(doc,'p','ma-inspector-source','Current source unavailable.');
     const inspection=element(doc,'button','ma-inspector-open','View provider report');inspection.type='button';
     inspection.addEventListener('click',()=>onInspect(selected));
-    description.append(provider,state,stats,source,inspection);inspector.append(description);
-    details={provider,state,attempts,successes,rate,share,source,inspection};
+    description.append(provider,state,stats,allowances,source,inspection);inspector.append(description);
+    details={provider,state,attempts,successes,rate,tokens,share,allowances,source,inspection};
   }
   function paint(){
-    freshness.textContent=current.fresh?(current.coverage==='complete'?'Fresh log · complete coverage':'Fresh log · partial coverage'):'No fresh evidence';
-    freshness.dataset.state=current.fresh?'fresh':'unknown';
-    hub.querySelector('.ma-hub-value').textContent=current.active===null?'—':current.active+'/9';
+    freshness.textContent=current.observedAt?(current.fresh?'Recorded log':'Saved log · dated')+' · '+current.reported+'/9 reported':'No reported evidence';
+    freshness.dataset.state=current.fresh?'fresh':current.observedAt?'dated':'unknown';
+    hub.querySelector('.ma-hub-value').textContent=current.active===null?'—':current.active+'/'+current.reported;
     for(const row of current.rows){
       const node=nodes.get(row.id),entry=listNodes.get(row.id),edge=lines.get(row.id),isSelected=row.id===selected;
       for(const b of [node.button,entry.row]){b.dataset.state=row.state;b.setAttribute('aria-pressed',String(isSelected));
@@ -134,12 +172,26 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       const row=atlasProvider(current,selected);
       details.provider.textContent=row.label;
       details.state.textContent=stateText(row)+(row.configured===null?'':row.configured?' · configured in snapshot':' · unconfigured in snapshot');
-      details.attempts.textContent=showCount(row.attempts);details.successes.textContent=showCount(row.successes);
+      details.attempts.textContent=showCount(row.attempts);details.successes.textContent=showCount(row.successes);details.tokens.textContent=showCount(row.tokens);
       details.rate.textContent=row.attempts>0?(row.successes/row.attempts*100).toFixed(1)+'%':'—';
       details.share.textContent=row.share===null?'—':(row.share*100).toFixed(1)+'%';
-      details.source.textContent=current.fresh?'Recorded OmniRoute log · '+new Date(current.observedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})+' · '+current.coverage+' coverage. Quota and eligibility are separate.':'No current authenticated activity report. A missing reading is not zero or offline.';
+      details.allowances.replaceChildren();
+      if(!row.limits.length)details.allowances.append(element(doc,'p','ma-limit-unknown','Account allowance unavailable'));
+      for(const q of row.limits){
+        const wrap=element(doc,'div','ma-limit'),title=element(doc,'span','ma-limit-label',q.label);
+        const num=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
+        const value=element(doc,'strong','ma-limit-value',num(q.left)+' / '+num(q.total)+(q.currency?' '+q.currency:'')+' left');
+        const meter=element(doc,'meter','ma-limit-meter');meter.min=0;meter.max=q.total;meter.value=q.left;
+        meter.setAttribute('aria-label',q.label+' remaining at last read');
+        const when=element(doc,'small','ma-limit-reset',(!current.fresh||q.expired?'Dated reading · ':'')+
+          (q.reset===null?'Reset unknown':q.expired?'Reset passed':new Date(q.reset).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})));
+        wrap.append(title,value,meter,when);details.allowances.append(wrap);
+      }
+      details.source.textContent=current.observedAt?(current.source==='hosted_omniroute_saved_usage'?'Hosted OmniRoute retained connection log':'Recorded OmniRoute log')+
+        ' · '+new Date(current.observedAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+
+        ' · '+current.coverage+' coverage. Connection checks excluded in hosted reports. Quota and eligibility are separate.':'No current authenticated activity report. A missing reading is not zero or offline.';
     }
   }
   function select(id){if(!byId.has(id))return;selected=id;paint();onSelect(id);}
-  return {update(report){current=deriveAtlas(report,now());paint();},select,getModel:()=>current,getSelected:()=>selected};
+  return {update(report){current=report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();},select,getModel:()=>current,getSelected:()=>selected};
 }
