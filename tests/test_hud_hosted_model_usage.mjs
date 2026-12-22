@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {exactModelUsage,hostedCatalog,fitModelDetail,catalogChunks,hostedCounts} from '../integrations/hud-cloud/omniroute-door.mjs';
-import {modelDetail,assembleCatalog,hostedUsageSnapshot,usageScreen} from '../integrations/hud-cloud/omniroute-access.mjs';
+import {modelDetail,assembleCatalog,hostedUsageSnapshot,usageScreen,exactHostedLimits} from '../integrations/hud-cloud/omniroute-access.mjs';
 const NOW=Date.parse('2026-12-22T07:00:00Z');
 const row=(id,model,status,input,output)=>({id,model,status,provider:'groq',connectionId:'internal-id',path:'/v1/chat/completions',tokens:{in:input,out:output},requestedModel:'not-the-actual-model',apiKeyId:'not-for-export',account:'do-not-export'});
 const raw=[row('a','model-a',200,2,7),row('b','model-a-high',429,0,0),row('c','model-a',201,4,6)];
@@ -101,4 +101,18 @@ test('large provider catalogs reassemble completely from bounded chunks while mi
  assert.equal((await send({action:'hosted-catalog-part',data:parts.at(-1)})).status,204);
  const full=(await hostedUsageSnapshot(db,NOW)).model_details[0].catalog;
  assert.deepEqual(full,catalog);
+});
+
+test('verified allowance display never renders unknown, estimated, stale or inconsistent gauges',async()=>{
+ const db=dbFixture(),q={key:'requests_per_day',total:50,left:36,used:14,reset:null,currency:null};
+ const hosted={at:NOW,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[q,{...q,key:'tokens_per_minute',left:37}]},{provider:'cloudflare-ai',calls:0,ok:0,tokens:0,limits:[{...q,key:'neurons'}]}]};
+ assert.equal(exactHostedLimits(hosted,NOW).length,1);
+ assert.equal(exactHostedLimits(hosted,NOW+900001).length,0);
+ assert.equal(exactHostedLimits({...hosted,rows:[{...hosted.rows[0],limits:[{...q,reset:NOW}]}]},NOW).length,0);
+ await db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?)').bind(NOW,JSON.stringify(hosted)).run();
+ const html=await (await usageScreen(db,null,NOW,'cloud')).text();
+ assert.equal((html.match(/<meter /g)||[]).length,1);assert.match(html,/36 of 50 left/);
+ assert.match(html,/Provider connections &amp; model catalog/);assert.doesNotMatch(html,/— calls|Estimated neurons/);
+ const stale=await (await usageScreen(db,null,NOW+900001,'cloud')).text();
+ assert.doesNotMatch(stale,/<meter /);assert.match(stale,/No current exact hosted allowance reported/);
 });
