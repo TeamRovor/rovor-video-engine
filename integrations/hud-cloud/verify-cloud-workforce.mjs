@@ -6,7 +6,7 @@ import path from 'node:path';
 import {workforceTimeline} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
-export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
+export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false}={}){
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))
   throw Error('private_reader_secret_missing');
  async function request(resource,authenticated,method='GET'){
@@ -118,12 +118,34 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
   contactAt=h.last_contact_at;routeAt=h.last_route_verified_at;
   contactFresh=h.contact_fresh;routeFresh=h.route_proof_fresh;
  }
+ let artifactVerified=false;
+ if(verifyArtifact){
+  const selected=data.items.find(x=>x.state==='needs_review'&&typeof x.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(x.id)&&
+    typeof x.output_sha256==='string'&&/^[a-f0-9]{64}$/.test(x.output_sha256));
+  if(selected){
+   const resource='/api/hud/workforce/artifact/'+selected.id+'/'+selected.output_sha256;
+   const anonymous=await request(resource,false);if(anonymous.status!==401)throw Error('anonymous_artifact_exposed');
+   await anonymous.body?.cancel().catch(()=>{});
+   const file=await request(resource,true);
+   if(file.status!==200||file.headers.get('X-ROVOR-Output-SHA256')!==selected.output_sha256||
+      !file.headers.get('Content-Type')?.startsWith('text/plain')||
+      file.headers.get('Content-Disposition')!=='attachment; filename="rovor-'+selected.id+'.txt"'||
+      !/no-store/.test(file.headers.get('Cache-Control')||''))throw Error('saved_artifact_readback_invalid');
+   const chunks=[],reader=file.body?.getReader();let len=0;
+   if(!reader)throw Error('saved_artifact_readback_invalid');
+   try{for(;;){const next=await reader.read();if(next.done)break;len+=next.value.byteLength;if(len>120000)throw Error('saved_artifact_readback_too_large');chunks.push(next.value);}}
+   finally{await reader.cancel().catch(()=>{});}
+   const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Buffer.concat(chunks.map(c=>Buffer.from(c))))),b=>b.toString(16).padStart(2,'0')).join('');
+   if(!len||actual!==selected.output_sha256)throw Error('saved_artifact_readback_digest_mismatch');
+   artifactVerified=true;
+  }
+ }
  const exact=exactItems.length;
  // Independently exercise the actual user-facing reducer on authenticated D1.
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,private_saved_artifact_verified:artifactVerified,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
@@ -150,7 +172,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
   inference_proven_by_this_read:false,site_review_ledger_synced:false};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN}).then(r=>{
+ verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true}).then(r=>{
   console.log(JSON.stringify(r));
   if(process.env.GITHUB_STEP_SUMMARY){
    import('node:fs').then(({appendFileSync})=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,
