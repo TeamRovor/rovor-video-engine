@@ -1,7 +1,7 @@
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob} from './approved-workforce.mjs';
 import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
-import {bootstrapPolicy,bootstrapMode} from './hosted-bootstrap.mjs';
+import {bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -24,7 +24,7 @@ export function routePolicies(env){
  for(const r of rows){
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
-    !PROVIDERS.has(r.provider)||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
+    !PROVIDERS.has(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
     r.hard_zero_cost!==true||r.production_terms_verified!==true||r.restricted_connection!==true||r.no_fallback!==true||seen.has(r.route))return [];
   seen.add(r.route);out.push({route:r.route,provider:r.provider,actual_model:r.actual_model,
    connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256});
@@ -39,14 +39,20 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
  if(!Array.isArray(proofs)||proofs.length>100)return [];
  return proofs.flatMap(p=>{const r=rules.find(r=>r.route===p?.route);return proofRoute(r,p,now)?[r]:[];});
 }
+// Keep the dynamically verified route alongside independently admitted static
+// accounts, never letting a static row override its exact live price proof.
+async function effectivePolicies(env,now){
+ const dynamic=await bootstrapPolicy(env.DB,now),active=await bootstrapMode(env.DB);
+ const other=routePolicies(env).filter(r=>!(active&&r.route===BOOTSTRAP_ROUTE)&&!dynamic.some(x=>x.route===r.route));
+ return [...dynamic,...other];
+}
 async function availableRoutes(db,env,proofs,now,jobId=null){
- const rules=routePolicies(env);
- const eligible=verifiedRoutes(env,proofs,now,rules.length?rules:await bootstrapPolicy(db,now));
+ const eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now));
  const rows=(await db.prepare('SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=?').bind(now,jobId||'').all()).results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 export async function policyResponse(env,now=Date.now()){
- const rules=routePolicies(env),routes=rules.length?rules:await bootstrapPolicy(env.DB,now);
+ const routes=await effectivePolicies(env,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>?').bind(now).all()).results||[]:[];
  return value(200,{enabled:env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB),routes,stop_open:await gate(env.DB),blocked_connections:blocked.map(r=>r.connection_id)});
 }

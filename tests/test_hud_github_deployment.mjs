@@ -71,6 +71,21 @@ test('release quarantines invalid optional OpenRouter catalog keys without insta
   assert.throws(()=>validateDeploymentSecrets({...secrets,[field]:'short',ROVOR_HUD_OWNER_TOKEN:'short'}),{message:'invalid_private_secret_configuration'});
 });
 
+test('protected hosted policy is explicit, normalized, and fails static admission closed without disabling dynamic bootstrap',()=>{
+ const row={route:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b',provider:'groq',connection_id:'fixture-id',
+ connection_key_marker_sha256:'a'.repeat(64),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true,unexpected_secret:'do-not-copy'};
+ assert.equal(buildHudSecretPayload(secrets).ROVOR_HOSTED_WORKFORCE,undefined);
+ const on=buildHudSecretPayload({...secrets,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([row])});
+ assert.equal(on.ROVOR_HOSTED_WORKFORCE,'1');
+ assert.equal(JSON.parse(on.ROVOR_HOSTED_ROUTE_POLICY)[0].route,row.route);
+ assert(!on.ROVOR_HOSTED_ROUTE_POLICY.includes('do-not-copy'));
+ for(const raw of ['invalid','[]',JSON.stringify([{...row,hard_zero_cost:false}]),JSON.stringify([{...row,route:'groq/other-model'}])]){
+  const bad=buildHudSecretPayload({...secrets,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:raw});
+  assert.equal(bad.ROVOR_HOSTED_WORKFORCE,'0');assert.equal(bad.ROVOR_HOSTED_ROUTE_POLICY,'[]');
+ }
+ const off=buildHudSecretPayload({...secrets,ROVOR_HOSTED_WORKFORCE:'0',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([row])});
+ assert.equal(off.ROVOR_HOSTED_WORKFORCE,'0');assert.equal(off.ROVOR_HOSTED_ROUTE_POLICY,'[]');
+});
 test('private deployment rejects invalid config with only fixed field identifiers', () => {
   const fields = ['ROVOR_CLOUD_MISTRAL_API_KEY','ROVOR_CLOUD_NVIDIA_API_KEY',
     'ROVOR_CLOUD_COHERE_API_KEY','ROVOR_CLOUD_SAMBANOVA_API_KEY',

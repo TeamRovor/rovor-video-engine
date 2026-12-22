@@ -207,6 +207,10 @@ jobs:
       ROVOR_NATIVE_DISCOVERY_ENABLED: ${{ vars.ROVOR_NATIVE_DISCOVERY_ENABLED || (github.event_name == 'push' && contains(github.event.head_commit.message, '[rovor-native-discovery-activate]') && 'true' || '') }}
       ROVOR_GITHUB_PATCH_ENABLED: ${{ vars.ROVOR_GITHUB_PATCH_ENABLED }}
       ROVOR_GITHUB_PATCH_PATHS: ${{ vars.ROVOR_GITHUB_PATCH_PATHS }}
+      # Optional private independently reviewed hard-free account policies.
+      # Never pass provider credentials or policy values to PR jobs or logs.
+      ROVOR_HOSTED_WORKFORCE: ${{ vars.ROVOR_HOSTED_WORKFORCE }}
+      ROVOR_HOSTED_ROUTE_POLICY: ${{ secrets.ROVOR_HOSTED_ROUTE_POLICY }}
       GROQ_HUD_API_KEY: ${{ secrets.ROVOR_HUD_GROQ_API_KEY }}
       GROQ_HUD_CHAT_ENABLED: ${{ vars.ROVOR_HUD_GROQ_CHAT_ENABLED }}
       GROQ_HUD_FREE_TIER_VERIFIED: ${{ vars.ROVOR_HUD_GROQ_FREE_TIER_VERIFIED }}
