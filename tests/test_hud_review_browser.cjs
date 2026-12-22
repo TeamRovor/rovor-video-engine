@@ -126,6 +126,10 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelectorAll("#jobs .draft").length===2'),name+' automatic verified drafts');
   const info=await evaluate('return {overflow:document.documentElement.scrollWidth>innerWidth+3,buttons:Array.from(document.querySelectorAll("#jobs button")).map(b=>b.getBoundingClientRect().height),history:document.querySelector("#history-panel").open,summary:document.querySelector(".draft-summary").textContent,images:document.querySelectorAll("#jobs img").length,stop:document.querySelector("#stop-fallback").getBoundingClientRect().height,details:document.querySelector("#jobs .receipt-details").open}');
   assert(!info.overflow,name+' horizontal overflow');
+  assert(await evaluate('return document.querySelector(".review-layout .review-content #jobs")!==null && document.querySelector(".review-rail #owner-stop")!==null'),'decision and control workspaces');
+  assert(await evaluate(`return document.querySelector('.top a[href="#workforce-control"]')!==null`),'STOP navigation remains visible');
+  assert(!await evaluate('return document.querySelector(".execution-limit").textContent.includes("three attempts")'),'no stale hardcoded attempt limit');
+
   assert(info.buttons.every(h=>h>=44),name+' tap targets too small');
   assert.equal(info.history,false);assert.equal(info.details,false);assert.equal(info.images,0);
   const artifact=await evaluate('return [...document.querySelectorAll("#jobs .download-result")].map(x=>({href:x.getAttribute("href"),name:x.download}))');
