@@ -6711,13 +6711,14 @@
         "dashboard/command-center/tests/mission-atlas.test.mjs",
         "tests/test_hud_cloud.mjs",
         "integrations/hud-cloud/schema.sql",
-        "dashboard/command-center/tests/operator-workspace.test.mjs"
+        "dashboard/command-center/tests/operator-workspace.test.mjs",
+        "tests/test_hud_chat_browser.cjs"
       ],
       "depends_on": [
         "hud-hosted-first-usage-home-20261222",
         "hud-design-research-and-workspace-20261222"
       ],
-      "updated_at": "2026-12-22T07:04:40.630Z",
+      "updated_at": "2026-12-22T07:07:07.704Z",
       "next_update": "After exact aggregate test, authenticated readback and existing Railway Function source reconciliation",
       "next_action": "Persist separately bounded per-provider model detail rows against exact hosted observation, with configured gateway catalog and actual retained per-model logs distinguished. Keep old aggregate compatible and allow only the existing authenticated gateway writer. Display searchable catalog and exact usage without guessed per-model limits.",
       "acceptance": "Per-model aggregation verified against exact provider totals and private source, invalid/truncated logs show unavailable, no fuzzy model queries or fake zero, no raw metadata exposure, authorized viewer reads only, zero provider inference from usage refresh. Validate hosted gateway and actual private HUD, never depend on Mac or claim all models eligible."
