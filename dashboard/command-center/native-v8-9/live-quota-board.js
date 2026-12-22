@@ -553,6 +553,24 @@ function setupReviewLabel(p){
  return '';
 }
 const needsSetupReview=p=>Boolean(setupReviewLabel(p));
+// Authenticated cloud key usage is a provider-account free-request counter,
+// not a model quota, paid balance, free-billing attestation or Mac request count.
+function openRouterDailyQuota(document,now=Date.now()){
+ if(document?.source!=='cloudflare_site_catalog_bridge'||document.mac_required!==false||
+    !Array.isArray(document.providers)||document.providers.length!==9)return null;
+ const row=document.providers.find(p=>p?.provider==='openrouter');
+ const q=row?.free_model_daily_requests;
+ if(row?.catalog_source!=='direct_provider'||row?.status!=='catalog_received'||
+    row?.direct_setup_blocker!=null||q?.source!=='authenticated_openrouter_key_free_model_daily_requests'||
+    q?.scope!=='provider_account')return null;
+ const {used,limit,remaining,observed_at,resets_at}=q;
+ if(![used,limit,remaining,observed_at,resets_at].every(Number.isSafeInteger)||
+    limit<=0||limit>10000000||used<0||remaining<0||used+remaining!==limit||
+    observed_at>now+300000||now-observed_at>15*60000||
+    resets_at<=now||resets_at>now+86400000)return null;
+ return {status:'verified',scope:'provider_account',used,limit,unit:'requests',
+   observed_at,resets_at};
+}
 function slotQuotaState(slot,quota,live,cloud){
  const localLimits=live&&slot.enabled!==false?quota.filter(q=>q.provider===slot.group.provider&&
    q.account_slot===slot.account_slot&&Number.isSafeInteger(q.used)&&
@@ -571,13 +589,14 @@ function slotQuotaState(slot,quota,live,cloud){
  const pct=local?100*local.used/local.total:verified?100*used/limit:null;
  const evidence=local?'MAC MODEL LIMIT':verified?'CLOUD ACCOUNT LIMIT':localLimits.length>1?'MULTIPLE MODEL LIMITS':'QUOTA UNKNOWN';
  const left=local?local.total-local.used:verified?limit-used:null;
- const unit=local?local.unit:verified?'units':null;
+ const unit=local?local.unit:verified&&cq?.unit==='requests'?'requests':verified?'units':null;
  const resetAt=local?local.reset_at:verified&&Number.isSafeInteger(reset)?new Date(reset).toISOString():null;
  const checkedAt=local?local.fetched_at:verified?new Date(observed).toISOString():null;
  return {localLimits,local,verified,pct,evidence,left,unit,resetAt,checkedAt};
 }
 function overviewSlot(slot,quota,live,cloud,index,activity,hourly,minute){
   const {localLimits,local,verified,pct,evidence}=slotQuotaState(slot,quota,live,cloud);
+ const cloudCount=Number.isSafeInteger(cloud?.recorded_24h?.requests)&&cloud.recorded_24h.requests>=0?cloud.recorded_24h.requests:null;
  const name=pretty(slot.group.name||slot.group.provider);
  const traffic=activity?usageRing(activity.share,'Mac 24-hour recorded request share for '+name,'activity'):'';
  const alertLabel=setupReviewLabel(cloud);
@@ -591,6 +610,7 @@ function overviewSlot(slot,quota,live,cloud,index,activity,hourly,minute){
    '<span class="rvq-overview-source">'+evidence+(localLimits.length>1&&!verified?' · '+fmt(localLimits.length)+' separate limits':'')+'</span>'+
    '<span class="rvq-overview-source">'+esc(catalogConnectionLabel(cloud))+'</span>'+ (local&&typeof local.model_id==='string'?'<span class="rvq-overview-model" title="'+esc(local.model_id)+'">MODEL · '+esc(local.model_id)+'</span>':'')+
    '<span class="rvq-overview-requests">'+(activity?fmt(activity.requests)+' Mac request'+(activity.requests===1?'':'s')+' / 24h':'Mac requests unverified')+'</span>'+
+   '<span class="rvq-overview-requests">'+(cloudCount===null?'Cloud usage not reported':fmt(cloudCount)+' recorded cloud request'+(cloudCount===1?'':'s')+' / 24h')+'</span>'+
    '<span class="rvq-overview-intervals"><span class="rvq-overview-hourly">'+(hourly?fmt(hourly.requests)+' / 1h':'1h unverified')+'</span>'+
    '<span class="rvq-overview-minute">'+(minute?fmt(minute.requests)+' / 1m':'1m unverified')+'</span></span><span class="rvq-overview-drill">VIEW DETAILS</span></a>';
 }
@@ -973,27 +993,42 @@ function cloudGeminiPanel(){
     (rows.length?rows.map(modelRow).join(''):'<span>No Gemini model responses recorded in this private D1 today.</span>')+
     '</section>';
 }
-function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,groqCloud=null){
+function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,groqCloud=null,providerCatalog=null){
  // Omitted sources (the popup's own repaint) reuse the last settled ones.
  if(arguments.length<3){
    const reuse=lastExtras&&Date.now()-lastExtras.at<=15000?lastExtras:null;
-   cloud=reuse?.cloud??null;hourly=reuse?.hourly??null;minute=reuse?.minute??null;geminiProject=reuse?.geminiProject??null;groqCloud=reuse?.groqCloud??null;
+   cloud=reuse?.cloud??null;hourly=reuse?.hourly??null;minute=reuse?.minute??null;geminiProject=reuse?.geminiProject??null;groqCloud=reuse?.groqCloud??null;providerCatalog=reuse?.providerCatalog??null;
  }
  mount();
  const cloudFresh=cloud?.execution_source==='cloud_provider'&&Number.isFinite(cloud.observed_at)&&
    Math.abs(Date.now()-cloud.observed_at)<=15000&&Array.isArray(cloud.providers)&&cloud.providers.length<=20;
  const cloudProviders=cloudFresh?new Map(cloud.providers.filter(p=>p&&typeof p.provider==='string').map(p=>[p.provider,p])):new Map();
+ // The existing authenticated cloud catalog exposes OpenRouter free-model
+ // daily requests. Show its verified account meter even with no Mac inventory.
+ const openrouterQuota=openRouterDailyQuota(providerCatalog);
+ if(openrouterQuota){
+  const observed=cloudProviders.get('openrouter')||{provider:'openrouter',admission:'unverified'};
+  if(observed?.quota?.status!=='verified')
+   cloudProviders.set('openrouter',{...observed,quota:openrouterQuota});
+ }
  const cloudAttempts=cloudFresh&&Array.isArray(cloud.attempts)&&cloud.attempts.length<=500?cloud.attempts:[];
  const review=reviewSample(cloudAttempts,cloudFresh&&Array.isArray(cloud?.attempts)&&cloud.attempts.length<=500);
  // When the Mac is off, cloud provider credentials and past gateway inventory
  // remain distinguishable: this is NOT a live Mac connection.
  const inventoryObserved=Array.isArray(data?.connections);
- const identityFallback=!inventoryObserved&&!cloudFresh;
+ // Cloud credentials and Mac connection inventory are independent evidence.
+ // Even 0/9 cloud credentials must not hide nine monitored provider meters.
+ // These are labels, not an assertion that a Mac connection is online.
+ const identityFallback=!inventoryObserved;
+ // A complete 9-provider cloud report is an authenticated provider identity
+ // source, even when some credentials are missing. An incomplete report must
+ // not hide the other monitored identities.
+ const cloudIds=cloudFresh&&cloud.providers.length===9?cloud.providers.map(p=>p?.provider):[];
+ const completeCloudIds=cloudIds.length===9&&cloudIds.every(p=>typeof p==='string'&&p.length>0&&p.length<=64)&&new Set(cloudIds).size===9;
+ const fallbackIds=completeCloudIds?cloudIds:MONITORED_PROVIDER_IDS;
  const connections=inventoryObserved?data.connections:
-   cloudFresh?cloud.providers.filter(p=>p?.credentials_configured===true&&typeof p.provider==='string')
-     .map(p=>({provider:p.provider,name:p.provider,connection_count:1,enabled_count:0})) :
-     MONITORED_PROVIDER_IDS.map(provider=>({provider,name:provider,connection_count:1,
-       enabled_count:0,monitor_only:true}));
+   fallbackIds.map(provider=>({provider,name:provider,connection_count:1,
+     enabled_count:0,monitor_only:true}));
  const activity=macActivity(data,live);
  const requestUsage=live?data?.request_usage:null;
  // The one-hour aggregate has its own signed report and completeness gate.
@@ -1019,7 +1054,7 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  const next=resets.length?new Date(Math.min(...resets)).toISOString():null;
  const enabled=live&&observedSlots?slots.filter(s=>s.enabled===true).length:null;
  const coverage=live?new Set(slotQuota.map(q=>q.provider+':'+q.account_slot)).size:null;
- const attentionCount=identityFallback?0:slots.filter(slot=>needsSetupReview(cloudProviders.get(slot.group.provider))).length;
+ const attentionCount=cloudFresh?slots.filter(slot=>needsSetupReview(cloudProviders.get(slot.group.provider))).length:0;
  if(!attentionCount||attentionCount===slots.length)overviewFilter='all';
  const summary='<div class="rvq-stats"><div class="rvq-stat"><span class="rvq-stat-label">REPORTED CONNECTION SLOTS</span><strong class="rvq-stat-value">'+(identityFallback?'—':fmt(slots.length))+'</strong></div>'+
  '<div class="rvq-stat"><span class="rvq-stat-label">CONNECTION SLOTS WITH MAC LIMIT DATA</span><strong class="rvq-stat-value">'+(coverage===null?'—':fmt(coverage)+' / '+fmt(slots.length))+'</strong><span class="rvq-stat-secondary">Limit records: '+(live?fmt(slotQuota.length):'—')+'</span></div>'+
@@ -1238,7 +1273,7 @@ function start(){
    const fresh=accept(live?.('24h'),'24h')||await read('/api/hud/omniroute?period=24h',d=>accept(d,'24h'));
    // Independent sources run in parallel so one slow read cannot delay the rest.
    // A stale or incomplete 1h/1m report must not generate a zero-activity claim.
-   const [hourly,minute,cloud,geminiProject,groqCloud,geminiCatalog,geminiUsage]=await Promise.all([
+   const [hourly,minute,cloud,geminiProject,groqCloud,geminiCatalog,geminiUsage,providerCatalog]=await Promise.all([
      fresh?read('/api/hud/omniroute?period=1h',d=>accept(d,'1h'),live?.('1h')):null,
      fresh?read('/api/hud/omniroute?period=1m',d=>accept(d,'1m')):null,
      read('/api/ghost/status',d=>{
@@ -1253,16 +1288,18 @@ function start(){
      read('/api/hud/gemini/models',d=>d?.source==='google_gemini_cloud_direct'&&d.mac_required===false&&
        Array.isArray(d.models)&&d.models.length<=20?d:null),
      read('/api/hud/gemini/usage',d=>d?.source==='cloud_gemini_direct'&&d.mac_required===false&&
-       Array.isArray(d.models)&&d.models.length<=20?d:null)
+       Array.isArray(d.models)&&d.models.length<=20?d:null),
+     read('/api/hud/provider-catalogs',d=>d?.source==='cloudflare_site_catalog_bridge'&&d.mac_required===false&&
+       Array.isArray(d.providers)&&d.providers.length===9?d:null)
    ]);
    // Preserve only the last known provider/slot inventory through outages.
    // Never retain or display stale quota percentages as live.
    if(fresh)lastInventory={connections:fresh.connections,connection_slots:fresh.connection_slots,snapshot_at:fresh.snapshot_at};
    lastCloud=cloud;last=fresh;lastHourly=hourly;lastMinute=minute;lastGroqCloud=groqCloud;updated=Date.now();
    lastGeminiDirect=geminiCatalog&&geminiUsage?{catalog:geminiCatalog,usage:geminiUsage,at:updated}:null;
-   lastExtras={cloud,hourly,minute,geminiProject,groqCloud,at:updated};
+   lastExtras={cloud,hourly,minute,geminiProject,groqCloud,providerCatalog,at:updated};
    const target=slot();if(target){
-     const markup=render(fresh||lastInventory,!!fresh,cloud,hourly,minute,geminiProject,groqCloud);
+     const markup=render(fresh||lastInventory,!!fresh,cloud,hourly,minute,geminiProject,groqCloud,providerCatalog);
      if(target.classList.contains('rvq-board')&&inspecting()){
        pendingMarkup=markup;pendingAt=Date.now();
      }else{

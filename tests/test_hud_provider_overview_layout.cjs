@@ -9,10 +9,10 @@ const vm=require('node:vm');
 const boardSource=fs.readFileSync(path.join(__dirname,'../dashboard/command-center/native-v8-9/live-quota-board.js'),'utf8');
 const workload=fs.readFileSync(path.join(__dirname,'../dashboard/command-center/native-v8-9/workload-popup.css'),'utf8');
 const providers=['groq','gemini','cloudflare-ai','mistral','nvidia','openrouter','sambanova','cohere','huggingface'];
-function render(data,live,cloud=null) {
+function render(data,live,cloud=null,providerCatalog=null) {
  const window={}, document={getElementById:()=>({})};
  vm.runInNewContext(boardSource,{window,document,Date,Math,Number,String,Array,Map,Set});
- return window.ROVOR_QUOTA_BOARD.render(data,live,cloud);
+ return window.ROVOR_QUOTA_BOARD.render(data,live,cloud,null,null,null,null,providerCatalog);
 }
 function nine() {
  return providers.map(provider=>({provider,name:provider,connection_count:1,enabled_count:1}));
@@ -70,6 +70,60 @@ test('Cloudflare HUD renders nine monitored provider identities without inventin
  assert.doesNotMatch(html,/SETUP \/ REVIEW 9/);
  assert.doesNotMatch(html,/CLOUD LEDGER ONLY|FRESH OMNIROUTE INVENTORY/);
 });
+test('cloud-only usage keeps all nine instruments when only two provider keys are configured',()=>{
+ const now=Date.now();
+ const cloud={execution_source:'cloud_provider',observed_at:now,
+  providers:[
+   {provider:'openrouter',credentials_configured:true,recorded_24h:{requests:4},
+    admission:'disabled_pending_verification'},
+   {provider:'gemini',credentials_configured:true,recorded_24h:{requests:0}},
+   {provider:'groq',credentials_configured:false,recorded_24h:null}
+  ]};
+ const html=render(null,false,cloud);
+ assert.equal((html.match(/class="rvq-overview-tile"/g)||[]).length,9);
+ assert.equal((html.match(/class="rvq-provider"/g)||[]).length,9);
+ for(const provider of providers)assert.match(html,new RegExp('data-rvq-slot="'+provider+':1"'));
+ assert.match(html,/4 recorded cloud requests \/ 24h/);
+ assert.match(html,/0 recorded cloud requests \/ 24h/);
+ assert.match(html,/Cloud usage not reported/);
+ assert.match(html,/CLOUD LEDGER ONLY/);
+ assert.match(html,/REPORTED CONNECTION SLOTS<\/span><strong class="rvq-stat-value">—<\/strong>/);
+ assert.doesNotMatch(html,/REPORTED CONNECTION SLOTS<\/span><strong class="rvq-stat-value">9<\/strong>/);
+});
+
+test('cloud status with no configured credentials retains nine unknown-safe meters',()=>{
+ const cloud={execution_source:'cloud_provider',observed_at:Date.now(),providers:[]};
+ const html=render(null,false,cloud);
+ assert.equal((html.match(/class="rvq-overview-tile"/g)||[]).length,9);
+ assert.match(html,/Cloud usage not reported/);
+ assert.match(html,/QUOTA UNKNOWN/);
+ assert.doesNotMatch(html,/0 recorded cloud requests/);
+});
+
+test('authenticated OpenRouter free-model daily requests appear in nine-provider HUD without Mac',()=>{
+ const now=Date.now(),reset=(Math.floor(now/86400000)+1)*86400000;
+ const catalog={source:'cloudflare_site_catalog_bridge',mac_required:false,
+  providers:providers.map(provider=>provider==='openrouter'?{
+   provider,catalog_source:'direct_provider',status:'catalog_received',
+   direct_setup_blocker:null,free_model_daily_requests:{
+    used:12,limit:50,remaining:38,observed_at:now,resets_at:reset,
+    source:'authenticated_openrouter_key_free_model_daily_requests',
+    scope:'provider_account'}
+  }:{provider,free_model_daily_requests:null})};
+ const html=render(null,false,null,catalog);
+ assert.equal((html.match(/class="rvq-overview-tile"/g)||[]).length,9);
+ assert.match(html,/--rvq-angle:24.0%/);
+ assert.match(html,/38 requests left/);
+ assert.match(html,/CLOUD ACCOUNT LIMIT/);
+ assert.equal((html.match(/role="progressbar"/g)||[]).length,2);
+ const bogus={...catalog,providers:catalog.providers.map(p=>p.provider==='openrouter'?{
+   ...p,free_model_daily_requests:{...p.free_model_daily_requests,remaining:39}}:p)};
+ assert.doesNotMatch(render(null,false,null,bogus),/--rvq-angle:24.0%/);
+ const stale={...catalog,providers:catalog.providers.map(p=>p.provider==='openrouter'?{
+   ...p,free_model_daily_requests:{...p.free_model_daily_requests,observed_at:now-16*60000}}:p)};
+ assert.doesNotMatch(render(null,false,null,stale),/--rvq-angle:24.0%/);
+});
+
 test('fresh observed empty Mac connections never turn into fake live connection slots',()=>{
  const now=new Date().toISOString();
  const html=render({snapshot_at:now,connections:[],quota:{records:[]}},true,null);
@@ -269,7 +323,8 @@ test('cloud verification gates stay distinct from Mac and paid-route safety',()=
  assert.match(html,/CLOUD VERIFICATION PENDING/);
  assert.match(html,/SETUP \/ REVIEW 2/);
  assert.equal((html.match(/data-rvq-attention="true"/g)||[]).length,2);
- assert.equal((html.match(/data-rvq-attention="false"/g)||[]).length,1);
+ // Six additional monitored provider tiles have no fabricated usage or setup gate.
+ assert.equal((html.match(/data-rvq-attention="false"/g)||[]).length,7);
 });
 
 test('Mac report age is explicit and stale inventory never implies live quota',()=>{
