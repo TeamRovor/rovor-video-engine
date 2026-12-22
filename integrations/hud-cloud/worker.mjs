@@ -604,6 +604,31 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
       const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB));return response(result.status,result.body);
     }
+    // A saved output is a real private file, not a new inference, verdict, or
+    // public share. Require the exact immutable digest in the request and
+    // independently rehash its stored UTF-8 bytes before allowing retrieval.
+    if(url.pathname.startsWith('/api/hud/workforce/artifact/')){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      const match=/^\/api\/hud\/workforce\/artifact\/([a-z0-9][a-z0-9-]{0,149})\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(!match||url.search)return response(400,{error:'invalid_artifact_reference'});
+      const [,id,expected]=match,result=await workforceDraft(env.DB,id);
+      if(result.status!==200)return response(result.status,result.body);
+      const row=result.body;
+      if(row?.id!==id||row.state!=='needs_review'||row.output_sha256!==expected||
+         typeof row.output!=='string'||!row.output.trim()||row.output.length>30000)
+        return response(409,{error:'saved_artifact_unavailable_or_changed'});
+      const raw=new TextEncoder().encode(row.output);
+      if(raw.byteLength>120000)return response(409,{error:'saved_artifact_too_large'});
+      const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
+      if(actual!==expected)return response(409,{error:'saved_artifact_digest_mismatch'});
+      return new Response(raw,{status:200,headers:{
+        'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="rovor-'+id+'.txt"',
+        'X-ROVOR-Output-SHA256':actual,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie',
+        'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",
+        'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
+        'X-Robots-Tag':'noindex, nofollow, noarchive'
+      }});
+    }
     if (request.method === 'GET' && url.pathname.startsWith('/api/hud/workforce/draft/')) {
       const result=await workforceDraft(env.DB,url.pathname.slice('/api/hud/workforce/draft/'.length));
       return response(result.status,result.body);
