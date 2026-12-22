@@ -126,7 +126,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
  const overviewReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
  attention.append(overviewDetail,overviewLedger,overviewReview);
- overview.append(attention,command);
+ attention.append(linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));overview.append(attention,command);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
  const totals=make(doc,'div','rw-metrics'),calls=metric(doc,'Logged calls'),ok=metric(doc,'Logged successes'),coverage=metric(doc,'Reported providers');
  totals.append(calls.root,ok.root,coverage.root);usageCard.append(totals);
@@ -151,7 +151,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  atlasLayout.append(atlasRoot,inspector);network.append(networkSummary,atlasLayout);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>openAsk(),'rw-button rw-primary'));network.append(networkActions);
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
- workCard.append(workLedger,workReview);
+ workCard.append(workLedger,workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  work.append(workCard,taskCard);
