@@ -201,7 +201,7 @@ export async function recordNativeTick(db,scheduledAt,startedAt,finishedAt,resul
  if(row.meta?.changes!==1)throw Error('native_tick_receipt_unconfirmed');
 }
 
-export async function status(db,now=Date.now()){
+export async function status(db,now=Date.now(),hosted=false){
  try{
   const gate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
   if(!gate)return {status:503,body:{error:'workforce_control_unavailable'}};
@@ -235,14 +235,15 @@ export async function status(db,now=Date.now()){
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
     w.error_code AS walter_verdict,w.state AS walter_state,w.id AS walter_id,w.output AS walter_reason,
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
-    u.provider,u.requested_model,u.tokens_input,u.tokens_output
-    FROM hud_cloud_workforce_jobs j LEFT JOIN hud_cloud_workforce_usage u
+    u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport
+    FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
     LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
-    LEFT JOIN hud_cloud_workforce_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256
+    LEFT JOIN hud_workforce_all_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256
     WHERE j.id NOT LIKE 'wr-%' ORDER BY j.created_at DESC LIMIT 50`).all();
   return {status:200,body:{source:'existing_cloudflare_hud_gemini_workforce',
     mac_required:false,enabled:gate.enabled===1,configured_model:MODEL,
+    execution_transport:hosted?'hosted_omniroute':'direct_gemini',
     recurring_execution_authorized:recurring,
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
@@ -266,8 +267,8 @@ export async function draft(db,id){
  if(!validId(id))return {status:400,body:{error:'invalid_job_id'}};
  try{
   const row=await db.prepare(`SELECT j.id,j.employee,j.title,j.state,j.output,j.output_sha256,
-    j.human_review,j.reviewed_at,u.provider,u.requested_model,u.tokens_input,u.tokens_output
-    FROM hud_cloud_workforce_jobs j LEFT JOIN hud_cloud_workforce_usage u
+    j.human_review,j.reviewed_at,u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport
+    FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
     WHERE j.id=?`).bind(id).first();
   return row?{status:200,body:row}:{status:404,body:{error:'job_not_found'}};
@@ -333,6 +334,7 @@ export async function tick(env,now=Date.now(),send=fetch){
  try{
   const gate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
   if(gate?.enabled!==1)return {status:200,body:{state:'stopped',dispatched:0}};
+  if(env.ROVOR_HOSTED_WORKFORCE==='1')return {status:200,body:{state:'hosted_worker_managed',dispatched:0}};
   const plan=await seriesState(db);
   if(plan?.active===1&&plan.expires_at<=now){
    const closed=await control(db,false);
