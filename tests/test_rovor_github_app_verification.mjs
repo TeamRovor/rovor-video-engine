@@ -313,3 +313,19 @@ test('writer catch-up refresh retries transient Cloudflare propagation but fails
  },{attempts:3,pause:async()=>{throw Error('should not retry')} }),/repo_catchup_refresh_http_401/);
  assert.equal(denials,1);
 });
+
+test('patch release tolerates slower edge secret rollout but never accepts older proof',async()=>{
+ const exact=Date.now(),config={...env,ROVOR_GITHUB_PATCH_ENABLED:'true',ROVOR_GITHUB_PATCH_PATHS:'["architecture/roadmap.md"]',ROVOR_GITHUB_PATCH_SCOPE_VERIFIED_AT:String(exact)};
+ let authenticated=0;
+ const get=async(_url,options)=>{
+  if(!options.headers.Authorization)return new Response(null,{status:401});
+  authenticated++;
+  return Response.json({source:'rovor_independent_github_patch',configured:true,
+   readiness:'write_scope_verified_at_deployment',write_scope_verified_at:authenticated<12?exact-1:exact,
+   allowed_paths:['architecture/roadmap.md'],items:[],mac_required:false,chatgpt_required:false,merges_allowed:false});
+ };
+ const got=await verifyGithubPatchWorker(config,get,{pause:async()=>{}});
+ assert.equal(authenticated,12);assert.equal(got.deployment_write_scope_readback_verified,true);
+ await assert.rejects(()=>verifyGithubPatchWorker(config,async(_url,options)=>options.headers.Authorization?
+  Response.json({source:'rovor_independent_github_patch',configured:true,readiness:'write_scope_verified_at_deployment',write_scope_verified_at:exact-1,allowed_paths:['architecture/roadmap.md'],items:[],mac_required:false,chatgpt_required:false,merges_allowed:false}):new Response(null,{status:401}),{attempts:1,pause:async()=>{}}),/configured=true proof=false allowlist=true readiness=write_scope_verified_at_deployment/);
+});
