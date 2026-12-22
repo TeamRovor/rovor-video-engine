@@ -612,7 +612,8 @@
       allModels.setAttribute('aria-pressed',String(!pinnedOnly));pinnedModels.setAttribute('aria-pressed',String(pinnedOnly));
       pinnedModels.textContent='Pinned '+pinCount;
       const options=modelLibraryRows(advertised,{source:src,query,group:modelFilter.value,pinnedOnly,pins:modelPins,ready:usable});
-      modelCount.textContent=options.length+' of '+advertised.length+' advertised routes · '+pinCount+' pinned available';
+      const actualRoutes=advertised.filter(o=>o.value!==AUTO_ROUTE&&o.value!=='gemini-auto-free').length;
+      modelCount.textContent=options.length+' choices shown · '+actualRoutes+' advertised model routes · '+pinCount+' pinned available';
       if(!usable)modelCount.textContent='No routes currently verified for selection. Refresh to recheck.';
       if(!options.length){
         modelRows.append(el('p',{className:'rvc-model-empty',textContent:pinnedOnly?'No matching pinned route is currently available.':src==='omniroute'?'No matching gateway route advertised.':'No matching current cloud route.'}));
@@ -631,8 +632,10 @@
         button.append(el('small',{textContent:isSelected?'Selected route':'Select this available route'}));
         // The native catalog option already carries verified-reply/cooldown/usage evidence.
         // Keep its exact label visible rather than replacing it with a guessed ranking.
-        if(option.textContent&&option.textContent!==option.value)
-          button.append(el('small',{className:'rvc-route-evidence',textContent:option.textContent}));
+        if(option.textContent&&option.textContent!==option.value){
+          const evidence=option.textContent.startsWith(option.value+' · ')?option.textContent.slice(option.value.length+3):option.textContent;
+          button.append(el('small',{className:'rvc-route-evidence',textContent:evidence}));
+        }
         button.append(el('small',{textContent:modelEvidenceHint(option.value)}));
         button.onclick=()=>{
           if(busy||!ready||readySource!==src||sourceSelect.value!==src||
@@ -647,7 +650,7 @@
           pin.dataset.pinKey=key;pin.setAttribute('aria-pressed',String(starred));pin.setAttribute('aria-label',(starred?'Unpin ':'Pin ')+option.value);
           pin.onclick=()=>{
             if(modelPins.has(key))modelPins.delete(key);
-            else {if(modelPins.size>=MODEL_PIN_LIMIT)modelPins.delete(modelPins.values().next().value);modelPins.add(key);}
+            else {if(modelPins.size>=MODEL_PIN_LIMIT){modelCount.textContent='Pin limit reached ('+MODEL_PIN_LIMIT+'). Unpin a route before adding another.';return;}modelPins.add(key);}
             persistPins();renderModelSheet();
             const target=Array.from(modelRows.querySelectorAll('.rvc-route-pin')).find(b=>b.dataset.pinKey===key);
             (target||pinnedModels).focus({preventScroll:true});
