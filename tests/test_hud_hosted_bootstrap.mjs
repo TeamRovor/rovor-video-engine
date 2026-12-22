@@ -31,8 +31,15 @@ test('reject paid, different provider, fake route or unverified key',async()=>{
  const anon=await handle(new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/hosted-worker/bootstrap',{method:'POST',body:JSON.stringify(proof)}),f.env,NOW);
  assert.equal(anon.status,401);
 });
+test('bootstrap distinguishes public price transport from D1 write failure without exposing details',async()=>{
+ const f=setup();
+ const a=await prepareBootstrap(f.env,proof,NOW,async()=>{throw Error('private fixture error');});
+ assert.deepEqual(a,{status:503,body:{error:'bootstrap_price_transport_unavailable'}});
+ const b=await prepareBootstrap({DB:{prepare(){throw Error('private fixture error');}}},proof,NOW,price());
+ assert.deepEqual(b,{status:503,body:{error:'bootstrap_store_unavailable'}});
+});
 test('bootstrap creates and verifies scoped native key in process only, no inference while STOP',async()=>{
- const f=setup();let created=false,patched=false,logs=[],claims=0;
+ const f=setup();let created=false,patched=false,logs=[],claims=0,nativeReads=0;
  const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123',POLL_INTERVAL_MS:'10000'});
  const safeKey=()=>({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[BOOTSTRAP_ROUTE],allowedConnections:[connection],allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
  const send=async(url,opt)=>{
@@ -46,6 +53,7 @@ test('bootstrap creates and verifies scoped native key in process only, no infer
    else throw Error('unexpected worker op');
    return Response.json(r.body,{status:r.status});
   }
+  nativeReads++;
   if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
   if(url.endsWith('/api/providers'))return Response.json({connections:[{id:connection,provider:'openrouter',isActive:true,apiKey:mask}]});
   if(url.endsWith('/api/models/catalog?configuredOnly=1&prefix=canonical'))return Response.json({catalog:{openrouter:{models:[{id:MODEL,type:'chat'}]}}});
@@ -58,7 +66,10 @@ test('bootstrap creates and verifies scoped native key in process only, no infer
  const worker=createWorker(conf,{send,clock:()=>NOW,log:x=>logs.push(x)});
  assert.deepEqual(await worker.listEligible(),[BOOTSTRAP_ROUTE]);assert(created&&patched);
  assert.equal(claims,0);assert(!JSON.stringify(logs).includes(key));assert.equal(await bootstrapMode(f.DB),true);
- assert.equal((await worker.runOnce()).state,'idle');assert.equal(claims,1);
+ const before=nativeReads;
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(claims,0);
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(nativeReads,before);
+ assert.equal(logs.filter(x=>x.event==='worker_idle_stop').length,1);
  assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
 });
 test('fresh dynamic route uses canonical employee claims and exact D1 results when owner has enabled work',async()=>{
