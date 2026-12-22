@@ -6783,7 +6783,7 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T21:15:45Z",
+      "updated_at": "2026-12-22T21:18:30Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
       "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
@@ -6969,8 +6969,8 @@
                 [
                   "storage",
                   "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery",
-                  "partial local only; cloud auth unverified",
-                  "cloud upload/download digest, quota, restart/token renewal and recoverable file without Mac"
+                  "TeraBox local only; official refresh rotation retains original 30-day expiry; not suitable as sole unattended primary. Persistent Google Drive authorization pending.",
+                  "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
                 ],
                 [
                   "website",
@@ -7093,7 +7093,11 @@
                 ]
               ]
             }
-          ]
+          ],
+          "storage_research": {
+            "source": "https://www.terabox.com/integrations/docs/chinese",
+            "finding": "Official access token validity two days; refresh token validity 30 days; single-use rotation does not extend original refresh expiry. Do not make archive auth a hard dependency for production."
+          }
         }
       }
     }
