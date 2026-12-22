@@ -6640,7 +6640,7 @@
       "id": "hud-hosted-first-usage-home-20261222",
       "title": "Make the native HUD home report hosted provider usage and actual allowance readings without the Mac",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot native hosted usage 20261222",
       "branch": "feat/hud-hosted-first-usage-home-20261222",
       "scopes": [
@@ -6659,10 +6659,25 @@
       "depends_on": [
         "hud-private-hosted-omniroute-20261222"
       ],
-      "updated_at": "2026-12-22T06:46:38.199Z",
-      "next_update": "After private cached cloud report endpoint and home readback verified",
-      "next_action": "Reuse already sanitized private hosted aggregate report, same reader authorization, no new inference or automatic gateway wake. Native home uses hosted-only retained data and separately labeled account limits; missing connections and stale readings unknown. One tap to existing hosted usage owner refresh. No Mac fallback or connection-test counts.",
-      "acceptance": "Private viewer-authorized cached hosted usage only, anonymous/writer rejected, no secret or raw log exposure. Nine provider slots, exact recorded counts, unit-specific dated allowance and unknown/missing/stale state. Real browser flows and protected native release verification; no billing or workforce STOP mutation."
+      "updated_at": "2026-12-22T06:50:31.854Z",
+      "next_action": "Hosted provider readback and native navigation released; all nine hosted connections observed at 06:31 UTC and two account allowance readings present, dated not live entitlement. Next add exact per-model usage from validated hosted logs, and integrate actual native workspace controls; never reintroduce Mac collector or infer model quota.",
+      "acceptance": "Private viewer-authorized cached hosted usage only, anonymous/writer rejected, no secret or raw log exposure. Nine provider slots, exact recorded counts, unit-specific dated allowance and unknown/missing/stale state. Real browser flows and protected native release verification; no billing or workforce STOP mutation.",
+      "evidence": [
+        {
+          "commit": "e1d6e61310df692d1f1dbecf6a3d17ec44eac94f",
+          "platform": "Node, Chromium and GitHub Actions",
+          "check": "129 focused tests, 3 private-home mocked browser viewports, full responsive protected tests and 5 hosted PR workflows",
+          "result": "Passed including partial, stale, exact provider anchors, same viewer auth, legacy Site isolation and no Mac source fetch.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/530"
+        },
+        {
+          "commit": "f2bf0b4c3658904bdf7cc852d2eca6690ff3a36c",
+          "platform": "Private Worker production release",
+          "check": "Protected authenticated hosted home cached usage endpoint, exact private assets, owner boundary, anonymous denial",
+          "result": "Deployment verified; hosted_home_readback_verified true; 9 provider rows and 2 allowance readings at 2026-12-22T06:31:18.564Z. Saved log, not all-nine verified inference. No additional inference or STOP change.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50993775759/job/157430539309"
+        }
+      ]
     }
   ]
 }
