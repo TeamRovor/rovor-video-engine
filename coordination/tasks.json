@@ -6516,7 +6516,7 @@
       "id": "hud-model-library-20261222",
       "title": "Make Ask ROVOR model browser usable at large catalog size",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot model library 20261222",
       "branch": "feat/hud-model-library-20261222",
       "scopes": [
@@ -6525,10 +6525,25 @@
         "tests/test_hud_chat_browser.cjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-22T06:05:54.548997Z",
-      "next_update": "After mobile/desktop actual model picker test and protected release",
-      "next_action": "Show real catalog evidence in model picker rather than only IDs, add provider/source filter, local bounded pinning and precise availability, without changing eligible routes or sending requests. Astra's separate private hosted gateway claim untouched.",
-      "acceptance": "Exact provider filter, searchable current catalog, pinned routes persist locally by source only, stale pins cannot be selected, real reported evidence survives label rendering, keyboard/touch usable; no inference, admission, quota, subscription, or credentials changes. Test mocked source catalog and protected deployment."
+      "updated_at": "2026-12-22T06:14:22.414Z",
+      "next_action": "PR #523 deployed; protected exact chat asset and private source readbacks passed. Continue actual workspace information architecture, design research and free quota/hosted gateway integration separately.",
+      "acceptance": "Exact provider filter, searchable current catalog, pinned routes persist locally by source only, stale pins cannot be selected, real reported evidence survives label rendering, keyboard/touch usable; no inference, admission, quota, subscription, or credentials changes. Test mocked source catalog and protected deployment.",
+      "evidence": [
+        {
+          "commit": "6e2b2b352af13e04d849a4f7d500c5b7c614964c",
+          "platform": "Linux Node24, Chromium and GitHub Actions",
+          "check": "Model filter, reported evidence, source-scoped pins, stale-pin removal, actual browser touch targets, existing protected safety tests",
+          "result": "All four hosted PR checks passed. 369 local protected checks plus focused/browser checks. No inference submitted by pin or browse operations.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/523"
+        },
+        {
+          "commit": "ba7aee483c65de47b5a4de3afa40b5af6017bd7c",
+          "platform": "Cloudflare private Worker deployment",
+          "check": "Protected private production exact chart/chat and authenticated source readback",
+          "result": "Deployment and exact chat asset matches checkout. Private authentication, mobile root and advancing nine-provider usage report verified. No provider inference or STOP change during release.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50987941964/job/157411776358"
+        }
+      ]
     }
   ]
 }
