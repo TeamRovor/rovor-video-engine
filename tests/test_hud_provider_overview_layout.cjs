@@ -70,6 +70,36 @@ test('Cloudflare HUD renders nine monitored provider identities without inventin
  assert.doesNotMatch(html,/SETUP \/ REVIEW 9/);
  assert.doesNotMatch(html,/CLOUD LEDGER ONLY|FRESH OMNIROUTE INVENTORY/);
 });
+test('cloud-only usage keeps all nine instruments when only two provider keys are configured',()=>{
+ const now=Date.now();
+ const cloud={execution_source:'cloud_provider',observed_at:now,
+  providers:[
+   {provider:'openrouter',credentials_configured:true,recorded_24h:{requests:4},
+    admission:'disabled_pending_verification'},
+   {provider:'gemini',credentials_configured:true,recorded_24h:{requests:0}},
+   {provider:'groq',credentials_configured:false,recorded_24h:null}
+  ]};
+ const html=render(null,false,cloud);
+ assert.equal((html.match(/class="rvq-overview-tile"/g)||[]).length,9);
+ assert.equal((html.match(/class="rvq-provider"/g)||[]).length,9);
+ for(const provider of providers)assert.match(html,new RegExp('data-rvq-slot="'+provider+':1"'));
+ assert.match(html,/4 recorded cloud requests \/ 24h/);
+ assert.match(html,/0 recorded cloud requests \/ 24h/);
+ assert.match(html,/Cloud usage not reported/);
+ assert.match(html,/CLOUD LEDGER ONLY/);
+ assert.match(html,/REPORTED CONNECTION SLOTS<\/span><strong class="rvq-stat-value">—<\/strong>/);
+ assert.doesNotMatch(html,/REPORTED CONNECTION SLOTS<\/span><strong class="rvq-stat-value">9<\/strong>/);
+});
+
+test('cloud status with no configured credentials retains nine unknown-safe meters',()=>{
+ const cloud={execution_source:'cloud_provider',observed_at:Date.now(),providers:[]};
+ const html=render(null,false,cloud);
+ assert.equal((html.match(/class="rvq-overview-tile"/g)||[]).length,9);
+ assert.match(html,/Cloud usage not reported/);
+ assert.match(html,/QUOTA UNKNOWN/);
+ assert.doesNotMatch(html,/0 recorded cloud requests/);
+});
+
 test('fresh observed empty Mac connections never turn into fake live connection slots',()=>{
  const now=new Date().toISOString();
  const html=render({snapshot_at:now,connections:[],quota:{records:[]}},true,null);
