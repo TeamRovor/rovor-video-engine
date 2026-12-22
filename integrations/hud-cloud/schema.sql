@@ -363,6 +363,18 @@ CREATE TABLE IF NOT EXISTS hud_hosted_workforce_rejections (
 );
 CREATE INDEX IF NOT EXISTS hud_hosted_workforce_cooldown ON hud_hosted_workforce_rejections(cooldown_until);
 
+-- Definitive 429 metadata, separately retained after a bounded requeue.
+-- No raw upstream payload, header values, prompt, connection ID or quota claim.
+CREATE TABLE IF NOT EXISTS hud_hosted_rate_limit_evidence(
+ job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ lease_digest TEXT NOT NULL CHECK(length(lease_digest)=64),
+ rejected_at INTEGER NOT NULL,
+ limit_source TEXT NOT NULL CHECK(limit_source IN ('unknown','openrouter_free_tier_per_minute','openrouter_free_tier_daily','upstream_provider_shared_pool')),
+ retry_not_before INTEGER,
+ hint_kind TEXT CHECK(hint_kind IN ('gateway_retry_after','openrouter_reset')),
+ PRIMARY KEY(job_id,lease_digest)
+);
+
 -- Private first-route activation, independent of STOP and job authorization.
 CREATE TABLE IF NOT EXISTS hud_hosted_bootstrap_route (
  id INTEGER PRIMARY KEY CHECK(id=1),

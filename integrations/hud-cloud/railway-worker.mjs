@@ -11,6 +11,7 @@
  * an account and rotates employee work through a new durable lease.
  */
 import {pathToFileURL} from 'node:url';
+import {readHostedRateLimit} from './hosted-rate-limit.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const OMNI='http://omniroute.railway.internal:20128';
 const PREFIX='/api/hud/workforce/hosted/';
@@ -220,7 +221,16 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   try{
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...request,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:request;
    r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},75000);
-   if(!r.ok){await r.body?.cancel();if(r.status===429){for(const [id,c] of routes)if(c.connection_id===route.connection_id){cooldown.set(id,clock()+120000);routes.delete(id);}return {...failure('chat_rate_limited'),http_status:429};}return failure('chat_upstream_failed');}
+   if(!r.ok){
+    if(r.status===429){
+     const rate_limit=await readHostedRateLimit(r,route.provider,clock());
+     const until=Math.max(clock()+120000,rate_limit.retry_not_before||0);
+     for(const [id,c] of routes)if(c.connection_id===route.connection_id){cooldown.set(id,until);routes.delete(id);}
+     log({event:'provider_rate_limit_evidence',...rate_limit});
+     return {...failure('chat_rate_limited'),http_status:429,rate_limit};
+    }
+    await r.body?.cancel();return failure('chat_upstream_failed');
+   }
    return completionReceipt(await json(r,512*1024),r.headers,route);
   }catch{return {state:'uncertain',error:'chat_upstream_unavailable'};}
  }
@@ -247,7 +257,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
     // The old route is already in local cooldown. Refresh exact connection/key
     // admission only; no balances, model quota headers, or usage probes.
     await refresh();
-    try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',proofs:[...routes.values()].map(p=>p.proof)});}
+    try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:answer.rate_limit,proofs:[...routes.values()].map(p=>p.proof)});}
     catch{heldUntil=clock()+120000;return 'employee_rate_limit_unconfirmed';}
     safeLog('employee_rate_limited');
     if(result?.job===null)return 'employee_rate_limited';
@@ -255,7 +265,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
    }
    // AUTO_FALLBACK=0 still durably records a definitive 429 and cooldown.
    if(answer.http_status===429){
-    try{await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',proofs:[]});}
+    try{await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:answer.rate_limit,proofs:[]});}
     catch{heldUntil=clock()+120000;return 'employee_rate_limit_unconfirmed';}
     return 'employee_rate_limited';
    }
