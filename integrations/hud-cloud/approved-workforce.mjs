@@ -71,7 +71,9 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     // revokes every *queued* approval. It cannot rearm on a later START.
     // Leave in-flight/uncertain rows intact for manual reconciliation.
     db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',finished_at=?,
-     error_code='stopped_before_github_write' WHERE state='queued'`).bind(now)
+     error_code='stopped_before_github_write' WHERE state='queued'`).bind(now),
+    db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_before_hosted_authorization'
+     WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE authorized_at IS NULL)`).bind(now)
    ]);
    if(results.slice(0,2).some(r=>r.meta?.changes!==1)||
       results.slice(2).some(r=>typeof r.meta?.changes!=='number'))
@@ -334,12 +336,12 @@ export async function tick(env,now=Date.now(),send=fetch){
  try{
   const gate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
   if(gate?.enabled!==1)return {status:200,body:{state:'stopped',dispatched:0}};
-  if(env.ROVOR_HOSTED_WORKFORCE==='1')return {status:200,body:{state:'hosted_worker_managed',dispatched:0}};
   const plan=await seriesState(db);
   if(plan?.active===1&&plan.expires_at<=now){
    const closed=await control(db,false);
    return {status:closed.status,body:{state:closed.status===200?'standing_approval_expired':'stop_receipt_unconfirmed',dispatched:0}};
   }
+  if(env.ROVOR_HOSTED_WORKFORCE==='1')return {status:200,body:{state:'hosted_worker_managed',dispatched:0}};
   if(env.ROVOR_GEMINI_FREE_TIER_VERIFIED!=='confirmed'||!env.GEMINI_API_KEY)
    return {status:200,body:{state:'free_tier_not_attested',dispatched:0}};
   // The first real live canary produced a recent per-model D1 completion.
