@@ -1304,6 +1304,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "hud-hosted-exact-model-usage-20261222": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
