@@ -178,7 +178,8 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector("#rvc").dataset.open==="false" && document.activeElement.classList.contains("rw-ask")'),'chat closed and focus returned');
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("AI network"));b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"'),'actual network view');
-    const provider=width<=350?'.rw .ma-row':'.rw .ma-node';
+    const provider='.rw .ma-row';
+    assert(await evaluate('return document.querySelector("[data-view-section=network] h2").textContent.includes("Manage your AI providers")'));
     await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
     await evaluate('const b=[...document.querySelectorAll(".rw-actions button")].find(x=>x.textContent.includes("Search hosted model catalog"));b.click();return true');
