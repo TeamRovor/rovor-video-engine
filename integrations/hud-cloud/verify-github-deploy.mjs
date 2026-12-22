@@ -323,8 +323,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     expectedRepoCommit: process.env.GITHUB_SHA,
     expectCloudGroq: groqCloudReady(process.env,Date.now()),
     expectGroqKeyCatalog:typeof process.env.GROQ_HUD_API_KEY==='string'&&process.env.GROQ_HUD_API_KEY.length>=16})
-    .then(result => {
-      console.log(JSON.stringify(result));
+    .then(async result => {
+      const entry=verifiedOrigin(process.env.ROVOR_HUD_DEPLOY_ORIGIN)+'/api/hud/owner/omniroute';
+      const opts={redirect:'manual',cache:'no-store'};
+      const guest=await fetch(entry,{...opts,signal:AbortSignal.timeout(10000)});
+      const viewer=await fetch(entry,{...opts,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+process.env.ROVOR_HUD_READER_TOKEN}});
+      if(guest.status!==303||viewer.status!==403)throw Error('unsafe_omniroute_console_access');
+      const usage=verifiedOrigin(process.env.ROVOR_HUD_DEPLOY_ORIGIN)+'/usage';
+      const denied=await fetch(usage,{...opts,signal:AbortSignal.timeout(10000)});
+      const counts=await fetch(usage,{...opts,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+process.env.ROVOR_HUD_READER_TOKEN}});
+      const html=await counts.text();
+      if(denied.status!==303||counts.status!==200||html.split('<article>').length!==10||!html.includes('API usage'))throw Error('usage_page_readback_failed');
+      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true}));
       if (!result.mac_telemetry_verified)
         console.warn('::warning::Optional local OmniRoute telemetry is stale or incomplete. Mac is NOT required for configured cloud Groq chat; no live inference is asserted without an actual cloud receipt.');
     })

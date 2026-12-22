@@ -346,3 +346,86 @@ test('Gemini project monitoring is owner-reader-only and never sends inference w
  assert.deepEqual(await result.json(),{source:'google_cloud_monitoring',status:'not_configured',models:[]});
  assert.equal((await handle(request('/api/hud/gemini/project-quota',{method:'POST',body:{}}),env,NOW)).status,405);
 });
+
+import {consoleServer} from '../integrations/hud-cloud/omniroute-door.mjs';
+import {createHash} from 'node:crypto';
+const ownerEntry='/api/hud/owner/omniroute',channelPath='/api/hud/omniroute/console-channel';
+test('hosted OmniRoute requires the owner, explicit launch, pinned destination and one-use private exchange',async()=>{
+ const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)};
+ const origin='https://hud.example.workers.dev',domain='console-test.up.railway.app',door='https://'+domain;
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},
+  body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const go=(method='GET',site=origin,when=NOW)=>handle(new Request(origin+ownerEntry,{method,headers:{Origin:site,Cookie:cookie}}),env,when);
+ assert.equal((await handle(request(ownerEntry,{token:''}),env,NOW)).status,303);
+ assert.equal((await handle(request(ownerEntry),env,NOW)).status,403);
+ assert.equal((await handle(request(ownerEntry,{method:'POST'}),env,NOW)).status,403);
+ assert.equal((await go()).status,503);
+ assert.equal((await go('POST','https://other.example')).status,403);
+ assert.equal((await handle(request(channelPath,{method:'POST',token:WRITER}),env,NOW)).status,401);
+ // Bind an isolated test verifier, never an actual service token.
+ const credential='a'.repeat(64),pin=createHash('sha256').update(credential).digest('hex');
+ const source=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs', import.meta.url),'utf8')
+   .replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ let time=NOW;const calls=[];
+ const send=async(url,opts)=>{
+   if(url===origin+channelPath)return channel(new Request(url,opts),env.DB,time,r=>r.json());
+   assert.ok(url.startsWith('http://omniroute.railway.internal:20128/'));calls.push(url);
+   assert.ok(!JSON.stringify(opts).includes(credential));
+   if(url.endsWith('/api/auth/login'))return new Response('{}',{headers:{'Set-Cookie':'native=example; HttpOnly; Secure; Path=/'}});
+   return new Response('ok');
+ };
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,RAILWAY_PUBLIC_DOMAIN:domain,
+  CONSOLE_SERVICE_SECRET:credential,CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>time);
+ assert.equal(await gate.register(),'registered_204');
+ const takeover=consoleServer({PRIVATE_HUD_ORIGIN:origin,RAILWAY_PUBLIC_DOMAIN:'other.up.railway.app',CONSOLE_SERVICE_SECRET:credential},send);
+ assert.equal(await takeover.register(),'registered_409');
+ assert.equal((await go()).status,200);
+ const handoff=async()=>{
+   const page=await go('POST');assert.equal(page.status,200);
+   const html=await page.text();assert.ok(html.includes(door+'/enter'));
+   assert.ok(!html.includes(credential)&&!html.includes(env.HUD_OWNER_TOKEN));
+   return html.match(/name="ticket" value="([a-f0-9]{64})"/)[1];
+ };
+ const use=(ticket,site=origin)=>gate.fetch(new Request(door+'/enter',{method:'POST',headers:{Origin:site,
+    'Content-Length':'71','Content-Type':'application/x-www-form-urlencoded'},body:'ticket='+ticket}));
+ const ticket=await handoff();
+ assert.equal((await use(ticket,'https://elsewhere.test')).status,403);
+ const response=await use(ticket);assert.equal(response.status,303);
+ const session=response.headers.getSetCookie()[0].split(';')[0];
+ assert.equal((await use(ticket)).status,403);
+ const visit=(path,c='')=>gate.fetch(new Request(door+path,{headers:{Cookie:c}}));
+ assert.equal((await visit('/home')).status,403);
+ assert.equal((await visit('/home',session)).status,200);
+ assert.equal((await visit('/v1/models',session)).status,403);
+ assert.equal((await visit('/api/v1/chat/completions',session)).status,403);
+ const late=await handoff();time+=90001;
+ assert.equal((await use(late)).status,403);
+ time+=900000;assert.equal((await visit('/home',session)).status,403);
+ assert.equal((await go('GET',origin,NOW+86400001)).status,403);
+ assert.equal(calls.filter(x=>x.endsWith('/api/auth/login')).length,1);
+});
+
+test('private API usage separates connection checks, calls and recorded tokens',async()=>{
+ const env=environment();
+ assert.equal((await handle(request('/usage',{token:''}),env,NOW)).status,303);
+ const {usageScreen,importSummary}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ const ids=['openrouter','cloudflare-ai','cohere','sambanova','nvidia','mistral','groq','gemini','huggingface'];
+ const rows=ids.map(provider=>({provider,calls:3,ok:1,ti:1,too:2,daily:2,completed:1,dt:2,extra:'ignore-me'}));
+ const clean=importSummary({at:NOW,rows,meter:{used:7,limit:20,remaining:13,observed_at:NOW}},NOW);
+ assert.ok(!JSON.stringify(clean).includes('ignore-me'));
+ assert.equal(importSummary({at:NOW,rows:rows.map(r=>rows[0])},NOW),null);
+ await env.DB.prepare('INSERT INTO hud_omni_import(id,observed_at,report) VALUES(1,?,?)').bind(NOW,JSON.stringify(clean)).run();
+ const stored=await handle(request('/usage?view=history'),env,NOW);
+ assert.equal(stored.status,200);const html=await stored.text();
+ assert.ok(html.includes('27 model calls')&&html.includes('13 of 20 left'));
+ assert.equal(html.split('<article>').length,10);
+ const providers=ids.map(provider=>({provider:provider==='cloudflare-ai'?'cloudflare':provider,attempts_pacific_day:4,
+  models:[{model_id:'connection-test',attempts_pacific_day:3},{model_id:'model',attempts_pacific_day:1,
+   successes_pacific_day:1,failures_pacific_day:0,input_tokens_recorded_pacific_day:9,output_tokens_recorded_pacific_day:2,
+   input_tokens_coverage_pacific_day:'complete',output_tokens_coverage_pacific_day:'complete'}]}));
+ const log=await usageScreen(env.DB,{connection:'fresh',snapshot:{request_usage:{providers,source:'omniroute_durable_call_logs',
+   freshness:'fresh',observed_at:new Date(NOW).toISOString(),pacific_day_reset:new Date(NOW+10000).toISOString()}}},NOW);
+ const text=await log.text();assert.ok(text.includes('9 model calls · 99 tokens')&&text.includes('27 connection checks excluded'));
+});

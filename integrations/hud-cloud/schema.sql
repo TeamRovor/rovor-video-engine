@@ -296,3 +296,14 @@ CREATE TABLE IF NOT EXISTS hud_site_catalog_rows (
  site_d1_verified INTEGER NOT NULL CHECK(site_d1_verified IN (0,1)),
  models_json TEXT NOT NULL
 );
+
+-- A private gateway address and one-use ticket digests only.
+CREATE TABLE IF NOT EXISTS hud_omni_console (
+ id INTEGER PRIMARY KEY CHECK(id=1),origin TEXT NOT NULL,registered_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hud_omni_tickets (
+ digest TEXT PRIMARY KEY,origin TEXT NOT NULL,expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hud_omni_import (
+ id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL, report TEXT NOT NULL
+);
