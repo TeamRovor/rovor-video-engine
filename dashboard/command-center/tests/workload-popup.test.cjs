@@ -10,7 +10,7 @@ const popup=fs.readFileSync(path.join(root,'native-v8-9','workload-popup.js'),'u
 const css=fs.readFileSync(path.join(root,'native-v8-9','workload-popup.css'),'utf8');
 
 test('Workload Distribution opens only existing native focus popup, never a new HUD',()=>{
-  assert.match(html,/AI MODELS &amp; QUOTAS<button[^>]*data-view="workload"/);
+  assert.match(html,/AI models &amp; quotas<button[^>]*data-view="workload"/i);
   assert.match(html,/function renderDrawer\(view\)\{/);
   assert.match(html,/if\(view==='workload'\)\{/);
   assert.match(html,/ROVOR_WORKLOAD\.mount\(host\)/);
@@ -19,7 +19,11 @@ test('Workload Distribution opens only existing native focus popup, never a new 
   assert.doesNotMatch(html,/const w=\$\('workloadPanel'\);w\.replaceChildren\(\);if\(ok\)/);
   assert.match(html,/class="nav" aria-label="Main navigation"/);
   assert.match(html,/R O V O R &nbsp; D I G I T A L/);
-  assert.doesNotMatch(html,/data-view="workload"[^>]*class="nav-item"/);
+  const nav=html.match(/<nav class="nav" aria-label="Main navigation">([\s\S]*?)<\/nav>/)?.[1];
+  assert.ok(nav,'main navigation remains available');
+  assert.equal((nav.match(/<button[^>]*data-view="workload"/g)||[]).length,1,'AI navigation opens the same native drawer once');
+  assert.match(nav,/<button[^>]*data-view="workload"[^>]*>[^<]*<span[^>]*>[^<]*<\/span>AI<\/button>/);
+  assert.doesNotMatch(nav,/<a[^>]*href=/,'main navigation must not open a separate HUD');
 });
 
 test('Bundled native script and CSS match reviewable workload sources',()=>{
