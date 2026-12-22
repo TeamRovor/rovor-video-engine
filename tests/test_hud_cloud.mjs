@@ -471,3 +471,18 @@ test('owner-only cloud usage keeps tickets separate and never exports key IDs or
  assert.ok(!out.includes('private-id')&&!out.includes('ignored-payload'));
  assert.equal(hostedReport({at:NOW,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[{key:'bad'}]}]},NOW),null);
 });
+
+test('a sleeping private container gets time to wake before any native login',async()=>{
+ let probes=0,loginCalls=0,registrations=0;
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:'https://example.site.workers.dev',
+  RAILWAY_PUBLIC_DOMAIN:'example.up.railway.app',CONSOLE_SERVICE_SECRET:'a'.repeat(64)},async url=>{
+   if(url.endsWith('/api/health')){
+     if(++probes===1)throw Error('container not ready');
+     return new Response('ok');
+   }
+   if(url.endsWith('/login'))loginCalls++;
+   assert.ok(url.endsWith('/console-channel'));registrations++;return new Response(null,{status:204});
+ });
+ assert.equal(await gate.register(),'registered_204');
+ assert.equal(probes,2);assert.equal(loginCalls,0);assert.equal(registrations,1);
+});

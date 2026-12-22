@@ -59,9 +59,27 @@ export function consoleServer(env,send=fetch,clock=Date.now){
   return r.status;
  }
 
+ // Private networking can wake the container before its port accepts requests.
+ // Retry only the idempotent health check. Never replay a login or an operation.
+ let waking=null;
+ async function awake(){
+  if(!waking)waking=(async()=>{
+   for(const wait of [0,1000,2000,3500,6000,8500]){
+    if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+    try{
+     const r=await send(app+'/api/health',{redirect:'error',signal:AbortSignal.timeout(4000)});
+     await r.body?.cancel();
+     if(r.status===200)return true;
+     if(r.status<500)return false;
+    }catch{}
+   }
+   return false;
+  })().finally(()=>{waking=null});
+  return waking;
+ }
  let refresh=null,lastRead=0;
  async function sample(){
-  if(!token.test(env.CONSOLE_INITIAL_PASSWORD))return 503;
+  if(!token.test(env.CONSOLE_INITIAL_PASSWORD)||!await awake())return 503;
   const login=await send(app+'/api/auth/login',{method:'POST',redirect:'manual',
     headers:{'Content-Type':'application/json',Origin:origin,'X-Forwarded-Proto':'https',
       'X-Forwarded-Host':env.RAILWAY_PUBLIC_DOMAIN},body:JSON.stringify({password:env.CONSOLE_INITIAL_PASSWORD}),
@@ -95,9 +113,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
  }
  async function register(){
   if(!configured)return 'unconfigured';
-  const health=await send(app+'/api/health',{redirect:'error',signal:AbortSignal.timeout(45000)});
-  await health.body?.cancel();
-  if(health.status!==200)return 'private_health_'+health.status;
+  if(!await awake())return 'private_health_unavailable';
   const summary=env.CONNECTION_TOTALS?JSON.parse(env.CONNECTION_TOTALS):undefined;
   return 'registered_'+await contact({action:'register',healthy:true,summary});
  }
@@ -107,6 +123,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
      Number(request.headers.get('content-length')||0)!==71)return plain(403);
   const match=/^ticket=([a-f0-9]{64})$/.exec(await request.text());
   if(!match||await contact({action:'redeem',ticket:match[1]})!==204)return plain(403,'Open OmniRoute again from the owner HUD.');
+  if(!await awake())return plain(503,'The gateway is still starting. Reopen OmniRoute from the HUD.');
   const session=random();
   sessions.set(session,clock()+900000);
   const h=new Headers({Location:'/home','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
