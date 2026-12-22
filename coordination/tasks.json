@@ -6945,7 +6945,7 @@
                 [
                   "tools",
                   "Controlled tool executor independent of model provider",
-                  "unimplemented",
+                  "partial; fixed-target cloud website tool deployed and persisted actual HTTP receipt; metadata extraction limited by response size; autonomous model tool dispatch unverified",
                   "real tool result with permission, receipt, bounded timeout and STOP"
                 ],
                 [
@@ -6975,7 +6975,7 @@
                 [
                   "website",
                   "Actual website inspection, repository edits, previews, QA, Netlify owner-approved publishing and rollback",
-                  "unverified",
+                  "partial; real public website cloud HTTP 200 receipt; page exceeded bounded inspection size; previews/publishing/rollback unverified",
                   "verified preview and approved release with rollback path"
                 ],
                 [
@@ -7098,7 +7098,12 @@
             "source": "https://www.terabox.com/integrations/docs/chinese",
             "finding": "Official access token validity two days; refresh token validity 30 days; single-use rotation does not extend original refresh expiry. Do not make archive auth a hard dependency for production."
           }
-        }
+        },
+        "os_website_tool_pr": 560,
+        "os_website_tool_merge": "eeb26c189b72b8a3a535a186f7f0dbf2e7302d39",
+        "os_website_tool_protected_run": 51174073075,
+        "os_website_tool_deploy_job": 158051725898,
+        "os_website_tool_note": "Protected deploy succeeded: authenticated cloud public-home inspection returned HTTP 200 and persisted a receipt; body exceeded bounded inspection limit. Metadata extraction incomplete. No inference or publishing; native hosted contact fresh, zero model calls/receipts."
       }
     }
   ]
