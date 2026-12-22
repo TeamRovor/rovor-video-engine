@@ -6788,6 +6788,7 @@
       "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
+        "cloud_recovery_review": {"owner":"Amar / Codex cloud recovery","branch":"rovor/unblock-24-7-workforce","updated_at":"2026-12-22T21:31:13.894Z","scope":"Isolated draft only, D1 recovery, static routing, checkpoints, employee tools and measured HUD state. Preserve active dispatch ownership and outstanding job.","acceptance":"SQLite and worker checks, no paid fallback or duplicate effects","next_update":"Draft review open pending hosted credentials, DNS, sandbox and release CI. No production replay.","evidence":"Node 24 hosted D1, lease, STOP, state and draft gateway tests on macOS. No production inference or deployment."},
         "os_artifact_pr": 555,
         "os_artifact_merge": "33491248583d128717c5811919cceb39fcfbbd0c",
         "os_artifact_protected_run": 51163487127,
@@ -7104,7 +7105,24 @@
         "os_website_tool_protected_run": 51174073075,
         "os_website_tool_deploy_job": 158051725898,
         "os_website_tool_note": "Protected deploy succeeded: authenticated cloud public-home inspection returned HTTP 200 and persisted a receipt; body exceeded bounded inspection limit. Metadata extraction incomplete. No inference or publishing; native hosted contact fresh, zero model calls/receipts.",
-        "cloud_recovery_review": {"owner":"Amar / Codex cloud recovery","branch":"rovor/unblock-24-7-workforce","updated_at":"2026-12-22T21:31:13.894Z","scope":"Isolated draft only, D1 recovery, static routing, checkpoints, employee tools and measured HUD state. Preserve active dispatch ownership and outstanding job.","acceptance":"SQLite and worker checks, no paid fallback or duplicate effects","next_update":"Draft review open pending hosted credentials, DNS, sandbox and release CI. No production replay.","evidence":"Node 24 hosted D1, lease, STOP, state and draft gateway tests on macOS. No production inference or deployment."}
+        "os_website_prefix_pr": 561,
+        "os_website_prefix_merge": "7fe21bb5a56044e656b5b5ef52007dddb64e37ed",
+        "os_website_prefix_protected_run": 51175736987,
+        "os_website_prefix_deploy_job": 158057570292,
+        "os_website_prefix_note": "Bounded 512KiB prefix support shipped with explicit partial metadata, sample digest and unknown fields. Protected release succeeded; old size-limited result reused by existing 15-minute dedup; fresh metadata receipt still needed after hold.",
+        "openrouter_public_candidate": {
+          "observed_at": "2026-12-22T21:36:00Z",
+          "model": "prime-intellect/intellect-4:free",
+          "endpoint": "https://openrouter.ai/api/v1/models/prime-intellect/intellect-4:free/endpoints",
+          "public_evidence": "Live unauthenticated endpoint GET exact model_id match; sole upstream PrimeIntellect, tag primeintellect/mxfp8, status 0, zero prompt/completion/discount, 5-minute uptime 100. Provider launch explicitly includes OpenRouter free, model weights MIT; service terms §4.1 permit internal business and own products. Public-source-only candidate, not admitted or proof of account quota. Confirm endpoint terms and native catalog, same-account key identity, exact route restriction and $0 receipt before any actual production dispatch.",
+          "sources": [
+            "https://www.primeintellect.ai/blog/intellect-4",
+            "https://huggingface.co/PrimeIntellect/INTELLECT-4",
+            "https://www.primeintellect.ai/terms-of-service",
+            "https://openrouter.ai/blog/tutorials/llm-api-rate-limits/"
+          ],
+          "routing_note": "OpenRouter source metadata differentiates free-tier minute/daily cap from upstream shared pool. Current Railway worker cancels 429 body and cools entire connection; preserve bounded, allowlisted sanitized reason and reset if actually forwarded by OmniRoute, never raw messages. Same account's free tier caps apply across models; only independently verified upstream capacity can help on upstream 429. Recursive Flint and Particle free are explicitly alpha/testing, not production candidates. Do not duplicate Astra's active routing/bootstrap/lease changes."
+        }
       }
     }
   ]

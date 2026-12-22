@@ -396,16 +396,19 @@ export function mountOperatorWorkspace(host,{readState,readWebsite,inspectWebsit
     !Number.isSafeInteger(r.observed_at)||r.observed_at>now()+5000){
     websiteFacts.replaceChildren();websiteState.textContent=doc?.in_progress?'Inspection in progress.':'No verified website inspection recorded.';return;
   }
-  const descriptions={inspected:'Public HTML retrieved',http_error:'Website returned an HTTP error',redirect_rejected:'Unexpected redirect rejected',not_html:'Response was not an HTML page',body_too_large:'Page exceeds inspection size limit',unavailable:'Website could not be reached',stopped_before_fetch:'STOP blocked the automated inspection'};
+  const descriptions={inspected:'Public HTML retrieved',inspected_prefix:'Website reached · partial HTML inspection',http_error:'Website returned an HTTP error',redirect_rejected:'Unexpected redirect rejected',not_html:'Response was not an HTML page',body_too_large:'Page exceeds inspection size limit',unavailable:'Website could not be reached',stopped_before_fetch:'STOP blocked the automated inspection'};
   if(!Object.hasOwn(descriptions,r.state)){websiteState.textContent='Inspection receipt unavailable.';return;}
   websiteState.textContent=descriptions[r.state]+' · '+time(r.observed_at)+(doc.reused?' · recent receipt reused':'');
   const rows=[['Checked URL',r.final_url],['HTTP status',Number.isInteger(r.http_status)?String(r.http_status):'No response']];
-  if(r.state==='inspected'){
+  if(r.state==='inspected'||r.state==='inspected_prefix'){
+    const partial=r.state==='inspected_prefix';
     if(typeof r.title==='string'&&r.title)rows.push(['Page title',r.title]);
     for(const [key,label] of [['description_tag','Description tag'],['viewport_tag','Mobile viewport tag'],['canonical_tag','Canonical link']])if(typeof r[key]==='boolean')rows.push([label,r[key]?'Present':'Not found']);
-    if(Number.isSafeInteger(r.anchor_elements))rows.push(['Link elements',String(r.anchor_elements)+' · not link validation']);
-    if(Number.isSafeInteger(r.bytes))rows.push(['HTML bytes',r.bytes.toLocaleString()]);
-    if(typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256))rows.push(['Content fingerprint',r.sha256]);
+    if(partial&&Number.isSafeInteger(r.sample_bytes))rows.push(['HTML sampled',r.sample_bytes.toLocaleString()+' bytes · not whole page']);
+    if(partial&&typeof r.sample_sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sample_sha256))rows.push(['Sample fingerprint',r.sample_sha256]);
+    if(!partial&&Number.isSafeInteger(r.anchor_elements))rows.push(['Link elements',String(r.anchor_elements)+' · not link validation']);
+    if(!partial&&Number.isSafeInteger(r.bytes))rows.push(['HTML bytes',r.bytes.toLocaleString()]);
+    if(!partial&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256))rows.push(['Content fingerprint',r.sha256]);
   }
   websiteFacts.replaceChildren(...rows.map(([label,value])=>{
    const row=make(docNode,'div','rw-tool-row'),detail=make(docNode,'span','',value);detail.style.overflowWrap='anywhere';row.append(make(docNode,'strong','',label),detail);return row;

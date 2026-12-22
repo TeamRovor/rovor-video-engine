@@ -390,21 +390,35 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
    const kind=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
    if(!['text/html','application/xhtml+xml'].includes(kind)){
     await r.body?.cancel().catch(()=>{});return finish({state:'not_html',http_status:r.status});}
-   if(Number(r.headers.get('content-length'))>WEBSITE_TOOL_MAX_BYTES){
-    await r.body?.cancel().catch(()=>{});return finish({state:'body_too_large',http_status:r.status});}
+   // Never reject a large HTML response before observing its bounded prefix.
+   // Do not trust Content-Length (it may describe compressed bytes). Keep at
+   // most 512 KiB, then cancel the remaining stream; a prefix is NOT a full page.
    const reader=r.body?.getReader();if(!reader)return finish({state:'unavailable',http_status:r.status});
-   let size=0,chunks=[];
-   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;
-    if(size>WEBSITE_TOOL_MAX_BYTES){await reader.cancel();return finish({state:'body_too_large',http_status:r.status});}
-    chunks.push(value);
+   let size=0,chunks=[],complete=false;
+   try{for(;;){const {done,value}=await reader.read();if(done){complete=true;break;}
+    const remaining=WEBSITE_TOOL_MAX_BYTES-size;
+    if(value.byteLength>remaining){
+     if(remaining>0){chunks.push(value.slice(0,remaining));size+=remaining;}
+     await reader.cancel().catch(()=>{});break;
+    }
+    chunks.push(value);size+=value.byteLength;
    }}finally{reader.releaseLock();}
    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-   const html=new TextDecoder().decode(bytes),title=textOne(/<title(?:\s[^>]*)?>([^<]{0,1000})<\/title\s*>/i.exec(html)?.[1]);
+   // Ignore HTML-looking strings inside comments, scripts and styles. A
+   // truncated script/comment is discarded through the sampled boundary.
+   const html=new TextDecoder().decode(bytes).replace(/<!--[^]*?(?:-->|$)/g,'')
+    .replace(/<(script|style)(?:\s[^>]*)?>[^]*?(?:<\/\1\s*>|$)/gi,'');
+   const head=/<head(?:\s[^>]*)?>([^]*?)(?:<\/head\s*>|$)/i.exec(html);
+   const headComplete=!!head&&/<\/head\s*>/i.test(head[0]);
+   const metaSource=head?.[1]??html;
+   const title=textOne(/<title(?:\s[^>]*)?>([^<]{0,1000})<\/title\s*>/i.exec(metaSource)?.[1]);
    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-   const meta=(name)=>new RegExp('<meta\\b[^>]*\\bname\\s*=\\s*["\']?'+name+'(?:["\'\\s/>])','i').test(html);
-   return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,title:title||null,
-    description_tag:meta('description'),viewport_tag:meta('viewport'),
-    canonical_tag:/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(html),
+   const observed=(found)=>found?true:(complete||headComplete?false:null);
+   const meta=(name)=>observed(new RegExp('<meta\\b[^>]*\\bname\\s*=\\s*["\']?'+name+'(?:["\'\\s/>])','i').test(metaSource));
+   const metadata={title:title||null,head_complete:headComplete,description_tag:meta('description'),viewport_tag:meta('viewport'),
+    canonical_tag:observed(/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(metaSource))};
+   if(!complete)return finish({state:'inspected_prefix',http_status:r.status,sample_bytes:size,sample_sha256:digest,...metadata});
+   return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,...metadata,
     anchor_elements:(html.match(/<a(?:\s|>)/gi)||[]).length});
   }
  }catch{return finish({state:'unavailable',http_status:null});}

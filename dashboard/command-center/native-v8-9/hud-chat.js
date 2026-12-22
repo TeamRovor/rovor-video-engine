@@ -378,7 +378,9 @@
     fab.setAttribute('aria-expanded','false');fab.setAttribute('aria-controls','rvc');
     const sourceSelect=el('select',{id:'rvc-source',className:'rvc-source'});
     sourceSelect.setAttribute('aria-label','Inference source');
-    for(const [value,label] of [['gemini','Google Gemini · Cloud'],['groq','Groq · Cloud Direct'],['cloudflare','Cloudflare AI'],['omniroute','OmniRoute · optional Mac']]) sourceSelect.append(el('option',{value,textContent:label}));
+    const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';
+    if(reviewHost)sourceSelect.append(el('option',{value:'omniroute',textContent:'OmniRoute · Railway'}));
+    else for(const [value,label] of [['gemini','Google Gemini · Cloud'],['groq','Groq · Cloud Direct'],['cloudflare','Cloudflare AI'],['omniroute','OmniRoute · optional Mac']]) sourceSelect.append(el('option',{value,textContent:label}));
     const select=el('select',{id:'rvc-model',className:'rvc-model'});select.setAttribute('aria-label','Model');
     const modelBrowse=el('button',{type:'button',className:'rvc-model-browse',textContent:'⌕',title:'Search available models',disabled:true});
     modelBrowse.setAttribute('aria-label','Search available models');
@@ -434,7 +436,6 @@
     stateLabel.setAttribute('aria-live','polite');
     const refreshButton=el('button',{type:'button',className:'rvc-refresh',textContent:'↻ Check',title:'Refresh model availability and provider telemetry'});
     refreshButton.setAttribute('aria-label','Refresh model availability and provider status');
-    const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';
     const reviewLink=el('a',{className:'rvc-review-link',href:'/workforce-review.html',
       textContent:'REVIEW CLOUD DRAFTS',hidden:!reviewHost,
       title:'Open private D1 review desk for completed cloud worker drafts'});
@@ -735,7 +736,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;save();currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();};
+        b.onclick=()=>{if(busy)return;save();currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -1029,13 +1030,13 @@
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
-        stateLabel.textContent=omni?('Mac bridge reported · '+select.options.length+' allowed routes · confirm a reply to verify use · optional local execution'):
+        stateLabel.textContent=reviewHost?'Private Railway worker · '+models.length+' approved routes':omni?('Mac bridge reported · '+select.options.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
              ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
           ('Cloudflare AI · '+select.options.length+' hosted models listed · allowance unverified');
         modelSheetInfo.textContent=omni
-          ?'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.'
+          ?reviewHost?'Only verified restricted routes are listed. STOP can suspend new requests.':'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.'
           :requestedSource==='gemini'?'Direct Google Gemini cloud API. Smart Gemini uses only models with confirmed replies in the past seven days, choosing by task. A manually selected, key-listed route can establish a new verified model. Circular meters show this HUD\'s reserved requests, NOT Google project-wide quota. Free-tier content may be used by Google to improve services.':requestedSource==='groq'?'Direct Groq cloud API; Mac not required. Requires current owner-verified free-tier approval. Quota remaining is unknown.':'Cloudflare-hosted inference is separate from OmniRoute. Its allowance is not guaranteed.';
         ready=true;readySource=requestedSource;send.disabled=false;modelBrowse.disabled=false;updatePlan();
       }catch{
@@ -1045,7 +1046,7 @@
         modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
         stateLabel.textContent=sourceSelect.value==='omniroute'?
-          'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.':
+          reviewHost?'Hosted chat paused or no verified free route. Check STOP and provider access.':'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.':
           sourceSelect.value==='gemini'?'Cloud Gemini unavailable · cloud key/free-tier configuration required.':
           sourceSelect.value==='groq'?'Groq cloud model may be connected, but chat is paused until owner-approved Free-plan admission. Check Groq details; Mac not needed.':
           'Cloudflare AI unavailable · no hosted model routes confirmed.';
@@ -1129,7 +1130,7 @@
           jobId=ack.job_id;
           const pending={id:jobId,model,phase:'queued'};
           multiPending.push(pending);
-          outcomes.set(model,firstResult?.state==='complete'?'Review queued; Mac claim not yet confirmed':'Queued; Mac claim not yet confirmed');show();
+          outcomes.set(model,firstResult?.state==='complete'?'Review queued; worker claim not yet confirmed':'Queued; worker claim not yet confirmed');show();
           stop.textContent='Cancel queued requests / stop waiting';
           for(let i=0;i<105;i++){
             if(signal.aborted)throw Error('stopped_waiting');
@@ -1142,7 +1143,7 @@
             if(item.state==='queued'){pending.phase='queued';continue;}
             if(item.state==='running'){
               pending.phase='running';
-              outcomes.set(model,'Claimed by Mac; awaiting reply');
+              outcomes.set(model,'Claimed by worker; awaiting reply');
               show();continue;
             }
             if(item.state==='complete'&&typeof item.output==='string'&&item.output.trim()){
@@ -1259,8 +1260,8 @@
             const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(ack.job_id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
             const result=await r.json();
-            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,'Queued · waiting for Mac bridge to claim');continue;}
-            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,'Claimed by Mac · waiting for actual model response');continue;}
+            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,'Queued · waiting for worker to claim');continue;}
+            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,'Claimed by worker · waiting for actual model response');continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               recordReceipt(target,'complete',Date.now()-singleStarted);
@@ -1306,10 +1307,10 @@
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
       }catch(e){
         const messages={
-          omniroute_offline:'The Mac bridge is offline. No model call was confirmed.',
-          relay_timeout:'No receipt from Mac. A completed model call was not verified.',
-          stopped_waiting:'You stopped waiting. If the Mac already claimed the request, it might still finish.',
-          user_cancelled:'Request cancelled before the Mac claimed it. No inference started for this request.',
+          omniroute_offline:'The chat worker is offline. No model call was confirmed.',
+          relay_timeout:'No receipt from worker. A completed model call was not verified.',
+          stopped_waiting:'You stopped waiting. If the worker already claimed the request, it might still finish.',
+          user_cancelled:'Request cancelled before the worker claimed it. No inference started for this request.',
           chat_busy:'The private queue is full. No new model call was confirmed.',
           model_not_available:'Route unavailable or not verified eligible for free use.',
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',

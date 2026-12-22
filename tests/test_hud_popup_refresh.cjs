@@ -112,4 +112,3 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  assert.equal(writes,beforeWrites+1,'closed drawer must stay undisturbed');
  console.log('HUD popup refresh, hidden-drawer suspension, immediate reopen and touch-safe paint: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});
-

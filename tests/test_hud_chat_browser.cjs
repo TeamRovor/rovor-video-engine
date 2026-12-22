@@ -50,7 +50,7 @@ async function main(){
     }
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
-      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,bytes:123,anchor_elements:4,sha256:'a'.repeat(64)}};
+      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/state'){
@@ -265,9 +265,9 @@ async function main(){
     const beforeWebsite=websiteInspections;
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'website receipt loaded');
     await evaluate('const b=[...document.querySelectorAll("[data-view-section=website] button")].find(x=>x.textContent==="Inspect live website");b.click();return true');
-    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("Public HTML retrieved")'),'owner actual website inspection UI');
+    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'),'owner actual website inspection UI');
     assert.equal(websiteInspections,beforeWebsite+1);
-    assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Public HTML retrieved")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'website receipt overflow '+width);
     assert.equal(submits,0,'website tool must never submit inference');
     assert.equal(submits,0,'read-only activity must never dispatch');
