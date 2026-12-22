@@ -6764,14 +6764,19 @@
         "integrations/hud-cloud/verify-cloudflare-free-account.mjs",
         "tests/test_hud_cloudflare_free_account.mjs",
         "dashboard/command-center/native-v8-9/workforce-review.html",
-        "tests/test_hud_private_review_page.mjs"
+        "tests/test_hud_private_review_page.mjs",
+        "dashboard/command-center/native-v8-9/operator-workspace.mjs",
+        "dashboard/command-center/native-v8-9/operator-workspace.css",
+        "dashboard/command-center/tests/operator-workspace.test.mjs",
+        "tests/test_hud_chat_browser.cjs",
+        "integrations/hud-cloud/verify-github-deploy.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T10:45:00Z",
-      "next_update": "Owner review desk puts actual private worker contact and start/STOP controls above drafts; D1 full ledger prior-PASS and review-capacity prerequisites; exact protected private assets verified.",
-      "next_action": "Await actual owner review and explicit recurring authorization for first hosted job. Continue hard-free provider proof once file-write approval is resolved; no mock or inventory claims of production availability.",
+      "updated_at": "2026-12-22T11:07:00Z",
+      "next_update": "Private HUD home opens on authoritative workforce state and next action; exact hosted human-reviewed zero-cost receipt now qualifies for START readiness independently of the legacy direct model. Protected live asset readback and privacy checks pass.",
+      "next_action": "Await owner review and explicit recurring authorization; verify an actual hosted employee receipt. Resume Cloudflare hard-free plan proof after pending file-write approval. Do not restart the standby worker for server-only changes.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 535,
@@ -6797,7 +6802,13 @@
         "owner_control_pr": 544,
         "owner_control_merge": "d9b01f504d08f363b30c8d7fc9fce8352f64f8d3",
         "owner_control_protected_run": 51037128194,
-        "owner_control_deploy_job": 157576066917
+        "owner_control_deploy_job": 157576066917,
+        "workforce_home_pr": 545,
+        "workforce_home_merge": "dd0fa6b052eaff085638ba9339fde15876bedb90",
+        "hosted_renewal_pr": 546,
+        "hosted_renewal_merge": "e1cbe8050c0ea6ca9e9388256ef2ccaea9836f97",
+        "hosted_renewal_protected_run": 51041457067,
+        "hosted_renewal_deploy_job": 157590894637
       }
     }
   ]
