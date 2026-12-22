@@ -119,8 +119,11 @@ test('authenticated OpenRouter free-model daily requests appear in nine-provider
  const bogus={...catalog,providers:catalog.providers.map(p=>p.provider==='openrouter'?{
    ...p,free_model_daily_requests:{...p.free_model_daily_requests,remaining:39}}:p)};
  assert.doesNotMatch(render(null,false,null,bogus),/--rvq-angle:24.0%/);
+ const missingReset={...catalog,providers:catalog.providers.map(p=>p.provider==='openrouter'?{
+   ...p,free_model_daily_requests:{...p.free_model_daily_requests,resets_at:null}}:p)};
+ assert.match(render(null,false,null,missingReset),/38 requests left/);
  const stale={...catalog,providers:catalog.providers.map(p=>p.provider==='openrouter'?{
-   ...p,free_model_daily_requests:{...p.free_model_daily_requests,observed_at:now-16*60000}}:p)};
+   ...p,free_model_daily_requests:{...p.free_model_daily_requests,observed_at:now-61*60000}}:p)};
  assert.doesNotMatch(render(null,false,null,stale),/--rvq-angle:24.0%/);
 });
 

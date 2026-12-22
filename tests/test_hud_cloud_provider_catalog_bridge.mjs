@@ -376,7 +376,9 @@ test('authenticated OpenRouter daily free requests persist through existing priv
  assert.equal(removed.quota_verified,false);
  assert.equal(removed.inference_online_verified,false);
  s.env.OPENROUTER_API_KEY=key;
- assert.equal((await catalogBridgeStatus(s.env,at+15*60000+1))
+ assert.ok((await catalogBridgeStatus(s.env,at+45*60000))
+  .providers.find(x=>x.provider==='openrouter').free_model_daily_requests);
+ assert.equal((await catalogBridgeStatus(s.env,at+60*60000+1))
   .providers.find(x=>x.provider==='openrouter').free_model_daily_requests,null);
  const midnight=(Math.floor(at/86400000)+1)*86400000;
  assert.equal((await catalogBridgeStatus(s.env,midnight))

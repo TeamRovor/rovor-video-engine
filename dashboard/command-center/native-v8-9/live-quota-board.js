@@ -565,10 +565,10 @@ function openRouterDailyQuota(document,now=Date.now()){
     row?.direct_setup_blocker!=null||q?.source!=='authenticated_openrouter_key_free_model_daily_requests'||
     q?.scope!=='provider_account')return null;
  const {used,limit,remaining,observed_at,resets_at}=q;
- if(![used,limit,remaining,observed_at,resets_at].every(Number.isSafeInteger)||
+ if(![used,limit,remaining,observed_at].every(Number.isSafeInteger)||
     limit<=0||limit>10000000||used<0||remaining<0||used+remaining!==limit||
-    observed_at>now+5000||now-observed_at>15*60000||Math.floor(observed_at/86400000)!==Math.floor(now/86400000)||
-    resets_at<=now||resets_at>now+86400000)return null;
+    observed_at>now+5000||now-observed_at>60*60000||Math.floor(observed_at/86400000)!==Math.floor(now/86400000)||
+    (resets_at!==null&&(!Number.isSafeInteger(resets_at)||resets_at<=now||resets_at>now+86400000)))return null;
  return {status:'verified',scope:'provider_account',used,limit,unit:'requests',
    observed_at,resets_at};
 }
@@ -592,7 +592,7 @@ function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()
  const account=cloudProviders.get('openrouter')?.quota;
  const reported=direct||(account?.status==='verified'&&account.scope==='account_free_daily_requests'&&
    account.unit==='requests'&&Number.isSafeInteger(account.observed_at)&&account.observed_at<=now+5000&&
-   now-account.observed_at<=900000&&Math.floor(account.observed_at/86400000)===Math.floor(now/86400000)&&
+   now-account.observed_at<=3600000&&Math.floor(account.observed_at/86400000)===Math.floor(now/86400000)&&
    valid(account.used,account.limit)&&account.remaining===account.limit-account.used&&
    (account.resets_at==null||Number.isSafeInteger(account.resets_at)&&account.resets_at>now)?account:null);
  if(reported){

@@ -197,7 +197,7 @@ export async function catalogBridgeStatus(env,now=Date.now()){
   const freshOpenRouterRequests=provider==='openrouter'&&
    catalogSource==='direct_provider'&&directSetupBlocker===null&&
    row?.status==='catalog_received'&&storedOpenRouterRequests!==null&&
-   checked!==null&&checked<=now&&now-checked<=15*60000&&
+   checked!==null&&checked<=now&&now-checked<=FRESH&&
    Math.floor(checked/86400000)===Math.floor(now/86400000)?
    {...storedOpenRouterRequests,observed_at:checked,
     resets_at:(Math.floor(checked/86400000)+1)*86400000,

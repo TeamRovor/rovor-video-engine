@@ -30,7 +30,7 @@ function validateFreeRequestCounter(row,now){
     q.scope!=='provider_account')
   throw Error('catalog_bridge_readback_invalid');
  // The counter can expire in transit; never report it current after expiry.
- return q.observed_at<=now&&now-q.observed_at<=15*60000&&now<q.resets_at;
+ return q.observed_at<=now&&now-q.observed_at<=60*60000&&now<q.resets_at;
 }
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=delay}={}){
