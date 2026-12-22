@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -259,4 +259,24 @@ test('patch status distinguishes verified deployment capability from an actual d
  const stopped=await githubPatchStatus({...s.env,ROVOR_GITHUB_PATCH_ENABLED:'false',
   ROVOR_GITHUB_PATCH_SCOPE_VERIFIED_AT:'0'});
  assert.equal(stopped.write_scope_verified_at,null);
+});
+
+test('hosted scoped owner-PASS feeds exactly one existing draft PR without a second queue click',async()=>{
+ const s=setup();enable(s);s.env.ROVOR_HOSTED_WORKFORCE='1';const calls=[],send=upstream(s,calls);
+ const scope={path,start_line:1,end_line:1};
+ const pre=await previewGithubPatchSource(s.env,scope,NOW,send);
+ const queued=await queueGithubPatchTask(s.env,{...scope,base_commit:pre.body.base_commit,blob_sha:pre.body.blob_sha,
+  snippet_sha256:pre.body.snippet_sha256,brief:'Improve mobile contrast',confirm:'authorize_public_safe_patch_inference'},NOW,send);
+ assert.equal(queued.status,202);
+ const job=s.sqlite.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().id;
+ const out=JSON.stringify(proposal),hash=digest(out);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',actual_model=?,output=?,output_sha256=?,started_at=?,finished_at=? WHERE id=?").run('test-model',out,hash,NOW,NOW,job);
+ s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd) VALUES(?,?,?,?,?,?,?,?,?,0)").run(job,hash,'groq','groq/test-model','test-model',5,6,NOW,'test-request');
+ assert.equal(await queueOwnerPassedHostedPatch(s.env,job,hash,NOW),null);
+ assert.equal((await review(s.env.DB,{job_id:job,output_sha256:hash,verdict:'passed'},NOW)).status,200);
+ const result=await queueOwnerPassedHostedPatch(s.env,job,hash,NOW);
+ assert.equal(result.status,202);
+ assert.equal((await queueOwnerPassedHostedPatch(s.env,job,hash,NOW)).status,409);
+ const draft=await githubPatchTick(s.env,NOW,send);assert.equal(draft.state,'opened');assert.equal(draft.pr_number,99);
+ assert.equal(calls.filter(c=>c.url.endsWith('/pulls')).length,1);assert(!calls.some(c=>/merge|deploy/.test(c.url)));
 });
