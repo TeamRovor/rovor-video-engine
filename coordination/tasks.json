@@ -6582,12 +6582,19 @@
         "dashboard/command-center/tests/mission-atlas.test.mjs",
         "dashboard/command-center/native-v8-9/operator-workspace.mjs",
         "dashboard/command-center/native-v8-9/operator-workspace.css",
-        "dashboard/command-center/tests/operator-workspace.test.mjs"
+        "dashboard/command-center/tests/operator-workspace.test.mjs",
+        "dashboard/command-center/native-v8-9/operator-workspace-start.mjs",
+        "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/native-v8-9/workload-popup.js",
+        "integrations/hud-cloud/worker.mjs",
+        "integrations/hud-cloud/verify-github-deploy.mjs",
+        "tests/test_hud_cloud.mjs",
+        "tests/test_hud_chat_browser.cjs"
       ],
       "depends_on": [
         "hud-model-library-20261222"
       ],
-      "updated_at": "2026-12-22T06:48:48.335Z",
+      "updated_at": "2026-12-22T06:51:12.791Z",
       "next_update": "After comparing native integration with cloud-hosted authenticated usage evidence; prioritize off-Mac operator workflow",
       "next_action": "Build a native workspace module that binds real hosted usage, authenticated workforce ledger, Ask, review/STOP and existing repository task controls; no decorative fake states, no direct dispatch. Compare actual usability with the legacy shell before release.",
       "acceptance": "Document primary research and decisions; at least two genuinely different interaction-focused layouts using the same explicit fixture and reusable validated real-telemetry model. Show meaningful data (not decorative status), accessible keyboard/touch workflow, contrast, source/freshness, responsive and performance measurement. Preserve protected runtime routes, review/STOP, free-only policy; no image-derived UI or marketing mockup deployed as a working product.",
