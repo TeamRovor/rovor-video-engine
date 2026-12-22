@@ -1,0 +1,126 @@
+// Same private D1 workforce ledger; a separate transport, not a second queue.
+import {control,selectPreflightJob} from './approved-workforce.mjs';
+import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
+import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
+const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
+const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
+const CONNECTION=/^[a-zA-Z0-9_-]{1,128}$/;
+const TOKEN=/^[a-f0-9]{64}$/;
+const DAY=86400000, MAX_DAILY=3, MAX_REVIEW=3, LEASE=120000;
+// Only quota types with a reviewed hosted source; a $ balance or a router-local
+// free counter is NOT a provider's actual free allowance.
+const QUOTA={groq:new Set(['requests_per_day']), 'cloudflare-ai':new Set(['neurons'])};
+const value=(status,body)=>({status,body});
+const n=x=>Number.isSafeInteger(x)&&x>=0;
+const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),v=>v.toString(16).padStart(2,'0')).join('');
+const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
+export function routePolicies(env){
+ if(env.ROVOR_HOSTED_WORKFORCE!=='1')return [];
+ let rows;try{rows=JSON.parse(env.ROVOR_HOSTED_ROUTE_POLICY||'[]');}catch{return [];}
+ if(!Array.isArray(rows)||rows.length>100)return [];
+ const out=[],seen=new Set();
+ for(const r of rows){
+  if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
+    /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
+    !QUOTA[r.provider]?.has(r.quota_key)||!Number.isFinite(r.min_remaining)||r.min_remaining<1||
+    r.hard_zero_cost!==true||r.restricted_connection!==true||r.no_fallback!==true||seen.has(r.route))return [];
+  seen.add(r.route);out.push({route:r.route,provider:r.provider,actual_model:r.actual_model,
+   connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,quota_key:r.quota_key,min_remaining:r.min_remaining});
+ }
+ return out;
+}
+function proofRoute(p,proof,now){
+ return p&&proof&&proof.route===p.route&&proof.connection_id===p.connection_id&&proof.connection_key_marker_sha256===p.connection_key_marker_sha256&&proof.quota_key===p.quota_key&&
+  n(proof.observed_at)&&proof.observed_at<=now+5000&&now-proof.observed_at<=90000&&
+  Number.isFinite(proof.total)&&proof.total>0&&Number.isFinite(proof.remaining)&&proof.remaining>=p.min_remaining&&proof.remaining<=proof.total&&
+  (proof.reset_at===null||(n(proof.reset_at)&&proof.reset_at>now));
+}
+export function verifiedRoutes(env,proofs,now){
+ if(!Array.isArray(proofs)||proofs.length>100)return [];
+ const rules=routePolicies(env);
+ return proofs.flatMap(p=>{const r=rules.find(r=>r.route===p?.route);return proofRoute(r,p,now)?[r]:[];});
+}
+export function policyResponse(env){return value(200,{enabled:env.ROVOR_HOSTED_WORKFORCE==='1',routes:routePolicies(env)});}
+async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
+export async function claimHosted(env,body,now=Date.now(),send=fetch){
+ const db=env.DB;
+ try{
+  if(env.ROVOR_HOSTED_WORKFORCE!=='1'||!await gate(db))return value(200,{job:null,state:'stopped_or_disabled'});
+  // Lost hosted claims never replay. Unknown execution requires owner review.
+  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='uncertain',finished_at=?,error_code='hosted_claim_expired'
+   WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=?)`).bind(now,now).run();
+  const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  if(plan?.active===1&&plan.expires_at<=now){await control(db,false,null,now);return value(200,{job:null,state:'standing_approval_expired'});}
+  const eligible=verifiedRoutes(env,body?.proofs,now);
+  if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
+  const p=eligible[0];
+  await db.prepare(`UPDATE hud_cloud_workforce_jobs AS w SET state='failed',finished_at=?,error_code='owner_review_recorded'
+    WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
+    WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
+  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send));
+  if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
+  const id=picked.next.id,leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
+  const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
+    WHERE id=? AND state='queued'
+     AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
+     AND (id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
+     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
+     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)<?
+     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(now,id,now,now-DAY,MAX_DAILY,MAX_REVIEW,id);
+  const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
+   SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
+   WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
+   .bind(digest,expires,p.route,p.provider,p.actual_model,p.connection_id,id,now,id);
+  const results=await db.batch([a,b]);
+  if(results[0].meta?.changes!==1||results[1].meta?.changes!==1)return value(200,{job:null,state:'idle_or_safety_limited'});
+  const claimed=await db.prepare('SELECT prompt,employee FROM hud_cloud_workforce_jobs WHERE id=? AND state=\'running\'').bind(id).first();
+  if(!claimed)return value(503,{error:'claim_unconfirmed'});
+  return value(200,{job:{id,employee:claimed.employee,prompt:claimed.prompt,lease_token:leaseToken,route:p,expires_at:expires},state:'claimed'});
+ }catch{return value(503,{error:'hosted_claim_unconfirmed'});}
+}
+async function findLease(db,body,now){
+ if(!ID.test(body?.job_id||'')||!TOKEN.test(body?.lease_token||''))return null;
+ return db.prepare(`SELECT c.*,j.state FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE c.job_id=? AND c.lease_digest=? AND c.expires_at>? AND j.state='running'`).bind(body.job_id,await hash(body.lease_token),now).first();
+}
+export async function authorizeHosted(env,body,now=Date.now()){
+ try{
+  const db=env.DB,c=await findLease(db,body,now);
+  if(!c||c.authorized_at!==null)return value(409,{authorized:false,error:'lease_expired_or_authorized'});
+  const p=verifiedRoutes(env,[body.proof],now).find(p=>p.route===c.route&&p.connection_id===c.connection_id);
+  if(env.ROVOR_HOSTED_WORKFORCE!=='1'||!await gate(db)||!p){
+   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_or_admission_revoked' WHERE id=? AND state='running'`).bind(now,c.job_id).run();
+   return value(200,{authorized:false,state:'stopped_or_admission_revoked'});
+  }
+  // A second authorization of the same lease is forbidden; no replay on restart.
+  const r=await db.prepare('UPDATE hud_hosted_workforce_claims SET authorized_at=? WHERE job_id=? AND authorized_at IS NULL AND expires_at>? AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1').bind(now,c.job_id,now).run();
+  return value(200,{authorized:r.meta?.changes===1});
+ }catch{return value(503,{authorized:false,error:'authorization_unconfirmed'});}
+}
+export async function finishHosted(env,body,now=Date.now()){
+ const db=env.DB;
+ try{
+  const c=await findLease(db,body,now);
+  if(!c||!n(c.authorized_at)||!c.authorized_at)return value(409,{error:'lease_expired_or_unauthorized'});
+  if(body.state!=='complete'){
+   if(!['failed','uncertain'].includes(body.state)||!['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','response_too_large','invalid_receipt'].includes(body.error))return value(400,{error:'invalid_result'});
+   const r=await db.prepare('UPDATE hud_cloud_workforce_jobs SET state=?,finished_at=?,error_code=? WHERE id=? AND state=\'running\'').bind(body.state,now,body.error,c.job_id).run();
+   return value(r.meta?.changes===1?200:409,{accepted:r.meta?.changes===1});
+  }
+  if(body.provider!==c.provider||body.actual_model!==c.actual_model||body.requested_model!==c.route||
+    !n(body.tokens_input)||body.tokens_input<1||!n(body.tokens_output)||body.tokens_output<1||
+    body.cost_usd!==0||typeof body.request_id!=='string'||! /^[a-zA-Z0-9._:-]{1,160}$/.test(body.request_id)||
+    typeof body.output!=='string'||!body.output.trim()||body.output.length>12000)return value(400,{error:'invalid_exact_receipt'});
+  const digest=await hash(body.output);
+  const error=c.job_id.startsWith('wr-')?(/^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(body.output.trim())?'walter_accepted':'walter_escalated'):null;
+  const a=db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',finished_at=?,actual_model=?,output=?,output_sha256=?,error_code=? WHERE id=? AND state='running'").bind(now,c.actual_model,body.output,digest,error,c.job_id);
+  const b=db.prepare(`INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd)
+   SELECT id,output_sha256,?,?,?,?,?,?,?,0 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review' AND output_sha256=? AND finished_at=?`)
+   .bind(c.provider,c.route,c.actual_model,body.tokens_input,body.tokens_output,now,body.request_id,c.job_id,digest,now);
+  let review=null;try{review=await prepareWalterReview(env,c.job_id,body.output,digest,now);}catch{}
+  const r=await db.batch(review?[a,b,review]:[a,b]);
+  return value(r.slice(0,2).every(x=>x.meta?.changes===1)?200:503,{accepted:r.slice(0,2).every(x=>x.meta?.changes===1)});
+ }catch{return value(503,{error:'result_unconfirmed'});}
+}

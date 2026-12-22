@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import {handle} from '../integrations/hud-cloud/worker.mjs';
+import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
+const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
+const NOW=Date.parse('2026-12-22T07:55:00Z');
+const writer='w'.repeat(48),reader='r'.repeat(48),key='k'.repeat(48),password='p'.repeat(64);
+const marker='test****1234',markerHash=createHash('sha256').update(marker).digest('hex');
+const rule={connection_key_marker_sha256:markerHash,route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test-connection',quota_key:'requests_per_day',min_remaining:1,hard_zero_cost:true,restricted_connection:true,no_fallback:true};
+const rule2={connection_key_marker_sha256:markerHash,route:'cloudflare-ai/@cf/example',provider:'cloudflare-ai',actual_model:'@cf/example',connection_id:'test-connection-2',quota_key:'neurons',min_remaining:100,hard_zero_cost:true,restricted_connection:true,no_fallback:true};
+const prompt='Draft a bounded public engineering research plan.';
+const proof=(r=rule,now=NOW)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:markerHash,quota_key:r.quota_key,remaining:200,total:1000,observed_at:now,reset_at:null});
+function setup(){
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},async first(){return stmt.get(...args)??null;},async all(){return{results:stmt.all(...args)};},async run(){return{meta:{changes:Number(stmt.run(...args).changes)}};}};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
+ const env={DB,HUD_WRITER_TOKEN:writer,HUD_READER_TOKEN:reader,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([rule,rule2])};
+ let now=NOW,remaining=200,secondRemaining=1000,posts=[],fault=null;
+ const request=(path,body={},auth=writer)=>handle(new Request(HUD+path,{method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(body)}),env,now);
+ const enqueue=async(i)=>{const id='gc-hosted-test-'+i;const r=await intake(DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id,task_id:'hosted-test-'+i,employee:'Hank',kind:'research',title:'Bounded test job',prompt,source_commit:'a'.repeat(40),data_class:'public_repository'}},now);assert.equal(r.status,201);return id;};
+ const send=async(url,opts)=>{
+  if(url.startsWith(HUD)){assert.equal(opts.headers.Authorization,'Bearer '+writer);if(fault==='lost-result'&&url.endsWith('/hosted/result'))throw Error('lost');return handle(new Request(url,opts),env,now);}
+  assert(url.startsWith(OMNI));const path=url.slice(OMNI.length);
+  if(path==='/api/auth/login')return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=only-in-test; Path=/'}});
+  if(path==='/api/keys/test-key-id')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[rule.route,rule2.route],allowedConnections:[rule.connection_id,rule2.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
+  if(path==='/api/providers')return Response.json({connections:[{id:rule.connection_id,provider:rule.provider,isActive:true,apiKey:marker},{id:rule2.connection_id,provider:rule2.provider,isActive:true,apiKey:marker}]});
+  if(path==='/api/usage/'+rule.connection_id)return Response.json({quotas:{requests_per_day:{total:1000,remaining,used:1000-remaining}}});
+  if(path==='/api/usage/'+rule2.connection_id)return Response.json({quotas:{neurons:{total:10000,remaining:secondRemaining,used:10000-secondRemaining}}});
+  if(path==='/v1/models?prefix=canonical')return Response.json({data:[{id:rule.route,owned_by:rule.provider},{id:rule2.route,owned_by:rule2.provider}]});
+  assert.equal(path,'/v1/chat/completions');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.headers['X-OmniRoute-No-Cache'],'true');
+  const req=JSON.parse(opts.body),r=[rule,rule2].find(x=>x.route===req.model);
+  assert.equal(opts.headers['x-omniroute-connection'],r.connection_id);posts.push(r.route);
+  if(fault==='429')return new Response('',{status:429});
+  const headers={'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':fault==='cost'?'0.0000000001':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-'+posts.length};
+  return Response.json({model:r.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Concrete review draft'}}]},{headers});
+ };
+ const conf=readConfig({PRIVATE_HUD_ORIGIN:HUD,HUD_WRITER_TOKEN:writer,OMNIROUTE_API_KEY:key,OMNIROUTE_MANAGEMENT_PASSWORD:password,OMNIROUTE_API_KEY_ID:'test-key-id',ALLOWED_ROUTES:rule.route+','+rule2.route,AUTO_FALLBACK:'1'});
+ const worker=createWorker(conf,{send,clock:()=>now});return{DB,sqlite,env,enqueue,request,worker,posts,setNow:v=>now=v,setRemaining:v=>remaining=v,setSecond:v=>secondRemaining=v,setFault:v=>fault=v};
+}
+const path='/api/hud/workforce/hosted/';
+test('persistent worker automatically renews quota proof without an hourly config reset; both transports use actual D1',async()=>{
+ const f=setup();const id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ assert.equal((await tick(f.env,NOW,()=>{throw Error('no duplicate Gemini call')})).body.state,'hosted_worker_managed');
+ assert.equal((await f.worker.runOnce()).state,'employee_complete');assert.deepEqual(f.posts,[rule.route]);
+ const saved=f.sqlite.prepare('SELECT * FROM hud_workforce_all_usage WHERE job_id=?').get(id);assert.equal(saved.transport,'hosted_omniroute');assert.equal(saved.provider,'groq');assert.equal(saved.tokens_input,7);
+ f.setNow(NOW+3600000+10000);const id2=await f.enqueue(2);
+ assert.equal((await f.worker.runOnce()).state,'employee_complete');
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id2).state,'needs_review');
+ assert.deepEqual(f.posts,[rule.route,rule2.route]);
+});
+test('STOP before claim or immediately after claim means no inference; writer only',async()=>{
+ const f=setup();const id=await f.enqueue(1);
+ assert.equal((await f.request(path+'claim',{proofs:[proof()]},reader)).status,401);
+ assert.equal((await(await f.request(path+'claim',{proofs:[proof()]})).json()).state,'stopped_or_disabled');
+ await control(f.DB,true,null,NOW);
+ const j=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
+ assert.equal(j.id,id);assert.equal((await(await f.request(path+'claim',{proofs:[proof()]})).json()).job,null);
+ await control(f.DB,false,null,NOW);
+ await control(f.DB,true,null,NOW); // A later START must not resurrect a stopped lease.
+ const a=await(await f.request(path+'authorize',{job_id:id,lease_token:j.lease_token,proof:proof()})).json();
+ assert.equal(a.authorized,false);assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');assert.deepEqual(f.posts,[]);
+});
+test('missing or depleted free quota pauses, and worker selects the next admitted route',async()=>{
+ const f=setup();await f.enqueue(1);await control(f.DB,true,null,NOW);
+ f.setRemaining(0);f.setSecond(0);assert.equal((await f.worker.runOnce()).state,'idle');assert.deepEqual(f.posts,[]);
+ f.setNow(NOW+30000);f.setSecond(1000);assert.equal((await f.worker.runOnce()).state,'employee_complete');assert.deepEqual(f.posts,[rule2.route]);
+});
+test('invalid receipt or uncertain finish never become approved output',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);f.setFault('cost');
+ assert.equal((await f.worker.runOnce()).state,'employee_failed');assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ const id2=await f.enqueue(2);f.setFault('lost-result');assert.equal((await f.worker.runOnce()).state,'employee_result_unconfirmed');
+ f.setNow(NOW+121000);f.setFault(null);await f.worker.runOnce();
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id2).state,'uncertain');assert.equal(f.posts.length,2);
+});
+test('hosted reader status includes the exact employee receipt, no prompt, lease or connection ID',async()=>{
+ const f=setup();const id=await f.enqueue(1);await control(f.DB,true,null,NOW);await f.worker.runOnce();
+ const res=await handle(new Request(HUD+'/api/hud/workforce/status',{headers:{Authorization:'Bearer '+reader}}),f.env,NOW);
+ const j=await res.json();const row=j.items.find(x=>x.id===id);assert.equal(row.transport,'hosted_omniroute');assert.equal(row.provider,'groq');assert.equal(row.tokens_input,7);assert(!JSON.stringify(j).includes(prompt));assert(!JSON.stringify(j).includes(rule.connection_id));
+});
+test('manual chat stays available and is executed using the same private worker',async()=>{
+ const f=setup();assert.equal((await f.worker.runOnce()).state,'idle');
+ const req=new Request(HUD+'/api/hud/chat/submit',{method:'POST',headers:{Authorization:'Bearer '+reader,Origin:HUD,'Content-Type':'application/json'},body:JSON.stringify({model:rule.route,messages:[{role:'user',content:'hello'}],context:false})});
+ const q=await handle(req,f.env,NOW);assert.equal(q.status,202);const id=(await q.json()).job_id;
+ assert.equal((await f.worker.runOnce()).state,'chat_complete');assert.equal(f.sqlite.prepare('SELECT state FROM hud_chat_jobs WHERE id=?').get(id).state,'complete');assert.equal(f.posts.length,1);
+});
+test('unsafe keys and unreviewed account policies fail closed; no unrestricted combo',async()=>{
+ const f=setup();await f.enqueue(1);await control(f.DB,true,null,NOW);
+ f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([{...rule,hard_zero_cost:false}]);
+ assert.equal((await f.worker.runOnce()).state,'idle');assert.deepEqual(f.posts,[]);
+ const cfg={HUD_WRITER_TOKEN:writer,OMNIROUTE_API_KEY:key,OMNIROUTE_MANAGEMENT_PASSWORD:password,OMNIROUTE_API_KEY_ID:'test-key-id'};
+ assert.throws(()=>readConfig({...cfg,ALLOWED_ROUTES:'rovor-fast-free-v1'}),/allowed_routes/);
+ assert.throws(()=>readConfig({...cfg,ALLOWED_ROUTES:'openrouter/auto'}),/allowed_routes/);
+});
+test('read-only proof cannot be refreshed by stale or changed connection claims',async()=>{
+ const f=setup();await f.enqueue(1);await control(f.DB,true,null,NOW);
+ for(const p of [{...proof(),observed_at:NOW-91000},{...proof(),connection_key_marker_sha256:'b'.repeat(64)},{...proof(),remaining:0}]){
+  assert.equal((await(await f.request(path+'claim',{proofs:[p]})).json()).state,'no_verified_free_route');
+ }
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+});

@@ -529,7 +529,7 @@ function receiptDetails(entry,hash=null){
  details.append(make('summary','',hash?'Technical details (receipt verified)':'Technical details'));
  details.append(make('p','metadata','Employee: '+entry.employee+' · model: '+(entry.actual_model||'Not confirmed')));
  details.append(make('p','metadata','Requested '+formatTime(entry.created_at)+' · completed '+formatTime(entry.finished_at)));
- const exact=entry.provider==='google-gemini-cloud'&&validTokens(entry.tokens_input)&&validTokens(entry.tokens_output);
+ const exact=(entry.provider==='google-gemini-cloud'||entry.transport==='hosted_omniroute')&&validTokens(entry.tokens_input)&&validTokens(entry.tokens_output);
  details.append(make('p','metadata',exact?'Exact provider usage: '+entry.tokens_input.toLocaleString()+' input · '+entry.tokens_output.toLocaleString()+' output tokens':'Exact job token usage: not recorded'));
  details.append(make('p','metadata','Immutable job ID: '+entry.id));
  if(entry.error_code)details.append(make('p','metadata','Execution outcome: '+entry.error_code));

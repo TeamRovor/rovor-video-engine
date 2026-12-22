@@ -1,3 +1,4 @@
+import './test_hud_hosted_workforce.mjs'; // Protected release suite: private Railway claim/result and permanent allowlist.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
