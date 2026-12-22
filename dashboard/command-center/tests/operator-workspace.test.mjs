@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities} from '../native-v8-9/operator-workspace.mjs';
+import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline} from '../native-v8-9/operator-workspace.mjs';
 const now=Date.parse('2026-12-22T07:00:00Z');
 const snapshot={
  source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,
@@ -71,4 +71,36 @@ test('hosted contact / usage / review evidence are independently identified and 
  assert.equal(workspaceCapabilities({usage:{...usage,fresh:false}}).find(r=>r.id==='intelligence').state,'usage_dated');
  assert.equal(workspaceCapabilities({usage:{...usage,source:'legacy'}}).find(r=>r.id==='intelligence').state,'unverified');
  assert.equal(workspaceCapabilities({workforce:{observedAt:now,enabled:'yes'}}).find(r=>r.id==='review').state,'unverified');
+});
+
+const draftJob={id:'gc-example',employee:'Mike',title:'Bounded repository assignment',state:'needs_review',human_review:'not_recorded',
+ created_at:now-2000,started_at:now-1500,finished_at:now-1000,output_sha256:'a'.repeat(64),
+ actual_model:'example-model',provider:'example-provider',tokens_input:3,tokens_output:4};
+const timelineDoc=items=>({...hosted,items});
+test('timeline reports exact ledger states, actual receipts, owner verdicts and rate limits separately',()=>{
+ const model=workforceTimeline(timelineDoc([draftJob,
+  {...draftJob,id:'gc-accepted',human_review:'passed',reviewed_at:now-100},
+  {...draftJob,id:'gc-walter',walter_verdict:'walter_accepted'},
+  {...draftJob,id:'gc-running',state:'running',finished_at:null,output_sha256:null},
+  {...draftJob,id:'gc-limited',state:'failed',error_code:'chat_rate_limited',output_sha256:null},
+  {...draftJob,id:'gc-uncertain',state:'uncertain',output_sha256:null}
+ ]),now);
+ assert.equal(model.rows[0].id,'gc-accepted');
+ const get=id=>model.rows.find(r=>r.id===id);
+ assert.equal(get('gc-example').category,'review');assert.deepEqual(get('gc-example').usage,{model:'example-model',provider:'example-provider',input:3,output:4});
+ assert.equal(get('gc-accepted').label,'Owner accepted');assert.equal(get('gc-walter').label,'Walter reviewed');
+ assert.equal(get('gc-running').category,'active');assert.equal(get('gc-limited').label,'Rate limited');assert.equal(get('gc-limited').usage,null);
+ assert.equal(get('gc-uncertain').label,'Outcome unknown');assert.equal(get('gc-uncertain').saved,false);
+ assert.ok(!JSON.stringify(model).includes('output_sha256'));
+});
+test('timeline rejects stale, unbounded, malformed, duplicate and future ledger entries',()=>{
+ for(const doc of [
+  {...timelineDoc([draftJob]),admission:{...hosted.admission,observed_at:now-300001}},
+  timelineDoc(Array(51).fill(draftJob)),timelineDoc([draftJob,draftJob]),timelineDoc([{...draftJob,id:'../../escape'}]),
+  timelineDoc([{...draftJob,id:123}]),timelineDoc([{...draftJob,created_at:now+6000}]),
+  timelineDoc([{...draftJob,human_review:'maybe'}]),timelineDoc([{...draftJob,finished_at:now-2500}])
+ ])assert.equal(workforceTimeline(doc,now),null);
+ const missing=workforceTimeline(timelineDoc([{...draftJob,output_sha256:null,tokens_input:1}]),now).rows[0];
+ assert.equal(missing.saved,false);assert.equal(missing.usage,null);assert.equal(missing.category,'problem');
+ assert.equal(workforceTimeline(timelineDoc([]),now).rows.length,0);
 });
