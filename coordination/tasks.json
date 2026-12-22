@@ -6783,7 +6783,7 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T17:30:26.148Z",
+      "updated_at": "2026-12-22T20:50:44Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
       "next_action": "Allow bounded D1 retry to settle. Verify a second hard-free provider account before enabling rotation. Inspect D1 usage, Walter decision and GitHub draft receipt before declaring success.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
@@ -6866,7 +6866,13 @@
             "113a3cbb9e8c36c97bbb317ea9544cfda9dd4b67",
             "d8cb3471a877e88b585a6b03fe8aae0620db01a1"
           ]
-        }
+        },
+        "os_workspaces_pr": 556,
+        "os_workspaces_merge": "e26f2dcaebfe420c4fe756948ca31907c3225b7b",
+        "os_workspaces_protected_run": 51166053457,
+        "os_workspaces_deploy_job": 158024020434,
+        "os_workspaces_private_artifact_verified": true,
+        "os_workspaces_note": "Private native navigation, eleven dedicated destinations and exact output download. Protected deployment confirmed existing artifact and activity; hosted model_calls=0. Do not treat UI release as workforce completion."
       }
     }
   ]
