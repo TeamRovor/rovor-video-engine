@@ -211,7 +211,7 @@ test('attention filter covers fresh actionable gates without treating idle or st
 
 test('home Workload preview uses authenticated same-origin nine-provider call receipts, not archived model samples',()=>{
  const js=fs.readFileSync(path.join(__dirname,'../dashboard/command-center/native-v8-9/workload-popup.js'),'utf8');
- assert.match(js,/fetch\('\/api\/hud\/omniroute\?period=24h'/);
+ assert.match(js,/fetch\('\/api\/hud\/omniroute\/hosted-usage'/);
  assert.match(js,/credentials:'same-origin',cache:'no-store'/);
  assert.match(js,/data-wl-compact-provider/);
  assert.match(js,/LOGGED SUCCESSES/);
@@ -230,39 +230,36 @@ function readHome(doc,now){
  return window.ROVOR_WORKLOAD.readHomeUsage(doc,now);
 }
 function homeFixture(now){
- return {
-  source:'local_omniroute_read_only_bridge',period:'24h',
-  snapshot_at:new Date(now).toISOString(),transport:{connection:'fresh'},
-  request_usage:{
-   source:'omniroute_durable_call_logs',freshness:'fresh',coverage:'complete',
-   observed_at:new Date(now).toISOString(),
-   providers:['gemini','groq','mistral','nvidia','cloudflare','openrouter','cohere','sambanova','huggingface']
-    .map((provider,i)=>({provider,configured:true,attempts_pacific_day:i<2?i+2:0,
-      successes_pacific_day:i<2?i+1:0}))
-  }
- };
+ return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,
+  observed_at:now,providers:['gemini','groq','mistral','nvidia','cloudflare-ai','openrouter','cohere','sambanova','huggingface']
+   .map((provider,i)=>({provider,calls:i<2?i+2:0,ok:i<2?i+1:0,tokens:0,limits:provider==='groq'?
+    [{key:'requests_per_day',total:20,left:17,used:3,reset:now+60000,currency:null}]:[]}))};
 }
-test('home provider snapshot shows nine observed slots but only actual logged activity',()=>{
+test('home provider snapshot derives only actual hosted calls and distinct allowance',()=>{
  const now=Date.now(),output=readHome(homeFixture(now),now);
  assert.equal(output.providers.length,9);
  assert.equal(output.active,2);
  assert.equal(output.attempts,5);
  assert.equal(output.successes,3);
  assert.equal(output.providers.find(p=>p.id==='cloudflare').attempts,0);
+ assert.equal(output.providers.find(p=>p.id==='groq').limits[0].left,17);
  assert.equal(output.coverage,'complete');
 });
-test('home provider readback never uses stale, incomplete, missing or inflated provider counters',()=>{
- const now=Date.now();
- const base=homeFixture(now);
+test('home hosted read marks partial/dates rather than inventing missing provider data; rejects invalid records',()=>{
+ const now=Date.now(),base=homeFixture(now);
+ const partial=readHome({...base,providers:base.providers.slice(0,1)},now);
+ assert.equal(partial.coverage,'partial');assert.equal(partial.providers.length,1);assert.equal(partial.attempts,2);
+ assert.equal(readHome({...base,observed_at:now-3600000},now).observed_at,now-3600000);
  const cases=[
-  {...base,transport:{connection:'stale'}},
-  {...base,request_usage:{...base.request_usage,freshness:'stale'}},
-  {...base,request_usage:{...base.request_usage,providers:base.request_usage.providers.slice(0,8)}},
-  {...base,request_usage:{...base.request_usage,providers:[...base.request_usage.providers.slice(0,8),base.request_usage.providers[0]]}},
-  {...base,request_usage:{...base.request_usage,providers:base.request_usage.providers.map((p,i)=>i===0?{...p,successes_pacific_day:40}:p)}},
-  {...base,request_usage:{...base.request_usage,observed_at:new Date(now-3600000).toISOString()}},
-  {...base,request_usage:{...base.request_usage,coverage:'unavailable'}},
-  {...base,source:'unknown'},
+  {...base,source:'local_omniroute_read_only_bridge'},
+  {...base,connection_checks_excluded:false},
+  {...base,window:'pacific_day'},
+  {...base,providers:[]},
+  {...base,providers:[...base.providers.slice(0,8),base.providers[0]]},
+  {...base,providers:base.providers.map((p,i)=>i===0?{...p,ok:40}:p)},
+  {...base,observed_at:now+90000},
+  {...base,providers:base.providers.map((p,i)=>i===1?{...p,limits:[{...p.limits[0],key:'invented'}]}:p)},
+  {...base,providers:base.providers.map((p,i)=>i===1?{...p,limits:[{...p.limits[0],left:21}]}:p)},
  ];
  for(const x of cases)assert.equal(readHome(x,now),null);
 });
@@ -361,7 +358,10 @@ test('quota coverage counts observed connection slots, not provider names or str
 
 function modelUsageFixture(){
  const now=Date.now();
- const data=homeFixture(now);
+ const data={source:'local_omniroute_read_only_bridge',period:'24h',snapshot_at:new Date(now).toISOString(),
+  transport:{connection:'fresh'},request_usage:{source:'omniroute_durable_call_logs',freshness:'fresh',coverage:'complete',
+    observed_at:new Date(now).toISOString(),providers:['gemini','groq','mistral','nvidia','cloudflare','openrouter','cohere','sambanova','huggingface']
+    .map((provider,i)=>({provider,configured:true,attempts_pacific_day:i<2?i+2:0,successes_pacific_day:i<2?i+1:0}))}};
  const u=data.request_usage;
  u.pacific_day_start=new Date(now-3600000).toISOString();
  u.pacific_day_reset=new Date(now+3600000).toISOString();

@@ -143,6 +143,16 @@ export function hostedReport(data,now){
  }
  return {at:data.at,rows};
 }
+// Same sanitized D1 aggregate used by the authenticated Cloud usage page.
+ // No gateway wake, credentials, connection IDs, model requests, or mutation.
+export async function hostedUsageSnapshot(db,now){
+ const record=await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first();
+ let hosted=null;
+ try{if(record)hosted=hostedReport(JSON.parse(record.report),now);}catch{}
+ return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
+  connection_checks_excluded:true,observed_at:hosted?.at??null,
+  providers:hosted?.rows??[]};
+}
 function allowance(row){
  return (row.limits||[]).map(q=>'<div class="allowance">'+buckets[row.id][q.key]+
    ' · '+q.used+' used · '+q.left+' of '+q.total+' left '+(q.currency||'')+
@@ -157,8 +167,8 @@ export async function usageScreen(db,report,now,view){
  const current=u?.source==='omniroute_durable_call_logs'&&Number.isFinite(seen)&&seen<=now+5000&&u.providers?.length===9;
  const fresh=current&&report.connection==='fresh'&&u.freshness==='fresh'&&now-seen<=900000&&now<Date.parse(u.pacific_day_reset);
  const cloud=view==='cloud';
- const live=cloud?await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first():null;
- const hosted=live?hostedReport(JSON.parse(live.report),now):null;
+ const snapshot=cloud?await hostedUsageSnapshot(db,now):null;
+ const hosted=snapshot?.observed_at?{at:snapshot.observed_at,rows:snapshot.providers}:null;
  const archive=view==='history'||view==='24h';
  const mode=cloud?'cloud':archive?view:'day';
  const title=cloud?'Hosted OmniRoute':mode==='history'?'Saved connection history':mode==='24h'?'Saved 24-hour window':fresh?'Today · Pacific time':'Last recorded Pacific day';
@@ -172,7 +182,7 @@ export async function usageScreen(db,report,now,view){
  }).sort((a,b)=>(b.calls||0)-(a.calls||0));
  const total=k=>rows.every(r=>count(r[k]))?rows.reduce((n,r)=>n+r[k],0):null;
  const meter=cloud?null:saved?.meter;
- const cards=rows.map(r=>'<article><b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+(cloud?' other':' failed')+'</div><div>'+fmt(r.tokens)+' tokens</div>'+allowance(r)+'</article>').join('');
+ const cards=rows.map(r=>(cloud?'<article id="provider-'+r.id+'">':'<article>')+'<b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+(cloud?' other':' failed')+'</div><div>'+fmt(r.tokens)+' tokens</div>'+allowance(r)+'</article>').join('');
  const tabs=[['day','Daily log'],['cloud','Cloud'],['24h','Saved 24h'],['history','History']].map(([key,label])=>'<a href="/usage?view='+key+'"'+(key===mode?' aria-current="page"':'')+'>'+label+'</a>').join('');
  const balance=meter?'<aside><small>OPENROUTER · ACCOUNT READING</small><h2>'+fmt(meter.remaining)+' of '+fmt(meter.limit)+' left</h2><meter min="0" max="'+meter.limit+'" value="'+meter.remaining+'"></meter><p>'+fmt(meter.used)+' used · '+stamp(meter.observed_at)+' · Saved daily balance. Reset time unavailable.</p></aside>':'';
  const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>API usage · ROVOR</title>'+
