@@ -71,7 +71,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(now,id,now,now-DAY,MAX_DAILY,MAX_REVIEW,id);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
-   WHERE id=? AND state='running' AND started_at=? AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
+   WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
    .bind(digest,expires,p.route,p.provider,p.actual_model,p.connection_id,id,now,id);
   const results=await db.batch([a,b]);
   if(results[0].meta?.changes!==1||results[1].meta?.changes!==1)return value(200,{job:null,state:'idle_or_safety_limited'});
