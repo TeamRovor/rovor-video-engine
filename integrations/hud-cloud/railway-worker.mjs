@@ -74,14 +74,14 @@ export function completionReceipt(doc,headers,route){
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
- let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0;
+ let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null;
  const cooldown=new Map();
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const hud=(path,body)=>{
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
   return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
- async function rpc(path,body){const r=await hud(path,body);if(!r.ok){await r.body?.cancel();const op=path.split('/').at(-1);throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge'].includes(op)?op:'request')+'_'+r.status);}return json(r,512*1024);}
+ async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge'].includes(op)?op:'request')+'_'+r.status);}return json(r,512*1024);}
  const native=(path,body,extra={},timeout=10000)=>send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+config.key,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
  async function management(path,method='GET',body){
   const origin=config.bootstrap?config.consoleOrigin:OMNI,forward=config.bootstrap?{'X-Forwarded-Proto':'https','X-Forwarded-Host':new URL(origin).host}:{};
@@ -182,7 +182,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   }catch(e){routes.clear();if(advertise)try{await publish();}catch{};
    if(config.bootstrap){
     const code=typeof e?.message==='string'?e.message:'';
-    const reason=/^(?:hud_(?:bootstrap|activate|policy|request|claim|authorize|retry|result|bridge)_[1-5][0-9]{2}|native_(?:login|keys|catalog|providers|read)_[1-5][0-9]{2}|bootstrap_(?:backoff|connection_ambiguous|candidate_not_listed|policy_mismatch|activation_unconfirmed)|restricted_key_(?:creation_unconfirmed|creation_failed|policy_unverified|catalog_unavailable|route_not_listed)|invalid_inventory|catalog_unavailable|oversized_response|empty_response)$/.test(code)?code:'transport_or_unexpected_response';
+    const reason=/^(?:hud_(?:bootstrap|activate|policy|request|claim|authorize|retry|result|bridge)_[1-5][0-9]{2}|native_(?:login|keys|catalog|providers|read)_[1-5][0-9]{2}|bootstrap_(?:backoff|connection_ambiguous|candidate_not_listed|policy_mismatch|activation_unconfirmed|price_transport_unavailable|store_unavailable|connection_changed|candidate_invalid)|private_worker_unavailable|exact_public_free_price_unavailable|restricted_key_(?:creation_unconfirmed|creation_failed|policy_unverified|catalog_unavailable|route_not_listed)|invalid_inventory|catalog_unavailable|oversized_response|empty_response)$/.test(code)?code:'transport_or_unexpected_response';
     log({event:'bootstrap_blocked',reason});
    }else safeLog('admission_unavailable');}
  }
@@ -256,6 +256,20 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   if(clock()<heldUntil)return {state:'reconciling_previous_claim'};
   busy=true;
   try{
+   // Bootstrap mode is employee-only. While STOP is closed, stay available on
+   // Cloudflare without waking OmniRoute or renewing a model key. Fail closed
+   // if the private control plane cannot prove STOP is open.
+   if(config.bootstrap){
+    let open=false;
+    try{const policy=await rpc(PREFIX+'policy',{});open=policy.enabled===true&&policy.stop_open===true;}catch{}
+    if(!open){
+     routes.clear();lastRefresh=0;
+     if(stopIdle!==true)safeLog('worker_idle_stop');
+     stopIdle=true;return {state:'stopped_or_disabled'};
+    }
+    if(stopIdle!==false)safeLog('worker_dispatch_enabled');
+    stopIdle=false;
+   }
    if(!lastRefresh||clock()-lastRefresh>=25000)await refresh();
    // Alternate priority to avoid starving either queue. Cloudflare STOP is
    // checked by claim + immediate authorization; chat is an explicit user request.

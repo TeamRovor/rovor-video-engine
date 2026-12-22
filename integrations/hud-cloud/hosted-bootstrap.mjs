@@ -29,7 +29,8 @@ export async function bootstrapMode(db){
 export async function prepareBootstrap(env,body,now=Date.now(),send=fetch){
  try{
   if(!body||body.route!==BOOTSTRAP_ROUTE||!ID.test(body.connection_id||'')||!TOKEN.test(body.connection_key_marker_sha256||'')||body.catalog_listed!==true)return ret(400,{error:'bootstrap_candidate_invalid'});
-  if(!await checkPrice(send))return ret(409,{error:'exact_public_free_price_unavailable'});
+  let free;try{free=await checkPrice(send);}catch{return ret(503,{error:'bootstrap_price_transport_unavailable'});}
+  if(!free)return ret(409,{error:'exact_public_free_price_unavailable'});
   // Only one authorized, registered gateway account. A changed credential
   // cannot silently replace an established policy; owner must review.
   const saved=await env.DB.prepare(`INSERT INTO hud_hosted_bootstrap_route(id,connection_id,marker,verified_at)
@@ -37,7 +38,7 @@ export async function prepareBootstrap(env,body,now=Date.now(),send=fetch){
    WHERE connection_id=excluded.connection_id AND marker=excluded.marker`).bind(body.connection_id,body.connection_key_marker_sha256,now).run();
   if(saved.meta?.changes!==1)return ret(409,{error:'bootstrap_connection_changed'});
   return ret(200,{route:{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:body.connection_id,connection_key_marker_sha256:body.connection_key_marker_sha256},verified_at:now,scope:'public_repository_only',inference_sent:false});
- }catch{return ret(503,{error:'bootstrap_price_or_store_unavailable'});}
+ }catch{return ret(503,{error:'bootstrap_store_unavailable'});}
 }
 export async function activateBootstrap(env,body,now=Date.now()){
  try{
