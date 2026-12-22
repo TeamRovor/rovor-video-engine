@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {deriveAtlas,edgeWidth,atlasProvider,PROVIDERS,nodePosition} from '../native-v8-9/mission-atlas.mjs';
+const now=Date.parse('2026-12-22T06:00:00Z');
+function fixture(coverage='complete'){return {observed_at:now-500,coverage,providers:PROVIDERS.map((p,i)=>({id:p.id,configured:true,attempts:i,successes:Math.floor(i/2)}))}}
+test('complete log gives exact volume and valid share; zero is measured separately',()=>{const m=deriveAtlas(fixture(),now);assert.equal(m.attempts,36);assert.equal(m.active,8);assert.equal(m.rows[0].state,'zero');assert.equal(m.rows[0].share,0);assert.equal(m.rows[8].attempts,8);assert.equal(m.rows[8].share,8/36);assert.equal(m.rows[8].successes,4);assert.equal(m.fresh,true);assert(edgeWidth(m.rows[8],m)>edgeWidth(m.rows[0],m));});
+test('partial coverage shows measured totals but suppresses denominator-dependent shares',()=>{const m=deriveAtlas(fixture('partial'),now);assert.equal(m.attempts,36);assert(m.rows.every(p=>p.share===null));assert.equal(m.coverage,'partial')});
+test('missing, stale, future, duplicate, malformed and inconsistent reports stay unknown',()=>{
+ const cases=[null,{...fixture(),observed_at:now-91000},{...fixture(),observed_at:now+9000},{...fixture(),providers:fixture().providers.slice(0,8)}];
+ for(const transform of [x=>x.providers[0].attempts=-1,x=>x.providers[0].successes=99,x=>x.providers[1].id=x.providers[0].id,x=>x.providers[0].configured='true']){const x=fixture();transform(x);cases.push(x)}
+ for(const x of cases){const m=deriveAtlas(x,now);assert.equal(m.fresh,false);assert.equal(m.attempts,null);assert.equal(m.rows.length,9);assert(m.rows.every(p=>p.attempts===null&&p.state==='unknown'&&p.share===null));}
+});
+test('provider identity and graph anchors are stable; no geographic or availability claim',()=>{const m=deriveAtlas(fixture(),now);assert.equal(atlasProvider(m,'groq').label,'Groq');assert.equal(atlasProvider(m,'missing').id,'gemini');const coords=PROVIDERS.map((_,i)=>nodePosition(i));assert.equal(new Set(coords.map(p=>p.x+','+p.y)).size,9);assert(coords.every(p=>p.x>0&&p.x<100&&p.y>0&&p.y<100));});
