@@ -161,6 +161,12 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
     assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
+    assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
+    assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("1/9")'));
+    assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),5);
+    assert(await evaluate('return document.querySelector(".rw-attention").getBoundingClientRect().top<document.querySelector(".rw-command").getBoundingClientRect().top'));
+
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
     assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Prepare repository task"))'));
