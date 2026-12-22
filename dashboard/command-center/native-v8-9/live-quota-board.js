@@ -994,8 +994,14 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  // Even 0/9 cloud credentials must not hide nine monitored provider meters.
  // These are labels, not an assertion that a Mac connection is online.
  const identityFallback=!inventoryObserved;
+ // A complete 9-provider cloud report is an authenticated provider identity
+ // source, even when some credentials are missing. An incomplete report must
+ // not hide the other monitored identities.
+ const cloudIds=cloudFresh&&cloud.providers.length===9?cloud.providers.map(p=>p?.provider):[];
+ const completeCloudIds=cloudIds.length===9&&cloudIds.every(p=>typeof p==='string'&&p.length>0&&p.length<=64)&&new Set(cloudIds).size===9;
+ const fallbackIds=completeCloudIds?cloudIds:MONITORED_PROVIDER_IDS;
  const connections=inventoryObserved?data.connections:
-   MONITORED_PROVIDER_IDS.map(provider=>({provider,name:provider,connection_count:1,
+   fallbackIds.map(provider=>({provider,name:provider,connection_count:1,
      enabled_count:0,monitor_only:true}));
  const activity=macActivity(data,live);
  const requestUsage=live?data?.request_usage:null;
