@@ -320,3 +320,31 @@ CREATE TABLE IF NOT EXISTS hud_omni_models (
 CREATE TABLE IF NOT EXISTS hud_omni_model_catalog_parts (
  provider TEXT NOT NULL,part INTEGER NOT NULL,observed_at INTEGER NOT NULL,report TEXT NOT NULL,PRIMARY KEY(provider,part)
 );
+
+-- Private Railway claims use the canonical employee job ID, and never reset it.
+CREATE TABLE IF NOT EXISTS hud_hosted_workforce_claims (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ lease_digest TEXT NOT NULL CHECK(length(lease_digest)=64),
+ expires_at INTEGER NOT NULL,
+ route TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ actual_model TEXT NOT NULL,
+ connection_id TEXT NOT NULL,
+ authorized_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS hud_hosted_workforce_usage (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ provider TEXT NOT NULL,
+ requested_model TEXT NOT NULL,
+ actual_model TEXT NOT NULL,
+ tokens_input INTEGER NOT NULL CHECK(tokens_input>0),
+ tokens_output INTEGER NOT NULL CHECK(tokens_output>0),
+ recorded_at INTEGER NOT NULL,
+ request_id TEXT NOT NULL UNIQUE,
+ cost_usd INTEGER NOT NULL CHECK(cost_usd=0)
+);
+CREATE VIEW IF NOT EXISTS hud_workforce_all_usage AS
+ SELECT job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,'direct_gemini' AS transport FROM hud_cloud_workforce_usage
+ UNION ALL
+ SELECT job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,'hosted_omniroute' AS transport FROM hud_hosted_workforce_usage;
