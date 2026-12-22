@@ -25,6 +25,18 @@ export function workforceEvidence(doc,now=Date.now()){
   transport,contact,contactAt,readiness,
   discoveries:numeric(a.fresh_unattempted_discoveries)?a.fresh_unattempted_discoveries:null};
 }
+// The registered companion reports its own process/container resources.
+// No estimate of hosting cost, provider quota, or other Railway services.
+export function runtimeEvidence(doc,now=Date.now()){
+ if(!workforceEvidence(doc,now))return null;
+ const r=doc.hosted_runtime,bytes=2**40,n=(v,max,min=0)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+ if(doc.execution_transport!=='hosted_omniroute'||!r||r.source!=='registered_railway_worker_process'||r.version!==1||
+  !n(r.observed_at,now,1)||now-r.observed_at>180000||!n(r.rss_bytes,bytes)||!n(r.heap_used_bytes,bytes)||!n(r.uptime_seconds,315360000)||
+  !((r.cpu_millicores===null&&r.cpu_interval_ms===null)||(n(r.cpu_millicores,64000)&&n(r.cpu_interval_ms,180000,1000)))||
+  !((r.cgroup_memory_bytes===null&&r.cgroup_limit_bytes===null)||(n(r.cgroup_memory_bytes,bytes)&&n(r.cgroup_limit_bytes,bytes,1))))return null;
+ return {observedAt:r.observed_at,uptime:r.uptime_seconds,rss:r.rss_bytes,heap:r.heap_used_bytes,cpu:r.cpu_millicores,
+  interval:r.cpu_interval_ms,container:r.cgroup_memory_bytes,containerLimit:r.cgroup_limit_bytes};
+}
 /** A next action derived from authoritative evidence, not a dispatch toggle.
  *  The review desk remains the only owner control entry point. */
 export function workforceNext(model){
@@ -374,7 +386,33 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const managerMode=button(doc,'Management',()=>showSystem('management'),'rw-mode');
  const developerMode=button(doc,'Developer',()=>showSystem('developer'),'rw-mode');
  modeStrip.append(ownerMode,managerMode,developerMode);
- const devSection=make(doc,'div','rw-system-section');devSection.append(developer,systemCard);
+ const resources=group(doc,'LIVE RESOURCE METER','Railway workforce runtime','Actual registered worker process measurements. Does not include OmniRoute or other services, and is not a hosting bill.');
+ const resourceValues=make(doc,'div','rw-resource-grid'),resourceStamp=make(doc,'p','rw-source');
+ resources.append(resourceValues,resourceStamp);
+ const devSection=make(doc,'div','rw-system-section');devSection.append(resources,developer,systemCard);
+ function renderRuntime(model){
+  resourceValues.replaceChildren();
+  if(!model){resourceStamp.textContent='No recent authenticated worker sample. Readings remain hidden.';return;}
+  const num=(v,dec=0)=>v.toLocaleString('en-US',{maximumFractionDigits:dec});
+  const mib=v=>num(v/1048576,1)+' MiB';
+  const uptime=model.uptime>=3600?num(model.uptime/3600,1)+' h':model.uptime>=60?num(model.uptime/60,1)+' min':model.uptime+' s';
+  const add=(name,value,detail)=>{
+   const card=make(doc,'article','rw-resource-tile');
+   card.append(make(doc,'h3','',name),make(doc,'strong','rw-resource-value',value),make(doc,'p','rw-source',detail));
+   resourceValues.append(card);return card;
+  };
+  add('Worker uptime',uptime,'Current process only; resets when Railway restarts it.');
+  add('Process memory',mib(model.rss),'Resident memory; JS heap '+mib(model.heap)+'.');
+  if(model.cpu!==null)add('Worker CPU',num(model.cpu/1000,3)+' cores','Average over '+num(model.interval/1000,1)+' seconds.');
+  if(model.container!==null){
+   const memory=add('Container memory',mib(model.container)+' / '+mib(model.containerLimit),'Linux cgroup reported live use and cap.');
+   const meter=make(doc,'meter','rw-resource-meter');
+   meter.min=0;meter.max=model.containerLimit;meter.value=Math.min(model.container,model.containerLimit);
+   meter.setAttribute('aria-label','Container memory in use');memory.append(meter);
+  }
+  resourceStamp.textContent='Registered Railway worker · sampled '+time(model.observedAt)+' · no inferred budget or cost.';
+ }
+
  projects.append(engineering);
  const launch=group(doc,'APPLICATIONS','All workspaces');
  const launchList=make(doc,'div','rw-launch-list');
@@ -540,8 +578,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    // Workforce controls must not wait for a slower usage catalog.
    await Promise.allSettled([
     Promise.resolve().then(()=>readWorkforce(signal)).then(
-     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));paintFiles(workspaceFiles(value,now()));}},
-     ()=>{if(!destroyed){updateLedger(null);updateTimeline(null);paintFiles(null);}}),
+     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));renderRuntime(runtimeEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));paintFiles(workspaceFiles(value,now()));}},
+     ()=>{if(!destroyed){updateLedger(null);renderRuntime(null);updateTimeline(null);paintFiles(null);}}),
     Promise.resolve().then(()=>readHostedUsage(signal)).then(
      value=>{if(!destroyed)updateUsage(value);},
      ()=>{if(!destroyed)updateUsage(null);})
@@ -549,7 +587,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    if(!destroyed)renderEngineering();
   }finally{win.clearTimeout(timer);pending=null;}
  }
- updateLedger(null);updateTimeline(null);paintFiles(null);renderEngineering();updateUsage(null);navigate('overview');
+ updateLedger(null);renderRuntime(null);updateTimeline(null);paintFiles(null);renderEngineering();updateUsage(null);navigate('overview');
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();

@@ -423,3 +423,10 @@ CREATE TABLE IF NOT EXISTS hud_website_tool_receipts(
  report TEXT
 );
 CREATE INDEX IF NOT EXISTS hud_website_tool_recent ON hud_website_tool_receipts(started_at DESC);
+
+-- Latest numeric runtime sample from the registered Railway companion.
+CREATE TABLE IF NOT EXISTS hud_hosted_runtime_sample(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ observed_at INTEGER NOT NULL,
+ sample TEXT NOT NULL CHECK(json_valid(sample))
+);

@@ -192,3 +192,43 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  assert.deepEqual(await worker.listEligible(),[]);
  assert.equal(posts.length,2);
 });
+
+test('registered worker runtime samples are exact, bounded, throttled and read back during STOP',async()=>{
+ const {makeRuntimeSampler}=await import('../integrations/hud-cloud/hosted-runtime-sample.mjs');
+ const {recordHostedRuntime,readHostedRuntime,validHostedRuntime}=await import('../integrations/hud-cloud/hosted-runtime-evidence.mjs');
+ const f=setup(),bytes=1048576;let clock=NOW,mono=0,cpu=0;
+ const sampleRuntime=makeRuntimeSampler({proc:{memoryUsage:()=>({rss:40*bytes,heapUsed:12*bytes}),uptime:()=>Math.floor(mono/1000),cpuUsage:()=>({user:cpu,system:0})},
+  monotonic:()=>mono,cgroupRoot:()=>true,read:path=>path.endsWith('memory.current')?60*bytes:256*bytes});
+ const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ let logs=[],calls=0,samples=0;
+ const worker=createWorker(conf,{clock:()=>clock,log:x=>logs.push(x),sampleRuntime,send:async(url,opt)=>{
+  calls++;assert(url.endsWith('/api/hud/hosted-worker/policy'));const body=JSON.parse(opt.body);
+  if(body.runtime)samples++;
+  return Response.json({enabled:false,stop_open:false,contact_recorded:await recordHostedContact(f.DB,clock),
+    runtime_recorded:body.runtime?await recordHostedRuntime(f.DB,body.runtime,clock):false});
+ }});
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
+ let sample=await readHostedRuntime(f.DB,clock);assert.equal(sample.rss_bytes,40*bytes);assert.equal(sample.cpu_millicores,null);
+ clock+=10000;mono+=10000;cpu+=100000;
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(samples,1);
+ clock+=50000;mono+=50000;cpu+=1100000;
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');assert.equal(samples,2);
+ sample=await readHostedRuntime(f.DB,clock);assert.equal(sample.cpu_millicores,20);assert.equal(sample.cpu_interval_ms,60000);
+ assert.equal(sample.cgroup_memory_bytes,60*bytes);assert.equal(sample.cgroup_limit_bytes,256*bytes);
+ assert.equal(logs.filter(x=>x.event==='worker_runtime_receipt_verified').length,2);
+ assert.equal((await status(f.DB,clock,true)).body.hosted_runtime.rss_bytes,40*bytes);
+ assert.equal((await status(f.DB,clock,false)).body.hosted_runtime,null);
+ assert.equal(await readHostedRuntime(f.DB,clock+180001),null);
+ assert.equal(validHostedRuntime({...sample,secret:'must not persist'}),null);
+ const clean=sampleRuntime();assert.equal(await recordHostedRuntime(f.DB,{...clean,rss_bytes:-1},clock+61000),false);
+ assert.equal(await recordHostedRuntime(f.DB,{...clean,cgroup_limit_bytes:0},clock+61000),false);
+ assert.equal(await recordHostedRuntime(f.DB,{...clean,extra:'not allowed'},clock+61000),false);
+ assert.equal(await recordHostedRuntime(f.DB,clean,clock+1000),false);
+ const anon=await handle(new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/hosted-worker/policy',{method:'POST',body:JSON.stringify({runtime:clean})}),f.env,clock+61000);
+ assert.equal(anon.status,401);
+ const generic=await handle(new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/hosted-worker/policy',{method:'POST',headers:{Authorization:'Bearer '+f.env.HUD_WRITER_TOKEN},body:JSON.stringify({runtime:clean})}),f.env,clock+61000);
+ assert.equal(generic.status,401);
+ assert.equal((await readHostedRuntime(f.DB,clock+61000)).observed_at,clock);
+ assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);assert.equal(calls,3);
+});
