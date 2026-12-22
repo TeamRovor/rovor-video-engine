@@ -260,7 +260,7 @@ async function main(){
     const beforeWebsite=websiteInspections;
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'website receipt loaded');
     await evaluate('const b=[...document.querySelectorAll("[data-view-section=website] button")].find(x=>x.textContent==="Inspect live website");b.click();return true');
-    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website")'),'owner actual website inspection UI');
+    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("Public HTML retrieved")'),'owner actual website inspection UI');
     assert.equal(websiteInspections,beforeWebsite+1);
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Public HTML retrieved")'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'website receipt overflow '+width);
