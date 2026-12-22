@@ -48,3 +48,15 @@ test('mobile style is read-only and never alters paid routing or model permissio
  assert.doesNotMatch(css,/api_key|token|secret|fetch\(|display:none!important.*\.drawer/);
  assert.doesNotMatch(worker,/GEMINI_ACTIVATE_ONCE.*true.*true/);
 });
+
+test('orbital shell uses the actual interactive Earth and native command routes',()=>{
+ assert.match(html,/<div class="orb-stage">[\s\S]*?<div class="planet" id="interactiveEarth" tabindex="0" role="button"/);
+ assert.match(html,/<button type="button" class="orb-mark orb-west" data-view="workload"/);
+ assert.match(html,/<button type="button" class="orb-mark orb-east" data-view="activity"/);
+ assert.match(html,/<button class="brand-core" id="coreButton"[^>]*aria-label="Open command console"/);
+ assert.match(html,/id="rdWorkforce"[\s\S]*?id="rdQueued"[\s\S]*?id="rdRunning"[\s\S]*?id="rdReview"/);
+ assert.match(html,/motion:!window\.matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches/);
+ assert.match(html,/document\.body\.classList\.toggle\('motion-off',document\.hidden\|\|!state\.motion\)/);
+ assert.match(html,/#hud \.deck \.core\{height:auto!important;min-height:0!important;max-height:none!important;display:flex!important/);
+ assert.match(html,/open\(\['dashboard','workload','tasks','activity','settings'\]\[Number\(e\.key\)-1\]\)/);
+});
