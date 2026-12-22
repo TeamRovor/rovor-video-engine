@@ -1,5 +1,6 @@
 FROM oven/bun:1.4.4-slim
 WORKDIR /app
 COPY integrations/hud-cloud/railway-worker.mjs /app/integrations/hud-cloud/railway-worker.mjs
+COPY integrations/hud-cloud/hosted-rate-limit.mjs /app/integrations/hud-cloud/hosted-rate-limit.mjs
 USER bun
 CMD ["bun","/app/integrations/hud-cloud/railway-worker.mjs"]
