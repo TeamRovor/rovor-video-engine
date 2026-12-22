@@ -6456,7 +6456,7 @@
       "id": "hud-orbital-operator-ui-20261222",
       "title": "Rework ROVOR shell into an orbital, immersive AI command center",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot orbital HUD 20261222",
       "branch": "feat/hud-orbital-operator-ui-20261222",
       "scopes": [
@@ -6466,10 +6466,25 @@
       "depends_on": [
         "hud-operator-redesign-20261222"
       ],
-      "updated_at": "2026-12-22T05:58:58.171261Z",
-      "next_update": "After real interactive responsive preview and protected release verification",
-      "next_action": "Owner rejected flat dashboard. Rebuild composition around actual existing interactive Earth and command controls, coherent glass instruments, compact provider/employee and workforce readouts; visually check phone and laptop. Preserve prior validated data, quota and access controls.",
-      "acceptance": "Native actual HUD with prominent interactive Earth, reachable Ask/AI, workforce/review, all six instrument modules and navigation; complete desktop and phone layout, 44px touch targets, reduced-motion, no synthetic data/live claim, existing private authorization, <=450KB initial HTML and protected release checks."
+      "updated_at": "2026-12-22T06:07:24.364Z",
+      "next_action": "PR #522 deployed and authenticated production checks passed. This is an orbital shell milestone, not full HUD or workforce completion. Continue model library and hosted gateway separately.",
+      "acceptance": "Native actual HUD with prominent interactive Earth, reachable Ask/AI, workforce/review, all six instrument modules and navigation; complete desktop and phone layout, 44px touch targets, reduced-motion, no synthetic data/live claim, existing private authorization, <=450KB initial HTML and protected release checks.",
+      "evidence": [
+        {
+          "commit": "683f7701fc37a63a2c5a91f0bc0d91c3d6ec295e",
+          "platform": "Linux Node24/Chromium and GitHub Actions",
+          "check": "368 protected unit tests, 18 layout tests, seven responsive fixture sizes and actual orb AI/log/search controls",
+          "result": "All three exact-head CI runs passed; 403 KB native initial HTML. Existing controls retained, no inference or fabricated use.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/522"
+        },
+        {
+          "commit": "7126271a5219312ea5071ba4d8dddb05d55706ce",
+          "platform": "Cloudflare private Worker",
+          "check": "Protected release and authenticated private auth, exact assets, mobile root and pinned source readback",
+          "result": "Production deployment succeeded, actual nine-provider telemetry advancing. No model calls or STOP changes. Visual owner acceptance not implied.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50986807209/job/157408136144"
+        }
+      ]
     },
     {
       "id": "hud-private-hosted-omniroute-20261222",
