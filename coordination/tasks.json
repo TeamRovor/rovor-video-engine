@@ -6774,9 +6774,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T11:07:00Z",
-      "next_update": "Private HUD home opens on authoritative workforce state and next action; exact hosted human-reviewed zero-cost receipt now qualifies for START readiness independently of the legacy direct model. Protected live asset readback and privacy checks pass.",
-      "next_action": "Await owner review and explicit recurring authorization; verify an actual hosted employee receipt. Resume Cloudflare hard-free plan proof after pending file-write approval. Do not restart the standby worker for server-only changes.",
+      "updated_at": "2026-12-22T11:38:00Z",
+      "next_update": "Hosted provider rotation and terminal receipts now atomically require the exact current authorized lease. Unstarted expired jobs are consumed without falsely blocking new distinct work; authorized uncertain attempts remain blocked. Both protected private Worker deployments verified.",
+      "next_action": "Await owner review and explicit START; verify an actual hosted employee receipt. Continue independently verified hard-free provider admission after the pending new-file approval; preserve STOP and no replay.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 535,
@@ -6808,7 +6808,15 @@
         "hosted_renewal_pr": 546,
         "hosted_renewal_merge": "e1cbe8050c0ea6ca9e9388256ef2ccaea9836f97",
         "hosted_renewal_protected_run": 51041457067,
-        "hosted_renewal_deploy_job": 157590894637
+        "hosted_renewal_deploy_job": 157590894637,
+        "lease_race_pr": 547,
+        "lease_race_merge": "aa94f5135fd4b1c9cae325920f3c9bf268822069",
+        "lease_race_protected_run": 51046970698,
+        "lease_race_deploy_job": 157609454603,
+        "unstarted_expiry_pr": 548,
+        "unstarted_expiry_merge": "231f0674111b3e5fae4848d3d01b4e3937ed6128",
+        "unstarted_expiry_protected_run": 51047499765,
+        "unstarted_expiry_deploy_job": 157611362427
       }
     }
   ]
