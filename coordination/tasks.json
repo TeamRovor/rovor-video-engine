@@ -6737,7 +6737,7 @@
       "priority": 1,
       "status": "active",
       "owner": "ROVOR / Dot hosted worker integration 20261222",
-      "branch": "feat/railway-hosted-429-rotation-20261222",
+      "branch": "feat/private-worker-bootstrap-20261222",
       "scopes": [
         "integrations/hud-cloud/railway-worker.mjs",
         "integrations/hud-cloud/hosted-workforce.mjs",
@@ -6751,20 +6751,26 @@
         "integrations/hud-cloud/github-patch-gateway.mjs",
         "tests/test_rovor_github_patch.mjs",
         "integrations/hud-cloud/verify-github-app.mjs",
-        "tests/test_rovor_github_app_verification.mjs"
+        "tests/test_rovor_github_app_verification.mjs",
+        "integrations/hud-cloud/hosted-bootstrap.mjs",
+        "integrations/hud-cloud/omniroute-access.mjs",
+        "integrations/hud-cloud/Dockerfile.railway-worker",
+        "tests/test_hud_hosted_bootstrap.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T08:14:05Z",
+      "updated_at": "2026-12-22T08:29:00Z",
       "next_update": "Two exact production patch-scope verifications failed after secret bulk; extend bounded exact proof wait and report only safe mismatch booleans. No security relaxation.",
-      "next_action": "User changed priority: remove quota endpoint dependency; exact permanent verified hard-free production account policy, durable 429 rotation to another provider with fresh job lease, and queue owner-PASS'd scoped hosted patches through existing draft PR pipeline. Preserve STOP, approval window, attempt and review limits, no paid or trial-only production routes; print exact verified policy route list without secrets.",
+      "next_action": "Actual setup: existing Railway private network, scoped companion service credential not full HUD writer, fixed independently verified public $0 OpenRouter candidate, automatically create and verify dedicated restricted key privately, no manual plaintext transfer. Actual worker bootstrap and private readback with STOP unchanged; no public inference, no paid fallback.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
-        "pr": 534,
-        "merge": "73af749558e40ea93223f0397be486eeb6b64d69",
-        "workflow_run": 51006545482,
-        "deploy_job": 157472836450
+        "pr": 535,
+        "merge": "27071e41346b3ce255833f3d0d9335993aec4593",
+        "release_fix_pr": 536,
+        "release_merge": "5ff14d69b4764b972d269012930633a870d0561a",
+        "verified_run": 51009454128,
+        "deploy_job": 157482398644
       }
     }
   ]
