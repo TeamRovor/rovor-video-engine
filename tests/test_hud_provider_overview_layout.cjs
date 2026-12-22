@@ -299,7 +299,8 @@ test('cloud verification gates stay distinct from Mac and paid-route safety',()=
  assert.match(html,/CLOUD VERIFICATION PENDING/);
  assert.match(html,/SETUP \/ REVIEW 2/);
  assert.equal((html.match(/data-rvq-attention="true"/g)||[]).length,2);
- assert.equal((html.match(/data-rvq-attention="false"/g)||[]).length,1);
+ // Six additional monitored provider tiles have no fabricated usage or setup gate.
+ assert.equal((html.match(/data-rvq-attention="false"/g)||[]).length,7);
 });
 
 test('Mac report age is explicit and stale inventory never implies live quota',()=>{
