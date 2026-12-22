@@ -6783,7 +6783,7 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T23:01:06Z",
+      "updated_at": "2026-12-22T23:38:27Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
       "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
@@ -6906,7 +6906,7 @@
                 [
                   "cloud-runtime",
                   "Persistent Mac-free daemon, state and private gateway",
-                  "deployed; authenticated restart contact and one eligible route verified on latest pinned Railway release; productive runtime remains unverified",
+                  "deployed; latest exact Railway restart, authenticated contact and real process resource receipt verified, productive hosted inference still unverified",
                   "fresh hosted job and restart receipt without personal device"
                 ],
                 [
@@ -7019,7 +7019,7 @@
                 [
                   "resource",
                   "Real compute/storage/bandwidth/inference limits, health, costs, degraded state and notifications",
-                  "partial",
+                  "partial; actual authenticated Railway workforce runtime memory/cgroup and uptime D1 sample verified, interval CPU when measured. Other service usage, storage, cost/billing and enforcement not yet in HUD",
                   "measured account/model capacity, hosting/compute/storage/bandwidth cost and health with source and timestamps, spend guards, actionable degraded states and no surprise spend"
                 ]
               ]
@@ -7152,6 +7152,15 @@
           "proof": "Protected private native workspace assets and chat asset match exact checkout. Authenticated private idea inbox readback verified. Hosted Chromium tested 320/390/820/1440 and classic phones/tablets/desktops, exact hosted fixture route, no implicit inference, persisted draft during navigation, unavailable generic relay rejected, idea submission plus readback mock only. Production no new hosted model calls or matched receipts. Worker contact fresh and route proof fresh.",
           "remaining": "Inline composer, model search/pins, device-local history/export and cloud idea intake are not proof of live hosted chat. Existing worker is employee-only, and server must prove hosted-only chat catalog and claim provenance before manual dispatch. No direct unverified inference or duplicate Mac relay. Other 31 product features remain in their actual partial/unverified states."
         },
+        "worker_runtime_monitor_20261222_2338": {
+          "pr": 565,
+          "merge": "029af8d9f3fba288e9f4c23fca8bba7a6b2dc2b2",
+          "protected_run": 51199240825,
+          "deploy_job": 158138214600,
+          "observed_at": "2026-12-22T23:38:27Z",
+          "proof": "Protected release verified native workspace assets; aligned existing Railway worker deployment on exact merge succeeded; registered worker reported real numeric runtime sample and D1 equality readback confirmed. Process RSS/heap and uptime, measured interval CPU only when available, visible own-root cgroup memory current/cap only if both available. No blank gauges or invented billing. One minute bounded private write, no new service or permission, no AI execution.",
+          "acceptance_remaining": "Full service CPU/storage/bandwidth/cost/billing monitor, verified cost controls and automated recovery across all integrations are unfinished. This is the workforce process only, not OmniRoute or provider quota."
+        },
         "cloud_recovery_review": {
           "owner": "Amar / Codex cloud recovery",
           "branch": "rovor/unblock-24-7-workforce",
@@ -7169,7 +7178,7 @@
           "acceptance": "Actual service endpoint pin, static key/approved route membership, exact per-job connection dispatch and independently approved rotation after 429, tests without artificial combo switching.",
           "next": "Test targeted worker, policy, and D1 receipt paths; record exact head and remaining activation requirements.",
           "state": "tested_draft_not_live",
-          "verified": "86 targeted code tests + 106 broader tests passed. Independent public pricing metadata helper returned true for exact Google Gemma 31B and Prime Intellect models. Current hosted worker uses a scoped bootstrap and receives eligible route contact; absence of static vars is intentional in current release. Corrected existing service-specific private host, rotated exact leased models in a stable multi-member lane, rejected mixed/duplicate/nested/other-account members and stale policy; explicit privacy verification required for manual chat. No inference, production deploy, or credential changes. Scoped static employee auth uses registered companion secret instead of generic writer; no arbitrary chat or STOP/control. 88 targeted and 106 broader checks after follow-up. Durable provider cooldown and sanitized 429 evidence incorporated from #563; 92 targeted integration checks passed after local reconciliation. Production-compatible #563 is live, but static draft itself has not deployed.",
+          "verified": "86 targeted code tests + 106 broader tests passed. Independent public pricing metadata helper returned true for exact Google Gemma 31B and Prime Intellect models. Current hosted worker uses a scoped bootstrap and receives eligible route contact; absence of static vars is intentional in current release. Corrected existing service-specific private host, rotated exact leased models in a stable multi-member lane, rejected mixed/duplicate/nested/other-account members and stale policy; explicit privacy verification required for manual chat. No inference, production deploy, or credential changes. Scoped static employee auth uses registered companion secret instead of generic writer; no arbitrary chat or STOP/control. 88 targeted and 106 broader checks after follow-up. Durable provider cooldown and sanitized 429 evidence incorporated from #563; 92 targeted integration checks passed after local reconciliation. Production-compatible #563 is live, but static draft itself has not deployed. Resource monitor live main change incorporated into gated static draft; scoped policy heartbeat only, no new credentials, 73 combined tests passed locally. Static draft itself remains undeployed.",
           "remaining": "Static restricted inference key/ID and production reviewed policy still need secure provisioning and actual $0 receipt. Existing scoped credential avoids general writer export. No premature cutover. The native AI page now requires explicit hosted-only transport provenance. Static direct-mode manual chat still needs a dedicated authenticated hosted catalog/claim path, exact private-chat model permission and real $0 response before calling it operational; never equate the generic legacy relay with Railway."
         }
       }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline} from '../native-v8-9/operator-workspace.mjs';
+import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence} from '../native-v8-9/operator-workspace.mjs';
 const now=Date.parse('2026-12-22T07:00:00Z');
 const snapshot={
  source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,
@@ -123,4 +123,14 @@ test('empty authorized workforce routes the primary action to a real task prepar
  assert.equal(action.title,'No work running');assert.equal(action.href,'/workforce-review.html#first-pr');
  const disconnected=workforceNext(workforceEvidence({...empty,hosted_presence:{...empty.hosted_presence,contact_fresh:false}},now));
  assert.equal(disconnected.title,'Worker contact not current');assert.equal(disconnected.href,undefined);
+});
+
+test('runtime UI uses only fresh numeric registered worker evidence, never guessed capacity or stale values',()=>{
+ const observed={source:'registered_railway_worker_process',version:1,observed_at:now-1000,rss_bytes:41943040,heap_used_bytes:10485760,
+  uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456};
+ const doc={...hosted,hosted_runtime:observed};
+ assert.deepEqual(runtimeEvidence(doc,now),{observedAt:now-1000,uptime:600,rss:41943040,heap:10485760,cpu:20,interval:60000,container:62914560,containerLimit:268435456});
+ for(const v of [{...observed,observed_at:now-180001},{...observed,source:'fixture'},{...observed,cpu_millicores:20,cpu_interval_ms:null},{...observed,cgroup_limit_bytes:0},{...observed,rss_bytes:'40'}])assert.equal(runtimeEvidence({...doc,hosted_runtime:v},now),null);
+ const optional=runtimeEvidence({...doc,hosted_runtime:{...observed,cpu_millicores:null,cpu_interval_ms:null,cgroup_memory_bytes:null,cgroup_limit_bytes:null}},now);
+ assert.equal(optional.cpu,null);assert.equal(optional.container,null);
 });

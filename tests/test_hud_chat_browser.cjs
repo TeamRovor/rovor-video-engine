@@ -68,6 +68,7 @@ async function main(){
     if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
       enabled:false,execution_transport:'hosted_omniroute',recurring_execution_authorized:false,
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
+      hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
       admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3,pending_review_limit:3},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',created_at:Date.now()-5000,finished_at:Date.now()-2000,output_sha256:'a'.repeat(64),actual_model:'test-model',provider:'test-provider',tokens_input:5,tokens_output:7},
        {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'}
@@ -262,6 +263,8 @@ async function main(){
     assert(await evaluate('return document.querySelector("[data-app=google]").querySelector("button,a")===null'));
     await evaluate('document.querySelector(".rw-workspace-switch button:last-child").click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=system]").dataset.level==="developer" && document.querySelector("[data-app=gateway]").textContent.includes("Hosted contact")'));
+    assert(await evaluate('return document.querySelector(".rw-resource-grid").textContent.includes("40 MiB") && document.querySelector(".rw-resource-grid").textContent.includes("60 MiB / 256 MiB") && document.querySelector(".rw-resource-grid").textContent.includes("0.02 cores")'));
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-resource-meter").length'),1);
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'developer view overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'developer touch targets '+width);
     await evaluate('document.querySelector(".rw-workspace-switch button:first-child").click();return true');

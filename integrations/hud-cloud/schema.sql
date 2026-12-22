@@ -447,3 +447,10 @@ CREATE TABLE IF NOT EXISTS hud_native_sampling (
  id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL,
  quota_at INTEGER,analytics_requests INTEGER,listed_models INTEGER
 );
+
+-- Latest numeric runtime sample from the registered Railway companion.
+CREATE TABLE IF NOT EXISTS hud_hosted_runtime_sample(
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ observed_at INTEGER NOT NULL,
+ sample TEXT NOT NULL CHECK(json_valid(sample))
+);

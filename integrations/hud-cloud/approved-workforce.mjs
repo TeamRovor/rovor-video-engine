@@ -1,3 +1,4 @@
+import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {walterAcceptedSql} from './github-patch-gateway.mjs';
 // Shared approval, discovery and receipt ledger. Only the hosted worker runs inference.
 // This does NOT replace the original private Site or its separate D1/reviews.
@@ -300,6 +301,7 @@ export async function status(db,now=Date.now(),hosted=false){
     mac_required:false,enabled:gate.enabled===1,configured_model:hosted?null:MODEL,
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
     hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
+    hosted_runtime:hosted?await readHostedRuntime(db,now).catch(()=>null):null,
     recurring_execution_authorized:recurring,
     start_readiness:{source:'read_only_private_D1',observed_at:now,
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,

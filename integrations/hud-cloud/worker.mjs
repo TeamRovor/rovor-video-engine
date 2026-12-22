@@ -1,3 +1,4 @@
+import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {hostedReport,exactHostedLimits,usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
@@ -503,7 +504,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       // contact with Cloudflare only. Never count it as a model/job receipt.
       if(op==='policy'&&result.ok){
         let recorded=false;try{recorded=await recordHostedContact(env.DB,now);}catch{}
-        return response(200,{...await result.json(),contact_recorded:recorded});
+        let runtimeRecorded=false;
+        if(body?.runtime)try{runtimeRecorded=await recordHostedRuntime(env.DB,body.runtime,now);}catch{}
+        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded});
       }
       return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
