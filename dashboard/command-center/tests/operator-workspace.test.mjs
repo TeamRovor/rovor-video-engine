@@ -104,3 +104,14 @@ test('timeline rejects stale, unbounded, malformed, duplicate and future ledger 
  assert.equal(missing.saved,false);assert.equal(missing.usage,null);assert.equal(missing.category,'problem');
  assert.equal(workforceTimeline(timelineDoc([]),now).rows.length,0);
 });
+
+test('file library uses only exact server-validated references from current saved outputs',async()=>{
+ const {workspaceFiles}=await import('../native-v8-9/operator-workspace.mjs');
+ const result=workspaceFiles(timelineDoc([draftJob,{...draftJob,id:'gc-rate-limited',state:'failed',output_sha256:null}]),now);
+ assert.equal(result.files.length,1);
+ assert.equal(result.files[0].href,'/api/hud/workforce/artifact/gc-example/'+'a'.repeat(64));
+ assert.equal(result.files[0].review,'/workforce-review.html#job-gc-example');
+ assert.equal(workspaceFiles(timelineDoc([{...draftJob,id:'../x'}]),now),null);
+ assert.equal(workspaceFiles(timelineDoc([{...draftJob,output_sha256:'bad'}]),now).files.length,0);
+ assert.equal(workspaceFiles(timelineDoc([draftJob]),now+300001),null);
+});
