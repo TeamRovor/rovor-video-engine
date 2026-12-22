@@ -173,7 +173,7 @@ function time(value){return new Date(value).toLocaleString('en-US',{month:'short
 /** Only approved host controls can be supplied. Mount does GET readbacks on
  *  visible pages, with one bounded per-source read and no automatic gateway
  *  wake. Destroy cancels polls and pending requests. */
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -188,13 +188,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  sidebar.append(brand,nav,sidebarFoot);
  const main=make(doc,'main','rw-main');main.id='rw-main';
  const toolbar=make(doc,'header','rw-toolbar'),breadcrumb=make(doc,'div','rw-breadcrumb','ROVOR / '),place=make(doc,'strong','','Overview');breadcrumb.append(place);
- const ask=button(doc,'Ask ROVOR',()=>openAsk(),'rw-ask');ask.prepend(icon(doc,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'));
+ const ask=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-ask');ask.prepend(icon(doc,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'));
  const statusWrap=make(doc,'div','rw-toolbar-status'),status=make(doc,'span','','Cloud readings pending');status.setAttribute('role','status');
  const reviewBadge=linked(doc,'Review / STOP','/workforce-review.html','rw-review-mini');statusWrap.append(status,reviewBadge);
  const appFinder=button(doc,'Apps',()=>navigate('system'),'rw-app-finder');appFinder.prepend(icon(doc,'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'));toolbar.append(breadcrumb,statusWrap,appFinder,ask);main.append(toolbar);
  const content=make(doc,'div','rw-content');
  const titles={overview:['Command Center',''],
-  ai:['AI','Choose a model, open conversations and inspect the actual provider connection.'],
+  ai:['AI Workspace',''],
   projects:['Projects','Prepare a scoped assignment and follow the repository backlog.'],
   files:['Files','Find and retrieve exact saved employee deliverables.'],
   creative:['Creative Studio','Image, audio, video and rendering tools.'],
@@ -215,7 +215,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);
  const overview=views.get('overview');
  const command=group(doc,'QUICK ACTIONS','Run your business','');
- command.classList.add('rw-command');const askMain=button(doc,'Ask ROVOR',()=>openAsk(),'rw-button rw-primary');
+ command.classList.add('rw-command');const askMain=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary');
  const commandActions=make(doc,'div','rw-actions');const quickItems=[
   [askMain,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Open model conversations'],
   [linked(doc,'Assign a task','/workforce-review.html#first-pr'),'M12 4v16M4 12h16','Prepare repository work'],
@@ -261,17 +261,21 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
- const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage existing connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);network.append(connectionHub);
+ const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage existing connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);network.append(connectionHub);
  const modes=make(doc,'div','rw-atlas-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','Provider view');
  const modeMap=button(doc,'Network',()=>setMode('map'),'rw-mode'),modeList=button(doc,'List',()=>setMode('list'),'rw-mode');
  modes.append(modeMap,modeList);function setMode(mode){atlasRoot.dataset.mode=mode;modeMap.setAttribute('aria-pressed',String(mode==='map'));modeList.setAttribute('aria-pressed',String(mode==='list'));}
  setMode('list');atlasRoot.prepend(modes);
- atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
- const ai=views.get('ai'),aiStart=group(doc,'CONVERSATIONS','Ask ROVOR','Use the existing private model composer. Selecting a model does not send a request.');
- aiStart.append(button(doc,'Open AI conversations',()=>openAsk(),'rw-button rw-primary'),button(doc,'Browse provider models',()=>{navigate('network');directory.open=true;atlas.openModels();}));
- const aiProvider=group(doc,'MODEL ACCESS','Providers & routing','Review the exact hosted model catalog, recorded usage and allowance evidence before sending.');
- aiProvider.append(button(doc,'Open AI network',()=>navigate('network')),linked(doc,'Provider usage','/usage?view=cloud'));
- ai.append(aiStart,aiProvider);
+ atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
+ const ai=views.get('ai'),aiShell=make(doc,'div','rw-ai-shell'),aiMount=make(doc,'div','rw-ai-mount');
+ const aiTop=make(doc,'div','rw-ai-top'),aiTitle=make(doc,'div','rw-ai-title');
+ aiTitle.append(make(doc,'span','rw-ai-overline','PRIVATE CLOUD INTELLIGENCE'),make(doc,'h2','','Ask ROVOR'),make(doc,'p','','Choose an available model, start a conversation, or save an idea for review.'));
+ const aiActions=make(doc,'div','rw-ai-actions');
+ aiActions.append(button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),linked(doc,'Provider usage','/usage?view=cloud'));
+ aiTop.append(aiTitle,aiActions);
+ const aiFallback=make(doc,'div','rw-ai-fallback');
+ aiFallback.append(make(doc,'p','','The conversation workspace is unavailable.'),button(doc,'Open existing composer',()=>openAsk(),'rw-button rw-primary'));
+ aiMount.append(aiFallback);aiShell.append(aiTop,aiMount);ai.append(aiShell);
  const projects=views.get('projects'),projectStart=group(doc,'NEW ASSIGNMENT','Create repository work','Prepare a bounded assignment using the existing worker approval process.');
  projectStart.append(linked(doc,'Prepare assignment','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
  projects.append(projectStart);
@@ -443,7 +447,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  }
  let latestLedger=null,latestUsage=null,latestEngineering=null;
  const appNodes=new Map();
- const actions={chat:()=>openAsk(),tasks:()=>openNative('tasks'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
+ const actions={chat:()=>mountChat?navigate('ai'):openAsk(),tasks:()=>openNative('tasks'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
  const links={assign:'/workforce-review.html#first-pr',review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
  const actionTitles={chat:'Open AI',assign:'Prepare task',review:'Open inbox',tasks:'Open projects',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
  function renderCapabilities(){
@@ -465,10 +469,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  let current='overview',pending=null,destroyed=false;
  function navigate(id){
   if(!views.has(id))return;
+  if(current==='ai'&&id!=='ai')unmountChat?.();
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
+  if(id==='ai'){
+   let mounted=false;try{mounted=mountChat?.(aiMount)===true;}catch{}
+   aiFallback.hidden=mounted;
+  }
   if(id==='website')void loadWebsite();
  }
  function renderLedger(box,model){
@@ -545,6 +554,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;pending?.abort();websiteController?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }
