@@ -59,6 +59,7 @@ test('STOP before claim or immediately after claim means no inference; writer on
  const j=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
  assert.equal(j.id,id);assert.equal((await(await f.request(path+'claim',{proofs:[proof()]})).json()).job,null);
  await control(f.DB,false,null,NOW);
+ await control(f.DB,true,null,NOW); // A later START must not resurrect a stopped lease.
  const a=await(await f.request(path+'authorize',{job_id:id,lease_token:j.lease_token,proof:proof()})).json();
  assert.equal(a.authorized,false);assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');assert.deepEqual(f.posts,[]);
 });
