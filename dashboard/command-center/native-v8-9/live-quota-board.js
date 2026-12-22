@@ -191,7 +191,7 @@ function cloudEvidence(p,slot=null){
  const q=p.quota;
  const time=Number(q?.observed_at);
  const active=q?.status==='verified'&&Number.isFinite(time)&&time<=Date.now()+300000&&time>Date.now()-90*60000;
- const used=Number(q?.used),limit=Number(q?.limit);
+ const used=q?.used,limit=q?.limit;
  const reset=q?.resets_at==null?null:new Date(q.resets_at);
  if((!slot||slot.group.connection_count===1||(q?.scope==='account_slot'&&q?.account_slot===slot.account_slot))&&active&&Number.isSafeInteger(used)&&Number.isSafeInteger(limit)&&limit>0&&used>=0&&used<=limit&&
     (reset===null||(Number.isFinite(reset.getTime())&&reset.getTime()>Date.now()))){
@@ -567,11 +567,99 @@ function openRouterDailyQuota(document,now=Date.now()){
  const {used,limit,remaining,observed_at,resets_at}=q;
  if(![used,limit,remaining,observed_at,resets_at].every(Number.isSafeInteger)||
     limit<=0||limit>10000000||used<0||remaining<0||used+remaining!==limit||
-    observed_at>now+300000||now-observed_at>15*60000||
+    observed_at>now+5000||now-observed_at>15*60000||Math.floor(observed_at/86400000)!==Math.floor(now/86400000)||
     resets_at<=now||resets_at>now+86400000)return null;
  return {status:'verified',scope:'provider_account',used,limit,unit:'requests',
    observed_at,resets_at};
 }
+// OmniRoute serializes account windows in the model_id column. They cannot
+// establish a per-model allowance, and the free counter is gateway-local.
+function cacheWindow(q){
+ if(q?.provider==='openrouter'&&['free_daily','free_rpm','credits'].includes(q.model_id))return q.model_id;
+ if(q?.provider==='cloudflare-ai'&&['neurons','requests'].includes(q.model_id))return q.model_id;
+ return null;
+}
+function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()){
+ const meters=[],notes=new Map();
+ const add=(name,amount,info,used,total,kind)=>{
+   const pct=(used*100/total).toFixed(1);
+   meters.push('<div class="rvq-window" data-window="'+kind+'"><b>'+esc(name)+'</b><strong>'+esc(amount)+'</strong>'+
+     '<div class="rvq-window-track" aria-hidden="true"><i style="--rvq-angle:'+pct+'%;width:var(--rvq-angle)"></i></div><span>'+esc(info)+'</span></div>');
+ };
+ const valid=(used,total)=>Number.isSafeInteger(used)&&Number.isSafeInteger(total)&&total>0&&used>=0&&used<=total;
+ const time=(at,reset)=>' · '+prettyTime(at)+(reset?' · resets '+prettyTime(reset):' · reset unreported');
+ const direct=openRouterDailyQuota(catalog,now);
+ const account=cloudProviders.get('openrouter')?.quota;
+ const reported=direct||(account?.status==='verified'&&account.scope==='account_free_daily_requests'&&
+   account.unit==='requests'&&Number.isSafeInteger(account.observed_at)&&account.observed_at<=now+5000&&
+   now-account.observed_at<=900000&&Math.floor(account.observed_at/86400000)===Math.floor(now/86400000)&&
+   valid(account.used,account.limit)&&account.remaining===account.limit-account.used&&
+   (account.resets_at==null||Number.isSafeInteger(account.resets_at)&&account.resets_at>now)?account:null);
+ if(reported){
+   const q=reported;
+   add('OpenRouter · account',fmt(q.limit-q.used)+' of '+fmt(q.limit)+' free requests left',
+     fmt(q.used)+' used today'+time(new Date(q.observed_at).toISOString(),q.resets_at?new Date(q.resets_at).toISOString():null),
+     q.used,q.limit,'account');
+ }
+ const seen=new Set();
+ for(const q of records){
+   const kind=cacheWindow(q);
+   if(!kind||kind==='credits'||kind==='requests'||!valid(q.used,q.total))continue;
+   const slot=slots.find(s=>s.group.provider===q.provider&&s.account_slot===q.account_slot&&s.enabled!==false);
+   // Older signed reports sent explicit request units without an evidence tag.
+   // Keep this as a local reference only, never an account-level reading.
+   const legacy=q.evidence===undefined&&q.unit==='requests'&&kind==='free_daily';
+   if(!slot||(!legacy&&q.evidence!=='recent_authenticated_local_provider_cache'))continue;
+   const key=[q.provider,q.account_slot,kind].join('/');
+   if(seen.has(key)||records.filter(r=>r.provider===q.provider&&r.account_slot===q.account_slot&&r.model_id===kind).length!==1)continue;
+   seen.add(key);
+   const minutes=kind==='free_rpm';
+   const age=now-Date.parse(q.fetched_at);
+   if(!Number.isFinite(age)||age<0||age>(minutes?60000:90*60000)||
+      (!minutes&&!(Date.parse(q.reset_at)>now&&Date.parse(q.reset_at)<=now+86400000))||
+      (q.reset_at!=null&&!(Date.parse(q.reset_at)>now))||
+      (q.remaining!==undefined&&q.remaining!==q.total-q.used)||
+      (q.used_percent!==undefined&&(!Number.isFinite(q.used_percent)||Math.abs(q.used_percent-100*q.used/q.total)>0.11)))continue;
+   const suffix=slot.group.connection_count>1?' #'+q.account_slot:'';
+   if(kind==='neurons'){
+     add('Cloudflare · daily reference'+suffix,fmt(q.used)+' / '+fmt(q.total)+' neurons used',
+       'Estimated '+fmt(q.total-q.used)+' neurons left against the gateway reference'+time(q.fetched_at,q.reset_at),q.used,q.total,'estimate');
+   }else if(minutes||!reported){
+     add('OpenRouter · gateway'+suffix,fmt(q.used)+' / '+fmt(q.total)+' free requests '+(minutes?'this minute':'today'),
+       'GATEWAY LIMITS REPORTED · Local count only. Account balance '+(reported?'shown separately':'unknown')+time(q.fetched_at,q.reset_at),q.used,q.total,'local');
+   }
+ }
+ if(groq){
+   const stamp=Date.parse(groq.observed_at),age=now-stamp;
+   for(const [field,unit,window,ttl] of [['requests_per_day','requests','day',120000],['tokens_per_minute','tokens','minute',60000]]){
+     const q=groq[field];
+     if(!(age>=0&&age<=ttl)||q?.unit!==unit||q.window!==window||
+        !valid(q.used,q.limit)||q.remaining!==q.limit-q.used||
+        (q.reset_at!=null&&!(Date.parse(q.reset_at)>now)))continue;
+     add('Groq · '+window+' rate limit',fmt(q.remaining)+' of '+fmt(q.limit)+' '+unit+' left',
+       'Provider header'+time(groq.observed_at,q.reset_at),q.used,q.limit,'header');
+   }
+ }
+ const bridge=catalog?.source==='cloudflare_site_catalog_bridge'&&catalog.mac_required===false&&
+   Array.isArray(catalog.providers)&&catalog.providers.length===9?catalog.providers:[];
+ for(const p of bridge){
+   if(!MONITORED_PROVIDER_IDS.includes(p?.provider)||p.provider==='openrouter'&&reported)continue;
+   const reason=p.status==='site_auth_denied'?'Private HUD connection rejected':
+     p.direct_setup_blocker==='no_provider_key'?'No direct cloud credential':
+     p.direct_setup_blocker==='missing_account'?'Account connection incomplete':
+     p.direct_error_category==='provider_auth_denied'?'Provider authentication rejected':null;
+   if(reason){
+     if(!notes.has(reason))notes.set(reason,new Set());
+     notes.get(reason).add(pretty(p.provider));
+   }
+ }
+ if(!meters.length&&!notes.size)return '';
+ return '<section class="rvq-windows" aria-label="Account limits and gateway readings"><h4>Usage and limits</h4>'+
+   (meters.length?'<div class="rvq-window-grid">'+meters.join('')+'</div>':'')+
+   [...notes].map(([reason,names])=>'<p><strong>'+esc(reason)+'</strong> · '+esc([...names].join(', '))+'</p>').join('')+
+   '<p>Gateway estimates do not confirm free capacity. Each account window is shared across models.</p></section>';
+}
+
 function slotQuotaState(slot,quota,live,cloud){
  const localLimits=live&&slot.enabled!==false?quota.filter(q=>q.provider===slot.group.provider&&
    q.account_slot===slot.account_slot&&Number.isSafeInteger(q.used)&&
@@ -581,7 +669,7 @@ function slotQuotaState(slot,quota,live,cloud){
  // Do not show an arbitrary model's allowance as an account-wide percentage.
  const local=localLimits.length===1?localLimits[0]:null;
  const cq=cloud?.quota;
- const observed=Number(cq?.observed_at),limit=Number(cq?.limit),used=Number(cq?.used);
+ const observed=cq?.observed_at,limit=cq?.limit,used=cq?.used;
  const reset=cq?.resets_at;
  const verified=!local&&(slot.group.connection_count===1||(cq?.scope==='account_slot'&&cq?.account_slot===slot.account_slot))&&cq?.status==='verified'&&Number.isFinite(observed)&&
    observed>Date.now()-90*60000&&observed<=Date.now()+300000&&
@@ -632,7 +720,7 @@ function quotaGlance(slots,quota,live,cloudProviders){
  };
  const why=({name,st})=>'<li><span>'+esc(name)+'</span> <small>'+(st.localLimits.length>1?fmt(st.localLimits.length)+' separate model limits':live?'no verified limit':'waiting for fresh data')+'</small></li>';
  return '<div id="rvq-glance" class="rvq-glance"><h4 class="rvq-details-heading">QUOTA AT A GLANCE · MOST USED FIRST</h4>'+
-  (known.length?'<ul class="rvq-glance-list">'+known.map(row).join('')+'</ul>':'<p class="rvq-sub">No provider has a fresh verified limit right now.</p>')+
+  (known.length?'<ul class="rvq-glance-list">'+known.map(row).join('')+'</ul>':'<p class="rvq-sub">No additional verified model or account limits reported.</p>')+
   (unknown.length?'<details class="rvq-glance-unknown"><summary>'+fmt(unknown.length)+' without limit data</summary><ul>'+unknown.map(why).join('')+'</ul></details>':'')+'</div>';
 }
 function workerBanner(workforce,live){
@@ -882,6 +970,18 @@ function listenForModels(){
 }
 
 const css=`
+#rovor-workload-popup .rvq-windows{margin:12px 0 16px;font:400 .9375rem/1.45 system-ui;color:#c1dbef}
+#rovor-workload-popup .rvq-windows h4{font:650 1.125rem/1.3 system-ui;color:#f0f9ff;margin:0 0 10px}
+#rovor-workload-popup .rvq-windows p{margin:8px 0;font:400 .875rem/1.45 system-ui;color:#bdd7e7;overflow-wrap:anywhere}
+#rovor-workload-popup .rvq-windows p strong{color:#ffdb9e}
+#rovor-workload-popup .rvq-window-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
+#rovor-workload-popup .rvq-window{display:grid;align-content:start;gap:7px;background:#0a253c;border:1px solid #305675;border-radius:12px;padding:13px 15px;min-width:0;overflow-wrap:anywhere}
+#rovor-workload-popup .rvq-window b{font-weight:550;color:#a3ddff}
+#rovor-workload-popup .rvq-window strong{font:650 1.1rem/1.35 system-ui;color:#f2fbff;font-variant-numeric:tabular-nums}
+#rovor-workload-popup .rvq-window span{font-size:.875rem}
+#rovor-workload-popup .rvq-window-track{height:7px;border-radius:8px;background:#264661;overflow:hidden}
+#rovor-workload-popup .rvq-window-track i{height:100%;display:block;background:#6addff}
+#rovor-workload-popup .rvq-window:is([data-window=estimate],[data-window=local]) .rvq-window-track i{background:#e6c187}
 #rovor-workload-popup .rvq-review-entry{display:grid;gap:7px;margin:0 0 14px;padding:12px 14px;border:1px solid rgba(99,183,227,.45);border-radius:9px;background:rgba(6,36,65,.75);color:#b0d7ea;font:12px/1.45 system-ui}
 #rovor-workload-popup .rvq-review-entry strong{color:#e1f7ff;font-size:12px}
 #rovor-workload-popup .rvq-review-sample{list-style:none;display:grid;gap:7px;padding:0;margin:4px 0}
@@ -1220,7 +1320,7 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  const openrouterQuota=openRouterDailyQuota(providerCatalog);
  if(openrouterQuota){
   const observed=cloudProviders.get('openrouter')||{provider:'openrouter',admission:'unverified'};
-  if(observed?.quota?.status!=='verified')
+  if(observed?.quota?.status!=='verified'||!(observed.quota.observed_at>openrouterQuota.observed_at))
    cloudProviders.set('openrouter',{...observed,quota:openrouterQuota});
  }
  const cloudAttempts=cloudFresh&&Array.isArray(cloud.attempts)&&cloud.attempts.length<=500?cloud.attempts:[];
@@ -1247,7 +1347,7 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  // Do not derive it from the rolling 24h percentage or cached history.
  const hourActivity=macActivity(hourly,live,'1h');
  const minuteActivity=macActivity(minute,live,'1m');
- const quota=live&&Array.isArray(data?.quota?.records)?data.quota.records.filter(q=>{const t=Date.parse(q?.fetched_at||'');const age=Date.now()-t;return Number.isFinite(age)&&age>=-5000&&age<=QUOTA_MAX_AGE_MS&&(!q.reset_at||Date.parse(q.reset_at)>Date.now());}):[];
+ const cacheRecords=live&&Array.isArray(data?.quota?.records)?data.quota.records.filter(q=>{const t=Date.parse(q?.fetched_at||'');const age=Date.now()-t;return Number.isFinite(age)&&age>=-5000&&age<=QUOTA_MAX_AGE_MS&&(!q.reset_at||Date.parse(q.reset_at)>Date.now());}):[];
  // Sanitized slot status is optional to preserve compatibility with older Mac reporters.
  // Never infer which specific account is enabled from a provider-level enabled count.
  const observedSlots=Array.isArray(data?.connection_slots)?data.connection_slots:null;
@@ -1261,7 +1361,11 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
    }
  }
  const observedKeys=new Set(slots.map(slot=>slot.group.provider+':'+slot.account_slot));
- const slotQuota=quota.filter(q=>observedKeys.has(q.provider+':'+q.account_slot));
+ const slotQuota=cacheRecords.filter(q=>observedKeys.has(q.provider+':'+q.account_slot)&&
+   !['credits','requests'].includes(cacheWindow(q))&&
+   (cacheWindow(q)!=='free_rpm'||Date.now()-Date.parse(q.fetched_at)<60000));
+ // Do not feed account-level cache keys to per-model rings or route health.
+ const quota=slotQuota.filter(q=>!cacheWindow(q));
  const resets=slotQuota.map(q=>Date.parse(q.reset_at||'')).filter(t=>Number.isFinite(t)&&t>Date.now());
  const next=resets.length?new Date(Math.min(...resets)).toISOString():null;
  const enabled=live&&observedSlots?slots.filter(s=>s.enabled===true).length:null;
@@ -1316,6 +1420,7 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
      '<span>Independent cloud Groq status unavailable. This does NOT mean the Mac must be online.</span>')+quotaInfo+'</section>';
  return '<section class="wl-card rvq-board"><div class="rvq-head"><div><span class="rvq-eyebrow">ROVOR DIGITAL / OMNIROUTE INTELLIGENCE</span><h3 class="rvq-heading">All configured AI connections</h3><p class="rvq-sub">Nine provider connections, exact recorded traffic, and verified quotas, kept separate. Tap a provider for the complete technical report.</p></div><span class="rvq-status">'+(live?'FRESH OMNIROUTE INVENTORY':cloudFresh?'CLOUD LEDGER ONLY':identityFallback?'NO FRESH REPORT · IDENTITIES ONLY':'MAC REPORT STALE')+'</span></div>'+
  '<nav class="rvq-jump-nav" aria-label="Workload dashboard sections"><a href="#rvq-connections">CONNECTIONS</a><a href="#rvq-models">MODELS</a><a href="#rvq-review">REVIEW'+(review.known&&review.pending.length?' · '+fmt(review.pending.length)+'+':'')+'</a><a href="#rvq-team">WORKERS</a><a href="#rvq-reports">REPORTS</a></nav>'+
+ accountWindows(slots,slotQuota,cloudProviders,providerCatalog,quotaSource)+
  modelExplorer(data,live,providerCatalog)+cloudGroqPanel+cloudGeminiPanel()+summary+macFreshness+macRecovery+'<p class="rvq-sub" style="margin:0 0 12px">Enabled according to gateway: '+(enabled===null?'Unknown':fmt(enabled)+' / '+fmt(slots.length))+checked+'. Gateway quota cache and verified cloud ledger limits are separate scopes; do not add their counters.</p>'+
  workerBanner(data?.workforce,live)+ (slots.length?quotaGlance(slots,quota,live,cloudProviders)+(attentionCount&&attentionCount<slots.length?'<div class="rvq-overview-controls" role="group" aria-label="Provider filter"><button type="button" data-rvq-filter="all" aria-pressed="'+(overviewFilter==='all')+'">ALL '+fmt(slots.length)+'</button><button type="button" data-rvq-filter="attention" aria-pressed="'+(overviewFilter==='attention')+'">SETUP / REVIEW '+fmt(attentionCount)+'</button><span class="rvq-filter-note" aria-live="polite">'+(overviewFilter==='attention'?'Showing '+fmt(attentionCount)+' connections with setup or human-review gates':'Showing all '+fmt(slots.length)+' configured connections')+'</span></div>':'')+'<div id="rvq-connections" class="rvq-overview" aria-label="Configured provider overview. Select any provider for its complete report">'+slots.map((slot,i)=>overviewSlot(slot,quota,live,cloudProviders.get(slot.group.provider),i,providerActivity(activity,slot.group.provider),providerActivity(hourActivity,slot.group.provider),providerActivity(minuteActivity,slot.group.provider))).join('')+'</div>':'')+
  '<div id="rvq-review" class="rvq-review-entry"><strong>OWNER PASS / FAIL REVIEWS</strong>'+reviewPulse(review)+
