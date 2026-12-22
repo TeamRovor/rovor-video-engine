@@ -162,10 +162,14 @@ let latestWorkforce=null,sourcePreview=null;
 const patchPanel=byId('patch-preparation'),patchPath=byId('patch-path'),patchStart=byId('patch-start-line'),
  patchEnd=byId('patch-end-line'),patchBrief=byId('patch-brief'),patchPreviewButton=byId('patch-preview-button'),
  patchPreviewText=byId('patch-preview-text'),patchConsent=byId('patch-consent'),patchConsentLabel=byId('patch-consent-label'),
- patchTaskButton=byId('patch-task-button'),patchPreparationStatus=byId('patch-preparation-status');
-let patchBusy=false;
+ patchTaskButton=byId('patch-task-button'),patchPreparationStatus=byId('patch-preparation-status'),
+ patchPrev=byId('patch-prev'),patchNext=byId('patch-next'),patchOpenLink=byId('patch-open-link'),patchOwnerLink=byId('patch-owner-link');
+let patchBusy=false,pageSize=20;
 function updatePatchButtons(){
  patchPreviewButton.disabled=patchBusy||!ownerActive||!patchConfigured||!patchPath.value;
+ patchPrev.hidden=patchNext.hidden=!sourcePreview;
+ patchPrev.disabled=patchBusy||!sourcePreview||sourcePreview.start_line<=1;
+ patchNext.disabled=patchBusy||!sourcePreview||sourcePreview.end_line>=sourcePreview.total_lines;
  patchTaskButton.disabled=patchBusy||!ownerActive||!patchConfigured||!sourcePreview||!patchConsent.checked||
   latestWorkforce?.enabled!==true||!patchBrief.value.trim();
 }
@@ -173,27 +177,35 @@ function clearSourcePreview(){
  sourcePreview=null;patchConsent.checked=false;patchConsentLabel.hidden=true;
  patchPreviewText.hidden=true;patchPreviewText.textContent='';updatePatchButtons();
 }
-for(const field of [patchPath,patchStart,patchEnd,patchBrief])field.addEventListener('input',clearSourcePreview);
+patchPath.addEventListener('input',()=>{patchStart.value='1';patchEnd.value='20';clearSourcePreview();});
+ for(const field of [patchStart,patchEnd])field.addEventListener('input',clearSourcePreview);
+ patchBrief.addEventListener('input',()=>{patchConsent.checked=false;updatePatchButtons();});
 patchConsent.addEventListener('change',updatePatchButtons);
-patchPreviewButton.addEventListener('click',async()=>{
+async function previewPatchSource(preservePageSize=false){
  if(patchBusy||!ownerActive)return;
  clearSourcePreview();patchBusy=true;updatePatchButtons();
  patchPreparationStatus.textContent='Reading pinned source; no inference…';
  try{
   const body={path:patchPath.value,start_line:Number(patchStart.value),end_line:Number(patchEnd.value)};
   const preview=await privateRequest('/api/hud/owner/patch-source',{method:'POST',body});
-  if(preview.path!==body.path||preview.start_line!==body.start_line||preview.end_line!==body.end_line||
-    typeof preview.snippet!=='string'||!SHA.test(preview.snippet_sha256)||
+  if(preview.path!==body.path||preview.start_line!==body.start_line||!Number.isSafeInteger(preview.total_lines)||
+    preview.end_line!==Math.min(body.end_line,preview.total_lines)||preview.end_line<preview.start_line||
+    !/^[a-f0-9]{40}$/.test(preview.base_commit||'')||! /^[a-f0-9]{40}$/.test(preview.blob_sha||'')||
+    typeof preview.snippet!=='string'||preview.snippet.split('\n').length!==preview.end_line-preview.start_line+1||!SHA.test(preview.snippet_sha256)||
     await digest(preview.snippet)!==preview.snippet_sha256||preview.provider_called!==false||
     preview.job_created!==false||preview.github_written!==false)throw Error('source_preview_unconfirmed');
   if(patchPath.value!==body.path||Number(patchStart.value)!==body.start_line||
     Number(patchEnd.value)!==body.end_line)throw Error('source_selection_changed');
-  sourcePreview=preview;patchPreviewText.textContent=preview.snippet;patchPreviewText.hidden=false;
+  if(preservePageSize!==true)pageSize=body.end_line-body.start_line+1;patchEnd.value=String(preview.end_line);
+  sourcePreview=preview;patchPreviewText.textContent=preview.snippet.split('\n').map((line,i)=>String(preview.start_line+i).padStart(5,' ')+'  '+line).join('\n');patchPreviewText.hidden=false;
   patchConsentLabel.hidden=false;patchPreparationStatus.textContent='Pinned '+preview.base_commit.slice(0,12)+
    ' · lines '+preview.start_line+'–'+preview.end_line+' of '+preview.total_lines+' · SHA-256 verified';
  }catch{patchPreparationStatus.textContent='Source preview unavailable or scope denied. Choose a smaller allowed excerpt.';}
  finally{patchBusy=false;updatePatchButtons();}
-});
+}
+patchPreviewButton.addEventListener('click',previewPatchSource);
+patchPrev.addEventListener('click',()=>{if(patchPrev.disabled||!sourcePreview)return;const end=sourcePreview.start_line-1;patchStart.value=String(Math.max(1,end-pageSize+1));patchEnd.value=String(end);void previewPatchSource(true);});
+patchNext.addEventListener('click',()=>{if(patchNext.disabled||!sourcePreview)return;const start=sourcePreview.end_line+1;patchStart.value=String(start);patchEnd.value=String(Math.min(sourcePreview.total_lines,start+pageSize-1));void previewPatchSource(true);});
 patchTaskButton.addEventListener('click',async()=>{
  if(patchTaskButton.disabled||!sourcePreview)return;
  const p=sourcePreview;patchBusy=true;updatePatchButtons();
@@ -204,7 +216,7 @@ patchTaskButton.addEventListener('click',async()=>{
   const saved=await privateRequest('/api/hud/owner/patch-task',{method:'POST',body});
   if(saved.state!=='queued'||!ID.test(saved.job_id)||saved.snippet_sha256!==p.snippet_sha256||
      saved.provider_called!==false||saved.github_written!==false)throw Error('patch_task_unconfirmed');
-  clearSourcePreview();patchPreparationStatus.textContent='D1 CONFIRMED · queued '+saved.job_id+' · awaiting native tick.';
+  clearSourcePreview();patchPreparationStatus.textContent='D1 CONFIRMED · queued '+saved.job_id+' · awaiting workforce admission and capacity.';
   await refresh(false);
  }catch{patchPreparationStatus.textContent='Task not confirmed. Preview again and inspect the queue before retrying.';clearSourcePreview();}
  finally{patchBusy=false;updatePatchButtons();}
@@ -294,7 +306,7 @@ async function refreshOwner(){
   if([...patchPath.options].some(x=>x.value===current))patchPath.value=current;
  }catch{ownerSessionLabel.textContent='Owner session could not be verified';
   githubPatchReadiness.textContent='GitHub draft PRs: private configuration could not be verified.';}
- patchPanel.hidden=!(ownerActive&&patchConfigured);
+ patchPanel.hidden=!(ownerActive&&patchConfigured);patchOpenLink.hidden=patchPanel.hidden;patchOwnerLink.hidden=ownerActive;
  firstPrProgress(patch);
  clearSourcePreview();ownerButtons(latestWorkforce);updatePatchButtons();
 }
