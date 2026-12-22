@@ -69,3 +69,15 @@ test('hosted contact is current private readback and never new inference proof',
  await assert.rejects(()=>verify({...body,hosted_presence:{...h,last_contact_at:now-130000}}),/hosted_contact_readback_invalid/);
  await assert.rejects(()=>verify({...body,hosted_presence:{...h,inference_proven:true}}),/hosted_contact_readback_invalid/);
 });
+
+test('protected verifier reports only renderable activity count, no job details',async()=>{
+ const valid={...job,title:'A scoped test job',employee:'Mike',created_at:now-2000};
+ const proof=await verify({...base,items:[valid]});
+ assert.equal(proof.native_activity_readback_verified,true);
+ assert.equal(proof.native_activity_rows,1);
+ assert.ok(!JSON.stringify(proof).includes(valid.title));
+ assert.ok(!JSON.stringify(proof).includes(valid.id));
+ const invalid=await verify(base);
+ assert.equal(invalid.native_activity_readback_verified,false);
+ assert.equal(invalid.native_activity_rows,null);
+});
