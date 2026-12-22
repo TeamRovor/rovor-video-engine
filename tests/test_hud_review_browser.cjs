@@ -211,6 +211,13 @@ async function main(){
  assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+3'));
  assert.equal(sourceReads.length,3);assert.equal(closures.length,1);assert.equal(writes.length,2);
 
+ await cmd('Page.navigate',{url:origin+'/workforce-review.html#job-gc-old'});
+ await waitFor(()=>evaluate('return document.querySelector("#history-panel").open && !!document.querySelector("#job-gc-old .draft")'),'exact historical job link opens and verifies saved result');
+ assert.equal(await evaluate('return document.activeElement.id'),'job-gc-old');
+ assert.equal(writes.length,2,'deep link cannot approve or reject a job');
+ await cmd('Page.navigate',{url:origin+'/workforce-review.html?fixture=missing#job-gc-missing'});
+ await waitFor(()=>evaluate('return document.querySelector("#message").textContent.includes("Requested job is not in the latest available records")'),'missing requested job is honest');
+ assert.equal(writes.length,2);assert.equal(closures.length,1);
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{
