@@ -1232,6 +1232,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "hud-model-usage-explorer-20261222": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }

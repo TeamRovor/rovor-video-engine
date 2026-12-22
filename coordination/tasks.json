@@ -6342,6 +6342,23 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50751256068"
         }
       ]
+    },
+    {
+      "id": "hud-model-usage-explorer-20261222",
+      "title": "Search provider models and compare recorded usage in the existing workload drawer",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Astra usage explorer 20261222",
+      "branch": "feat/hud-model-usage-explorer-20261222",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/live-quota-board.js",
+        "tests/test_hud_provider_overview_layout.cjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-22T05:07:21.990Z",
+      "next_update": "After hosted HUD regression checks and deployed readback",
+      "next_action": "Join exact model IDs to existing catalog and tracked counters, with a separate optional in-memory snapshot view. No provider calls or routing changes.",
+      "acceptance": "Search by provider and exact model in the existing HUD. Show attempts, successful calls, failures and recorded token counts. Keep missing data distinct from zero, retain account-level quotas separately and keep imported history private."
     }
   ]
 }
