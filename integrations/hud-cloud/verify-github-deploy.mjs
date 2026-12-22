@@ -134,6 +134,29 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
  }
  throw Error('private_repo_source_invalid_commit_mismatch');
 }
+// During Worker/asset version propagation, individual authenticated files
+// can temporarily serve previously valid bytes after the repo source flips.
+// Retry only correct-status and correct-MIME byte mismatches. Every attempt
+// must still prove anonymous denial; do not accept stale or malformed assets.
+export async function verifyPrivateWorkspaceAssets(read,expectedAssets,{attempts=9,pause=delay,intervalMs=3000}={}){
+ if(!Number.isSafeInteger(attempts)||attempts<1||attempts>20)throw Error('invalid_workspace_verification_attempts');
+ const known=new Set(['/operator-workspace-start.mjs','/operator-workspace.mjs','/operator-workspace.css','/mission-atlas.mjs']);
+ for(const [resource,expected] of Object.entries(expectedAssets)){
+  if(!known.has(resource)||typeof expected!=='string'||!expected.length)throw Error('invalid_workspace_verification_asset');
+  let matched=false;
+  for(let i=0;i<attempts;i++){
+   if((await read(resource,false)).status!==401)throw Error('anonymous_native_workspace_asset_exposed');
+   const actual=await read(resource,true);
+   if(actual.status!==200)throw Error('native_workspace_asset_http_'+actual.status+'_'+resource.slice(1));
+   if(!(actual.headers.get('Content-Type')||'').includes(resource.endsWith('.css')?'css':'javascript'))
+    throw Error('native_workspace_asset_mime_mismatch_'+resource.slice(1));
+   if(await actual.text()===expected){matched=true;break;}
+   if(i+1<attempts)await pause(intervalMs);
+  }
+  if(!matched)throw Error('native_workspace_asset_readback_mismatch_'+resource.slice(1));
+ }
+ return true;
+}
 export async function verifyGithubHud({origin, readerToken, send = fetch, expectedQuotaAsset = null,
   expectedChatAsset = null, expectCloudGroq = false, expectGroqKeyCatalog = false,
   requireLiveTelemetry = true, expectedRepoCommit = null, verifyHostedHome = false, expectedWorkspaceAssets = null, pause = delay}) {
@@ -181,14 +204,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
   if(expectedWorkspaceAssets!==null){
     if(!html.includes('src="/operator-workspace-start.mjs"')||!html.includes('href="/operator-workspace.css"'))
       throw Error('native_operator_workspace_bootstrap_missing');
-    for(const [resource,expected] of Object.entries(expectedWorkspaceAssets)){
-      if((await read(resource,false)).status!==401)throw Error('anonymous_native_workspace_asset_exposed');
-      const actual=await read(resource,true);
-      if(actual.status!==200||await actual.text()!==expected||
-         !(actual.headers.get('Content-Type')||'').includes(resource.endsWith('.css')?'css':'javascript'))
-        throw Error('native_workspace_asset_readback_mismatch');
-    }
-    verifiedWorkspace=true;
+    verifiedWorkspace=await verifyPrivateWorkspaceAssets(read,expectedWorkspaceAssets,{pause});
   }
   let hostedHome=null;
   if(verifyHostedHome){

@@ -608,3 +608,34 @@ test('start readiness uses the full D1 prior PASS and review-capacity ledger, no
  result=(await status(s.DB,now+12,true)).body;
  assert.equal(result.start_readiness.review_slot_available,true);assert.equal(result.enabled,false);
 });
+
+
+// Synthetic receipts only: a hosted-only owner can renew a workforce window
+// after reviewing real exact-cost output, without the legacy Gemini lane.
+test('hosted owner PASS qualifies for START only with the matching authorized zero-cost receipt',async()=>{
+ const insert=(s,variant)=>{
+  const id='gc-hosted-prior-pass',hash='a'.repeat(64),route='groq/openai/gpt-oss-20b',actual='openai/gpt-oss-20b';
+  s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs
+     (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review,actual_model,output_sha256,reviewed_at,started_at,finished_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,'fixture','Hank','research','Prior hosted result','fixture',
+     'a'.repeat(40),'v2',now-5000,'needs_review',variant==='no-owner-pass'?'not_recorded':'passed',actual,hash,
+     variant==='no-owner-pass'?null:now-100,now-4000,now-1000);
+  if(variant!=='no-claim')s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)')
+    .run(id,'b'.repeat(64),now-500,route,variant==='wrong-provider'?'mistral':'groq',actual,'fixture-connection',variant==='unauthorized'?null:now-3000);
+  if(variant!=='no-receipt')s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(id,variant==='wrong-hash'?'c'.repeat(64):hash,'groq',variant==='wrong-route'?'groq/other':route,
+     variant==='wrong-model'?'other':actual,17,9,variant==='wrong-time'?now-2000:now-1000,'fixture-request',0);
+ };
+ for(const bad of ['no-owner-pass','no-claim','no-receipt','wrong-provider','wrong-hash','wrong-route','wrong-model','unauthorized','wrong-time']){
+  const s=setup();insert(s,bad);
+  assert.equal((await status(s.DB,now,true)).body.start_readiness.prior_owner_pass,false,bad);
+  assert.equal((await control(s.DB,true,'d'.repeat(40),now)).status,409,bad);
+  assert.equal((await status(s.DB,now,true)).body.enabled,false,bad);
+ }
+ const s=setup();insert(s,'valid');
+ assert.equal((await status(s.DB,now,true)).body.start_readiness.prior_owner_pass,true);
+ assert.equal((await control(s.DB,true,'d'.repeat(40),now)).status,200);
+ assert.equal((await status(s.DB,now,true)).body.recurring_execution_authorized,true);
+ assert.equal((await control(s.DB,false,null,now+1000)).status,200);
+ assert.equal((await status(s.DB,now+1000,true)).body.enabled,false);
+});

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {
   validateDeploymentSecrets, prepareConfig, assertGithubReleaseContext
 } from '../integrations/hud-cloud/prepare-github-deploy.mjs';
-import {verifyGithubHud, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
+import {verifyGithubHud, verifyPrivateWorkspaceAssets, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 
 const dir = new URL('../integrations/hud-cloud/', import.meta.url);
@@ -462,4 +462,25 @@ test('seven optional provider catalog keys remain wired from protected Actions t
  }
  assert(!payload.includes('payload.CLOUDFLARE_AI_API_KEY=env.CLOUDFLARE_API_TOKEN'),
   'deployment token is never a provider key');
+});
+
+test('native workspace asset readback tolerates only temporary valid old bytes; never privacy or persistent mismatch',async()=>{
+ const resource='/operator-workspace.mjs',expected={[resource]:'export const current=1;'};
+ const valid=body=>new Response(body,{headers:{'Content-Type':'application/javascript'}});
+ let attempts=0,anon=0,pauses=0;
+ const reader=async(path,authorized)=>{
+  assert.equal(path,resource);
+  if(!authorized){anon++;return new Response(null,{status:401});}
+  return valid(++attempts<3?'export const older=1;':expected[resource]);
+ };
+ assert.equal(await verifyPrivateWorkspaceAssets(reader,expected,{pause:async()=>{pauses++}}),true);
+ assert.equal(attempts,3);assert.equal(anon,3);assert.equal(pauses,2);
+ await assert.rejects(()=>verifyPrivateWorkspaceAssets(async(_,a)=>a?valid('stale'):new Response(null,{status:401}),
+  expected,{attempts:2,pause:async()=>{}}),/readback_mismatch_operator-workspace.mjs/);
+ await assert.rejects(()=>verifyPrivateWorkspaceAssets(async()=>valid(expected[resource]),expected),
+  /anonymous_native_workspace_asset_exposed/);
+ await assert.rejects(()=>verifyPrivateWorkspaceAssets(async(_,a)=>a?new Response(expected[resource]):new Response(null,{status:401}),expected),
+  /mime_mismatch_operator-workspace.mjs/);
+ await assert.rejects(()=>verifyPrivateWorkspaceAssets(async(_,a)=>a?new Response(null,{status:403}):new Response(null,{status:401}),expected),
+  /http_403_operator-workspace.mjs/);
 });
