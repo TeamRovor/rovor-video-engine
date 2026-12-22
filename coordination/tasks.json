@@ -6571,7 +6571,7 @@
       "id": "hud-chat-route-reliability-20261222",
       "title": "Fix Smart Gemini default and provide actionable live chat route recovery",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot live chat reliability 20261222",
       "branch": "fix/hud-chat-route-reliability-20261222",
       "scopes": [
@@ -6582,10 +6582,25 @@
       "depends_on": [
         "hud-model-library-20261222"
       ],
-      "updated_at": "2026-12-22T06:26:12.141254Z",
-      "next_update": "When exact route eligibility selection and live protected deployment verify",
-      "next_action": "Reproduced actual Smart Gemini default reject when zero recently verified routes and optional Mac bridge unavailable. Direct Cloudflare Mistral real reply received on verified hard Free plan. Never suggest impossible Smart action; display explicit source selection and direct route help. Preserve draft, no automatic fallback/Send/replay or owner authorization change.",
-      "acceptance": "Smart route selectable only with server-reported recent verified exact candidates; zero verified never auto-selected and Send only for explicit current route; manual listed routes honestly labeled, unavailable source guides real selectable alternatives with no automatic inference. Regression covers stale source/draft, empty catalog, exact route, real browser workflow; protected deployment."
+      "updated_at": "2026-12-22T06:35:22.408Z",
+      "next_action": "Exact production chat asset verified; continue hosted usage and provider admission, plus the separately scoped operator design workspace. Gemini still has no recently verified automatic candidate; no authentication requirements or paid routes changed.",
+      "acceptance": "Smart route selectable only with server-reported recent verified exact candidates; zero verified never auto-selected and Send only for explicit current route; manual listed routes honestly labeled, unavailable source guides real selectable alternatives with no automatic inference. Regression covers stale source/draft, empty catalog, exact route, real browser workflow; protected deployment.",
+      "evidence": [
+        {
+          "commit": "be916b30f68d9bbb1b5a335e4aac32cd2c80b078",
+          "platform": "Node and Chromium",
+          "check": "36 focused regression tests, responsive browser tests and 4 hosted pull request checks",
+          "result": "All passed, including zero verified Smart candidates, explicit direct choice, model evidence transition, retired Cloudflare route filtering and source change gating.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/526"
+        },
+        {
+          "commit": "665045fab0a48e175dd04db78885a448cef7b59e",
+          "platform": "Private Cloudflare Worker",
+          "check": "Protected deployment exact chat asset, owner boundary and authenticated readback",
+          "result": "Release passed after one retry; live signed-in chat observed Smart unavailable and Send disabled, eight direct Gemini entries labeled unverified, and viewer access labeled. No new inference or login change from this release.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50991063512/job/157422790808"
+        }
+      ]
     }
   ]
 }
