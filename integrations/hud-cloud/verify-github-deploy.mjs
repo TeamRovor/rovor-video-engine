@@ -334,7 +334,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const counts=await fetch(usage,{...opts,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+process.env.ROVOR_HUD_READER_TOKEN}});
       const html=await counts.text();
       if(denied.status!==303||counts.status!==200||html.split('<article>').length!==10||!html.includes('API usage'))throw Error('usage_page_readback_failed');
-      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true}));
+      const readPage=async view=>{
+        const page=await fetch(usage+'?view='+view,{...opts,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+process.env.ROVOR_HUD_READER_TOKEN}});
+        if(page.status!==200)throw Error('usage_view_unavailable');
+        return page.text();
+      };
+      const [history,hosted]=await Promise.all(['history','cloud'].map(readPage));
+      if(!hosted.includes('Refresh cloud usage')||!history.includes('Saved connection history'))throw Error('usage_view_mismatch');
+      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,
+        snapshot_received:history.includes('Snapshot ending'),cloud_usage_view:true,hosted_inventory_complete:hosted.includes('9 of 9 connections')}));
       if (!result.mac_telemetry_verified)
         console.warn('::warning::Optional local OmniRoute telemetry is stale or incomplete. Mac is NOT required for configured cloud Groq chat; no live inference is asserted without an actual cloud receipt.');
     })

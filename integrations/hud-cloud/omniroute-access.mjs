@@ -56,8 +56,17 @@ export async function channel(request,db,now,read){
   }
   return deny(204);
  }
- if(data.action!=='redeem'||typeof data.ticket!=='string'||!/^[a-f0-9]{64}$/.test(data.ticket))return deny(400);
- const result=await db.prepare('DELETE FROM hud_omni_tickets WHERE digest=? AND origin=? AND expires_at>? AND origin=(SELECT origin FROM hud_omni_console WHERE id=1)').bind(await hash(data.ticket),data.origin,now).run();
+ if(data.action==='hosted'){
+  const clean=hostedReport(data.data,now);
+  if(!clean||clean.at<now-180000)return deny(422);
+  const r=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
+  if(r?.origin!==data.origin)return deny();
+  await db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report WHERE excluded.observed_at>observed_at')
+   .bind(clean.at,JSON.stringify(clean)).run();
+  return deny(204);
+ }
+ if(!['redeem','read-ticket'].includes(data.action)||typeof data.ticket!=='string'||!/^[a-f0-9]{64}$/.test(data.ticket))return deny(400);
+ const result=await db.prepare('DELETE FROM hud_omni_tickets WHERE digest=? AND origin=? AND expires_at>? AND origin=(SELECT origin FROM hud_omni_console WHERE id=1)').bind(await hash((data.action==='read-ticket'?'usage:':'')+data.ticket),data.origin,now).run();
  return deny(result.meta.changes===1?204:403);
 }
 
@@ -94,35 +103,86 @@ function day(p){
  return {calls,ok,tokens:count(ti)&&count(to)&&rows.every(m=>m.input_tokens_coverage_pacific_day==='complete'&&m.output_tokens_coverage_pacific_day==='complete')?ti+to:null,
  checks:p.attempts_pacific_day-calls};
 }
+
+// A read ticket can only refresh aggregates. It never grants console access.
+export async function requestCounts(request,db,owner,now,send=fetch){
+ const url=new URL(request.url);
+ if(!owner||request.method!=='POST'||request.headers.get('origin')!==url.origin||url.search)return deny();
+ const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
+ if(!trusted(row?.origin))return screen(503,'<p>The gateway is unavailable.</p><a href="/usage">Saved usage</a>');
+ const ticket=key();
+ await db.prepare('DELETE FROM hud_omni_tickets WHERE expires_at<=?').bind(now).run();
+ await db.prepare('INSERT INTO hud_omni_tickets(digest,origin,expires_at) VALUES(?,?,?)').bind(await hash('usage:'+ticket),row.origin,now+90000).run();
+ try{
+  const r=await send(row.origin+'/usage-refresh',{method:'POST',headers:{'Content-Type':'text/plain'},
+    redirect:'error',body:ticket,signal:AbortSignal.timeout(55000)});
+  await r.body?.cancel();
+  if(r.status===204)return Response.redirect(url.origin+'/usage?view=cloud',303);
+ }catch{}
+ return screen(503,'<p>The cloud reading could not refresh. Your saved totals are intact.</p><a href="/usage?view=cloud">Last cloud reading</a>');
+}
+const buckets={groq:{requests_per_day:'requests per day',tokens_per_minute:'tokens per minute'},
+ 'cloudflare-ai':{neurons:'daily neurons · estimated'},mistral:{'API Budget':'API budget'}};
+export function hostedReport(data,now){
+ if(!count(data?.at)||data.at>now+60000||data.at<1e12||!Array.isArray(data.rows)||!data.rows.length||data.rows.length>9)return null;
+ const rows=[];
+ for(const r of data.rows){
+  if(typeof r?.provider!=='string'||!Object.hasOwn(names,r.provider)||rows.some(x=>x.provider===r.provider))return null;
+  const {provider,calls,ok,tokens}=r;
+  if(![calls,ok,tokens].every(count)||ok>calls||!Array.isArray(r.limits)||r.limits.length>2)return null;
+  const limits=[];
+  for(const q of r.limits){
+   if(typeof q?.key!=='string'||!Object.hasOwn(buckets[provider]||{},q.key)||limits.some(t=>t.key===q.key))return null;
+   const {key,total,left,used,reset,currency}=q;
+   if(![total,left,used].every(n=>Number.isFinite(n)&&n>=0&&n<1e15)||!total||left>total||
+     (reset!==null&&(!count(reset)||reset>8640000000000000))||
+     (key==='API Budget'?typeof currency!=='string'||!/^[A-Z]{3}$/.test(currency):currency!==null))return null;
+   limits.push({key,total,left,used,reset,currency});
+  }
+  rows.push({provider,calls,ok,tokens,limits});
+ }
+ return {at:data.at,rows};
+}
+function allowance(row){
+ return (row.limits||[]).map(q=>'<div class="allowance">'+buckets[row.id][q.key]+
+   ' · '+q.used+' used · '+q.left+' of '+q.total+' left '+(q.currency||'')+
+   '<meter min="0" max="'+q.total+'" value="'+q.left+'"></meter>'+
+   (q.reset?'Reset '+stamp(q.reset):'Reset unavailable')+'</div>').join('');
+}
+
 export async function usageScreen(db,report,now,view){
  const row=await db.prepare('SELECT report FROM hud_omni_import WHERE id=1').first();
  const saved=row?importSummary(JSON.parse(row.report),now):null;
  const u=report?.snapshot?.request_usage,seen=Date.parse(u?.observed_at);
  const current=u?.source==='omniroute_durable_call_logs'&&Number.isFinite(seen)&&seen<=now+5000&&u.providers?.length===9;
  const fresh=current&&report.connection==='fresh'&&u.freshness==='fresh'&&now-seen<=900000&&now<Date.parse(u.pacific_day_reset);
+ const cloud=view==='cloud';
+ const live=cloud?await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first():null;
+ const hosted=live?hostedReport(JSON.parse(live.report),now):null;
  const archive=view==='history'||view==='24h';
- const mode=archive?view:'day';
- const title=mode==='history'?'Saved connection history':mode==='24h'?'Saved 24-hour window':fresh?'Today · Pacific time':'Last recorded Pacific day';
- const note=archive?(saved?'Snapshot ending '+stamp(saved.at):'Snapshot not yet received'):
+ const mode=cloud?'cloud':archive?view:'day';
+ const title=cloud?'Hosted OmniRoute':mode==='history'?'Saved connection history':mode==='24h'?'Saved 24-hour window':fresh?'Today · Pacific time':'Last recorded Pacific day';
+ const note=cloud?(hosted?hosted.rows.length+' of 9 connections · Last read '+stamp(hosted.at):'No reading yet. Sign in as owner to refresh.'):archive?(saved?'Snapshot ending '+stamp(saved.at):'Snapshot not yet received'):
     current?'As of '+stamp(seen)+(u.coverage==='partial'?' · Partial log':''):'Waiting for the first usage report';
  const rows=Object.keys(names).map(id=>{
   const r=saved?.rows.find(x=>x.provider===id);
   const d=current?day(u.providers.find(x=>x.provider===(id==='cloudflare-ai'?'cloudflare':id))):null;
-  const v=!archive?d:!r?null:mode==='history'?{calls:r.calls,ok:r.ok,tokens:r.ti+r.to}:{calls:r.daily,ok:r.completed,tokens:r.dt};
+  const v=cloud?hosted?.rows.find(x=>x.provider===id):!archive?d:!r?null:mode==='history'?{calls:r.calls,ok:r.ok,tokens:r.ti+r.to}:{calls:r.daily,ok:r.completed,tokens:r.dt};
   return {id,...v};
  }).sort((a,b)=>(b.calls||0)-(a.calls||0));
  const total=k=>rows.every(r=>count(r[k]))?rows.reduce((n,r)=>n+r[k],0):null;
- const meter=saved?.meter;
- const cards=rows.map(r=>'<article><b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+' failed</div><div>'+fmt(r.tokens)+' tokens</div></article>').join('');
- const tabs=[['day','Daily log'],['24h','Saved 24h'],['history','History']].map(([key,label])=>'<a href="/usage?view='+key+'"'+(key===mode?' aria-current="page"':'')+'>'+label+'</a>').join('');
+ const meter=cloud?null:saved?.meter;
+ const cards=rows.map(r=>'<article><b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+(cloud?' other':' failed')+'</div><div>'+fmt(r.tokens)+' tokens</div>'+allowance(r)+'</article>').join('');
+ const tabs=[['day','Daily log'],['cloud','Cloud'],['24h','Saved 24h'],['history','History']].map(([key,label])=>'<a href="/usage?view='+key+'"'+(key===mode?' aria-current="page"':'')+'>'+label+'</a>').join('');
  const balance=meter?'<aside><small>OPENROUTER · ACCOUNT READING</small><h2>'+fmt(meter.remaining)+' of '+fmt(meter.limit)+' left</h2><meter min="0" max="'+meter.limit+'" value="'+meter.remaining+'"></meter><p>'+fmt(meter.used)+' used · '+stamp(meter.observed_at)+' · Saved daily balance. Reset time unavailable.</p></aside>':'';
  const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>API usage · ROVOR</title>'+
- '<style>*{box-sizing:border-box}body{margin:auto;max-width:960px;padding:22px 16px 50px;background:#040b16;color:#edf6ff;font:16px/1.45 system-ui}nav,header,article{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,article{justify-content:space-between}nav a,header a{display:inline-block;color:#91e6ff;padding:12px 10px;border-radius:12px;text-decoration:none;font-weight:650;font-size:14px}header{border-bottom:1px solid #23354c}article,aside{padding:15px;border-radius:16px;background:#0d1c30;border:1px solid #233950}article div{font-size:14px;color:#b6cbe1}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}article{display:grid;grid-template-columns:auto auto}article>*:nth-child(even){text-align:right}a[aria-current],aside{background:#10304a}aside{margin:16px 0}small,strong{color:#7be6ff}p{color:#adc3de;font-size:14px;margin:6px 0 16px}h2{margin:5px 0}h1{margin:22px 0 6px;letter-spacing:-1px}meter{width:100%;height:12px}aside p{margin:5px 0}</style>'+
+ '<style>*{box-sizing:border-box}body{margin:auto;max-width:960px;padding:22px 16px 50px;background:#040b16;color:#edf6ff;font:16px/1.45 system-ui}nav,header,article{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,article{justify-content:space-between}nav a,header a{display:inline-block;color:#91e6ff;padding:12px 10px;border-radius:12px;text-decoration:none;font-weight:650;font-size:14px}header{border-bottom:1px solid #23354c}article,aside{padding:15px;border-radius:16px;background:#0d1c30;border:1px solid #233950}article div{font-size:14px;color:#b6cbe1}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}article{display:grid;grid-template-columns:auto auto}article>*:nth-child(even){text-align:right}a[aria-current],aside{background:#10304a}aside{margin:16px 0}small,strong{color:#7be6ff}p{color:#adc3de;font-size:14px;margin:6px 0 16px}h2{margin:5px 0}h1{margin:22px 0 6px;letter-spacing:-1px}meter{width:100%;height:12px}aside p{margin:5px 0}.allowance{grid-column:1/-1;color:#91e6ff;text-align:left}button{background:#72e4ff;color:#04121b;border:0;font:650 16px system-ui;border-radius:14px;padding:13px 20px;margin-bottom:12px}</style>'+
  '<header><a href="/">‹ HUD</a><a href="/workforce-review.html">Review jobs</a><a href="'+entry+'">OmniRoute ↗</a></header>'+
  '<main><h1>API usage</h1><nav>'+tabs+'</nav><h2>'+title+'</h2><p>'+note+'</p><h2>'+fmt(total('calls'))+' model calls · '+fmt(total('tokens'))+' tokens</h2>'+
- '<p>'+(!archive&&count(total('checks'))?fmt(total('checks'))+' connection checks excluded. ':'Connection checks excluded. ')+
- (archive?'One active connection per provider at capture. History includes only matching connection IDs.':'OmniRoute calls grouped by provider. Reload to refresh.')+'</p>'+
- '<section>'+cards+'</section>'+balance+'<p>Calls include failed attempts. Tokens are recorded input and output. A dash means unavailable. Remaining allowances are unknown unless shown above. Provider reset windows can differ from this log.</p></main></html>';
+ (cloud?'<form action="/api/hud/owner/omniroute-usage" method="post"><button>Refresh cloud usage</button></form><p>Owner only · Reads the retained cloud log and available provider limits. Allow up to a minute if the gateway is asleep. No prompts are sent.</p>':'')+
+ '<p>'+(cloud?'Cloud only. Totals cover retained API calls on the current connections. A success is an HTTP 2xx response. This view excludes the earlier Mac history.':(!archive&&count(total('checks'))?fmt(total('checks'))+' connection checks excluded. ':'Connection checks excluded. ')+
+ (archive?'One active connection per provider at capture. History includes only matching connection IDs.':'OmniRoute calls grouped by provider. Reload to refresh.'))+'</p>'+
+ '<section>'+cards+'</section>'+balance+'<p>Calls include failed attempts. Tokens are recorded input and output. A dash means unavailable. Balances are dated readings. Missing balances are unknown. Provider reset windows can differ from this log.</p></main></html>';
  return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8',
- 'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; form-action 'none'"}});
+ 'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; form-action 'self'"}});
 }
