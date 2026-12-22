@@ -1312,6 +1312,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "hud-hosted-worker-employee-dispatch-20261222": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
