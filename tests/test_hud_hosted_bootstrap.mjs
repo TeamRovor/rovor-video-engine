@@ -48,7 +48,7 @@ test('bootstrap creates and verifies scoped native key in process only, no infer
   }
   if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
   if(url.endsWith('/api/providers'))return Response.json({connections:[{id:connection,provider:'openrouter',isActive:true,apiKey:mask}]});
-  if(url.endsWith('/api/models/catalog?configuredOnly=1'))return Response.json({catalog:{openrouter:{models:[{id:MODEL,type:'chat'}]}}});
+  if(url.endsWith('/api/models/catalog?configuredOnly=1&prefix=canonical'))return Response.json({catalog:{openrouter:{models:[{id:MODEL,type:'chat'}]}}});
   if(url.endsWith('/api/keys')&&opt.method==='POST'){const b=JSON.parse(opt.body);assert.deepEqual(b.allowedModels,[BOOTSTRAP_ROUTE]);assert.deepEqual(b.allowedConnections,[connection]);assert.deepEqual(b.allowedCombos,[]);created=true;return Response.json({key,id},{status:201});}
   if(url.endsWith('/api/keys/'+id)&&opt.method==='PATCH'){assert.equal(JSON.parse(opt.body).allowAutoCombos,false);patched=true;return Response.json({});}
   if(url.endsWith('/api/keys/'+id)&&opt.method==='GET'){assert(patched);return Response.json(safeKey());}

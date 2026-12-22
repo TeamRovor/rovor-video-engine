@@ -81,18 +81,18 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
   return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
- async function rpc(path,body){const r=await hud(path,body);if(!r.ok){await r.body?.cancel();throw Error('hud_rejected');}return json(r,512*1024);}
+ async function rpc(path,body){const r=await hud(path,body);if(!r.ok){await r.body?.cancel();const op=path.split('/').at(-1);throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge'].includes(op)?op:'request')+'_'+r.status);}return json(r,512*1024);}
  const native=(path,body,extra={},timeout=10000)=>send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+config.key,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
  async function management(path,method='GET',body){
   const origin=config.bootstrap?config.consoleOrigin:OMNI,forward=config.bootstrap?{'X-Forwarded-Proto':'https','X-Forwarded-Host':new URL(origin).host}:{};
   if(!cookie||clock()-cookieAt>600000){
    const login=await send(OMNI+'/api/auth/login',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',Origin:origin,...forward},body:JSON.stringify({password:config.password})});
    cookie=login.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');await login.body?.cancel();
-   if(login.status!==200||!cookie.includes('auth_token=')){cookie='';throw Error('native_login_failed');}
+   if(login.status!==200||!cookie.includes('auth_token=')){cookie='';throw Error('native_login_'+login.status);}
    cookieAt=clock();
   }
   const r=await send(OMNI+path,{method,redirect:'error',signal:AbortSignal.timeout(12000),headers:{Cookie:cookie,Accept:'application/json',...forward,...(method!=='GET'?{Origin:origin,'Content-Type':'application/json'}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
-  if(!r.ok){await r.body?.cancel();if(r.status===401||r.status===403)cookie='';throw Error('native_read_failed');}
+  if(!r.ok){await r.body?.cancel();if(r.status===401||r.status===403)cookie='';const op=path.startsWith('/api/keys')?'keys':path.startsWith('/api/models/catalog')?'catalog':path==='/api/providers'?'providers':'read';throw Error('native_'+op+'_'+r.status);}
   return json(r,8*1024*1024);
  }
  const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -121,16 +121,18 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   if(!config.bootstrap)return;
   if(lastBootstrapAttempt&&now-lastBootstrapAttempt<60000&&(!config.key||now-bootstrapAt>=240000))throw Error('bootstrap_backoff');
   if(config.key&&now-bootstrapAt<240000&&now<keyExpires-600000)return;
-  lastBootstrapAttempt=now;
+  lastBootstrapAttempt=now;safeLog('bootstrap_begin');
   const {connections}=await management('/api/providers');
   const matches=connections?.filter(c=>c.provider==='openrouter'&&c.isActive!==false&&CONNECTION.test(c.id||'')&&typeof c.apiKey==='string'&&/^[^*]{8}\*{4}[^*]{4}$/.test(c.apiKey));
   if(matches?.length!==1)throw Error('bootstrap_connection_ambiguous');
-  const c=matches[0],marker=await sha(c.apiKey);
-  const full=await management('/api/models/catalog?configuredOnly=1');
-  if(!full?.catalog?.openrouter?.models?.some(m=>(m.id===BOOTSTRAP_ROUTE||m.id===BOOTSTRAP_MODEL)&&(!m.type||m.type==='chat')))throw Error('bootstrap_candidate_not_listed');
+  const c=matches[0],marker=await sha(c.apiKey);safeLog('bootstrap_connection_bound');
+  const full=await management('/api/models/catalog?configuredOnly=1&prefix=canonical');
+  if(!full?.catalog?.openrouter?.models?.some(m=>(m.id===BOOTSTRAP_ROUTE||m.id===BOOTSTRAP_MODEL||m.id==='or/'+BOOTSTRAP_MODEL)&&(!m.type||m.type==='chat')))throw Error('bootstrap_candidate_not_listed');
+  safeLog('bootstrap_candidate_listed');
   const prepared=await rpc(PRIVATE+'bootstrap',{route:BOOTSTRAP_ROUTE,connection_id:c.id,connection_key_marker_sha256:marker,catalog_listed:true});
   const r=prepared.route;
   if(r?.route!==BOOTSTRAP_ROUTE||r.connection_id!==c.id||r.connection_key_marker_sha256!==marker)throw Error('bootstrap_policy_mismatch');
+  safeLog('bootstrap_price_verified');
   if(!config.key||now>=keyExpires-600000){
    // Native one-time key is generated and kept solely in this private process.
    // No key value is stored in Cloudflare, Railway logs, GitHub, or chat.
@@ -138,18 +140,20 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
    const name='rovor-worker-'+config.serviceId.slice(-12)+'-'+now;
    const created=await management('/api/keys','POST',{name,modelAccessMode:'restricted',allowedModels:[r.route],allowedCombos:[],allowedConnections:[r.connection_id],scopes:['inference'],noLog:true,expiresAt});
    if(!secret(created?.key)||!CONNECTION.test(created?.id||''))throw Error('restricted_key_creation_unconfirmed');
-   const id=created.id;
+   const id=created.id;safeLog('bootstrap_key_created');
    try{
     await management('/api/keys/'+encodeURIComponent(id),'PATCH',{modelAccessMode:'restricted',allowedModels:[r.route],connectionAccessMode:'restricted',allowedConnections:[r.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
     config.key=created.key;config.keyId=id;keyExpires=now+86400000;
     if(!await keyPolicy([r]))throw Error('restricted_key_policy_unverified');
-   }catch{config.key=null;config.keyId=null;keyExpires=0;try{await management('/api/keys/'+encodeURIComponent(id),'DELETE');}catch{};throw Error('restricted_key_creation_failed');}
+    safeLog('bootstrap_key_restricted');
+   }catch(e){const why=typeof e?.message==='string'&&/^(?:native_keys_[1-5][0-9]{2}|restricted_key_policy_unverified)$/.test(e.message)?e.message:'restricted_key_creation_failed';log({event:'bootstrap_key_restriction_failed',reason:why});config.key=null;config.keyId=null;keyExpires=0;try{await management('/api/keys/'+encodeURIComponent(id),'DELETE');}catch{};throw Error('restricted_key_creation_failed');}
   }
   if(!await keyPolicy([r]))throw Error('restricted_key_policy_unverified');
   const catalog=await native('/v1/models?prefix=canonical');
   if(!catalog.ok){await catalog.body?.cancel();throw Error('restricted_key_catalog_unavailable');}
   const listed=(await json(catalog,8*1024*1024)).data;
   if(!Array.isArray(listed)||!listed.some(m=>m.id===r.route&&m.owned_by==='openrouter'))throw Error('restricted_key_route_not_listed');
+  safeLog('bootstrap_key_catalog_verified');
   const activated=await rpc(PRIVATE+'activate',{route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256,key_id:config.keyId,restricted_key_verified:true});
   if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('bootstrap_activation_unconfirmed');
   bootstrapAt=clock();safeLog('bootstrap_restricted_key_verified');
@@ -175,7 +179,12 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
     try{const proof=await connectionProof(r,connections);if(proof)routes.set(r.route,{...r,proof});}catch{}
    }
    if(advertise)await publish();safeLog('eligible_routes',routes.size);
-  }catch{routes.clear();if(advertise)try{await publish();}catch{};safeLog('admission_unavailable');}
+  }catch(e){routes.clear();if(advertise)try{await publish();}catch{};
+   if(config.bootstrap){
+    const code=typeof e?.message==='string'?e.message:'';
+    const reason=/^(?:hud_(?:bootstrap|activate|policy|request|claim|authorize|retry|result|bridge)_[1-5][0-9]{2}|native_(?:login|keys|catalog|providers|read)_[1-5][0-9]{2}|bootstrap_(?:backoff|connection_ambiguous|candidate_not_listed|policy_mismatch|activation_unconfirmed)|restricted_key_(?:creation_unconfirmed|creation_failed|policy_unverified|catalog_unavailable|route_not_listed)|invalid_inventory|catalog_unavailable|oversized_response|empty_response)$/.test(code)?code:'transport_or_unexpected_response';
+    log({event:'bootstrap_blocked',reason});
+   }else safeLog('admission_unavailable');}
  }
  async function execute(route,request){
   let r;
