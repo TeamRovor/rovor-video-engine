@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,deriveHostedAtlas,showCount} from './mission-atlas.mjs';
+import {mountAtlas,deriveHostedAtlas,measuredHostedLimits,showCount} from './mission-atlas.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -234,8 +234,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  actionPanel.append(head,overviewLedger);attention.append(actionPanel);
  const mission=make(doc,'div','rw-mission');mission.append(attention,command);overview.append(mission);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
- const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Provider reports'),readSuccess=metric(doc,'Logged successful calls');
- const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Not route eligibility'),readSuccessSub=make(doc,'small','rw-readout-note','Not employee completions');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Verified account limits'),readSuccess=metric(doc,'Logged successful calls');
+ const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Only measured allowances'),readSuccessSub=make(doc,'small','rw-readout-note','Not employee completions');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
  readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,mission);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
@@ -250,7 +250,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const engMetrics=engKeys.map(([key,label])=>[key,metric(doc,label)]);
  for(const [,m] of engMetrics)engineeringRows.append(m.root);
  engineering.append(engineeringRows,button(doc,'Open engineering tasks →',()=>openNative('tasks')));
- const network=views.get('network'),atlasLayout=make(doc,'div','rw-atlas-layout'),atlasRoot=make(doc,'section','rw-card rw-atlas'),inspector=make(doc,'aside','rw-card rw-inspector');
+ const network=views.get('network'),allowancePanel=group(doc,'ACCOUNT CAPACITY','Verified usage','Only recent and consistent provider-reported allowances. No estimates or blank gauges.'),
+ allowanceRows=make(doc,'div','rw-measured-list'),allowanceMeta=make(doc,'p','rw-source','No current hosted allowance.'),
+ accountSource=linked(doc,'OpenRouter account reading','https://rovor-private-hud.mm98z652cq.chatgpt.site','rw-button');
+ accountSource.rel='noreferrer';allowancePanel.append(allowanceRows,allowanceMeta,accountSource,make(doc,'small','rw-source','The separate private account report is not proof of hosted route access.'));
+ network.append(allowancePanel);
+ const atlasLayout=make(doc,'div','rw-atlas-layout'),atlasRoot=make(doc,'section','rw-card rw-atlas'),inspector=make(doc,'aside','rw-card rw-inspector');
  const networkSummary=make(doc,'div','rw-net-summary'),networkCalls=metric(doc,'Logged calls'),networkSuccess=metric(doc,'Logged successes'),networkCoverage=metric(doc,'Reported providers');
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
  const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
@@ -261,9 +266,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const modeMap=button(doc,'Network',()=>setMode('map'),'rw-mode'),modeList=button(doc,'List',()=>setMode('list'),'rw-mode');
  modes.append(modeMap,modeList);function setMode(mode){atlasRoot.dataset.mode=mode;modeMap.setAttribute('aria-pressed',String(mode==='map'));modeList.setAttribute('aria-pressed',String(mode==='list'));}
  setMode('list');atlasRoot.prepend(modes);
- atlasLayout.append(atlasRoot,inspector);network.append(networkSummary,atlasLayout);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>openAsk(),'rw-button rw-primary'));network.append(networkActions,usageCard);
+ atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
  const ai=views.get('ai'),aiStart=group(doc,'CONVERSATIONS','Ask ROVOR','Use the existing private model composer. Selecting a model does not send a request.');
- aiStart.append(button(doc,'Open AI conversations',()=>openAsk(),'rw-button rw-primary'),button(doc,'Browse provider models',()=>{navigate('network');atlas.openModels();}));
+ aiStart.append(button(doc,'Open AI conversations',()=>openAsk(),'rw-button rw-primary'),button(doc,'Browse provider models',()=>{navigate('network');directory.open=true;atlas.openModels();}));
  const aiProvider=group(doc,'MODEL ACCESS','Providers & routing','Review the exact hosted model catalog, recorded usage and allowance evidence before sending.');
  aiProvider.append(button(doc,'Open AI network',()=>navigate('network')),linked(doc,'Provider usage','/usage?view=cloud'));
  ai.append(aiStart,aiProvider);
@@ -459,8 +464,17 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   atlas.update(report);const m=deriveHostedAtlas(report,now());
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
   coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
-  readAI.value.textContent=coverage.value.textContent;readSuccess.value.textContent=ok.value.textContent;
-  readAISub.textContent=m.observedAt?(m.fresh?'Saved reports, not access':'Dated reports, not access'):'No hosted reading';
+  const measured=measuredHostedLimits(m,now());
+  readAI.value.textContent=measured.length?String(measured.length):'None';readSuccess.value.textContent=ok.value.textContent;
+  readAISub.textContent=measured.length?'Current account readings':'No exact hosted reading';
+  allowanceRows.replaceChildren(...measured.map(q=>{
+   const tile=make(doc,'article','rw-measured'),title=make(doc,'h3','',q.name+' · '+q.label);
+   const value=make(doc,'strong','rw-measured-value',q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+(q.currency?' '+q.currency:'')+' left');
+   const meter=make(doc,'meter','rw-measured-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label',q.name+' '+q.label+' remaining');
+   tile.append(title,value,meter,make(doc,'small','rw-source',q.used.toLocaleString('en-US',{maximumFractionDigits:2})+' used · '+(q.reset===null?'Reset not reported':'Reset '+time(q.reset))+' · Read '+time(q.observedAt)));return tile;
+  }));
+  allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Open the separate private account reading or refresh cloud usage.';
+  networkSummary.hidden=m.attempts===null;
   readSuccessSub.textContent=m.observedAt?'Provider calls, not employee output':'No hosted reading';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
   status.textContent=m.observedAt?(m.fresh?'Cloud reading':'Saved cloud reading')+' · '+m.reported+'/9':'Cloud usage unknown';latestUsage=m;renderCapabilities();
