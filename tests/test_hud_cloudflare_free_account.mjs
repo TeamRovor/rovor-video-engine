@@ -54,3 +54,9 @@ test('public production log excludes private plan classifications and billing de
  assert.equal(r.billing_read_available,true);assert.equal(r.account_free_entitlement_proven,false);
  assert(!Object.hasOwn(r,'account_plan_evidence'));assert(!JSON.stringify(r).includes('paid_or_trial_present'));
 });
+
+test('when the AI key is absent, existing deployment credential reads only account billing',async()=>{
+ const f=fixture([free]),r=await probeCloudflareFreeAccount({CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:deploy},f.send);
+ assert.equal(r.account_plan_evidence,'explicit_workers_free');assert.equal(r.billing_read,'deployment_credential');assert.equal(r.model_listed,false);assert.equal(r.candidate_for_native_binding,false);assert.equal(r.route_admitted,false);assert.equal(r.inference_sent,false);
+ assert.equal(f.calls.length,1);assert(f.calls.every(x=>x.url.includes('/subscriptions?')&&x.opt.headers.Authorization==='Bearer '+deploy));
+});
