@@ -6730,6 +6730,31 @@
         "railway_source_deploy": "success",
         "record_publish": "9 accepted provider detail records, two allowance readings only; coverage pending independent readback"
       }
+    },
+    {
+      "id": "hud-hosted-worker-employee-dispatch-20261222",
+      "title": "Connect the permanent Railway daemon to the existing private employee ledger",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot hosted worker integration 20261222",
+      "branch": "feat/railway-hosted-workforce-20261222",
+      "scopes": [
+        "integrations/hud-cloud/railway-worker.mjs",
+        "integrations/hud-cloud/hosted-workforce.mjs",
+        "integrations/hud-cloud/worker.mjs",
+        "integrations/hud-cloud/approved-workforce.mjs",
+        "integrations/hud-cloud/schema.sql",
+        "dashboard/command-center/native-v8-9/workforce-review.js",
+        "tests/test_hud_hosted_workforce.mjs",
+        "tests/test_hud_cloud_workforce.mjs"
+      ],
+      "depends_on": [
+        "hud-hosted-exact-model-usage-20261222"
+      ],
+      "updated_at": "2026-12-22T07:59:00Z",
+      "next_update": "Protected release and private hosted worker admission",
+      "next_action": "Permanent exact route allowlist, continuously refreshed source quota and dedicated restricted key policy, same canonical D1 job claims with STOP and review, no duplicate direct scheduler; validate both chat and employee transport offline and live only with proven hard-free accounts.",
+      "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo."
     }
   ]
 }
