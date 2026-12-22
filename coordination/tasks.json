@@ -6649,12 +6649,13 @@
         "integrations/hud-cloud/omniroute-access.mjs",
         "integrations/hud-cloud/worker.mjs",
         "tests/test_hud_cloud.mjs",
-        "integrations/hud-cloud/verify-github-deploy.mjs"
+        "integrations/hud-cloud/verify-github-deploy.mjs",
+        "integrations/hud-cloud/build-sites.mjs"
       ],
       "depends_on": [
         "hud-private-hosted-omniroute-20261222"
       ],
-      "updated_at": "2026-12-22T06:43:24.341Z",
+      "updated_at": "2026-12-22T06:46:13.866Z",
       "next_update": "After private cached cloud report endpoint and home readback verified",
       "next_action": "Reuse already sanitized private hosted aggregate report, same reader authorization, no new inference or automatic gateway wake. Native home uses hosted-only retained data and separately labeled account limits; missing connections and stale readings unknown. One tap to existing hosted usage owner refresh. No Mac fallback or connection-test counts.",
       "acceptance": "Private viewer-authorized cached hosted usage only, anonymous/writer rejected, no secret or raw log exposure. Nine provider slots, exact recorded counts, unit-specific dated allowance and unknown/missing/stale state. Real browser flows and protected native release verification; no billing or workforce STOP mutation."
