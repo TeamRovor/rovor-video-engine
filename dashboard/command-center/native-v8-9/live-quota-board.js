@@ -565,11 +565,12 @@ function openRouterDailyQuota(document,now=Date.now()){
     row?.direct_setup_blocker!=null||q?.source!=='authenticated_openrouter_key_free_model_daily_requests'||
     q?.scope!=='provider_account')return null;
  const {used,limit,remaining,observed_at,resets_at}=q;
- if(![used,limit,remaining,observed_at,resets_at].every(Number.isSafeInteger)||
+ if(![used,limit,remaining,observed_at].every(Number.isSafeInteger)||
+    (resets_at!=null&&!Number.isSafeInteger(resets_at))||
     limit<=0||limit>10000000||used<0||remaining<0||used+remaining!==limit||
-    observed_at>now+5000||now-observed_at>15*60000||Math.floor(observed_at/86400000)!==Math.floor(now/86400000)||
-    resets_at<=now||resets_at>now+86400000)return null;
- return {status:'verified',scope:'provider_account',used,limit,unit:'requests',
+    observed_at>now+5000||now-observed_at>60*60000||Math.floor(observed_at/86400000)!==Math.floor(now/86400000)||
+    (resets_at!=null&&(resets_at<=now||resets_at>now+86400000)))return null;
+ return {status:'verified',scope:'account_free_daily_requests',used,limit,remaining,unit:'requests',
    observed_at,resets_at};
 }
 // OmniRoute serializes account windows in the model_id column. They cannot
@@ -590,11 +591,13 @@ function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()
  const time=(at,reset)=>' · '+prettyTime(at)+(reset?' · resets '+prettyTime(reset):' · reset unreported');
  const direct=openRouterDailyQuota(catalog,now);
  const account=cloudProviders.get('openrouter')?.quota;
- const reported=direct||(account?.status==='verified'&&account.scope==='account_free_daily_requests'&&
+ const verifiedAccount=(account?.status==='verified'&&account.scope==='account_free_daily_requests'&&
    account.unit==='requests'&&Number.isSafeInteger(account.observed_at)&&account.observed_at<=now+5000&&
-   now-account.observed_at<=900000&&Math.floor(account.observed_at/86400000)===Math.floor(now/86400000)&&
+   now-account.observed_at<=3600000&&Math.floor(account.observed_at/86400000)===Math.floor(now/86400000)&&
    valid(account.used,account.limit)&&account.remaining===account.limit-account.used&&
    (account.resets_at==null||Number.isSafeInteger(account.resets_at)&&account.resets_at>now)?account:null);
+ const reported=direct&&verifiedAccount?
+   (direct.observed_at>=verifiedAccount.observed_at?direct:verifiedAccount):direct||verifiedAccount;
  if(reported){
    const q=reported;
    add('OpenRouter · account',fmt(q.limit-q.used)+' of '+fmt(q.limit)+' free requests left',
@@ -1315,6 +1318,12 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  const cloudFresh=cloud?.execution_source==='cloud_provider'&&Number.isFinite(cloud.observed_at)&&
    Math.abs(Date.now()-cloud.observed_at)<=15000&&Array.isArray(cloud.providers)&&cloud.providers.length<=20;
  const cloudProviders=cloudFresh?new Map(cloud.providers.filter(p=>p&&typeof p.provider==='string').map(p=>[p.provider,p])):new Map();
+ if(!cloudFresh&&cloud?.execution_source==='cloud_provider'&&
+    Array.isArray(cloud.providers)&&cloud.providers.length<=20){
+   const quota=cloud.providers.find(p=>p?.provider==='openrouter')?.quota;
+   if(quota?.status==='verified'&&quota.scope==='account_free_daily_requests')
+     cloudProviders.set('openrouter',{provider:'openrouter',admission:'unverified',quota});
+ }
  // The existing authenticated cloud catalog exposes OpenRouter free-model
  // daily requests. Show its verified account meter even with no Mac inventory.
  const openrouterQuota=openRouterDailyQuota(providerCatalog);
@@ -1621,7 +1630,7 @@ function start(){
      read('/api/ghost/status',d=>{
        // Private same-origin cloud ledger is a separate read-only source.
        return d?.execution_source==='cloud_provider'&&Number.isFinite(d.observed_at)&&
-         Math.abs(Date.now()-d.observed_at)<=15000&&Array.isArray(d.providers)&&d.providers.length<=20?d:null;
+         Array.isArray(d.providers)&&d.providers.length<=20?d:null;
      }),
      // Optional route: the original private Site may not have it.
      read('/api/hud/gemini/project-quota',d=>d?.source==='google_cloud_monitoring'&&typeof d.status==='string'?d:null),
