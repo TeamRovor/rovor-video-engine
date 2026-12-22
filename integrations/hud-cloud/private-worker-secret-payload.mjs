@@ -6,6 +6,7 @@
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {githubAppCredentialIssue} from './github-app.mjs';
+import {routePolicies} from './hosted-workforce.mjs';
 
 const validSecret=s=>typeof s==='string'&&s.length>=24&&s.length<=512&&!/[\s\x00-\x1f\x7f]/.test(s);
 // Fixed configuration identifiers only; never credential values.
@@ -35,6 +36,17 @@ export function buildHudSecretPayload(env) {
   for(const key of ['GROQ_HUD_API_KEY','GROQ_HUD_CHAT_ENABLED','GROQ_HUD_FREE_TIER_VERIFIED',
     'GROQ_HUD_EVIDENCE_SHA256','GROQ_HUD_VERIFIED_AT','GROQ_HUD_VALID_UNTIL','GROQ_HUD_DAILY_BUDGET']) {
     if(env[key])payload[key]=env[key];
+  }
+  // Independent reviewed hard-free account policies are held only in
+  // protected production config, not a model catalog or checked-in route list.
+  // An explicit disable or bad optional policy removes static eligibility,
+  // retaining the independent dynamic bootstrap; absent settings are unchanged.
+  if(env.ROVOR_HOSTED_WORKFORCE){
+    const rows=env.ROVOR_HOSTED_WORKFORCE==='1'&&typeof env.ROVOR_HOSTED_ROUTE_POLICY==='string'&&env.ROVOR_HOSTED_ROUTE_POLICY.length<=4500?routePolicies(env):[];
+    const policy=JSON.stringify(rows.map(r=>({...r,hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true})));
+    payload.ROVOR_HOSTED_WORKFORCE=rows.length&&policy.length<=4500?'1':'0';
+    if(payload.ROVOR_HOSTED_WORKFORCE==='1')payload.ROVOR_HOSTED_ROUTE_POLICY=policy;
+    else payload.ROVOR_HOSTED_ROUTE_POLICY='[]';
   }
   // Bridge credential is server-to-server, never exposed to the HUD browser.
   // An absent credential leaves existing Site state and Worker secrets alone.
