@@ -160,6 +160,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
+    assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Prepare repository task"))'));
     assert(await evaluate('return document.querySelector(".rw-attention .rw-contact").textContent.includes("Hosted worker connected")'));
     assert.equal(await evaluate('return document.querySelector("#hud").hidden'),true);
     assert.equal(await evaluate('return document.querySelector("#hud").inert'),true);
