@@ -372,3 +372,10 @@ CREATE TABLE IF NOT EXISTS hud_hosted_bootstrap_route (
  activated_at INTEGER,
  key_id TEXT
 );
+
+
+-- Last successful authenticated private hosted-policy contact, not inference.
+CREATE TABLE IF NOT EXISTS hud_hosted_worker_contact (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ observed_at INTEGER NOT NULL
+);
