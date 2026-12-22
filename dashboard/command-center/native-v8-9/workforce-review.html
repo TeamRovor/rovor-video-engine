@@ -32,6 +32,8 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 .state.ok{border-color:#366b85;color:#c7eafa}
 .actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
 .actions button{border:1px solid #477d9f;background:#153956;color:#e0f2ff;border-radius:10px;padding:11px 16px;font-size:13px;font-weight:740;min-height:44px}
+.actions a{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;color:var(--cyan);font-weight:650}
+#patch-preview-text{font:13px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;max-height:42vh;max-width:100%;overflow:auto;white-space:pre;word-break:normal;overscroll-behavior:contain;background:#03101f;border:1px solid #254663;padding:12px;border-radius:10px}
 .actions .approve{background:#18405a;border-color:#56abcc}
 .actions .reject{background:#422a33;border-color:#935362;color:#ffdae0}
 .draft{border-top:1px solid #325d7a;margin-top:15px;padding-top:16px}
@@ -129,11 +131,11 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 <div id="jobs" class="grid" aria-live="off"></div>
 <p id="page-status" role="status" aria-live="polite"></p>
 <details class="technical-panel" id="history-panel"><summary>Past reviews &amp; other jobs</summary><div id="history" class="grid"></div></details>
-<section class="job first-pr-card" aria-label="First ROVOR autonomous draft pull request">
+<section id="first-pr" class="job first-pr-card" aria-label="First ROVOR autonomous draft pull request">
 <h2>First autonomous GitHub draft PR</h2>
 <div id="first-pr-state" role="status" aria-live="polite">Checking protected GitHub permissions and saved jobs…</div>
-<p class="metadata">The owner selects a permitted source excerpt and improvement → ROVOR generates one proposal using an admitted free model → you review and PASS or FAIL the exact proposal → you separately authorize a single <strong>draft PR</strong>. No automatic merge or release.</p>
-<p class="metadata"><a href="/login?next=%2Fworkforce-review.html">Verify owner access</a> to prepare a source task. No keys are sent to the AI.</p>
+<p class="metadata">The owner selects a permitted source excerpt and improvement → ROVOR generates one proposal using an admitted free model → you review and PASS or FAIL the exact proposal → a human PASS on an exact hosted proposal can queue a <strong>draft PR</strong> when STOP is off. Other proposals require a separate draft PR authorization. No automatic merge or release.</p>
+<div class="actions"><a id="patch-open-link" href="#patch-preparation" hidden>Prepare a repository task</a><a id="patch-owner-link" href="/login?next=%2Fworkforce-review.html">Verify owner access</a></div><p class="metadata">No keys are sent to the AI.</p>
 </section>
 <details class="technical-panel"><summary>Workforce status &amp; advanced controls</summary>
 <section class="status-grid" aria-label="Private workforce summary">
@@ -152,9 +154,9 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 <label>Allowed file<select id="patch-path"></select></label>
 <div class="line-range"><label>First line<input id="patch-start-line" type="number" min="1" max="10000" value="1"></label><label>Last line<input id="patch-end-line" type="number" min="1" max="10000" value="20"></label></div>
 <label>Small improvement objective<textarea id="patch-brief" maxlength="500" rows="3" placeholder="Example: Make the mobile label more legible in this exact CSS excerpt without changing ROVOR’s design."></textarea></label>
-<div class="actions"><button id="patch-preview-button">Read exact source excerpt</button></div>
+<div class="actions"><button id="patch-preview-button">Read exact source excerpt</button><button id="patch-prev" hidden disabled>Previous lines</button><button id="patch-next" hidden disabled>Next lines</button></div>
 <pre id="patch-preview-text" class="draft" hidden></pre>
-<label id="patch-consent-label" hidden><input id="patch-consent" type="checkbox"> I approve this exact excerpt and objective as public-safe for an admitted free workforce model. They contain no credentials, client data or confidential code.</label>
+<label id="patch-consent-label" hidden><input id="patch-consent" type="checkbox"> I approve this exact excerpt (without the display line numbers) and objective as public-safe for an admitted free workforce model. They contain no credentials, client data or confidential code.</label>
 <div class="actions"><button id="patch-task-button" class="approve" disabled>Queue reviewed source task</button></div>
 <p id="patch-preparation-status" class="metadata" role="status"></p>
 </section>

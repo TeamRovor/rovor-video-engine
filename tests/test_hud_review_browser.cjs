@@ -40,7 +40,7 @@ const records=[
   error_code:'discovery_no_longer_actionable',started_at:null,created_at:now-45,finished_at:now,
   actual_model:null,output_sha256:null}
 ];
-const writes=[];const closures=[];let corrupt=false,ownerMode=false;
+const writes=[];const closures=[];const sourceReads=[];const sourcePath='dashboard/command-center/native-v8-9/hud-mobile.css';const sourceLines=Array.from({length:25},(_,i)=>'.example-'+(i+1)+' { color: white; }');let corrupt=false,ownerMode=false;
 async function main(){
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
@@ -49,7 +49,7 @@ async function main(){
   if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
    standing_plan:{max_pending_reviews:3,expires_at:now+600000},native_schedule:{source:'cloudflare_scheduled_event',last_tick:null}});
   if(route==='/api/hud/owner/session')return respond(res,{configured:ownerMode,owner_authenticated:ownerMode});
-  if(route==='/api/hud/workforce/github-patch')return respond(res,{configured:false});
+  if(route==='/api/hud/workforce/github-patch')return respond(res,ownerMode?{source:'rovor_independent_github_patch',configured:true,readiness:'write_scope_verified_at_deployment',allowed_paths:[sourcePath],items:[]}: {configured:false});
   if(route==='/api/hud/workforce/native-discovery')return respond(res,{source:'rovor_native_github_discovery',configured:true,enabled:true,mac_required:false,chatgpt_required:false,github_actions_required:false,last_check:null});
   if(route.startsWith('/api/hud/workforce/evidence/')){
    const r=records.find(x=>x.id===route.split('/').at(-1));
@@ -62,6 +62,11 @@ async function main(){
    const r=records.find(x=>x.id===route.split('/').at(-1));
    if(!r)return respond(res,{error:'not_found'},404);
    return respond(res,{...r,output:r.id==='gc-unknown'?null:r.id==='gc-rec-one'?(corrupt?output+' tampered':output):legacy});
+  }
+  if(route==='/api/hud/owner/patch-source'&&req.method==='POST'&&ownerMode){
+   let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);sourceReads.push(body);
+   assert.equal(body.path,sourcePath);const end=Math.min(body.end_line,sourceLines.length),snippet=sourceLines.slice(body.start_line-1,end).join('\n');
+   return respond(res,{path:sourcePath,start_line:body.start_line,end_line:end,total_lines:sourceLines.length,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet,snippet_sha256:hash(snippet),provider_called:false,job_created:false,github_written:false});
   }
   if(route==='/api/hud/owner/workforce'&&req.method==='POST'&&ownerMode){
    let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);closures.push(body);
@@ -190,6 +195,22 @@ async function main(){
  await waitFor(()=>evaluate('return document.querySelector("#history").textContent.includes("CLOSED · OUTCOME UNKNOWN")'),'closed unknown displayed separately from reviewed work');
  assert.equal(closures.length,1);assert.equal(writes.length,2);
  assert(await evaluate('return document.querySelector("#stop-state").textContent==="STOPPED"'));
+ await waitFor(()=>evaluate('return !document.querySelector("#patch-open-link").hidden && !document.querySelector("#patch-preparation").hidden'),'owner source task shortcut');
+ await evaluate('document.querySelector("#patch-open-link").click();document.querySelector("#patch-preview-button").click();return true');
+ await waitFor(()=>evaluate('return document.querySelector("#patch-preview-text").textContent.includes("20  .example-20")'),'numbered first source page');
+ assert.equal(sourceReads.length,1);assert(await evaluate('return !document.querySelector("#patch-next").disabled&&document.querySelector("#patch-prev").disabled'));
+ await evaluate('document.querySelector("#patch-next").click();return true');
+ await waitFor(()=>evaluate('return document.querySelector("#patch-preview-text").textContent.includes("25  .example-25")'),'bounded final source page');
+ assert.deepEqual(sourceReads[1],{path:sourcePath,start_line:21,end_line:25});
+ assert(await evaluate('return document.querySelector("#patch-next").disabled&&!document.querySelector("#patch-prev").disabled'));
+ await evaluate('document.querySelector("#patch-prev").click();return true');
+ await waitFor(()=>evaluate('return document.querySelector("#patch-preview-text").textContent.includes("20  .example-20")'),'return to first page');
+ assert.deepEqual(sourceReads[2],{path:sourcePath,start_line:1,end_line:20});
+ await evaluate('document.querySelector("#patch-consent").checked=true;document.querySelector("#patch-brief").value="Improve contrast";document.querySelector("#patch-brief").dispatchEvent(new Event("input"));return true');
+ assert(await evaluate('return !document.querySelector("#patch-consent").checked&&document.querySelector("#patch-task-button").disabled&&!document.querySelector("#patch-preview-text").hidden'));
+ assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+3'));
+ assert.equal(sourceReads.length,3);assert.equal(closures.length,1);assert.equal(writes.length,2);
+
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{

@@ -138,7 +138,7 @@ const validRange=(start,end)=>Number.isSafeInteger(start)&&Number.isSafeInteger(
 // Heuristic defense only: the owner must explicitly classify the exact
 // excerpt and brief as public-safe before any external model receives it.
 const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
-async function readScopedSource(env,path,start,end,now,send){
+async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=false}={}){
  if(!ready(env)||!pathPolicy(env).includes(path)||!validRange(start,end))
   throw Error('patch_source_scope_invalid');
  const token=await mintGithubReadToken(env,now,send),api=client(token,send);
@@ -157,7 +157,8 @@ async function readScopedSource(env,path,start,end,now,send){
  if(bytes.length!==blob.size)throw Error('patch_file_invalid');
  const content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
  const lines=content.split('\n');
- if(end>lines.length)throw Error('patch_source_scope_invalid');
+ if(start>lines.length||(!clampReadOnlyEnd&&end>lines.length))throw Error('patch_source_scope_invalid');
+ if(clampReadOnlyEnd)end=Math.min(end,lines.length);
  const snippet=lines.slice(start-1,end).join('\n');
  if(!safeText(snippet,2000)||!snippet.trim()||looksSensitive(snippet))throw Error('patch_source_not_public_safe');
  return {path,base_commit:baseCommit,blob_sha:entry.sha,start_line:start,end_line:end,
@@ -168,7 +169,7 @@ export async function previewGithubPatchSource(env,body,now=Date.now(),send=fetc
  if(!exact(body,'end_line,path,start_line')||!pathPolicy(env).includes(body.path)||
     !validRange(body.start_line,body.end_line))return result(400,{error:'patch_source_scope_invalid'});
  try{
-  const scope=await readScopedSource(env,body.path,body.start_line,body.end_line,now,send);
+  const scope=await readScopedSource(env,body.path,body.start_line,body.end_line,now,send,{clampReadOnlyEnd:true});
   return result(200,{...scope,provider_called:false,job_created:false,github_written:false});
  }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','patch_file_invalid'].includes(e.message)?e.message:'patch_source_unavailable'});}
 }
