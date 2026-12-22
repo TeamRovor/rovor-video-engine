@@ -6696,7 +6696,7 @@
       "id": "hud-hosted-exact-model-usage-20261222",
       "title": "Read exact hosted per-model usage and expose it in the existing private HUD",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot hosted model evidence 20261222",
       "branch": "feat/hud-hosted-exact-model-usage-20261222",
       "scopes": [
@@ -6718,9 +6718,9 @@
         "hud-hosted-first-usage-home-20261222",
         "hud-design-research-and-workspace-20261222"
       ],
-      "updated_at": "2026-12-22T07:17:00.000Z",
-      "next_update": "Worker and gateway deployed, nine model-detail write acknowledgments; independently verify model and catalog coverage before claiming usage success",
-      "next_action": "Complete authenticated readback of the actual current private model_details; confirm non-null exact usage and listed catalogs separately, not merely nine accepted detail rows. Preserve $0 inference and existing STOP. Then expand actual allowance readings and no-Mac refresh.",
+      "updated_at": "2026-12-22T08:07:01Z",
+      "next_update": "Complete scoped readback; do not treat catalog as remaining quota.",
+      "next_action": "Shipped exact hosted model readback and searchable catalog. Actual private protected readback verified all nine provider detail and catalog slots; quota coverage and employee execution are separate unfinished milestones.",
       "acceptance": "Per-model aggregation verified against exact provider totals and private source, invalid/truncated logs show unavailable, no fuzzy model queries or fake zero, no raw metadata exposure, authorized viewer reads only, zero provider inference from usage refresh. Validate hosted gateway and actual private HUD, never depend on Mac or claim all models eligible.",
       "evidence": {
         "pr": 531,
@@ -6752,10 +6752,16 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T07:59:00Z",
-      "next_update": "Ensure legacy Site rejects hosted workforce endpoints without unresolved imports; protected CI and private cloud release.",
-      "next_action": "Permanent exact route allowlist, continuously refreshed source quota and dedicated restricted key policy, same canonical D1 job claims with STOP and review, no duplicate direct scheduler; validate both chat and employee transport offline and live only with proven hard-free accounts.",
-      "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo."
+      "updated_at": "2026-12-22T08:07:01Z",
+      "next_update": "Actual restricted hosted route + job receipt or specific unavoidable account blocker",
+      "next_action": "Private hosted claim/result and permanent worker shipped; activate only after verified hard-free account policy, restricted key, and actual Railway execution budget. Preserve STOP until current owner-approved safe job; never replay uncertain jobs.",
+      "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
+      "evidence": {
+        "pr": 534,
+        "merge": "73af749558e40ea93223f0397be486eeb6b64d69",
+        "workflow_run": 51006545482,
+        "deploy_job": 157472836450
+      }
     }
   ]
 }
