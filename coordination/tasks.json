@@ -6718,10 +6718,18 @@
         "hud-hosted-first-usage-home-20261222",
         "hud-design-research-and-workspace-20261222"
       ],
-      "updated_at": "2026-12-22T07:07:07.704Z",
-      "next_update": "After exact aggregate test, authenticated readback and existing Railway Function source reconciliation",
-      "next_action": "Persist separately bounded per-provider model detail rows against exact hosted observation, with configured gateway catalog and actual retained per-model logs distinguished. Keep old aggregate compatible and allow only the existing authenticated gateway writer. Display searchable catalog and exact usage without guessed per-model limits.",
-      "acceptance": "Per-model aggregation verified against exact provider totals and private source, invalid/truncated logs show unavailable, no fuzzy model queries or fake zero, no raw metadata exposure, authorized viewer reads only, zero provider inference from usage refresh. Validate hosted gateway and actual private HUD, never depend on Mac or claim all models eligible."
+      "updated_at": "2026-12-22T07:17:00.000Z",
+      "next_update": "Worker and gateway deployed, nine model-detail write acknowledgments; independently verify model and catalog coverage before claiming usage success",
+      "next_action": "Complete authenticated readback of the actual current private model_details; confirm non-null exact usage and listed catalogs separately, not merely nine accepted detail rows. Preserve $0 inference and existing STOP. Then expand actual allowance readings and no-Mac refresh.",
+      "acceptance": "Per-model aggregation verified against exact provider totals and private source, invalid/truncated logs show unavailable, no fuzzy model queries or fake zero, no raw metadata exposure, authorized viewer reads only, zero provider inference from usage refresh. Validate hosted gateway and actual private HUD, never depend on Mac or claim all models eligible.",
+      "evidence": {
+        "pr": 531,
+        "merge": "5affe324e9e7623782a828f20176b54bef5a416b",
+        "workflow_run": 50997520710,
+        "workflow_deploy_job": 157442861506,
+        "railway_source_deploy": "success",
+        "record_publish": "9 accepted provider detail records, two allowance readings only; coverage pending independent readback"
+      }
     }
   ]
 }
