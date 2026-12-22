@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T12:35:00Z",
-      "next_update": "Actual private repository task preparation is directly accessible from workforce home, with numbered verified source previews, previous/next pages, short-file support and exact public-safe consent. Protected exact HUD and review assets verified.",
-      "next_action": "Await owner review and explicit START; owner can prepare a specific permitted repository task from the HUD. Verify actual hosted employee receipt and proceed with independent free provider account proof only after pending approval.",
+      "updated_at": "2026-12-22T17:30:26.148Z",
+      "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
+      "next_action": "Allow bounded D1 retry to settle. Verify a second hard-free provider account before enabling rotation. Inspect D1 usage, Walter decision and GitHub draft receipt before declaring success.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "pr": 535,
@@ -6835,12 +6835,25 @@
         "source_navigator_protected_run": 51058417643,
         "source_navigator_deploy_job": 157648646016,
         "production_checkpoint": {
-          "session": "Astra 20261222 production activation",
-          "observed_at": "2026-12-22T17:02:48.922Z",
+          "session": "Astra hosted activation 20261222",
+          "observed_at": "2026-12-22T17:30:26.148Z",
+          "scope": "Mike + Walter mobile gesture fix. Do not create a duplicate or replay through a local client.",
           "status": "active",
-          "scope": "Owner-directed hosted scheduler, recovery and Walter-reviewed draft pipeline on main. Do not duplicate or change STOP.",
-          "evidence": "Three old jobs archived, START and fresh hosted price verified.",
-          "next_action": "Check protected deployment and actual D1 job receipts."
+          "job_id": "gc-patch-src-a2604724c7110f177add569720b298185d5c58f5",
+          "evidence": "Production START and 7-day discovery series through 2026-12-29T17:07:16Z. 3 review slots free, 4 hosted claims, 5 OpenRouter 429s including a confirmed delayed retry. Zero successful usage receipts or PRs at last read. Both approved paths deployed. Nine Site catalogs refreshed separately.",
+          "next_action": "Allow bounded D1 retry to settle. Verify a second hard-free provider account before enabling rotation. Inspect D1 usage, Walter decision and GitHub draft receipt before declaring success.",
+          "runs": [
+            51120218101,
+            51120965356,
+            51122683256,
+            51123291680
+          ],
+          "commits": [
+            "5cc793c759123d3ce6bde988e4707eec8c006c94",
+            "e6a16de777d53902d5c9428ea9b86cc96fdd3213",
+            "113a3cbb9e8c36c97bbb317ea9544cfda9dd4b67",
+            "d8cb3471a877e88b585a6b03fe8aae0620db01a1"
+          ]
         }
       }
     }
