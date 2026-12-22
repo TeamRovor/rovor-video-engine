@@ -7,6 +7,9 @@ const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+RE
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const DAY=86400000,MAX_FILE=16384;
 const utf8=new TextEncoder();
+// Preview and execution must interpret the same exact Git blob bytes.
+// ignoreBOM:true preserves the BOM as source text rather than stripping it.
+export const decodePatchBlob=bytes=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&
  Object.keys(value).sort().join(',')===keys;
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(value))),
@@ -143,7 +146,7 @@ async function readScopedSource(env,path,start,end,now,send){
     !Number.isSafeInteger(blob.size)||blob.size<1||blob.size>MAX_FILE)throw Error('patch_file_invalid');
  const bytes=Uint8Array.from(atob(blob.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
  if(bytes.length!==blob.size)throw Error('patch_file_invalid');
- const content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+ const content=decodePatchBlob(bytes);
  const lines=content.split('\n');
  if(end>lines.length)throw Error('patch_source_scope_invalid');
  const snippet=lines.slice(start-1,end).join('\n');
@@ -295,7 +298,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
      !Number.isSafeInteger(blob.size)||blob.size<1||blob.size>MAX_FILE)throw Error('patch_file_invalid');
   const bytes=Uint8Array.from(atob(blob.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
   if(bytes.length!==blob.size)throw Error('patch_file_invalid');
-  const content=replaceExact(new TextDecoder('utf-8',{fatal:true}).decode(bytes),p.change.before,p.change.after);
+  const content=replaceExact(decodePatchBlob(bytes),p.change.before,p.change.after);
   // Check current main again before the first external write, then never
   // follow a moving ref or overwrite an existing branch.
   await check();const latest=await api('/git/ref/heads/main');
