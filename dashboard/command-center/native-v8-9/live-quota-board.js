@@ -1317,6 +1317,21 @@ function render(data,live,cloud=null,hourly=null,minute=null,geminiProject=null,
  const cloudProviders=cloudFresh?new Map(cloud.providers.filter(p=>p&&typeof p.provider==='string').map(p=>[p.provider,p])):new Map();
  // The existing authenticated cloud catalog exposes OpenRouter free-model
  // daily requests. Show its verified account meter even with no Mac inventory.
+ // A verified account counter ages independently of execution telemetry.
+ // Copy only validated numbers. Never revive stale admissions, attempts or keys.
+ if(!cloudFresh&&cloud?.execution_source==='cloud_provider'&&Array.isArray(cloud.providers)&&cloud.providers.length<=20){
+  const rows=cloud.providers.filter(p=>p?.provider==='openrouter');
+  const q=rows.length===1?rows[0].quota:null,now=Date.now();
+  if(q?.status==='verified'&&q.scope==='account_free_daily_requests'&&q.unit==='requests'&&
+     [q.used,q.limit,q.remaining,q.observed_at].every(Number.isSafeInteger)&&q.limit>0&&q.limit<=10000000&&
+     q.used>=0&&q.remaining>=0&&q.used+q.remaining===q.limit&&
+     q.observed_at<=now+5000&&now-q.observed_at<=3600000&&Math.floor(q.observed_at/86400000)===Math.floor(now/86400000)&&
+     (q.resets_at===null||Number.isSafeInteger(q.resets_at)&&q.resets_at>now&&q.resets_at<=now+86400000)){
+   const {used,limit,remaining,observed_at,resets_at}=q;
+   cloudProviders.set('openrouter',{provider:'openrouter',admission:'unverified',quota:{
+    status:'verified',scope:'account_free_daily_requests',unit:'requests',used,limit,remaining,observed_at,resets_at}});
+  }
+ }
  const openrouterQuota=openRouterDailyQuota(providerCatalog);
  if(openrouterQuota){
   const observed=cloudProviders.get('openrouter')||{provider:'openrouter',admission:'unverified'};

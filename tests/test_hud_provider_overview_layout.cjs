@@ -506,3 +506,12 @@ test('Groq reported headers retain independent reset windows and unknown is neve
  q.used=null;
  assert.doesNotMatch(view(),/88 of 100 requests left/);
 });
+
+test('stale execution cannot hide a separately verified current OpenRouter counter or revive old usage',()=>{
+ const now=Date.now(), quota={status:'verified',scope:'account_free_daily_requests',unit:'requests',
+  used:14,limit:50,remaining:36,observed_at:now,resets_at:null};
+ const cloud={execution_source:'cloud_provider',observed_at:now-7200000,providers:[{provider:'openrouter',quota}]};
+ assert.match(render(null,false,cloud),/36 of 50 free requests left/);
+ quota.observed_at=now-3601000;
+ assert.doesNotMatch(render(null,false,cloud),/36 of 50 free requests left/);
+});
