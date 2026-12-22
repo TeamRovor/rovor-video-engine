@@ -280,3 +280,20 @@ test('hosted scoped owner-PASS feeds exactly one existing draft PR without a sec
  const draft=await githubPatchTick(s.env,NOW,send);assert.equal(draft.state,'opened');assert.equal(draft.pr_number,99);
  assert.equal(calls.filter(c=>c.url.endsWith('/pulls')).length,1);assert(!calls.some(c=>/merge|deploy/.test(c.url)));
 });
+
+test('read-only source navigation clamps at EOF but exact queued approval never expands the reviewed range',async()=>{
+ const s=setup(),calls=[],send=upstream(s,calls);
+ const pre=await previewGithubPatchSource(s.env,{path,start_line:1,end_line:20},NOW,send);
+ assert.equal(pre.status,200);assert.equal(pre.body.end_line,1);assert.equal(pre.body.total_lines,1);
+ assert.equal(pre.body.snippet,original);assert.equal(pre.body.snippet_sha256,digest(original));
+ assert.equal(pre.body.provider_called,false);assert.equal(pre.body.job_created,false);assert.equal(pre.body.github_written,false);
+ assert.equal((await previewGithubPatchSource(s.env,{path,start_line:2,end_line:20},NOW,send)).status,409);
+ enable(s);
+ const body={path,start_line:1,end_line:20,base_commit:pre.body.base_commit,blob_sha:pre.body.blob_sha,
+  snippet_sha256:pre.body.snippet_sha256,brief:'Improve contrast',confirm:'authorize_public_safe_patch_inference'};
+ assert.equal((await queueGithubPatchTask(s.env,body,NOW,send)).status,409);
+ assert.equal((await queueGithubPatchTask(s.env,{...body,end_line:1},NOW,send)).status,202);
+ const row=s.sqlite.prepare('SELECT start_line,end_line,snippet FROM hud_github_patch_task_sources').get();
+ assert.equal(row.end_line,1);assert.equal(row.snippet,original);
+ assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
+});
