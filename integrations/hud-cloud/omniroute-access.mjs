@@ -258,6 +258,19 @@ export async function hostedUsageSnapshot(db,now){
   connection_checks_excluded:true,observed_at:hosted?.at??null,
   providers:hosted?.rows??[],model_details};
 }
+// Display only recent provider-reported balances with consistent arithmetic.
+// Cloudflare estimated neurons, missing data, and elapsed reset windows are
+// not exact remaining allowances. Never infer a balance from a call count.
+export function exactHostedLimits(hosted,now){
+ if(!hosted||!Number.isSafeInteger(hosted.at)||hosted.at>now||now-hosted.at>900000||!Array.isArray(hosted.rows))return [];
+ return hosted.rows.flatMap(r=>(r.limits||[]).filter(q=>
+  Object.hasOwn(buckets[r.provider]||{},q.key)&&q.key!=='neurons'&&
+  [q.total,q.left,q.used].every(n=>Number.isFinite(n)&&n>=0)&&q.total>0&&q.left<=q.total&&q.used<=q.total&&
+  (q.key==='API Budget'?/^[A-Z]{3}$/.test(q.currency||'')&&Math.abs(q.used+q.left-q.total)<0.000001:
+   q.currency===null&&[q.total,q.left,q.used].every(Number.isSafeInteger)&&q.used+q.left===q.total)&&
+  (q.reset===null||Number.isSafeInteger(q.reset)&&q.reset>now)
+ ).map(q=>({id:r.provider,at:hosted.at,...q})));
+}
 function allowance(row){
  return (row.limits||[]).map(q=>'<div class="allowance">'+buckets[row.id][q.key]+
    ' · '+q.used+' used · '+q.left+' of '+q.total+' left '+(q.currency||'')+
@@ -296,17 +309,25 @@ export async function usageScreen(db,report,now,view){
  }).sort((a,b)=>(b.calls||0)-(a.calls||0));
  const total=k=>rows.every(r=>count(r[k]))?rows.reduce((n,r)=>n+r[k],0):null;
  const meter=cloud?null:saved?.meter;
- const cards=rows.map(r=>(cloud?'<article id="provider-'+r.id+'">':'<article>')+'<b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+(cloud?' other':' failed')+'</div><div>'+fmt(r.tokens)+' tokens</div>'+allowance(r)+(cloud?modelReport(r.detail):'')+'</article>').join('');
+ const cards=rows.filter(r=>count(r.calls)&&count(r.ok)&&count(r.tokens)&&(!cloud||r.calls>0||r.tokens>0)).map(r=>'<article>'+'<b>'+names[r.id]+'</b><strong>'+fmt(r.calls)+' calls</strong><div>'+fmt(r.ok)+' succeeded · '+fmt(r.calls-r.ok)+(cloud?' other':' failed')+'</div><div>'+fmt(r.tokens)+' tokens</div>'+'</article>').join('');
+ const measured=cloud?exactHostedLimits(hosted,now):[];
+ const verified=cloud?'<h2>Verified account allowance</h2><p>Only recent, consistent provider-reported readings; not model access.</p>'+
+   (measured.length?'<section class="verified-usage">'+measured.map(q=>'<article><b>'+names[q.id]+'</b><strong>'+buckets[q.id][q.key]+'</strong>'+allowance({id:q.id,limits:[q]})+'<small>Read '+stamp(q.at)+'</small></article>').join('')+'</section>':
+    '<p>No current exact hosted allowance reported.</p>')+
+   '<p><a href="https://rovor-private-hud.mm98z652cq.chatgpt.site" rel="noreferrer">OpenRouter account report</a> · Separate private account source; check its current reading.</p>':'';
+ const directory=cloud?'<details class="connection-directory"><summary>Provider connections &amp; model catalog</summary><div class="directory-grid">'+rows.map(r=>'<article id="provider-'+r.id+'"><b>'+names[r.id]+'</b><a href="'+entry+'">Manage connection</a>'+(r.detail?modelReport(r.detail):'')+'</article>').join('')+'</div></details>':'';
+ const aggregate=cloud?(hosted?fmt(hosted.rows.reduce((sum,r)=>sum+r.calls,0))+' model calls · '+fmt(hosted.rows.reduce((sum,r)=>sum+r.tokens,0))+' tokens across reported connections':'No hosted call log available'):
+  (total('calls')!==null&&total('tokens')!==null?fmt(total('calls'))+' model calls · '+fmt(total('tokens'))+' tokens':'No complete recorded totals');
  const tabs=[['day','Daily log'],['cloud','Cloud'],['24h','Saved 24h'],['history','History']].map(([key,label])=>'<a href="/usage?view='+key+'"'+(key===mode?' aria-current="page"':'')+'>'+label+'</a>').join('');
  const balance=meter?'<aside><small>OPENROUTER · ACCOUNT READING</small><h2>'+fmt(meter.remaining)+' of '+fmt(meter.limit)+' left</h2><meter min="0" max="'+meter.limit+'" value="'+meter.remaining+'"></meter><p>'+fmt(meter.used)+' used · '+stamp(meter.observed_at)+' · Saved daily balance. Reset time unavailable.</p></aside>':'';
  const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>API usage · ROVOR</title>'+
- '<style>*{box-sizing:border-box}body{margin:auto;max-width:960px;padding:22px 16px 50px;background:#040b16;color:#edf6ff;font:16px/1.45 system-ui}nav,header,article{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,article{justify-content:space-between}nav a,header a{display:inline-block;color:#91e6ff;padding:12px 10px;border-radius:12px;text-decoration:none;font-weight:650;font-size:14px}header{border-bottom:1px solid #23354c}article,aside{padding:15px;border-radius:16px;background:#0d1c30;border:1px solid #233950}article div{font-size:14px;color:#b6cbe1}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}article{display:grid;grid-template-columns:auto auto}article>*:nth-child(even){text-align:right}a[aria-current],aside{background:#10304a}aside{margin:16px 0}small,strong{color:#7be6ff}p{color:#adc3de;font-size:14px;margin:6px 0 16px}h2{margin:5px 0}h1{margin:22px 0 6px;letter-spacing:-1px}meter{width:100%;height:12px}aside p{margin:5px 0}.allowance{grid-column:1/-1;color:#91e6ff;text-align:left}button{background:#72e4ff;color:#04121b;border:0;font:650 16px system-ui;border-radius:14px;padding:13px 20px;margin-bottom:12px}</style>'+
+ '<style>*{box-sizing:border-box}body{margin:auto;max-width:960px;padding:22px 16px 50px;background:#040b16;color:#edf6ff;font:16px/1.45 system-ui}nav,header,article{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,article{justify-content:space-between}nav a,header a{display:inline-block;color:#91e6ff;padding:12px 10px;border-radius:12px;text-decoration:none;font-weight:650;font-size:14px}header{border-bottom:1px solid #23354c}article,aside{padding:15px;border-radius:16px;background:#0d1c30;border:1px solid #233950}article div{font-size:14px;color:#b6cbe1}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}article{display:grid;grid-template-columns:auto auto}article>*:nth-child(even){text-align:right}a[aria-current],aside{background:#10304a}aside{margin:16px 0}small,strong{color:#7be6ff}p{color:#adc3de;font-size:14px;margin:6px 0 16px}h2{margin:5px 0}h1{margin:22px 0 6px;letter-spacing:-1px}meter{width:100%;height:12px}aside p{margin:5px 0}.allowance{grid-column:1/-1;color:#91e6ff;text-align:left}button{background:#72e4ff;color:#04121b;border:0;font:650 16px system-ui;border-radius:14px;padding:13px 20px;margin-bottom:12px}.connection-directory{margin-top:24px;border:1px solid #314a61;background:#101e31;padding:13px;border-radius:14px}.connection-directory summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}.directory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px}.directory-grid a,main a{color:#9fdef5}.verified-usage article{padding:20px;grid-template-columns:minmax(0,1fr) auto}.verified-usage article small{grid-column:1/-1;color:#a7c4da}</style>'+
  '<header><a href="/">‹ HUD</a><a href="/workforce-review.html">Review jobs</a><a href="'+entry+'">OmniRoute ↗</a></header>'+
- '<main><h1>API usage</h1><nav>'+tabs+'</nav><h2>'+title+'</h2><p>'+note+'</p><h2>'+fmt(total('calls'))+' model calls · '+fmt(total('tokens'))+' tokens</h2>'+
+ '<main><h1>API usage</h1><nav>'+tabs+'</nav><h2>'+title+'</h2><p>'+note+'</p>'+verified+'<h2>'+aggregate+'</h2>'+
  (cloud?'<form action="/api/hud/owner/omniroute-usage" method="post"><button>Refresh cloud usage</button></form><p>Owner only · Reads the retained cloud log and available provider limits. Allow up to a minute if the gateway is asleep. No prompts are sent.</p>':'')+
  '<p>'+(cloud?'Cloud only. Totals cover retained API calls on the current connections. A success is an HTTP 2xx response. This view excludes the earlier Mac history.':(!archive&&count(total('checks'))?fmt(total('checks'))+' connection checks excluded. ':'Connection checks excluded. ')+
  (archive?'One active connection per provider at capture. History includes only matching connection IDs.':'OmniRoute calls grouped by provider. Reload to refresh.'))+'</p>'+
- '<section>'+cards+'</section>'+balance+'<p>Calls include failed attempts. Tokens are recorded input and output. A dash means unavailable. Balances are dated readings. Missing balances are unknown. Provider reset windows can differ from this log.</p></main></html>';
+ (cards?'<section>'+cards+'</section>':'<p>No recorded model activity to display.</p>')+directory+balance+'<p>Calls include failed attempts. Tokens are recorded input and output. Missing allowances are not displayed. Provider reset windows can differ from this log.</p></main></html>';
  return new Response(html,{headers:{...headers,'Content-Type':'text/html; charset=utf-8',
  'Content-Security-Policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; form-action 'self'"}});
 }
