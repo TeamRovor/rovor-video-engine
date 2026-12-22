@@ -27,6 +27,37 @@
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
   const AUTO_ROUTE='__rovor_smart_route__';
+  // A pin is a local UI preference, never an admission grant or model fallback.
+  const MODEL_PINS_KEY='rovor_hud_model_pins_v1',MODEL_PIN_LIMIT=40;
+  function modelPinKey(source,id){
+    if(typeof source!=='string'||!(/^[a-z0-9_-]{1,40}$/i).test(source)||
+      typeof id!=='string'||!id||id.length>200||/[\x00-\x1f\x7f]/.test(id)||
+      id===AUTO_ROUTE||id==='gemini-auto-free')return null;
+    return JSON.stringify([source,id]);
+  }
+  function normalizeModelPins(raw){
+    const pins=new Set();
+    if(!Array.isArray(raw))return pins;
+    for(const row of raw.slice(0,MODEL_PIN_LIMIT*2)){
+      if(!Array.isArray(row)||row.length!==2)continue;
+      const key=modelPinKey(row[0],row[1]);
+      if(key)pins.add(key);
+      if(pins.size>=MODEL_PIN_LIMIT)break;
+    }
+    return pins;
+  }
+  function modelLibraryRows(options,{source,query='',group='',pinnedOnly=false,pins=new Set(),ready=false}={}){
+    const q=String(query).trim().toLowerCase();
+    if(!ready)return [];
+    const all=[...options].filter(o=>typeof o.value==='string'&&o.value);
+    return all.filter(o=>{
+      const provider=o.parentElement?.tagName==='OPTGROUP'?String(o.parentElement.label||''):'Other models';
+      const label=String(o.textContent||'');
+      return (!q||o.value.toLowerCase().includes(q)||label.toLowerCase().includes(q)||provider.toLowerCase().includes(q))&&
+        (!group||provider===group)&&(!pinnedOnly||pins.has(modelPinKey(source,o.value)));
+    });
+  }
+
   // Lightweight selection heuristics, NOT measured rankings or quota claims.
   // Choices are confined to the Mac's currently advertised free-eligible routes.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false} = {}) {
@@ -354,12 +385,24 @@
     modelBrowse.setAttribute('aria-expanded','false');
     const modelSlot=el('div',{className:'rvc-model-slot'},select,modelBrowse);
     const modelSheet=el('div',{className:'rvc-model-sheet',hidden:true});
-    const modelSheetTitle=el('strong',{textContent:'Choose a model'});
+    modelSheet.setAttribute('role','dialog');modelSheet.setAttribute('aria-modal','true');modelSheet.setAttribute('aria-label','AI model library');
+    let modelPins=new Set(),pinnedOnly=false,librarySource=null;
+    try{modelPins=normalizeModelPins(JSON.parse(localStorage.getItem(MODEL_PINS_KEY)||'[]'));}catch{}
+    const persistPins=()=>{try{localStorage.setItem(MODEL_PINS_KEY,JSON.stringify([...modelPins].map(key=>JSON.parse(key))));}catch{}};
+
+    const modelSheetTitle=el('strong',{textContent:'Model library'});
     const modelSheetClose=el('button',{type:'button',className:'rvc-model-sheet-close',textContent:'Close'});
     modelSheetClose.setAttribute('aria-label','Close model browser');
     const modelSheetHeader=el('div',{className:'rvc-model-sheet-header'},modelSheetTitle,modelSheetClose);
     const modelSearch=el('input',{type:'search',className:'rvc-model-search',placeholder:'Search a model or provider',maxLength:100});
     modelSearch.setAttribute('aria-label','Search models and providers');
+    const modelFilter=el('select',{className:'rvc-model-provider'});modelFilter.setAttribute('aria-label','Filter by provider');
+    const allModels=el('button',{type:'button',className:'rvc-library-all',textContent:'Available'});
+    const pinnedModels=el('button',{type:'button',className:'rvc-library-pinned',textContent:'Pinned'});
+    const modelCount=el('p',{className:'rvc-library-count'});modelCount.setAttribute('role','status');
+    const modelFilterBar=el('div',{className:'rvc-library-filter'},modelFilter,
+      el('div',{className:'rvc-library-segments'},allModels,pinnedModels));
+
     const modelSheetInfo=el('p',{className:'rvc-model-sheet-info',textContent:'Only Mac-advertised free-eligible routes are selectable. Listing a route does not prove remaining quota or a completed reply.'});
     const modelRows=el('div',{className:'rvc-model-rows'});
     document.head.append(el('style',{textContent:`
@@ -367,7 +410,25 @@
 @media(max-width:760px){#rvc .rvc-model-notready{font-size:12px;padding:12px}}
 `}));
 
-    modelSheet.append(el('div',{className:'rvc-model-sheet-card'},modelSheetHeader,modelSearch,modelSheetInfo,modelRows));
+    document.head.append(el('style',{textContent:`
+#rvc .rvc-model-sheet-card{background:linear-gradient(145deg,#122e3d,#071823 60%);border-color:#426a7a;border-radius:22px;box-shadow:0 22px 60px #000a;color:#e5f6ff}
+#rvc .rvc-library-filter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:9px 0 3px;min-width:0}
+#rvc .rvc-library-filter select{min-width:0;width:100%;min-height:44px;font-size:16px!important;padding:7px 10px;border-radius:10px;background:#0b2430;border-color:#38616f}
+#rvc .rvc-library-segments{display:flex;gap:3px;background:#061821;border:1px solid #315460;border-radius:12px;padding:3px}
+#rvc .rvc-library-segments button{min-height:44px;padding:6px 11px;border:0;border-radius:8px;background:transparent;color:#a6c8d3;font-size:11px;white-space:nowrap}
+#rvc .rvc-library-segments button[aria-pressed=true]{background:#1b4350;color:#ddf8ff}
+#rvc .rvc-library-count{font-size:11px;color:#a0c6d6;margin:4px 0;line-height:1.45}
+#rvc .rvc-model-entry-row{display:flex;align-items:stretch;gap:6px;min-width:0;margin-bottom:5px}
+#rvc .rvc-model-entry-row .rvc-model-option{flex:1;min-width:0;margin:0;box-shadow:none;background:#0a222d;border-color:#315363;padding:10px 12px}
+#rvc .rvc-model-entry-row .rvc-model-option[aria-current=true]{background:#163d4c;border-color:#69becb}
+#rvc .rvc-route-pin{flex:0 0 44px;min-width:44px;min-height:44px;align-self:center;border:1px solid #315766;background:#0a222d;color:#aacbd5;border-radius:10px;font-size:22px}
+#rvc .rvc-route-pin[aria-pressed=true]{background:#1d424c;color:#e8d08b;border-color:#7d744b}
+#rvc .rvc-model-option .rvc-route-evidence{color:#b9edf3;font-weight:600}
+#rvc .rvc-library-stale{padding:8px;border:1px dashed #3a5863;border-radius:9px;display:flex;align-items:center;justify-content:space-between;gap:8px;color:#a5bbc8;font-size:11px}
+#rvc .rvc-library-stale button{min-height:44px;flex-shrink:0;padding:7px 9px;border-radius:8px}
+@media(max-width:560px){#rvc .rvc-library-filter{grid-template-columns:minmax(0,1fr);gap:5px}#rvc .rvc-library-segments button{flex:1;min-height:44px}#rvc .rvc-model-sheet-card{padding:12px!important}#rvc .rvc-model-option{font-size:13px}}
+`}));
+    modelSheet.append(el('div',{className:'rvc-model-sheet-card'},modelSheetHeader,modelSearch,modelFilterBar,modelCount,modelSheetInfo,modelRows));
     const stateLabel=el('div',{className:'rvc-state',textContent:'Checking available models…'});
     stateLabel.setAttribute('role','status');
     stateLabel.setAttribute('aria-live','polite');
@@ -528,21 +589,37 @@
     // A deliberately separate route browser keeps the chat composer uncluttered.
     // Selection is explicit and never starts inference or changes providers.
     function closeModelSheet(){
+      const wasOpen=!modelSheet.hidden;
       modelSheet.hidden=true;
       modelBrowse.setAttribute('aria-expanded','false');
       modelSearch.blur();
+      if(wasOpen&&!modelBrowse.disabled)modelBrowse.focus({preventScroll:true});
     }
     function renderModelSheet(){
       modelRows.textContent='';
-      const query=modelSearch.value.trim().toLowerCase();
-      const options=Array.from(select.options).filter(o=>o.value&&
-        (o.value.toLowerCase().includes(query)||(o.parentElement?.label||'').toLowerCase().includes(query)));
+      const src=sourceSelect.value,query=modelSearch.value.trim().toLowerCase(),usable=ready&&readySource===src&&!busy;
+      const advertised=usable?Array.from(select.options).filter(o=>o.value):[];
+      const providerName=o=>o.parentElement?.tagName==='OPTGROUP'?o.parentElement.label:'Other models';
+      const groupNames=new Set(advertised.map(providerName));
+      if(src==='omniroute')for(const [,label] of PROVIDERS)groupNames.add(label+' · Mac-advertised chat routes');
+      const previous=modelFilter.value;modelFilter.textContent='';
+      modelFilter.append(el('option',{value:'',textContent:'All providers'}));
+      for(const group of groupNames)modelFilter.append(el('option',{value:group,textContent:group.replace(' · Mac-advertised chat routes','')}));
+      modelFilter.value=groupNames.has(previous)?previous:'';
+      const availablePins=new Set(advertised.map(o=>modelPinKey(src,o.value)).filter(Boolean));
+      const sourcePins=[...modelPins].filter(key=>JSON.parse(key)[0]===src);
+      const pinCount=sourcePins.filter(key=>availablePins.has(key)).length;
+      allModels.setAttribute('aria-pressed',String(!pinnedOnly));pinnedModels.setAttribute('aria-pressed',String(pinnedOnly));
+      pinnedModels.textContent='Pinned '+pinCount;
+      const options=modelLibraryRows(advertised,{source:src,query,group:modelFilter.value,pinnedOnly,pins:modelPins,ready:usable});
+      modelCount.textContent=options.length+' of '+advertised.length+' advertised routes · '+pinCount+' pinned available';
+      if(!usable)modelCount.textContent='No routes currently verified for selection. Refresh to recheck.';
       if(!options.length){
-        modelRows.append(el('p',{className:'rvc-model-empty',textContent:sourceSelect.value==='omniroute'?'No matching local route. Refresh the optional Mac bridge.':'No cloud route available. Check the private cloud model configuration.'}));
+        modelRows.append(el('p',{className:'rvc-model-empty',textContent:pinnedOnly?'No matching pinned route is currently available.':src==='omniroute'?'No matching gateway route advertised.':'No matching current cloud route.'}));
       }
       const groups=new Map();
       for(const option of options){
-        const group=option.parentElement?.tagName==='OPTGROUP'?option.parentElement.label:'Other models';
+        const group=providerName(option);
         if(!groups.has(group)){
           const container=el('div',{className:'rvc-model-group'});
           container.append(el('h3',{textContent:group}));
@@ -551,30 +628,58 @@
         const isSelected=option.value===select.value;
         const button=el('button',{type:'button',className:'rvc-model-option',textContent:option.value});
         button.setAttribute('aria-current',String(isSelected));
-        const help=el('small',{textContent:isSelected?'Selected route':'Select this available route'});
-        button.append(help);
+        button.append(el('small',{textContent:isSelected?'Selected route':'Select this available route'}));
+        // The native catalog option already carries verified-reply/cooldown/usage evidence.
+        // Keep its exact label visible rather than replacing it with a guessed ranking.
+        if(option.textContent&&option.textContent!==option.value)
+          button.append(el('small',{className:'rvc-route-evidence',textContent:option.textContent}));
         button.append(el('small',{textContent:modelEvidenceHint(option.value)}));
         button.onclick=()=>{
+          if(busy||!ready||readySource!==src||sourceSelect.value!==src||
+             !Array.from(select.options).some(o=>o.value===option.value))return;
           select.value=option.value;
           select.dispatchEvent(new Event('change',{bubbles:true}));
           closeModelSheet();
         };
-        groups.get(group).append(button);
+        const row=el('div',{className:'rvc-model-entry-row'},button),key=modelPinKey(src,option.value);
+        if(key){
+          const starred=modelPins.has(key),pin=el('button',{type:'button',className:'rvc-route-pin',textContent:starred?'★':'☆'});
+          pin.dataset.pinKey=key;pin.setAttribute('aria-pressed',String(starred));pin.setAttribute('aria-label',(starred?'Unpin ':'Pin ')+option.value);
+          pin.onclick=()=>{
+            if(modelPins.has(key))modelPins.delete(key);
+            else {if(modelPins.size>=MODEL_PIN_LIMIT)modelPins.delete(modelPins.values().next().value);modelPins.add(key);}
+            persistPins();renderModelSheet();
+            const target=Array.from(modelRows.querySelectorAll('.rvc-route-pin')).find(b=>b.dataset.pinKey===key);
+            (target||pinnedModels).focus({preventScroll:true});
+          };row.append(pin);
+        }
+        groups.get(group).append(row);
       }
-      // All nine provider families are visible; missing routes cannot be clicked.
-      if(sourceSelect.value==='omniroute'&&!query){
+      // Keep provider families visible, never treat a missing family as callable.
+      if(src==='omniroute'&&!query&&!pinnedOnly){
         const existing=new Set(groups.keys());
         for(const [,label] of PROVIDERS){
-          if(existing.has(label+' · Mac-advertised chat routes'))continue;
+          const group=label+' · Mac-advertised chat routes';
+          if(existing.has(group)||modelFilter.value&&modelFilter.value!==group)continue;
           const section=el('div',{className:'rvc-model-group'});
           section.append(el('h3',{textContent:label}),
             el('div',{className:'rvc-model-notready',textContent:'No free-eligible route advertised. Provider access, allowance or admission needs verification.'}));
           modelRows.append(section);
         }
       }
+      if(pinnedOnly){
+        const stale=sourcePins.filter(key=>!availablePins.has(key));
+        for(const key of stale){
+          const [,id]=JSON.parse(key);
+          const remove=el('button',{type:'button',textContent:'Unpin'});remove.setAttribute('aria-label','Unpin unavailable '+id);
+          remove.onclick=()=>{modelPins.delete(key);persistPins();renderModelSheet();pinnedModels.focus({preventScroll:true});};
+          modelRows.append(el('div',{className:'rvc-library-stale'},el('span',{textContent:id+' · not currently advertised'}),remove));
+        }
+      }
     }
     modelBrowse.onclick=()=>{
-      if(busy||!ready)return;
+      if(busy)return;
+      if(librarySource!==sourceSelect.value){modelFilter.value='';pinnedOnly=false;librarySource=sourceSelect.value;}
       modelSearch.value='';
       renderModelSheet();
       modelSheet.hidden=false;
@@ -582,9 +687,19 @@
       modelSearch.focus({preventScroll:true});
     };
     modelSearch.oninput=renderModelSheet;
+    modelFilter.onchange=renderModelSheet;
+    allModels.onclick=()=>{pinnedOnly=false;renderModelSheet();};
+    pinnedModels.onclick=()=>{pinnedOnly=true;renderModelSheet();};
     modelSheetClose.onclick=closeModelSheet;
     modelSheet.onclick=e=>{if(e.target===modelSheet)closeModelSheet();};
-    modelSearch.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeModelSheet();}};
+    modelSheet.addEventListener('keydown',e=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeModelSheet();return;}
+      if(e.key!=='Tab')return;
+      const controls=Array.from(modelSheet.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled])')).filter(x=>x.getClientRects().length);
+      if(!controls.length)return;
+      if(e.shiftKey&&document.activeElement===controls[0]){e.preventDefault();controls.at(-1).focus();}
+      else if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
+    });
     const add=(cls,text,meta=null)=>{
       const n=el('div',{className:'rvc-msg '+cls});
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
@@ -632,7 +747,7 @@
       if(preserveScroll)paintChatLog(log,paint);else paint();
     };
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b||!ready;refreshButton.disabled=b;repoSelect.disabled=b;teamInput.disabled=b||sourceSelect.value!=='omniroute';
+    const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b;teamInput.disabled=b||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
     };
@@ -894,7 +1009,8 @@
       }catch{
         if(epoch!==loadEpoch||busy)return;
         ready=false;readySource=null;send.disabled=true;
-        modelBrowse.disabled=true;select.textContent='';select.append(el('option',{value:'',textContent:'No models available'}));
+        modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:'',textContent:'No models available'}));
+        modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
         stateLabel.textContent=sourceSelect.value==='omniroute'?
           'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.':
