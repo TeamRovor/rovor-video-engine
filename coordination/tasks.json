@@ -6374,6 +6374,25 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50979695258/job/157385550900"
         }
       ]
+    },
+    {
+      "id": "hud-account-windows-20261222",
+      "title": "Separate account allowance, gateway reference windows and missing quota sources in Workload",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Astra account windows 20261222",
+      "branch": "fix/hud-account-windows-20261222",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/live-quota-board.js",
+        "tests/test_hud_provider_overview_layout.cjs"
+      ],
+      "depends_on": [
+        "hud-model-usage-explorer-20261222"
+      ],
+      "updated_at": "2026-12-22T05:24:49.456Z",
+      "next_update": "After exact account scope regressions and private production readback",
+      "next_action": "Resolve cache window identity and unit mismatches, prefer authenticated account counters, and surface missing provider evidence at the existing HUD entry point.",
+      "acceptance": "No local free counter, stale RPM, monetary balance, or estimate promoted to a verified free allowance. Show authentic daily and minute units separately and explain unavailable account readings without invoking models."
     }
   ]
 }
