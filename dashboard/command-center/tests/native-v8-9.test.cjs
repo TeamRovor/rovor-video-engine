@@ -7,8 +7,9 @@ const vm=require('node:vm');
 const base=path.resolve(__dirname,'..');
 const html=fs.readFileSync(path.join(base,'native-v8-9','index.html'),'utf8');
 test('v8.9 native UI is self-contained and previous versions remain accessible',()=>{
- assert.match(html,/ROVOR DIGITAL — Interactive HUD v8\.9/);
- assert.ok(html.length>1200000,'Missing embedded visual assets');
+ assert.match(html,/<title>ROVOR DIGITAL · Command Center<\/title>/);
+ assert.ok(Buffer.byteLength(html,'utf8')<450000,'Initial HUD exceeds the reduced payload budget');
+ assert.ok((html.match(/data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/=]{1000,}/g)||[]).length>=5,'Missing self-contained, non-placeholder visual assets');
  assert.ok((html.match(/data:image\//g)||[]).length>=5);
  assert.ok(!html.includes('<div class="top-glyph"></div>'));
  assert.ok(fs.existsSync(path.join(base,'native','index.html')),'Missing v8.5 rollback');
