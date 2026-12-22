@@ -1280,6 +1280,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "hud-design-research-and-workspace-20261222": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
