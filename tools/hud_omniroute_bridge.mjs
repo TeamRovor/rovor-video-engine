@@ -173,6 +173,14 @@ export function createBridge({collect,hud,adapter,quotaAddon='',chat=null,chatAd
     if(chat&&url.pathname==='/api/chat/models'&&authenticated){
       try{return reply(res,200,JSON.stringify({models:await chat.models()}));}catch{return reply(res,503,'{"error":"models_unavailable"}');}
     }
+    // The optional loopback diagnostic serves the same read contract. This
+    // path accepts only a paired session and has no workforce permissions.
+    if(url.pathname==='/api/hud/state'&&authenticated){
+      const periods=Object.fromEntries(await Promise.all(['24h','1h','1m'].map(async period=>{
+        try{return [period,await collect(period)];}catch{return [period,null];}
+      })));
+      return reply(res,200,JSON.stringify({periods,limits:[],observed_at:new Date().toISOString()}));
+    }
     if(url.pathname==='/api/hud/omniroute'){
       const period=url.searchParams.get('period')||'24h';if(!WINDOWS[period])return reply(res,400,'{"error":"period_invalid"}');
       try{return reply(res,200,JSON.stringify(await collect(period)));}catch{return reply(res,503,'{"error":"omniroute_unavailable_or_unauthorized"}');}
