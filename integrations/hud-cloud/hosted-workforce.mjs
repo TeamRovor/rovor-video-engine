@@ -1,6 +1,7 @@
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob} from './approved-workforce.mjs';
 import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
+import {bootstrapPolicy,bootstrapMode} from './hosted-bootstrap.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -34,26 +35,26 @@ function proofRoute(p,proof,now){
  return p&&proof&&proof.route===p.route&&proof.connection_id===p.connection_id&&proof.connection_key_marker_sha256===p.connection_key_marker_sha256&&
   n(proof.observed_at)&&proof.observed_at<=now+5000&&now-proof.observed_at<=90000;
 }
-export function verifiedRoutes(env,proofs,now){
+export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
  if(!Array.isArray(proofs)||proofs.length>100)return [];
- const rules=routePolicies(env);
  return proofs.flatMap(p=>{const r=rules.find(r=>r.route===p?.route);return proofRoute(r,p,now)?[r]:[];});
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
- const eligible=verifiedRoutes(env,proofs,now);
+ const rules=routePolicies(env);
+ const eligible=verifiedRoutes(env,proofs,now,rules.length?rules:await bootstrapPolicy(db,now));
  const rows=(await db.prepare('SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=?').bind(now,jobId||'').all()).results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 export async function policyResponse(env,now=Date.now()){
- const routes=routePolicies(env);
+ const rules=routePolicies(env),routes=rules.length?rules:await bootstrapPolicy(env.DB,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>?').bind(now).all()).results||[]:[];
- return value(200,{enabled:env.ROVOR_HOSTED_WORKFORCE==='1',routes,blocked_connections:blocked.map(r=>r.connection_id)});
+ return value(200,{enabled:env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB),routes,blocked_connections:blocked.map(r=>r.connection_id)});
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
 export async function claimHosted(env,body,now=Date.now(),send=fetch){
  const db=env.DB;
  try{
-  if(env.ROVOR_HOSTED_WORKFORCE!=='1'||!await gate(db))return value(200,{job:null,state:'stopped_or_disabled'});
+  if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db))return value(200,{job:null,state:'stopped_or_disabled'});
   // Lost hosted claims never replay. Unknown execution requires owner review.
   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='uncertain',finished_at=?,error_code='hosted_claim_expired'
    WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=?)`).bind(now,now).run();
@@ -98,7 +99,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
   const db=env.DB,c=await findLease(db,body,now);
   if(!c||c.authorized_at!==null)return value(409,{authorized:false,error:'lease_expired_or_authorized'});
   const p=(await availableRoutes(db,env,[body.proof],now,c.job_id)).find(p=>p.route===c.route&&p.connection_id===c.connection_id);
-  if(env.ROVOR_HOSTED_WORKFORCE!=='1'||!await gate(db)||!p){
+  if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db)||!p){
    await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_or_admission_revoked' WHERE id=? AND state='running'`).bind(now,c.job_id).run();
    return value(200,{authorized:false,state:'stopped_or_admission_revoked'});
   }
@@ -119,7 +120,7 @@ export async function retryHosted(env,body,now=Date.now()){
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id);
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   const budget=await db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM hud_hosted_workforce_rejections WHERE rejected_at>=? AND rerouted=1) AS n`).bind(now-DAY,now-DAY).first();
-  const next=env.ROVOR_HOSTED_WORKFORCE==='1'&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<MAX_DAILY?eligible[0]:null;
+  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<MAX_DAILY?eligible[0]:null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
   const reject=db.prepare(`INSERT INTO hud_hosted_workforce_rejections(job_id,route,provider,connection_id,rejected_at,cooldown_until,rerouted)
