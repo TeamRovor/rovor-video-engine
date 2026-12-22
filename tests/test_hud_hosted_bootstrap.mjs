@@ -9,7 +9,7 @@ import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.parse('2026-12-22T08:26Z'),MODEL='google/gemma-4-31b-it:free',connection='fixture-connection',mask='sk-or-v1****1234';
 const marker=createHash('sha256').update(mask).digest('hex'),id='fixture-key-id',key='k'.repeat(48);
-const price=(overrides={})=>async(url,opt)=>{assert.equal(url,'https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints');assert(!opt.headers.Authorization);return Response.json({data:{id:MODEL,endpoints:[{model_id:MODEL,provider_name:'Google AI Studio',tag:'google-ai-studio',status:0,pricing:{prompt:'0',completion:'0',discount:0},...overrides}]}});};
+const price=(overrides={})=>async(url,opt)=>{assert.equal(url,'https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints');assert(!opt.headers.Authorization);assert.equal(opt.redirect,'manual');return Response.json({data:{id:MODEL,endpoints:[{model_id:MODEL,provider_name:'Google AI Studio',tag:'google-ai-studio',status:0,pricing:{prompt:'0',completion:'0',discount:0},...overrides}]}});};
 function setup(){const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:{changes:stmt.run(...args).changes}})};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {sqlite,DB,env:{DB,HUD_READER_TOKEN:'r'.repeat(48),HUD_WRITER_TOKEN:'w'.repeat(48)}};}
 const proof={route:BOOTSTRAP_ROUTE,connection_id:connection,connection_key_marker_sha256:marker,catalog_listed:true};
 test('exact public price and single permitted endpoint bind one private account; activation leaves STOP closed',async()=>{
@@ -30,6 +30,16 @@ test('reject paid, different provider, fake route or unverified key',async()=>{
  assert.equal((await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:false},NOW)).status,400);
  const anon=await handle(new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/hosted-worker/bootstrap',{method:'POST',body:JSON.stringify(proof)}),f.env,NOW);
  assert.equal(anon.status,401);
+});
+test('legacy Cloudflare compatibility accepts manual fetch but never follows or admits redirects',async()=>{
+ const f=setup();let calls=0;
+ const response=await prepareBootstrap(f.env,proof,NOW,async(url,opt)=>{
+  calls++;assert.equal(opt.redirect,'manual');assert.equal(opt.method,'GET');assert(!opt.headers.Authorization);
+  return new Response(null,{status:302,headers:{Location:'https://example.invalid/paid'}});
+ });
+ assert.equal(calls,1);assert.equal(response.status,409);
+ assert.equal(await bootstrapMode(f.DB),false);assert.equal((await bootstrapPolicy(f.DB,NOW)).length,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_bootstrap_route').get().n,0);
 });
 test('bootstrap distinguishes public price transport from D1 write failure without exposing details',async()=>{
  const f=setup();
