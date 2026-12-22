@@ -227,6 +227,11 @@ export async function status(db,now=Date.now(),hosted=false){
     WHERE d.created_at>=? AND d.created_at<=?
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
       WHERE j.task_id='cloud-discovery-'||d.discovery_key)`).bind(now-DISCOVERY_MAX_AGE,now).first();
+  // This read is the actual standing authorization prerequisite, not an
+  // inference from the most recent 50 visible drafts in the review desk.
+  const prior=await db.prepare(`SELECT 1 AS accepted FROM hud_cloud_workforce_jobs
+    WHERE state='needs_review' AND human_review='passed' AND actual_model=?
+    AND LENGTH(output_sha256)=64 AND reviewed_at>0 LIMIT 1`).bind(MODEL).first();
   const recurring=gate.enabled===1&&plan?.active===1&&plan.expires_at>now;
   const observed=[];
   if(gate.enabled!==1)observed.push('stop_closed');
@@ -247,12 +252,22 @@ export async function status(db,now=Date.now(),hosted=false){
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
     LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
     LEFT JOIN hud_workforce_all_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256
-    WHERE j.id NOT LIKE 'wr-%' ORDER BY j.created_at DESC LIMIT 50`).all();
+    WHERE j.id NOT LIKE 'wr-%' ORDER BY CASE
+      WHEN j.state='needs_review' AND j.human_review='not_recorded'
+       AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
+       AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 0 ELSE 1 END,
+      j.created_at DESC LIMIT 50`).all();
   return {status:200,body:{source:'existing_cloudflare_hud_gemini_workforce',
     mac_required:false,enabled:gate.enabled===1,configured_model:MODEL,
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
     hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
     recurring_execution_authorized:recurring,
+    start_readiness:{source:'read_only_private_D1',observed_at:now,
+      prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
+      queue_clear:counts.queued===0&&counts.in_flight===0,
+      review_slot_available:counts.pending_review<MAX_PENDING_REVIEWS,
+      attempt_slot_available:counts.rolling_attempts<MAX_DAILY},
+
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
