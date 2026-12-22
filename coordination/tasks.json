@@ -6783,7 +6783,7 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T21:18:30Z",
+      "updated_at": "2026-12-22T22:39:05Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
       "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
@@ -6906,7 +6906,7 @@
                 [
                   "cloud-runtime",
                   "Persistent Mac-free daemon, state and private gateway",
-                  "deployed; productive runtime unverified",
+                  "deployed; authenticated restart contact and one eligible route verified on latest pinned Railway release; productive runtime remains unverified",
                   "fresh hosted job and restart receipt without personal device"
                 ],
                 [
@@ -6936,7 +6936,7 @@
                 [
                   "policy",
                   "Role-specific least privilege, persistent STOP, no paid fallback, budget and hosting protection",
-                  "partial",
+                  "partial; existing STOP, scoped worker and durable provider retry-hint cooldown deployed; real 429 after this release not yet recorded",
                   "authorized/denied action tests and actual cloud spend boundaries"
                 ],
                 [
@@ -6953,7 +6953,7 @@
                 [
                   "tools",
                   "Controlled tool executor independent of model provider",
-                  "partial; fixed-target cloud website tool deployed and persisted actual HTTP receipt; metadata extraction limited by response size; autonomous model tool dispatch unverified",
+                  "partial; live fixed-target cloud website read and saved HTML metadata receipt verified; model-driven tool dispatch still unverified",
                   "real tool result with permission, receipt, bounded timeout and STOP"
                 ],
                 [
@@ -6983,7 +6983,7 @@
                 [
                   "website",
                   "Actual website inspection, repository edits, previews, QA, Netlify owner-approved publishing and rollback",
-                  "partial; real public website cloud HTTP 200 receipt; page exceeded bounded inspection size; previews/publishing/rollback unverified",
+                  "partial; actual private D1 inspection receipt: HTTP 200, title observed, full HTML head within bounded prefix; rendered-browser QA, preview, publishing and rollback unverified",
                   "verified preview and approved release with rollback path"
                 ],
                 [
@@ -7128,7 +7128,20 @@
             "https://www.primeintellect.ai/terms-of-service",
             "https://openrouter.ai/blog/tutorials/llm-api-rate-limits/"
           ],
-          "routing_note": "OpenRouter source metadata differentiates free-tier minute/daily cap from upstream shared pool. Current Railway worker cancels 429 body and cools entire connection; preserve bounded, allowlisted sanitized reason and reset if actually forwarded by OmniRoute, never raw messages. Same account's free tier caps apply across models; only independently verified upstream capacity can help on upstream 429. Recursive Flint and Particle free are explicitly alpha/testing, not production candidates. Do not duplicate Astra's active routing/bootstrap/lease changes."
+          "routing_note": "Current production now preserves bounded allowlisted source and Retry-After/reset if actually forwarded, lengthens durable account hold, and never guesses from error text. Pinned v3.8.55 non-streaming gateway ordinarily reconstructs errors without explicit upstream metadata. Same account's free-tier caps apply across models; only independently verified upstream capacity can help on upstream 429. Recursive Flint and Particle free are explicitly alpha/testing, not production candidates."
+        },
+        "production_20261222_2239": {
+          "observed_at": "2026-12-22T22:39:05Z",
+          "pr": 563,
+          "merge": "75c4a4730c09f24e9bbb6a54f9baf55c153748bb",
+          "protected_run": 51188180142,
+          "deploy_job": 158100480184,
+          "website_receipt": "inspected_prefix, HTTP 200, title observed, complete HTML head, private D1 receipt verified. Not full page rendering or publishing.",
+          "worker": "Same existing single Railway worker deployed exact merge, authenticated private contact and restricted bootstrap verified, one eligible route. No new paid access, route or credentials exported.",
+          "rate_limit": "Bounded allowlisted source and retry hint persisted for authorized 429; only extends durable account cooldown, never loosens eligibility. Pinned gateway can omit source; unknown stays unknown. No new real 429 after updated deployment yet.",
+          "hosted_inference": "0 matched receipts, 0 model calls and 0 pending reviews at protected release. No employee output or PR proven.",
+          "draft562_head": "8b19ad24a4f5d87ebd905daa86da39cb71a45367",
+          "draft562_gate": "Keep separate draft; static restricted credentials and exact reviewed policy not yet provisioned."
         }
       }
     }
