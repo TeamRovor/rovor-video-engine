@@ -6757,13 +6757,16 @@
         "integrations/hud-cloud/Dockerfile.railway-worker",
         "tests/test_hud_hosted_bootstrap.mjs",
         "integrations/hud-cloud/verify-cloud-workforce.mjs",
-        "tests/test_hud_native_inference_proof.mjs"
+        "tests/test_hud_native_inference_proof.mjs",
+        "integrations/hud-cloud/private-worker-secret-payload.mjs",
+        ".github/workflows/deploy-private-hud-cloudflare.yml",
+        "tests/test_hud_github_deployment.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T09:15:00Z",
-      "next_update": "Private HUD now reports authenticated fresh Railway contact, independently verified on protected D1 readback; current worker acknowledges persisted contact and STOP. Route proof refreshes only when STOP opens.",
+      "updated_at": "2026-12-22T09:33:00Z",
+      "next_update": "Extend existing auto-key bootstrap to exact multi-provider policy pool, maintain first verified route, isolate 429/price failure and scope key set rotations. Wire protected optional private policy only when independently approved; no production second route without proof.",
       "next_action": "Owner reviews pending results and arms recurring work; verify one actual hosted job with exact positive-token $0 receipt. In parallel evaluate additional independently verified hard-free provider routes, retaining one canonical dispatch pipeline and no paid fallback.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
