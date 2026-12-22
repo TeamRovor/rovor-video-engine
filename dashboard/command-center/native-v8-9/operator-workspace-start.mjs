@@ -30,6 +30,8 @@ function start(){
     return r.json();
    },
    getEngineering:()=>native.state,
+   mountChat:slot=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot)===true,
+   unmountChat:()=>window.ROVOR_HUD_CHAT?.unmountWorkspace?.(),
    openAsk:()=>{if(panel?.dataset.open==='true')return;lastAsk=document.activeElement;chat.click();},
    openNative:view=>native.open(view,document.activeElement)
   });

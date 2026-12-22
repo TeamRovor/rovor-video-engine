@@ -12,7 +12,7 @@ const js=fs.readFileSync(path.resolve(__dirname,'../dashboard/command-center/nat
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false,websiteReceipt=null,websiteInspections=0;
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
 const submittedJobs=new Map();
 const callbacks=new Map();
@@ -79,8 +79,8 @@ async function main(){
       res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:"});
       return res.end(home.replace('</head>','<style>'+css+'</style></head>'));
     }
-    if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js);}
-    if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel]});
+    if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
+    if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{transport:'hosted_omniroute',mac_required:false}:{source:'omniroute_outbound_bridge'})});
     if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-auto-free','gemini-fixture'],verified_model_count:geminiVerified?1:0,model_evidence:[{model:'gemini-fixture',verification:geminiVerified?'verified_recent_reply':'listed_unverified'}]});
     if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
     if(route==='/api/chat/models')return respond(res,{models:['@cf/meta/llama-3.1-8b-instruct','@cf/google/gemma-3-12b-it','@cf/mistralai/mistral-small-3.1-24b-instruct','groq/openai/gpt-oss-20b']});
@@ -88,6 +88,10 @@ async function main(){
     if(route==='/api/hud/omniroute')return respond(res,{snapshot_at:new Date().toISOString(),
       transport:{connection:'fresh'},connections:['gemini','groq','nvidia','mistral','cohere','sambanova',
         'cloudflare-ai','openrouter','huggingface'].map(provider=>({provider,name:provider,enabled_count:1,connection_count:1}))});
+    if(route==='/api/hud/ideas'){
+      if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();const {text}=JSON.parse(raw);ideas.push({text,state:'pending_review',created_at:Date.now()});return respond(res,{state:'pending_review',model_call_started:false},202);}
+      return respond(res,{source:'private_rovor_idea_inbox',items:ideas});
+    }
     if(route==='/api/hud/chat/submit'){submits++;
       let raw='';for await(const part of req)raw+=part.toString();
       submittedPayload=JSON.parse(raw);
@@ -188,10 +192,42 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'overview-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('document.querySelector(".rw-ask").focus();document.querySelector(".rw-ask").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector("#rvc").dataset.open==="true"'),'real native model composer '+width);
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector(".rw-ai-mount #rvc").dataset.open==="true"'),'real inline AI workspace '+width);
     assert.equal(submits,0,'opening composer must not invoke any model');
-    await evaluate(`document.querySelector('#rvc button[aria-label="Close chat"]').click();return true`);
-    await waitFor(()=>evaluate('return document.querySelector("#rvc").dataset.open==="false" && document.activeElement.classList.contains("rw-ask")'),'chat closed and focus returned');
+    await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
+    assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'omniroute');
+    assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),width===320?'':'openrouter/example:free');
+    assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),width===320);
+    assert(await evaluate('return !document.querySelector("#rvc .rvc-state").textContent.includes("Mac")'));
+    await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
+    assert(await evaluate('return !document.querySelector("#rvc .rvc-model-sheet").hidden'));
+    await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("openrouter/example:free"));route.click();return true');
+    assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'openrouter/example:free');
+    await evaluate('document.querySelector("#rvc textarea").value="Owner draft, do not send";document.querySelector("#rvc textarea").dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send');
+    assert.equal(await evaluate('return document.querySelector("#rvc .rvc-export").textContent'),'Export');
+    assert(await evaluate('return !document.querySelector("#rvc .rvc-workspace-options").hidden'));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'AI workspace width '+width);
+    if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'ai-'+width+'.png'),Buffer.from(shot.data,'base64'));}
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+    assert.equal(await evaluate('return document.querySelector("#rvc").dataset.open'),'false');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+    assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send');
+    assert.equal(submits,0,'navigation and draft preservation must never send');
+    if(width===390){
+      hostedCatalogVerified=false;
+      await evaluate('document.querySelector("#rvc .rvc-refresh").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("No hosted chat routes currently available")'),'legacy relay denied');
+      assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),true);
+      await evaluate('document.querySelector("#rvc textarea").value="Repair the real project workflow";document.querySelector("#rvc .rvc-queue-idea").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-feedback").textContent.includes("IDEA QUEUED")'),'cloud idea receipt');
+      assert.equal(ideas.length,1);
+      await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-idea-inbox").open=true;return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'saved idea readback');
+      assert.equal(submits,0,'saving idea cannot submit a model');
+      hostedCatalogVerified=true;
+    }
+
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("AI network"));b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"'),'actual network view');
     const provider='.rw .ma-row';
