@@ -7,6 +7,8 @@ const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
 // Existing deployed service-specific private host; never fall back to a public gateway.
 const OMNI='http://omniroute.railway.internal:20128';
 const PREFIX='/api/hud/workforce/hosted/';
+const SCOPED_PREFIX='/api/hud/hosted-worker/';
+const SCOPED_OPS=new Set(['policy','claim','authorize','retry','result','heartbeat','sample','draft-pr']);
 const ID=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JOB=/^[a-z0-9][a-z0-9-]{0,149}$/;
@@ -23,7 +25,14 @@ export function readConfig(env) {
  if(u.origin!==HUD||u.pathname!=='/'||u.search||u.hash||u.username||u.password)throw Error('invalid_hud_origin');
  if(env.ROVOR_AUTO_BOOTSTRAP==='1')throw Error('static_restricted_key_required');
  if(!secret(env.OMNIROUTE_MANAGEMENT_PASSWORD))throw Error('native_management_reference_required');
- if(!secret(env.HUD_WRITER_TOKEN)||!secret(env.OMNIROUTE_API_KEY)||new Set([env.HUD_WRITER_TOKEN,env.OMNIROUTE_API_KEY,env.OMNIROUTE_MANAGEMENT_PASSWORD]).size!==3)throw Error('distinct_private_tokens_required');
+ if(!['0','1',undefined].includes(env.ROVOR_SCOPED_WRITER))throw Error('invalid_scoped_writer_setting');
+ const scoped=env.ROVOR_SCOPED_WRITER==='1',consoleOrigin=env.WORKER_CONSOLE_ORIGIN||'';
+ // Existing registered companion authentication is narrower than the general
+ // HUD writer. Static inference key is still required; this never mints keys.
+ if(scoped&&(!TOKEN.test(env.WORKER_CONSOLE_SECRET||'')||
+    !/^https:\/\/[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.up\.railway\.app$/.test(consoleOrigin)))throw Error('private_console_reference_required');
+ const writer=scoped?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN;
+ if(!secret(writer)||!secret(env.OMNIROUTE_API_KEY)||new Set([writer,env.OMNIROUTE_API_KEY,env.OMNIROUTE_MANAGEMENT_PASSWORD]).size!==3)throw Error('distinct_private_tokens_required');
  const poll=Number(env.POLL_INTERVAL_MS||10000);
  if(!Number.isInteger(poll)||poll<10000||poll>30000)throw Error('invalid_poll_interval');
  if(!CONNECTION.test(env.OMNIROUTE_API_KEY_ID||''))throw Error('restricted_key_id_required');
@@ -31,7 +40,7 @@ export function readConfig(env) {
  const routes=usePolicy?[]:(env.ALLOWED_ROUTES||'').split(',').map(s=>s.trim()).filter(Boolean);
  if(!usePolicy&&(!routes.length||routes.length>100||new Set(routes).size!==routes.length||routes.some(r=>!ID.test(r)||!PROVIDERS.has(r.split('/')[0])||!r.includes('/')||/(?:^|\/)auto(?:\/|$)/i.test(r))))throw Error('exact_allowed_routes_required');
  if(!['0','1',undefined].includes(env.AUTO_FALLBACK))throw Error('invalid_fallback_setting');
- return {hud:u.origin,writer:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',env};
+ return {hud:u.origin,writer,scoped,consoleOrigin,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',env};
 }
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');
@@ -87,7 +96,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
  const cooldown=new Map();
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const hud=(path,body)=>{
-  return send(config.hud+path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let target=path;
+  if(config.scoped){
+   const op=path.startsWith(PREFIX)?path.slice(PREFIX.length):'';
+   if(!SCOPED_OPS.has(op))throw Error('scoped_writer_operation_denied');
+   target=SCOPED_PREFIX+op;
+  }
+  return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+config.writer,
+   'Content-Type':'application/json',...(config.scoped?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
  async function rpc(path,body){
   const response=await hud(path,body);
@@ -96,7 +112,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
  }
  const native=(path,body,extra={},timeout=10000)=>send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+config.key,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
  async function management(path,method='GET',body){
-  const origin=OMNI,forward={};
+  const origin=config.scoped?config.consoleOrigin:OMNI,forward=config.scoped?{'X-Forwarded-Proto':'https','X-Forwarded-Host':new URL(origin).host}:{};
   if(!cookie||clock()-cookieAt>600000){
    const login=await send(OMNI+'/api/auth/login',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json',Origin:origin,...forward},body:JSON.stringify({password:config.password})});
    cookie=login.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');await login.body?.cancel();
@@ -164,6 +180,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   return members.has(r.route)&&await currentFreePrice(r);
  }
  async function publish(){
+  if(config.scoped)return; // employee-only companion: no arbitrary chat bridge
   const models=[...routes.values()].filter(r=>combo(r)==='rovor-prod-free'&&r.provider!=='gemini'&&r.private_chat_verified===true).map(r=>r.route);
   const d=await rpc('/api/hud/chat/bridge',{models});
   if(!d.accepted||d.count!==models.length)throw Error('bridge_unconfirmed');
@@ -283,7 +300,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
   heldUntil=clock()+120000;return 'employee_rotation_exhausted';
  }
  async function chat(){
-  if(!routes.size)return 'idle';
+  if(config.scoped||!routes.size)return 'idle';
   let result;try{result=await rpc('/api/hud/chat/claim',{});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   if(result?.job===null)return 'idle';
   const j=result?.job;

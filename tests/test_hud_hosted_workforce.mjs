@@ -14,15 +14,27 @@ const rule={free_plan:true,private_chat_verified:true,connection_key_marker_sha2
 const rule2={free_plan:true,neuron_hard_cap:10000,connection_key_marker_sha256:markerHash,route:'cloudflare-ai/@cf/example',provider:'cloudflare-ai',actual_model:'@cf/example',connection_id:'test-connection-2',hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
 const prompt='Draft a bounded public engineering research plan.';
 const proof=(r=rule,now=NOW)=>({route:r.route,connection_id:r.connection_id,connection_key_marker_sha256:markerHash,observed_at:now});
-function setup(){
+function setup(scoped=false){
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},async first(){return stmt.get(...args)??null;},async all(){return{results:stmt.all(...args)};},async run(){return{meta:{changes:Number(stmt.run(...args).changes)}};}};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
  const env={DB,HUD_WRITER_TOKEN:writer,HUD_READER_TOKEN:reader,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([rule,rule2])};
  let now=NOW,remaining=200,secondRemaining=1000,posts=[],fault=null;
+ const companionSecret='a'.repeat(64),consoleOrigin='https://test-owner-console.up.railway.app',companionOps=[];
  const request=(path,body={},auth=writer)=>handle(new Request(HUD+path,{method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(body)}),env,now);
  const enqueue=async(i)=>{const id='gc-hosted-test-'+i;const r=await intake(DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id,task_id:'hosted-test-'+i,employee:'Hank',kind:'research',title:'Bounded test job',prompt,source_commit:'a'.repeat(40),data_class:'public_repository'}},now);assert.equal(r.status,201);return id;};
  const send=async(url,opts)=>{
-  if(url.startsWith(HUD)){assert.equal(opts.headers.Authorization,'Bearer '+writer);if(fault==='lost-result'&&url.endsWith('/hosted/result'))throw Error('lost');return handle(new Request(url,opts),env,now);}
+  if(url.startsWith(HUD)){
+   if(scoped){
+    assert.equal(opts.headers.Authorization,'Bearer '+companionSecret);
+    assert.equal(opts.headers['X-ROVOR-Console-Origin'],consoleOrigin);
+    const prefix=HUD+'/api/hud/hosted-worker/';assert(url.startsWith(prefix));
+    const op=url.slice(prefix.length);assert(['policy','claim','authorize','retry','result','heartbeat','sample','draft-pr'].includes(op));
+    companionOps.push(op);
+    // Emulate the authenticated Cloudflare adapter; its writer token remains server-side.
+    return handle(new Request(HUD+'/api/hud/workforce/hosted/'+op,{...opts,headers:{Authorization:'Bearer '+writer,'Content-Type':'application/json'}}),env,now);
+   }
+   assert.equal(opts.headers.Authorization,'Bearer '+writer);if(fault==='lost-result'&&url.endsWith('/hosted/result'))throw Error('lost');return handle(new Request(url,opts),env,now);
+  }
   assert(url.startsWith(OMNI));const path=url.slice(OMNI.length);
   if(path==='/api/auth/login')return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=only-in-test; Path=/'}});
   if(path==='/api/keys/test-key-id')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[rule.route,rule2.route],allowedConnections:[rule.connection_id,rule2.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:['rovor-prod-free'],forcedModel:null,scopes:['inference']});
@@ -41,8 +53,8 @@ function setup(){
   const headers={'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':fault==='cost'?'0.0000000001':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-'+posts.length};
   return Response.json({model:r.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Concrete review draft'}}]},{headers});
  };
- const conf=readConfig({PRIVATE_HUD_ORIGIN:HUD,HUD_WRITER_TOKEN:writer,OMNIROUTE_API_KEY:key,OMNIROUTE_MANAGEMENT_PASSWORD:password,OMNIROUTE_API_KEY_ID:'test-key-id',ALLOWED_ROUTES:rule.route+','+rule2.route,AUTO_FALLBACK:'1'});
- const worker=createWorker(conf,{send,clock:()=>now});return{DB,sqlite,env,enqueue,request,worker,posts,setNow:v=>now=v,setRemaining:v=>remaining=v,setSecond:v=>secondRemaining=v,setFault:v=>fault=v};
+ const conf=readConfig({PRIVATE_HUD_ORIGIN:HUD,...(scoped?{ROVOR_SCOPED_WRITER:'1',WORKER_CONSOLE_SECRET:companionSecret,WORKER_CONSOLE_ORIGIN:consoleOrigin}:{HUD_WRITER_TOKEN:writer}),OMNIROUTE_API_KEY:key,OMNIROUTE_MANAGEMENT_PASSWORD:password,OMNIROUTE_API_KEY_ID:'test-key-id',ALLOWED_ROUTES:rule.route+','+rule2.route,AUTO_FALLBACK:'1'});
+ const worker=createWorker(conf,{send,clock:()=>now});return{DB,sqlite,env,enqueue,request,worker,posts,companionOps,setNow:v=>now=v,setRemaining:v=>remaining=v,setSecond:v=>secondRemaining=v,setFault:v=>fault=v};
 }
 const path='/api/hud/workforce/hosted/';
 test('persistent worker renews connection identity without quota or hourly config reset; both transports use actual D1',async()=>{
@@ -131,6 +143,22 @@ test('unapproved plans, paid suffixes and cross-lane combo members are refused',
  h.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([rule,{...rule,route:'groq/other',actual_model:'other',connection_id:'foreign-account'}]);
  assert.deepEqual((await(await h.request(path+'policy')).json()).routes,[]);
 });
+test('static restricted employee worker can use existing scoped companion without a general writer token',async()=>{
+ const f=setup(true),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ assert.equal((await f.worker.runOnce()).state,'employee_complete');
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'needs_review');
+ assert(f.companionOps.includes('policy')&&f.companionOps.includes('claim')&&f.companionOps.includes('authorize')&&f.companionOps.includes('heartbeat')&&f.companionOps.includes('result'));
+ assert.deepEqual(f.posts,[rule.route]);
+ const noStatic={ROVOR_SCOPED_WRITER:'1',WORKER_CONSOLE_SECRET:'a'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://test-owner-console.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:password,OMNIROUTE_API_KEY_ID:'test-key-id'};
+ assert.throws(()=>readConfig(noStatic),/distinct_private_tokens_required/);
+ assert.throws(()=>readConfig({...noStatic,OMNIROUTE_API_KEY:key,WORKER_CONSOLE_ORIGIN:'https://other.example'}),/private_console_reference_required/);
+ // Bad companion authentication cannot reach heartbeat, sampling, draft PR, chat or STOP.
+ for(const op of ['heartbeat','sample','draft-pr','chat','control']){
+  const denied=await handle(new Request(HUD+'/api/hud/hosted-worker/'+op,{method:'POST',headers:{Authorization:'Bearer '+'a'.repeat(64),'X-ROVOR-Console-Origin':'https://test-owner-console.up.railway.app','Content-Type':'application/json'},body:'{}'}),f.env,NOW);
+  assert.equal(denied.status,401);
+ }
+});
+
 test('OpenRouter public price verification pins exact upstream and rejects other eligible variants',async()=>{
  const r={provider:'openrouter',route:'openrouter/prime-intellect/intellect-4:free',actual_model:'prime-intellect/intellect-4:free',openrouter_upstream_tag:'primeintellect/mxfp8'};
  const ep={model_id:r.actual_model,tag:r.openrouter_upstream_tag,status:0,pricing:{prompt:'0',completion:'0',discount:0}};

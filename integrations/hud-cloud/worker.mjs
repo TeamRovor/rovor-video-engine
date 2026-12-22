@@ -492,7 +492,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         const inner=new Request(url.origin+'/api/hud/workforce/tools/website-inspect',{method:'POST',headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
         return await handle(inner,env,now,fetcher);
       }
-      const allowed=new Set(['policy','claim','authorize','retry','result']);
+      // Only static-worker operations on existing owner-approved job rows.
+      // Never proxy writer controls, intake, chat, arbitrary URLs or credentials.
+      const allowed=new Set(['policy','claim','authorize','retry','result','heartbeat','sample','draft-pr']);
       if(!allowed.has(op))return response(404,{error:'unknown_private_worker_operation'});
       const inner=new Request(url.origin+'/api/hud/workforce/hosted/'+op,{method:'POST',
         headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
