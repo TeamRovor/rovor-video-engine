@@ -1,3 +1,4 @@
+import './test_hud_hosted_model_usage.mjs'; // Keep hosted evidence checks in the protected HUD release suite.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -515,7 +516,7 @@ test('native hosted usage is same private read boundary, sanitized and no gatewa
  for(const token of [null,WRITER])assert.equal((await handle(request(route,{token}),env,NOW)).status,401);
  const empty=await handle(request(route),env,NOW);
  assert.equal(empty.status,200);assert.equal(empty.headers.get('cache-control'),'no-store');
- assert.deepEqual(await empty.json(),{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:null,providers:[]});
+ assert.deepEqual(await empty.json(),{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:null,providers:[],model_details:[]});
  const raw={at:NOW-1000,rows:[{provider:'groq',calls:3,ok:2,tokens:13,private_id:'do-not-return',limits:[{key:'requests_per_day',total:20,left:19,used:1,reset:null,currency:null,secret:'hidden'}]}]};
  await env.DB.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?)').bind(raw.at,JSON.stringify(raw)).run();
  const read=await handle(request(route),env,NOW);

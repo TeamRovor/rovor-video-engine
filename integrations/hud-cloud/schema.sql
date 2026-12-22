@@ -311,3 +311,12 @@ CREATE TABLE IF NOT EXISTS hud_omni_import (
 CREATE TABLE IF NOT EXISTS hud_omni_hosted (
  id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL, report TEXT NOT NULL
 );
+
+-- Sanitized per-provider saved catalog and reconciled retained model totals.
+CREATE TABLE IF NOT EXISTS hud_omni_models (
+ provider TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, report TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS hud_omni_model_catalog_parts (
+ provider TEXT NOT NULL,part INTEGER NOT NULL,observed_at INTEGER NOT NULL,report TEXT NOT NULL,PRIMARY KEY(provider,part)
+);
