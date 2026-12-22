@@ -6496,6 +6496,24 @@
       "next_update": "After owner-only launch checks and deployment readback",
       "next_action": "Connect a privately networked pinned gateway to an authenticated launch from the existing Workload view. Keep provider migration, workforce authorization and inference separate.",
       "acceptance": "Owner-only expiring access with fixed destination and one-use redemption, anonymous and reader denial, no model proxy or provider-key disclosure, native runtime health check and ordered off-device handoff."
+    },
+    {
+      "id": "hud-model-library-20261222",
+      "title": "Make Ask ROVOR model browser usable at large catalog size",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot model library 20261222",
+      "branch": "feat/hud-model-library-20261222",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/hud-chat.js",
+        "tests/test_hud_chat_mobile.mjs",
+        "tests/test_hud_chat_browser.cjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-22T06:05:54.548997Z",
+      "next_update": "After mobile/desktop actual model picker test and protected release",
+      "next_action": "Show real catalog evidence in model picker rather than only IDs, add provider/source filter, local bounded pinning and precise availability, without changing eligible routes or sending requests. Astra's separate private hosted gateway claim untouched.",
+      "acceptance": "Exact provider filter, searchable current catalog, pinned routes persist locally by source only, stale pins cannot be selected, real reported evidence survives label rendering, keyboard/touch usable; no inference, admission, quota, subscription, or credentials changes. Test mocked source catalog and protected deployment."
     }
   ]
 }
