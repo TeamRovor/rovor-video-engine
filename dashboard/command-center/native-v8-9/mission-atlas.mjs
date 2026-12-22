@@ -105,6 +105,19 @@ export function deriveHostedAtlas(report,now=Date.now()){
         state:!item?'unknown':item.attempts===0?'zero':'recorded'};
     })};
 }
+/** Only recent, consistent provider-reported account balances are displayed as
+ * available usage. Estimated Cloudflare neurons and expired readings are not
+ * exact allowance. A null reset is valid when the provider does not supply it. */
+export function measuredHostedLimits(model,now=Date.now()){
+ if(model?.source!=='hosted_omniroute_saved_usage'||model.fresh!==true||!Array.isArray(model.rows)||
+    !Number.isSafeInteger(model.observedAt)||model.observedAt>now||now-model.observedAt>900000)return [];
+ return model.rows.flatMap(r=>r.limits.filter(q=>
+   (q.label==='Requests / day'||q.label==='Tokens / minute'||q.label==='API budget')&&
+   [q.used,q.total,q.left].every(n=>Number.isFinite(n)&&n>=0)&&q.total>0&&q.used<=q.total&&q.left<=q.total&&
+   (q.currency?Math.abs(q.used+q.left-q.total)<0.000001:[q.used,q.total,q.left].every(Number.isSafeInteger)&&q.used+q.left===q.total)&&
+   (q.reset===null||Number.isSafeInteger(q.reset)&&q.reset>now)
+ ).map(q=>({provider:r.id,name:r.label,observedAt:model.observedAt,...q})));
+}
 export function atlasProvider(model,id){
   return model.rows.find(p=>p.id===id)||model.rows[0]||null;
 }
@@ -166,9 +179,9 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     plot.append(button);nodes.set(p.id,{button,count});
     const row=element(doc,'button','ma-row');row.type='button';row.append(element(doc,'span','ma-row-name',p.label));
     const status=element(doc,'small','ma-row-status','No fresh evidence'),amount=element(doc,'strong','ma-row-count','—');
-    const allowance=element(doc,'small','ma-row-allowance','Allowance unknown');row.append(status,amount,allowance);row.setAttribute('aria-pressed','false');row.addEventListener('click',()=>select(p.id));list.append(row);listNodes.set(p.id,{row,status,amount,allowance});
+    const allowance=element(doc,'small','ma-row-allowance');allowance.hidden=true;row.append(status,amount,allowance);row.setAttribute('aria-pressed','false');row.addEventListener('click',()=>select(p.id));list.append(row);listNodes.set(p.id,{row,status,amount,allowance});
   }
-  const legend=element(doc,'p','ma-legend','Lines represent recorded model calls, not reachability, quota or live execution. — means unknown.');
+  const legend=element(doc,'p','ma-legend','Lines represent recorded calls only. Connections without recorded calls have no numeric label.');
   root.append(title,plot,legend,list);
   let current=unknown(),selected=PROVIDERS[0].id;
   let details=null;
@@ -212,12 +225,12 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     details.modelList.replaceChildren();
     details.modelMeta.textContent=modelTab==='logged'?
       (u===null?'Exact model usage unavailable.':u.length?'Recorded models · per-model allowance unknown.':'No retained model calls at this reading.'):
-      (c===null?'Hosted catalog unavailable.':c.models.length+' of '+c.reported+' listed routes'+(c.complete?'':' · partial')+' · not verified entitlement or free allowance.');
+      (c===null?'Hosted catalog unavailable.':c.models.length+' of '+c.reported+' listed routes'+(c.complete?'':' · partial')+' · listed routes do not establish model allowance or entitlement.');
     if(found.length===0&&query)details.modelList.append(element(doc,'p','ma-model-note','No matching model in this reading.'));
     for(const m of found.slice(0,modelLimit)){
       const item=element(doc,'div','ma-model-item'),id=element(doc,'strong','',m.id);
       const desc=modelTab==='logged'?showCount(m.calls)+' calls · '+showCount(m.ok)+' 2xx · '+showCount(m.input_tokens)+' in / '+showCount(m.output_tokens)+' out':
-        (m.free_tag?'Free-tagged · unverified':'Listed · unverified')+' · model allowance unknown';
+        (m.free_tag?'Free-tagged · unverified':'Listed · unverified');
       item.append(id,element(doc,'small','',desc));details.modelList.append(item);
     }
     details.more.hidden=found.length<=modelLimit;
@@ -231,8 +244,9 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       const node=nodes.get(row.id),entry=listNodes.get(row.id),edge=lines.get(row.id),isSelected=row.id===selected;
       for(const b of [node.button,entry.row]){b.dataset.state=row.state;b.setAttribute('aria-pressed',String(isSelected));
         b.setAttribute('aria-label',row.label+', '+(row.attempts===null?'unknown logged calls':showCount(row.attempts)+' logged calls')+', show details');}
-      node.count.textContent=showCount(row.attempts);entry.amount.textContent=showCount(row.attempts);entry.status.textContent=stateText(row);
-      entry.allowance.textContent=row.limits.length?row.limits.map(q=>(!current.fresh||q.expired?'Dated: ':'')+q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+' '+q.label+(q.currency?' '+q.currency:'')+' left').join(' · '):'Allowance unknown';
+      node.count.textContent=row.attempts===null?'':showCount(row.attempts);entry.amount.textContent=node.count.textContent;node.count.hidden=entry.amount.hidden=row.attempts===null;entry.status.textContent=stateText(row);
+      const measured=measuredHostedLimits(current,now()).filter(q=>q.provider===row.id);
+      entry.allowance.hidden=!measured.length;entry.allowance.textContent=measured.map(q=>q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+' '+q.label+(q.currency?' '+q.currency:'')+' left').join(' · ');
       edge.dataset.state=row.state;edge.dataset.selected=String(isSelected);edge.setAttribute('stroke-width',edgeWidth(row,current));
       edge.setAttribute('stroke-dasharray',row.state==='unknown'?'4 7':row.state==='zero'?'2 9':'none');
     }
@@ -243,9 +257,10 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       details.attempts.textContent=showCount(row.attempts);details.successes.textContent=showCount(row.successes);details.tokens.textContent=showCount(row.tokens);
       details.rate.textContent=row.attempts>0?(row.successes/row.attempts*100).toFixed(1)+'%':'—';
       details.share.textContent=row.share===null?'—':(row.share*100).toFixed(1)+'%';
+      for(const [stat,value] of [[details.attempts,row.attempts],[details.successes,row.successes],[details.tokens,row.tokens],[details.rate,row.attempts>0?row.successes:null],[details.share,row.share]])stat.parentElement.hidden=value===null;
       details.allowances.replaceChildren();
-      if(!row.limits.length)details.allowances.append(element(doc,'p','ma-limit-unknown','Account allowance unavailable'));
-      for(const q of row.limits){
+      const measured=measuredHostedLimits(current,now()).filter(q=>q.provider===row.id);details.allowances.hidden=!measured.length;
+      for(const q of measured){
         const wrap=element(doc,'div','ma-limit'),title=element(doc,'span','ma-limit-label',q.label);
         const num=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
         const value=element(doc,'strong','ma-limit-value',num(q.left)+' / '+num(q.total)+(q.currency?' '+q.currency:'')+' left');

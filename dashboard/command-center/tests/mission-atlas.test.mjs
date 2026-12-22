@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {deriveAtlas,deriveHostedAtlas,edgeWidth,atlasProvider,PROVIDERS,nodePosition} from '../native-v8-9/mission-atlas.mjs';
+import {deriveAtlas,deriveHostedAtlas,measuredHostedLimits,edgeWidth,atlasProvider,PROVIDERS,nodePosition} from '../native-v8-9/mission-atlas.mjs';
 const now=Date.parse('2026-12-22T06:00:00Z');
 function fixture(coverage='complete'){return {observed_at:now-500,coverage,providers:PROVIDERS.map((p,i)=>({id:p.id,configured:true,attempts:i,successes:Math.floor(i/2)}))}}
 test('complete log gives exact volume and valid share; zero is measured separately',()=>{const m=deriveAtlas(fixture(),now);assert.equal(m.attempts,36);assert.equal(m.active,8);assert.equal(m.rows[0].state,'zero');assert.equal(m.rows[0].share,0);assert.equal(m.rows[8].attempts,8);assert.equal(m.rows[8].share,8/36);assert.equal(m.rows[8].successes,4);assert.equal(m.fresh,true);assert(edgeWidth(m.rows[8],m)>edgeWidth(m.rows[0],m));});
@@ -40,4 +40,15 @@ test('hosted detail is attached only to matching provider observation, exact log
  assert.equal(atlasProvider(deriveHostedAtlas({...report,model_details:[{...report.model_details[0],at:now-1}]},now),'groq').catalog,null);
  const bad={...report.model_details[0],usage:{coverage:'complete',models:[]}};
  assert.equal(atlasProvider(deriveHostedAtlas({...report,model_details:[bad]},now),'groq').modelUsage,null);
+});
+
+test('exact allowances exclude stale, expired, inconsistent and estimated balances',()=>{
+ const q={key:'requests_per_day',total:50,left:36,used:14,reset:null,currency:null};
+ const report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now,
+ providers:[{provider:'groq',calls:14,ok:0,tokens:0,limits:[q,{...q,key:'tokens_per_minute',left:37}]},{provider:'cloudflare-ai',calls:0,ok:0,tokens:0,limits:[{...q,key:'neurons'}]}]};
+ const measured=measuredHostedLimits(deriveHostedAtlas(report,now),now);
+ assert.equal(measured.length,1);assert.equal(measured[0].left,36);
+ assert.equal(measuredHostedLimits(deriveHostedAtlas(report,now+900001),now+900001).length,0);
+ const expired={...report,providers:[{...report.providers[0],limits:[{...q,reset:now}]}]};
+ assert.equal(measuredHostedLimits(deriveHostedAtlas(expired,now),now).length,0);
 });

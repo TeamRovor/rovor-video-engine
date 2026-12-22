@@ -162,7 +162,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
     assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
-    assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("1/9")'));
+    assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Verified account limits")'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),5);
     assert(await evaluate('return document.querySelector(".rw-attention").getBoundingClientRect().top<document.querySelector(".rw-command").getBoundingClientRect().top'));
@@ -185,19 +185,23 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("AI network"));b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"'),'actual network view');
     const provider='.rw .ma-row';
-    assert(await evaluate('return document.querySelector("[data-view-section=network] h2").textContent.includes("Manage your AI providers")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=network] h2").textContent.includes("Verified usage")'));
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
+    assert(await evaluate('return document.querySelector(".rw-measured-value").textContent.includes("16 / 20")'));
+    assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),false);
+    await evaluate('document.querySelector(".rw-connection-directory summary").click();return true');
     await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
     await evaluate('const b=[...document.querySelectorAll(".rw-actions button")].find(x=>x.textContent.includes("Search hosted model catalog"));b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".ma-model-details").open'),true);
     await evaluate('const field=document.querySelector(".ma-model-search");field.value="high";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("gr/model-a-high")&&document.querySelectorAll(".ma-model-item").length===1'));
-    assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("model allowance unknown")'));
+    assert(await evaluate('return document.querySelector(".ma-model-meta").textContent.includes("do not establish model allowance")'));
     await evaluate('const tab=[...document.querySelectorAll(".ma-model-tab")].find(b=>b.textContent==="Logged usage");tab.click();return true');
     assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("3 in / 6 out")'));
     await evaluate('document.querySelector(".ma-model-details").open=false;return true');
     await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="List");b.click();return true');
-    assert(await evaluate('return [...document.querySelectorAll(".ma-row-allowance")].some(x=>x.textContent.includes("16 / 20"))'));
+    assert(await evaluate('return [...document.querySelectorAll(".ma-row-allowance")].some(x=>!x.hidden&&x.textContent.includes("16 / 20"))'));
     if(width>350)await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="Network");b.click();return true');
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'network-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');

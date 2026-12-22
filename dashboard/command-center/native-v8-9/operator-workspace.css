@@ -268,3 +268,18 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
  .rw .rw-quick small{font-size:11px}
  .rw .rw-secondary-apps .rw-app-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Exact capacity only; connections are a secondary directory, not quota tiles. */
+.rw-measured-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px}
+.rw-measured{display:flex;flex-direction:column;gap:9px;min-width:0;background:#0c1826;border:1px solid #344e65;border-radius:13px;padding:17px}
+.rw-measured h3{font-size:14px;color:var(--rw-sub);font-weight:650;margin:0}
+.rw-measured-value{font-size:clamp(24px,3vw,34px);font-weight:640;letter-spacing:-.04em;overflow-wrap:anywhere}
+.rw-measured-meter{width:100%;height:12px;accent-color:#95dfff}
+.rw-measured-meter::-webkit-meter-optimum-value{background:#95dfff}
+.rw-measured-meter::-webkit-meter-bar{border:0;background:#2c4054}
+.rw-connection-directory{border:1px solid #293d4f;border-radius:14px;padding:12px;background:#101b28;min-width:0}
+.rw-connection-directory>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:650;color:#c9e3f4;gap:8px}
+.rw-connection-directory>summary::after{content:'＋';margin-left:auto}
+.rw-connection-directory[open]>summary::after{content:'−'}
+.rw-connection-directory[open]>.rw-card,.rw-connection-directory[open]>.rw-atlas-layout,.rw-connection-directory[open]>.rw-net-summary,.rw-connection-directory[open]>.rw-actions{margin-top:12px}
+.rw-measured-list:empty{display:none}
