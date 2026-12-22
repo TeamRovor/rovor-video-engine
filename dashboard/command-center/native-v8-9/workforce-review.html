@@ -79,6 +79,10 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 .catalog-card small{font-size:11px;color:#a9c8dd;line-height:1.5;margin-top:5px}
 @media(max-width:700px){.catalog-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:420px){.catalog-grid{grid-template-columns:1fr}}
+
+.execution-panel{margin:20px 0 22px;padding:18px clamp(14px,3vw,22px);border:1px solid #376789;border-radius:18px;background:linear-gradient(145deg,#102c42,#0a1b2e 70%);box-shadow:0 10px 32px #0003}
+.execution-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}.execution-eyebrow{font-size:11px;font-weight:750;letter-spacing:.12em;color:#97cbe7;margin:0 0 6px;text-transform:uppercase}.execution-heading h2{font-size:20px;font-weight:750;letter-spacing:-.02em}.execution-copy{color:var(--quiet);font-size:13px;line-height:1.55;margin:8px 0}.execution-status{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;margin:15px 0 8px}.execution-status>div{padding:12px;border-radius:12px;background:#071b2a;border:1px solid #31536b;min-width:0}.execution-status strong,.execution-status small{display:block;overflow-wrap:anywhere}.execution-status strong{font-size:17px;color:#e8f7ff;letter-spacing:.01em}.execution-status small{font-size:12px;color:var(--quiet);line-height:1.45;margin-top:6px}.execution-actions{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 8px;align-items:center}.execution-actions button{min-height:48px;border-radius:12px;padding:11px 17px;font-weight:750;font-size:14px}.execution-actions .primary-start{background:#91d9f8;color:#092135;border:1px solid #b9eaff}.execution-actions .quick-stop{background:#372532;border:1px solid #a75c72}.execution-actions a{font-size:13px;color:var(--cyan);font-weight:650;padding:8px 0}.execution-note{color:#e0f2ff;font-size:14px;line-height:1.55;margin:8px 0}.execution-limit{margin:10px 0 0;border-top:1px solid #31536b;padding-top:10px;color:var(--quiet);font-size:12px;line-height:1.55}.execution-panel [role=status]:empty{display:none}
+@media(max-width:560px){.execution-panel{margin:14px 0 18px;padding:14px}.execution-status{grid-template-columns:minmax(0,1fr);gap:8px}.execution-status>div{padding:11px}.execution-actions{gap:8px}.execution-actions button{flex:1 1 100%}.execution-actions a{min-height:44px;display:flex;align-items:center}.execution-heading h2{font-size:19px}}
 </style>
 <script type="module" src="/workforce-review.js"></script>
 </head>
@@ -94,11 +98,22 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
  <div><strong id="stop-state">—</strong><span>Workforce</span></div>
 </section>
 <p id="inbox-guidance" class="inbox-guidance">Loading your review queue…</p>
-<div class="quick-controls" aria-label="Workforce quick controls">
- <button id="owner-stop" class="quick-stop" disabled>STOP workforce</button>
- <a id="stop-fallback" href="https://github.com/TeamRovor/rovor-video-engine/actions/workflows/cloud-gemini-workforce.yml" rel="noreferrer">STOP via GitHub</a>
- <span id="quick-control-note">Checking control access…</span>
-</div>
+<section class="execution-panel" aria-label="Cloud workforce controls">
+ <div class="execution-heading"><div><p class="execution-eyebrow">Cloud execution</p><h2>Workforce control</h2></div><p id="owner-session" class="metadata" role="status">Checking owner access…</p></div>
+ <div class="execution-status">
+  <div><strong id="native-clock">—</strong><small id="native-detail">Checking private worker contact</small></div>
+  <div><strong id="standing-state">—</strong><small>Seven-day recurring authorization</small></div>
+ </div>
+ <p id="quick-control-note" class="execution-note" role="status">Checking the real queue and control access…</p>
+ <div class="execution-actions">
+  <button id="owner-start" class="primary-start" disabled>Start recurring workforce</button>
+  <button id="owner-stop" class="quick-stop" disabled>STOP workforce</button>
+  <a id="owner-sign-in" href="/login?next=%2Fworkforce-review.html" hidden>Verify owner access</a>
+  <a id="stop-fallback" href="https://github.com/TeamRovor/rovor-video-engine/actions/workflows/cloud-gemini-workforce.yml" rel="noreferrer" hidden>STOP via GitHub</a>
+ </div>
+ <p id="owner-action-status" class="execution-note" role="status" aria-live="polite"></p>
+ <p class="execution-limit">Start authorizes seven days of bounded work, up to three attempts per rolling day. Three waiting reviews pause dispatch. STOP blocks new claims. Free-route eligibility is still checked before every job.</p>
+</section>
 <details class="technical-panel" id="cloud-provider-catalog">
 <summary>Nine-provider cloud checks · <span id="cloud-provider-summary">Checking…</span></summary>
 <p class="metadata">These are real catalog observations, not verified Free-tier inference or quotas. Checks run on the existing Cloudflare clock without a Mac.</p>
@@ -118,22 +133,16 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 <h2>First autonomous GitHub draft PR</h2>
 <div id="first-pr-state" role="status" aria-live="polite">Checking protected GitHub permissions and saved jobs…</div>
 <p class="metadata">The owner selects a permitted source excerpt and improvement → ROVOR generates one proposal using an admitted free model → you review and PASS or FAIL the exact proposal → you separately authorize a single <strong>draft PR</strong>. No automatic merge or release.</p>
-<p class="metadata"><a href="/login?next=%2Fworkforce-review.html">Sign in with the separate owner key</a> to prepare a source task. No keys are sent to the AI.</p>
+<p class="metadata"><a href="/login?next=%2Fworkforce-review.html">Verify owner access</a> to prepare a source task. No keys are sent to the AI.</p>
 </section>
 <details class="technical-panel"><summary>Workforce status &amp; advanced controls</summary>
 <section class="status-grid" aria-label="Private workforce summary">
-<div class="stat"><strong id="native-clock" class="compact">—</strong><small id="native-detail">Last actual native cron event</small></div>
-<div class="stat"><strong id="standing-state" class="compact">—</strong><small>Seven-day recurring approval</small></div>
 <div class="stat"><strong id="github-discovery-state" class="compact">—</strong><small id="github-discovery-detail">Independent GitHub App · native clock</small></div>
 </section>
 <section class="job" aria-label="Private owner controls">
-<h2>Owner controls</h2>
-<p id="owner-session" class="metadata" role="status">Checking owner session…</p>
+<h2>GitHub delivery access</h2>
 <p id="github-patch-readiness" class="metadata" role="status">Checking employee GitHub draft-PR access…</p>
-<p class="metadata">Start lets ROVOR look for new work for seven days. It can attempt three jobs per rolling day and pauses when three drafts are awaiting review. STOP prevents new jobs from starting.</p>
-<div class="actions"><button id="owner-start" class="approve" disabled>Start recurring workforce</button></div>
-<p class="metadata"><a href="/login?next=%2Fworkforce-review.html">Sign in with your separate owner key</a>. <a href="https://github.com/TeamRovor/rovor-video-engine/actions/workflows/start-cloud-workforce.yml" rel="noreferrer">Protected GitHub fallback</a> remains available.</p>
-<p id="owner-action-status" class="metadata" role="status"></p>
+<p class="metadata"><a href="https://github.com/TeamRovor/rovor-video-engine/actions/workflows/start-cloud-workforce.yml" rel="noreferrer">Protected GitHub start fallback</a>.</p>
 </section>
 
 </details>
@@ -145,7 +154,7 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 <label>Small improvement objective<textarea id="patch-brief" maxlength="500" rows="3" placeholder="Example: Make the mobile label more legible in this exact CSS excerpt without changing ROVOR’s design."></textarea></label>
 <div class="actions"><button id="patch-preview-button">Read exact source excerpt</button></div>
 <pre id="patch-preview-text" class="draft" hidden></pre>
-<label id="patch-consent-label" hidden><input id="patch-consent" type="checkbox"> I approve this exact excerpt and objective as public-safe for the pinned free Gemini model. They contain no credentials, client data or confidential code.</label>
+<label id="patch-consent-label" hidden><input id="patch-consent" type="checkbox"> I approve this exact excerpt and objective as public-safe for an admitted free workforce model. They contain no credentials, client data or confidential code.</label>
 <div class="actions"><button id="patch-task-button" class="approve" disabled>Queue reviewed source task</button></div>
 <p id="patch-preparation-status" class="metadata" role="status"></p>
 </section>
