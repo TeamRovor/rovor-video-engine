@@ -136,7 +136,7 @@ test('one provider with actual Mac limit receipts is not nine verified providers
  const data={
   source:'local_omniroute_read_only_bridge',period:'24h',snapshot_at:now.toISOString(),
   connections:nine(),connection_slots:providers.map(provider=>({provider,account_slot:1,enabled:true})),
-  quota:{records:[{provider:'openrouter',account_slot:1,model_id:'sample-model',used:10,total:50,
+  quota:{records:[{provider:'openrouter',account_slot:1,model_id:'free_daily',used:10,total:50,
      used_percent:20,unit:'requests',fetched_at:now.toISOString(),
      reset_at:new Date(now.getTime()+3600000).toISOString()}]},models:[]
  };
@@ -462,7 +462,7 @@ function accountFixture(){
 }
 test('gateway windows retain actual units and cannot fill a verified balance or credit meter',()=>{
  const {data}=accountFixture(),html=render(data,true);
- assert.match(html,/0 \/ 50 free requests this day/);
+ assert.match(html,/0 \/ 50 free requests today/);
  assert.match(html,/0 \/ 20 free requests this minute/);
  assert.match(html,/230 \/ 10,000 neurons used/);
  assert.match(html,/Estimated 9,770 neurons left/);
@@ -472,7 +472,7 @@ test('gateway windows retain actual units and cannot fill a verified balance or 
 test('authenticated account balance takes priority over conflicting local data',()=>{
  const {data,catalog}=accountFixture(),html=render(data,true,null,catalog);
  assert.match(html,/43 of 50 free requests left/);
- assert.doesNotMatch(html,/0 \/ 50 free requests this day|50 requests left/);
+ assert.doesNotMatch(html,/0 \/ 50 free requests today|50 requests left/);
  assert.match(html,/0 \/ 20 free requests this minute/);
  assert.match(html,/--rvq-angle:14.0%/);
 });
@@ -484,7 +484,7 @@ test('account panel rejects stale minute readings, ambiguous slots and inconsist
  catalog.providers.find(p=>p.provider==='openrouter').status='site_auth_denied';
  const html=render(data,true,null,catalog);
  assert.match(html,/Private HUD connection rejected<\/strong> · OpenRouter/);
- assert.doesNotMatch(html,/free requests this|neurons used|43 of 50/);
+ assert.doesNotMatch(html,/free requests (this minute|today)|neurons used|43 of 50/);
  assert.doesNotMatch(render(data,false),/free requests this|neurons used/);
 });
 test('Groq reported headers retain independent reset windows and unknown is never zero',()=>{

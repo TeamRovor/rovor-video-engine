@@ -584,7 +584,7 @@ function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()
  const add=(name,amount,info,used,total,kind)=>{
    const pct=(used*100/total).toFixed(1);
    meters.push('<div class="rvq-window" data-window="'+kind+'"><b>'+esc(name)+'</b><strong>'+esc(amount)+'</strong>'+
-     '<div class="rvq-window-track" aria-hidden="true"><i style="width:'+pct+'%"></i></div><span>'+esc(info)+'</span></div>');
+     '<div class="rvq-window-track" aria-hidden="true"><i style="--rvq-angle:'+pct+'%;width:var(--rvq-angle)"></i></div><span>'+esc(info)+'</span></div>');
  };
  const valid=(used,total)=>Number.isSafeInteger(used)&&Number.isSafeInteger(total)&&total>0&&used>=0&&used<=total;
  const time=(at,reset)=>' · '+prettyTime(at)+(reset?' · resets '+prettyTime(reset):' · reset unreported');
@@ -606,7 +606,10 @@ function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()
    const kind=cacheWindow(q);
    if(!kind||kind==='credits'||kind==='requests'||!valid(q.used,q.total))continue;
    const slot=slots.find(s=>s.group.provider===q.provider&&s.account_slot===q.account_slot&&s.enabled!==false);
-   if(!slot||q.evidence!=='recent_authenticated_local_provider_cache')continue;
+   // Older signed reports sent explicit request units without an evidence tag.
+   // Keep this as a local reference only, never an account-level reading.
+   const legacy=q.evidence===undefined&&q.unit==='requests'&&kind==='free_daily';
+   if(!slot||(!legacy&&q.evidence!=='recent_authenticated_local_provider_cache'))continue;
    const key=[q.provider,q.account_slot,kind].join('/');
    if(seen.has(key)||records.filter(r=>r.provider===q.provider&&r.account_slot===q.account_slot&&r.model_id===kind).length!==1)continue;
    seen.add(key);
@@ -622,8 +625,8 @@ function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()
      add('Cloudflare · daily reference'+suffix,fmt(q.used)+' / '+fmt(q.total)+' neurons used',
        'Estimated '+fmt(q.total-q.used)+' neurons left against the gateway reference'+time(q.fetched_at,q.reset_at),q.used,q.total,'estimate');
    }else if(minutes||!reported){
-     add('OpenRouter · gateway'+suffix,fmt(q.used)+' / '+fmt(q.total)+' free requests this '+(minutes?'minute':'day'),
-       'Local count only. Account balance '+(reported?'shown separately':'unknown')+time(q.fetched_at,q.reset_at),q.used,q.total,'local');
+     add('OpenRouter · gateway'+suffix,fmt(q.used)+' / '+fmt(q.total)+' free requests '+(minutes?'this minute':'today'),
+       'GATEWAY LIMITS REPORTED · Local count only. Account balance '+(reported?'shown separately':'unknown')+time(q.fetched_at,q.reset_at),q.used,q.total,'local');
    }
  }
  if(groq){
