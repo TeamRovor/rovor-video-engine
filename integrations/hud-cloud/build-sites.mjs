@@ -19,9 +19,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if (!html.includes('window.ROVOR_START_OMNIROUTE') || !html.includes('</body>')) throw Error('Original HUD live adapter missing');
   const plain = code => code.replace(/^export (?=(?:(?:async )?function|(?:const|let|class))\b)/gm, '');
   // The legacy Site never participates in owner console ticket issuance or exchange.
-  const consoleImport="import {usageScreen,requestCounts,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';";
+  const consoleImport="import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';";
   if(core.split(consoleImport).length!==2)throw Error('Unexpected private console import');
-  const noConsole="const usageScreen=()=>new Response(null,{status:404}),requestCounts=usageScreen,launchConsole=usageScreen,consoleChannel=usageScreen;\n";
+  const noConsole="const usageScreen=()=>new Response(null,{status:404}),hostedUsageSnapshot=()=>null,requestCounts=usageScreen,launchConsole=usageScreen,consoleChannel=usageScreen;\n";
   const monitorImport = "import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';";
   const catalogBridgeImport = "import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';";
   if(core.split(catalogBridgeImport).length!==2)throw Error('Unexpected cloud catalog bridge import');
