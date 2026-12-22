@@ -61,9 +61,15 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
  const db=env.DB;
  try{
   if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db))return value(200,{job:null,state:'stopped_or_disabled'});
-  // Lost hosted claims never replay. Unknown execution requires owner review.
-  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='uncertain',finished_at=?,error_code='hosted_claim_expired'
-   WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=?)`).bind(now,now).run();
+  // Never replay a lost claim. If the durable lease was never authorized,
+  // there was no possible provider call; consume only that job and let the
+  // queue progress. An authorized expired lease remains uncertain and blocks.
+  await db.batch([
+   db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='hosted_claim_expired_before_authorization'
+    WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=? AND authorized_at IS NULL)`).bind(now,now),
+   db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='uncertain',finished_at=?,error_code='hosted_claim_expired'
+    WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=? AND authorized_at IS NOT NULL)`).bind(now,now)
+  ]);
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   if(plan?.active===1&&plan.expires_at<=now){await control(db,false,null,now);return value(200,{job:null,state:'standing_approval_expired'});}
   const eligible=await availableRoutes(db,env,body?.proofs,now);
