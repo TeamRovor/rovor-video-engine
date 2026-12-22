@@ -233,3 +233,26 @@ test('nine cloud catalog statuses are visible without claiming paid/free inferen
  assert.equal(label({freshness:'fresh',status:'bridge_unconfigured',site_d1_verified:false}),
   'Private service credential unavailable');
 });
+
+
+test('workforce live contact, start and emergency STOP are visible above review list, with exact next action',()=>{
+ const first=html.indexOf('<section class="execution-panel"'),end=html.indexOf('</section>',first),panel=html.slice(first,end);
+ assert(first>=0&&end<html.indexOf('id="jobs"'));
+ for(const id of ['native-clock','native-detail','owner-start','owner-stop','owner-sign-in','owner-action-status','quick-control-note','standing-state']){
+  assert(panel.includes('id="'+id+'"'));assert.equal(html.split('id="'+id+'"').length,2);
+ }
+ assert.match(pageJS,/action==='start'&&ownerStart\.disabled/);
+ assert.match(pageJS,/confirm:'authorize_7_day_discovery'/);
+ const a=pageJS.indexOf('function startGuidance('),b=pageJS.indexOf('function ownerButtons(',a),context={};
+ vm.runInNewContext(pageJS.slice(a,b)+'\nthis.guide=startGuidance;',context);
+ const now=1796461800000,r={source:'read_only_private_D1',observed_at:now,prior_owner_pass:true,stopped:true,standing_inactive:true,queue_clear:true,review_slot_available:true,attempt_slot_available:true};
+ const data={enabled:false,start_readiness:r};
+ assert.equal(context.guide(data,true,true,now).canStart,true);
+ for(const [change,expected] of [[{review_slot_available:false},/Review one waiting draft/],[{prior_owner_pass:false},/prior owner PASS/],[{queue_clear:false},/Resolve the existing/],[{attempt_slot_available:false},/rolling-day limit/],[{observed_at:now-301000},/Refresh/]]){
+  const g=context.guide({...data,start_readiness:{...r,...change}},true,true,now);
+  assert.equal(g.canStart,false);assert.match(g.note,expected);
+ }
+ assert.match(context.guide(data,false,true,now).note,/Verify owner access/);
+ assert.match(context.guide({enabled:true,start_readiness:{...r,stopped:false,standing_inactive:false,review_slot_available:false}},true,true,now).note,/waiting for a review slot/);
+ assert.match(context.guide({enabled:true,start_readiness:{...r,stopped:false}},true,true,now).note,/recurring work is not authorized/);
+});
