@@ -23,6 +23,8 @@ on:
       - 'tests/test_hud_gemini_project_quota.mjs'
       - 'integrations/hud-cloud/cloud-gemini-chat.mjs'
       - 'integrations/hud-cloud/verify-cloud-gemini.mjs'
+      - 'integrations/hud-cloud/verify-cloudflare-free-account.mjs'
+      - 'tests/test_hud_cloudflare_free_account.mjs'
       - 'integrations/hud-cloud/verify-live-gemini-catalog.mjs'
       - 'integrations/hud-cloud/private-worker-secret-payload.mjs'
       - 'tests/test_hud_gemini_key_activation.mjs'
@@ -68,6 +70,8 @@ on:
       - 'tests/test_hud_gemini_project_quota.mjs'
       - 'integrations/hud-cloud/cloud-gemini-chat.mjs'
       - 'integrations/hud-cloud/verify-cloud-gemini.mjs'
+      - 'integrations/hud-cloud/verify-cloudflare-free-account.mjs'
+      - 'tests/test_hud_cloudflare_free_account.mjs'
       - 'integrations/hud-cloud/verify-live-gemini-catalog.mjs'
       - 'integrations/hud-cloud/private-worker-secret-payload.mjs'
       - 'tests/test_hud_gemini_key_activation.mjs'
@@ -135,6 +139,8 @@ jobs:
           node --check integrations/hud-cloud/gemini-cloud-monitoring.mjs
           node --check integrations/hud-cloud/cloud-gemini-chat.mjs
           node --check integrations/hud-cloud/verify-cloud-gemini.mjs
+          node --check integrations/hud-cloud/verify-cloudflare-free-account.mjs
+          node --test tests/test_hud_cloudflare_free_account.mjs
           node --check integrations/hud-cloud/verify-live-gemini-catalog.mjs
           node --check integrations/hud-cloud/private-worker-secret-payload.mjs
           node --check integrations/hud-cloud/prepare-github-deploy.mjs
@@ -264,6 +270,8 @@ jobs:
         run: node verify-github-app.mjs --patch-worker
       - name: Verify the nine provider catalog slots through authenticated Cloudflare D1 readback (never inference)
         run: node verify-cloud-provider-catalog-bridge.mjs
+      - name: Read only Cloudflare AI account entitlement and exact model catalog (no inference)
+        run: node verify-cloudflare-free-account.mjs
       - name: Check deployed private owner review gate without owner login or changes
         run: node verify-github-app.mjs --owner-session
       - name: Verify anonymous denial, authenticated original HUD, quota script, and D1 status
