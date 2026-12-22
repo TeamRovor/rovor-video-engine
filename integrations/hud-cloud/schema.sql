@@ -379,3 +379,15 @@ CREATE TABLE IF NOT EXISTS hud_hosted_worker_contact (
  id INTEGER PRIMARY KEY CHECK(id=1),
  observed_at INTEGER NOT NULL
 );
+
+
+-- Owner-only administrative closure of an expired, authorized hosted attempt.
+-- The original uncertainty remains auditable; no inference receipt is invented.
+CREATE TABLE IF NOT EXISTS hud_hosted_uncertain_closures (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ closed_at INTEGER NOT NULL,
+ original_state TEXT NOT NULL CHECK(original_state IN ('running','uncertain')),
+ original_error_code TEXT,
+ original_finished_at INTEGER,
+ original_authorized_at INTEGER NOT NULL
+);
