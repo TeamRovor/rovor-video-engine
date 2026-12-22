@@ -6835,12 +6835,12 @@
         "source_navigator_protected_run": 51058417643,
         "source_navigator_deploy_job": 157648646016,
         "production_checkpoint": {
-          "session": "Astra production verification 20261222",
-          "observed_at": "2026-12-22T16:11:00Z",
-          "status": "blocked",
-          "scope": "Hosted employee proof only. Preserve Dot's implementation claim. Do not dispatch duplicate work.",
-          "evidence": "Production D1 STOP enabled (control=0), worker heartbeat 16:10:55 UTC, no queued job, 0 hosted claims, 0 hosted usage, 0 patch jobs. Three primary reviews fill the limit. Walter escalated the old documentation proposal.",
-          "next_action": "Owner sign-in, review disposition, one exact public-safe source authorization and bounded START. Require fresh free pricing and D1 receipt before draft PR review."
+          "session": "Astra 20261222 production activation",
+          "observed_at": "2026-12-22T17:02:48.922Z",
+          "status": "active",
+          "scope": "Owner-directed hosted scheduler, recovery and Walter-reviewed draft pipeline on main. Do not duplicate or change STOP.",
+          "evidence": "Three old jobs archived, START and fresh hosted price verified.",
+          "next_action": "Check protected deployment and actual D1 job receipts."
         }
       }
     }
