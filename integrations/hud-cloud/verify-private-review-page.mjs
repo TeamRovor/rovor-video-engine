@@ -5,6 +5,46 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 const REQUIRED_ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
+// Require a single, unambiguous policy. A prefix match is not proof:
+// script-src 'self' https: and a script-src-elem override both weaken it.
+function restrictiveScriptPolicy(policy){
+ if(typeof policy!=='string'||policy.includes(','))return false;
+ const directives=new Map();
+ for(const raw of policy.split(';')){
+  const [name,...sources]=raw.trim().split(/\s+/);
+  if(!name)continue;
+  const key=name.toLowerCase();
+  if(directives.has(key))return false;
+  directives.set(key,sources);
+ }
+ const selfOnly=key=>directives.get(key)?.join(' ')==="'self'";
+ return selfOnly('script-src')&&
+  (!directives.has('script-src-elem')||selfOnly('script-src-elem'))&&
+  (!directives.has('script-src-attr')||directives.get('script-src-attr').join(' ')==="'none'");
+}
+// Compare the stream directly against trusted checkout bytes. Never buffer an
+// unbounded remote asset or wait for a hostile stream's cancellation promise.
+async function requireExactAsset(response,expected,errorCode){
+ if(typeof expected!=='string'||!response.body)throw Error(errorCode);
+ const bytes=new TextEncoder().encode(expected),reader=response.body.getReader();
+ let offset=0,complete=false;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done){
+    if(offset!==bytes.length)throw Error(errorCode);
+    complete=true;return;
+   }
+   if(!(value instanceof Uint8Array)||value.length>bytes.length-offset)
+    throw Error(errorCode);
+   for(let i=0;i<value.length;i++)if(value[i]!==bytes[offset+i])throw Error(errorCode);
+   offset+=value.length;
+  }
+ }finally{
+  if(!complete)void reader.cancel().catch(()=>{});
+  reader.releaseLock();
+ }
+}
 export async function verifyPrivateReviewPage({
  origin=REQUIRED_ORIGIN,readerToken,send=fetch,
  expectedHtml,expectedScript
@@ -27,15 +67,14 @@ export async function verifyPrivateReviewPage({
  if(page.status!==200)throw Error('review_page_live_http_'+page.status);
  if(page.headers.get('cache-control')!=='no-store')
   throw Error('review_page_no_store_header_missing');
- if(!page.headers.get('content-security-policy')?.includes("script-src 'self'"))
+ if(!restrictiveScriptPolicy(page.headers.get('content-security-policy')))
   throw Error('review_page_csp_missing');
- const html=await page.text();
- if(html!==expectedHtml||html.includes('window.ROVOR_START_OMNIROUTE'))
+ if(typeof expectedHtml!=='string'||expectedHtml.includes('window.ROVOR_START_OMNIROUTE'))
   throw Error('review_page_source_mismatch');
+ await requireExactAsset(page,expectedHtml,'review_page_source_mismatch');
  const script=await get('/workforce-review.js',true);
  if(script.status!==200)throw Error('review_script_private_unavailable');
- const js=await script.text();
- if(js!==expectedScript)throw Error('review_script_source_mismatch');
+ await requireExactAsset(script,expectedScript,'review_script_source_mismatch');
  return {private_auth_verified:true,anonymous_review_denied:true,
   deployed_html_matches_checkout:true,deployed_review_logic_matches_checkout:true,
   model_calls:0,review_decisions:0};
