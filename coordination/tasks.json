@@ -6444,6 +6444,25 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50984300923/job/157400650118"
         }
       ]
+    },
+    {
+      "id": "hud-orbital-operator-ui-20261222",
+      "title": "Rework ROVOR shell into an orbital, immersive AI command center",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot orbital HUD 20261222",
+      "branch": "feat/hud-orbital-operator-ui-20261222",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "tests/test_hud_mobile_drawer_stability.mjs"
+      ],
+      "depends_on": [
+        "hud-operator-redesign-20261222"
+      ],
+      "updated_at": "2026-12-22T05:58:58.171261Z",
+      "next_update": "After real interactive responsive preview and protected release verification",
+      "next_action": "Owner rejected flat dashboard. Rebuild composition around actual existing interactive Earth and command controls, coherent glass instruments, compact provider/employee and workforce readouts; visually check phone and laptop. Preserve prior validated data, quota and access controls.",
+      "acceptance": "Native actual HUD with prominent interactive Earth, reachable Ask/AI, workforce/review, all six instrument modules and navigation; complete desktop and phone layout, 44px touch targets, reduced-motion, no synthetic data/live claim, existing private authorization, <=450KB initial HTML and protected release checks."
     }
   ]
 }

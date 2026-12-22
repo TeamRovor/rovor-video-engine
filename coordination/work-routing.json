@@ -1256,6 +1256,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "hud-orbital-operator-ui-20261222": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
