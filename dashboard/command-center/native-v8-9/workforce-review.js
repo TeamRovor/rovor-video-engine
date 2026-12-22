@@ -132,16 +132,31 @@ async function refreshNativeDiscovery(){
 const ownerSessionLabel=byId('owner-session'),ownerStart=byId('owner-start'),ownerStop=byId('owner-stop'),ownerActionStatus=byId('owner-action-status');
 const githubPatchReadiness=byId('github-patch-readiness'),firstPrState=byId('first-pr-state');
 let ownerActive=false,ownerConfigured=false,ownerBusy=false,ownerStartArmed=false,patchConfigured=false;
+function startGuidance(data,authenticated,configured,now=Date.now()){
+ const r=data?.start_readiness,valid=r?.source==='read_only_private_D1'&&Number.isSafeInteger(r.observed_at)&&
+  r.observed_at<=now&&now-r.observed_at<=300000&&
+  ['prior_owner_pass','stopped','standing_inactive','queue_clear','review_slot_available','attempt_slot_available'].every(k=>typeof r[k]==='boolean');
+ if(typeof data?.enabled!=='boolean'||!valid||r.stopped===data.enabled)return {canStart:false,note:'Refresh to verify the current workforce controls.'};
+ if(data.enabled)return {canStart:false,note:r.standing_inactive?'STOP is off, but recurring work is not authorized. Stop before arming a new recurring window.':
+  !r.review_slot_available?'Authorized, but waiting for a review slot. Review one saved draft to resume.':
+  !r.attempt_slot_available?'Authorized, but today’s attempt limit has been reached.':
+  'New claims are authorized; route availability and task checks still apply.'};
+ if(!authenticated)return {canStart:false,note:configured?'Verify owner access to review drafts or authorize work.':'Owner access is not configured; the protected GitHub controls are available.'};
+ if(!r.review_slot_available)return {canStart:false,note:'Review one waiting draft to make room. Then Start will be available if the other prerequisites pass.'};
+ if(!r.prior_owner_pass)return {canStart:false,note:'A verified prior owner PASS is required before recurring work can be authorized.'};
+ if(!r.queue_clear||!r.standing_inactive)return {canStart:false,note:'Resolve the existing queued or uncertain work first; no previous job will be replayed.'};
+ if(!r.attempt_slot_available)return {canStart:false,note:'The rolling-day limit is reached. Start will become available when the next slot opens.'};
+ return {canStart:true,note:'Ready for owner authorization. Start opens the seven-day work window; free models and queued work are checked before dispatch.'};
+}
 function ownerButtons(data){
- ownerStart.disabled=ownerBusy||!ownerActive||data?.enabled!==false||
-   !data?.items?.some(x=>x.human_review==='passed'&&x.actual_model==='gemini-3.5-flash-lite')||
-   data.items.some(x=>['queued','running','uncertain'].includes(x.state));
+ const readiness=startGuidance(data,ownerActive,ownerConfigured);
+ ownerStart.disabled=ownerBusy||!readiness.canStart;
  ownerStop.disabled=ownerBusy||!ownerActive||data?.enabled!==true;
+ byId('owner-sign-in').hidden=ownerActive||!ownerConfigured;
  byId('stop-fallback').hidden=ownerActive||data?.enabled!==true;
- byId('quick-control-note').textContent=data?.enabled===false?'Workforce is stopped.':data?.enabled===true?
-  ownerActive?'Stop prevents new jobs from starting.':'To stop without an owner key, open GitHub, Run workflow, choose stop.':
-  'Workforce status is unavailable.';
- if(ownerStart.disabled||!ownerStartArmed)ownerStart.textContent='Start recurring workforce';
+ byId('quick-control-note').textContent=readiness.note;
+ if(ownerStart.disabled)ownerStartArmed=false;
+ if(!ownerStartArmed)ownerStart.textContent='Start recurring workforce';
 }
 let latestWorkforce=null,sourcePreview=null;
 const patchPanel=byId('patch-preparation'),patchPath=byId('patch-path'),patchStart=byId('patch-start-line'),
@@ -254,9 +269,9 @@ async function refreshOwner(){
   const session=await privateRequest('/api/hud/owner/session');
   ownerConfigured=session.configured===true;
   ownerActive=ownerConfigured&&session.owner_authenticated===true;
-  ownerSessionLabel.textContent=ownerActive?'OWNER SESSION ACTIVE · private controls unlocked':
-   ownerConfigured?'Viewing session only · sign in with owner key for decisions and controls':
-   'Owner key not configured · protected GitHub fallback remains available';
+  ownerSessionLabel.textContent=ownerActive?'Owner access verified':
+   ownerConfigured?'Viewer access · verify owner access for decisions and controls':
+   'Owner access not configured · protected GitHub fallback remains available';
   patch=await privateRequest('/api/hud/workforce/github-patch');
   patchConfigured=patch.configured===true&&Array.isArray(patch.allowed_paths)&&patch.allowed_paths.length>0;
   const messages={
@@ -284,7 +299,7 @@ async function refreshOwner(){
  clearSourcePreview();ownerButtons(latestWorkforce);updatePatchButtons();
 }
 async function ownerControl(action){
- if(!ownerActive||ownerBusy)return;
+ if(!ownerActive||ownerBusy||(action==='start'&&ownerStart.disabled))return;
  if(action==='start'&&!ownerStartArmed){
   ownerStartArmed=true;ownerStart.textContent='Confirm seven-day authorization';
   ownerActionStatus.textContent='Confirm to authorize future bounded triage, not an immediate inference.';
@@ -683,7 +698,7 @@ async function refresh(clearNotice=true){
    const observed=h?.source==='authenticated_private_hosted_policy'&&Number.isSafeInteger(h.last_contact_at)&&
      h.last_contact_at>0&&h.last_contact_at<=now&&h.inference_proven===false;
    const live=observed&&h.contact_fresh===true&&now-h.last_contact_at<=120000;
-   nativeClock.textContent=live?(data.enabled?'RAILWAY CONTACT':'RAILWAY · STOPPED'):observed?'CONTACT STALE':'WAITING FOR HOST';
+   nativeClock.textContent=live?(data.enabled?'RAILWAY ONLINE':'RAILWAY ONLINE · STOP'):observed?'CONTACT STALE':'WAITING FOR HOST';
    nativeDetail.textContent=observed?'Private policy contact '+formatTime(h.last_contact_at)+(live?' · worker polling':' · not current'):'No authenticated hosted contact recorded';
    if(h?.route==='openrouter/google/gemma-4-31b-it:free'&&Number.isSafeInteger(h.last_route_verified_at)&&h.last_route_verified_at>0&&h.last_route_verified_at<=now)
     nativeDetail.textContent+=' · free route proof '+formatTime(h.last_route_verified_at)+(h.route_proof_fresh===true&&now-h.last_route_verified_at<=300000?'':' (refreshes when work resumes)');
