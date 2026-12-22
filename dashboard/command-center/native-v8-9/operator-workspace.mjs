@@ -44,7 +44,7 @@ export function workforceNext(model){
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
  if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
  if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
- return {title:'Waiting for work',detail:'Recurring authorization is active; no queued or running work is recorded.',action:'Open review desk'};
+ return {title:'No work running',detail:'The workforce is authorized, but nothing is queued. Prepare a task; free-route checks will still apply.',action:'Prepare a task',href:'/workforce-review.html#first-pr'};
 }
 export function engineeringEvidence(state){
  if(state?.mode!=='verified'||!Array.isArray(state.tasks)||typeof state.sha!=='string'||!/^[a-f0-9]{7,64}$/i.test(state.sha))return null;
@@ -193,7 +193,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const reviewBadge=linked(doc,'Review / STOP','/workforce-review.html','rw-review-mini');statusWrap.append(status,reviewBadge);
  const appFinder=button(doc,'Apps',()=>navigate('system'),'rw-app-finder');appFinder.prepend(icon(doc,'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'));toolbar.append(breadcrumb,statusWrap,appFinder,ask);main.append(toolbar);
  const content=make(doc,'div','rw-content');
- const titles={overview:['Overview','Your company, work and decisions in one place.'],
+ const titles={overview:['Command Center',''],
   ai:['AI','Choose a model, open conversations and inspect the actual provider connection.'],
   projects:['Projects','Prepare a scoped assignment and follow the repository backlog.'],
   files:['Files','Find and retrieve exact saved employee deliverables.'],
@@ -204,7 +204,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   work:['Workforce','Review actual private job state. Repository claims are separate.'],
   activity:['Activity','Read the source-verified changes and recorded workforce outputs.'],
   system:['System','Manage business integrations and inspect developer resources separately.']};
- const hero=make(doc,'header','rw-heading'),h1=make(doc,'h1','','Overview'),sub=make(doc,'p','rw-muted',titles.overview[1]);
+ const hero=make(doc,'header','rw-heading'),h1=make(doc,'h1','','Command Center'),sub=make(doc,'p','rw-muted',titles.overview[1]);
  hero.append(make(doc,'p','rw-kicker','ROVOR / OWNER WORKSPACE'),h1,sub);content.append(hero);
  let lastGroup='';
  for(const [id,label,path,category] of navItems){
@@ -214,14 +214,30 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  }
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);
  const overview=views.get('overview');
- const command=group(doc,'YOUR COMPANY','What would you like done?','Start a conversation, prepare a scoped assignment, or review actual employee output.');
- command.classList.add('rw-command');const askMain=button(doc,'Open chat →',()=>openAsk(),'rw-button rw-primary');
- const commandActions=make(doc,'div','rw-actions');commandActions.append(askMain,button(doc,'Files',()=>navigate('files')),linked(doc,'Assign repository work','/workforce-review.html#first-pr'),linked(doc,'Review output','/workforce-review.html'));command.append(commandActions);
- const attention=group(doc,'WORKFORCE','Checking workforce');attention.classList.add('rw-attention');
+ const command=group(doc,'QUICK ACTIONS','Run your business','');
+ command.classList.add('rw-command');const askMain=button(doc,'Ask ROVOR',()=>openAsk(),'rw-button rw-primary');
+ const commandActions=make(doc,'div','rw-actions');const quickItems=[
+  [askMain,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Open model conversations'],
+  [linked(doc,'Assign a task','/workforce-review.html#first-pr'),'M12 4v16M4 12h16','Prepare repository work'],
+  [linked(doc,'Review output','/workforce-review.html'),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
+  [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Manage existing connections'],
+  [button(doc,'Files',()=>navigate('files')),'M3 5h7l2 3h9v12H3z','Find saved deliverables']
+ ];
+ for(const [action,path,label] of quickItems){action.classList.add('rw-quick');const name=make(doc,'strong','',action.textContent);action.replaceChildren(icon(doc,path),name,make(doc,'small','',label));commandActions.append(action);}
+ command.append(commandActions);
+ const attention=group(doc,'WORKFORCE / NEXT ACTION','Checking workforce');attention.classList.add('rw-attention');
  const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
  const overviewReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
- attention.append(overviewDetail,overviewLedger,overviewReview);
- attention.append(linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));const mission=make(doc,'div','rw-mission');mission.append(command,attention);overview.append(mission);
+ const actionPanel=make(doc,'div','rw-priority'),head=make(doc,'div','rw-priority-copy');
+ const statusPill=make(doc,'span','rw-priority-status','Checking status');statusPill.setAttribute('role','status');
+ head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr','rw-button rw-alternative'));
+ actionPanel.append(head,overviewLedger);attention.append(actionPanel);
+ const mission=make(doc,'div','rw-mission');mission.append(attention,command);overview.append(mission);
+ const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Provider reports'),readSuccess=metric(doc,'Logged successful calls');
+ const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Not route eligibility'),readSuccessSub=make(doc,'small','rw-readout-note','Not employee completions');
+ readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
+ readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,mission);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
  const totals=make(doc,'div','rw-metrics'),calls=metric(doc,'Logged calls'),ok=metric(doc,'Logged successes'),coverage=metric(doc,'Reported providers');
  totals.append(calls.root,ok.root,coverage.root);usageCard.append(totals);
@@ -338,7 +354,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  activityCard.append(button(doc,'Open recent activity →',()=>openNative('activity')),button(doc,'Repository revisions →',()=>openNative('github')),linked(doc,'Review completed workforce outputs','/workforce-review.html'));
  activity.append(jobFeed,activityCard);
  const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','The hosted gateway uses a protected owner session. Viewer access does not authorize job or credential changes.');
- const ownerApps=group(doc,'APPLICATIONS','Your workspace');
+ const ownerApps=group(doc,'MORE TOOLS','Explore the workspace');ownerApps.classList.add('rw-secondary-apps');
  const appList=make(doc,'div','rw-app-grid');ownerApps.append(appList,button(doc,'Manage integrations & resources',()=>navigate('system')));overview.append(ownerApps);
  const management=group(doc,'MANAGEMENT','Business integrations','Unavailable integrations are listed here with their specific missing proof. No setup or permission changes occur from browsing.');
  const mgmtList=make(doc,'div','rw-app-grid');management.append(mgmtList);
@@ -403,7 +419,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   if(!views.has(id))return;
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
-  place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];
+  place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
  }
  function renderLedger(box,model){
@@ -427,7 +443,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  function updateLedger(ledger){
   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
-  overviewReview.textContent=workReview.textContent=next.action+' →';
+  overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
+  statusPill.textContent=ledger?(ledger.enabled?'Dispatch enabled':'STOP active'):'Status unavailable';
+  statusPill.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
+  readContact.value.textContent=ledger?.contact==='fresh'?'Connected':ledger?.contact==='stale'?'Stale':ledger?.transport==='direct_gemini'?'Cloud':'Unknown';
+  readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
   reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;renderCapabilities();
  }
@@ -438,7 +458,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  function updateUsage(report){
   atlas.update(report);const m=deriveHostedAtlas(report,now());
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
-  coverage.value.textContent=m.observedAt?m.reported+'/9':'—';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
+  coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
+  readAI.value.textContent=coverage.value.textContent;readSuccess.value.textContent=ok.value.textContent;
+  readAISub.textContent=m.observedAt?(m.fresh?'Saved reports, not access':'Dated reports, not access'):'No hosted reading';
+  readSuccessSub.textContent=m.observedAt?'Provider calls, not employee output':'No hosted reading';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
   status.textContent=m.observedAt?(m.fresh?'Cloud reading':'Saved cloud reading')+' · '+m.reported+'/9':'Cloud usage unknown';latestUsage=m;renderCapabilities();
  }
