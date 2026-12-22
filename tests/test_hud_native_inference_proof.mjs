@@ -56,3 +56,16 @@ test('contradictory or invalid tick metadata is rejected before reporting proof'
  assert.equal(denied.last_native_inference_reported,true);
  assert.equal(denied.last_native_inference_completed,false);
 });
+
+
+test('hosted contact is current private readback and never new inference proof',async()=>{
+ const h={source:'authenticated_private_hosted_policy',last_contact_at:now-1000,contact_fresh:true,
+ last_route_verified_at:now-400000,route_proof_fresh:false,route:'openrouter/google/gemma-4-31b-it:free',inference_proven:false};
+ const body={...base,execution_transport:'hosted_omniroute',hosted_presence:h};
+ const r=await verify(body);
+ assert.equal(r.hosted_contact_fresh,true);assert.equal(r.hosted_route_proof_fresh,false);
+ assert.equal(r.inference_proven_by_this_read,false);
+ assert.equal(r.hosted_last_contact_at,new Date(now-1000).toISOString());
+ await assert.rejects(()=>verify({...body,hosted_presence:{...h,last_contact_at:now-130000}}),/hosted_contact_readback_invalid/);
+ await assert.rejects(()=>verify({...body,hosted_presence:{...h,inference_proven:true}}),/hosted_contact_readback_invalid/);
+});
