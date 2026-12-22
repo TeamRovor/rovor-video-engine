@@ -177,7 +177,7 @@
       (q.currency?' '+q.currency:'')+' left'+(expired?' · reset passed':'')+'</small>';
   }
   async function refreshHomeUsage(){
-    if(!privateHome()||previewBusy||document.hidden===true||!previewRoot||previewRoot.isConnected===false)return;
+    if(document.body?.classList.contains('rw-active')||!privateHome()||previewBusy||document.hidden===true||!previewRoot||previewRoot.isConnected===false)return;
     previewBusy=true;
     try{
       const response=await fetch('/api/hud/omniroute/hosted-usage',{

@@ -136,7 +136,7 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
 }
 export async function verifyGithubHud({origin, readerToken, send = fetch, expectedQuotaAsset = null,
   expectedChatAsset = null, expectCloudGroq = false, expectGroqKeyCatalog = false,
-  requireLiveTelemetry = true, expectedRepoCommit = null, verifyHostedHome = false, pause = delay}) {
+  requireLiveTelemetry = true, expectedRepoCommit = null, verifyHostedHome = false, expectedWorkspaceAssets = null, pause = delay}) {
   origin = verifiedOrigin(origin);
   if (typeof readerToken !== 'string' || readerToken.length < 32)
     throw Error('readback_credentials_missing');
@@ -177,6 +177,19 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
   if (!html.includes('ROVOR_START_OMNIROUTE') ||
       !html.includes('<script src="/hud-quota.js"></script>'))
     throw Error('original_hud_or_quota_bootstrap_missing');
+  let verifiedWorkspace=false;
+  if(expectedWorkspaceAssets!==null){
+    if(!html.includes('src="/operator-workspace-start.mjs"')||!html.includes('href="/operator-workspace.css"'))
+      throw Error('native_operator_workspace_bootstrap_missing');
+    for(const [resource,expected] of Object.entries(expectedWorkspaceAssets)){
+      if((await read(resource,false)).status!==401)throw Error('anonymous_native_workspace_asset_exposed');
+      const actual=await read(resource,true);
+      if(actual.status!==200||await actual.text()!==expected||
+         !(actual.headers.get('Content-Type')||'').includes(resource.endsWith('.css')?'css':'javascript'))
+        throw Error('native_workspace_asset_readback_mismatch');
+    }
+    verifiedWorkspace=true;
+  }
   let hostedHome=null;
   if(verifyHostedHome){
     if(!html.includes("fetch('/api/hud/omniroute/hosted-usage'")||
@@ -334,7 +347,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
     successive_reports_verified: reportTimestamps !== null,
     report_timestamps: reportTimestamps,
     all_nine_usage_readback_verified: reportTimestamps !== null,
-    deployment_verified: true, mac_telemetry_verified: reportTimestamps !== null,...(hostedHome||{})};
+    deployment_verified: true, mac_telemetry_verified: reportTimestamps !== null,...(hostedHome||{}),...(expectedWorkspaceAssets!==null?{native_workspace_assets_verified:verifiedWorkspace}:{})};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -343,6 +356,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     expectedQuotaAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/live-quota-board.js', import.meta.url), 'utf8'),
     expectedChatAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/hud-chat.js', import.meta.url), 'utf8'),
     requireLiveTelemetry: false,verifyHostedHome:true,
+    expectedWorkspaceAssets:Object.fromEntries(['operator-workspace-start.mjs','operator-workspace.mjs','operator-workspace.css','mission-atlas.mjs'].map(file=>['/'+file,readFileSync(new URL('../../dashboard/command-center/native-v8-9/'+file, import.meta.url),'utf8')])),
+
     expectedRepoCommit: process.env.GITHUB_SHA,
     expectCloudGroq: groqCloudReady(process.env,Date.now()),
     expectGroqKeyCatalog:typeof process.env.GROQ_HUD_API_KEY==='string'&&process.env.GROQ_HUD_API_KEY.length>=16})
