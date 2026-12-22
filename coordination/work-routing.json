@@ -1248,6 +1248,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "hud-operator-redesign-20261222": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }

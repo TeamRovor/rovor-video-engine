@@ -4309,7 +4309,6 @@
         "tools/start_hud_live_sync.sh",
         "tests/test_hud_omniroute_live.browser.cjs",
         ".github/workflows/hud-omniroute-live-sync.yml",
-        "dashboard/command-center/native-v8-9/index.html",
         "dashboard/command-center/native-v8-9/connect-omniroute.js",
         "tools/hud_employee_snapshot.py",
         "tests/test_hud_employee_snapshot.py"
@@ -4317,7 +4316,7 @@
       "depends_on": [],
       "updated_at": "2026-10-24T11:38:18.935809+00:00",
       "next_update": "After Mac runs reviewed bridge update and existing HUD employee view shows actual records",
-      "next_action": "Live employee read-only adapter implemented: bounded existing SQLite/WAL copy, eight roles, public titles only, lease/heartbeat freshness, queued/running/last work, recorded route and configured-model separate from unknown actual upstream model. Unattributed jobs count is explicit. Three Python employee tests, ten Node bridge tests and 86 native regressions pass locally. Hosted browser checks eight employee cards across responsive sizes. Actual updated Mac bridge must run to verify state path, role coverage and source fields; no worker source/service modifications.",
+      "next_action": "Live employee read-only adapter implemented: bounded existing SQLite/WAL copy, eight roles, public titles only, lease/heartbeat freshness, queued/running/last work, recorded route and configured-model separate from unknown actual upstream model. Unattributed jobs count is explicit. Three Python employee tests, ten Node bridge tests and 86 native regressions pass locally. Hosted browser checks eight employee cards across responsive sizes. Actual updated Mac bridge must run to verify state path, role coverage and source fields; no worker source/service modifications. Existing employee presentation is present on main; owner-directed HUD shell redesign is tracked separately. Bridge scope, runtime verification blocker, and branch remain unchanged.",
       "acceptance": "Dynamic full model list, measured window counts and request-share bars, stale/error states, secrets never reach browser, no arbitrary proxy; tested mocked gateway end to end, actual Mac connection separately verified.",
       "blocker": "This session has no Mac runtime or connected browser tool. Code can be reviewed/published here; actual localhost gateway authentication, catalog/usage counts and remote phone pairing require one startup on the Mac. No real Mac sync claimed.",
       "evidence": [
@@ -6408,6 +6407,26 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50981555342/job/157390909449"
         }
       ]
+    },
+    {
+      "id": "hud-operator-redesign-20261222",
+      "title": "Release responsive lightweight command center and preserve provider usage evidence",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot HUD redesign 20261222",
+      "branch": "feat/hud-operator-redesign-20261222",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/index.html",
+        "dashboard/command-center/native-v8-9/live-quota-board.js",
+        "tests/test_hud_mobile_drawer_stability.mjs"
+      ],
+      "depends_on": [
+        "hud-account-windows-20261222"
+      ],
+      "updated_at": "2026-12-22T05:39:36.653590Z",
+      "next_update": "After protected production release and authenticated source readback",
+      "next_action": "Integrate tested shell with current account windows; publish through existing protected deployment. Preserve the live employee presentation; do not modify the blocked bridge or provider admission.",
+      "acceptance": "Nine provider identities and legitimate account windows preserved, usable mobile and desktop controls, honest unknown states, reduced initial payload, private authentication, no provider inference or routing changes; source tests, PR checks and authenticated protected deployment readback."
     }
   ]
 }
