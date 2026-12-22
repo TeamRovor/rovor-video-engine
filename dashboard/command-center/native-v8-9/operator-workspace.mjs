@@ -77,6 +77,49 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
  ];
 }
 const capabilityLabels={usage_reported:'Report available',usage_dated:'Dated report',owner_gate:'Owner approval required',ledger_observed:'Ledger available',source_verified:'Source verified',contact_observed:'Hosted contact',unverified:'Not verified'};
+// Same authenticated D1 snapshot as the workforce count. A bounded ledger
+// slice is not an exhaustive job history, and a saved artifact is not a PASS.
+const activityId=/^[a-z0-9][a-z0-9-]{0,149}$/;
+const activityHash=/^[a-f0-9]{64}$/;
+const observedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+5000;
+const activityStates=new Set(['queued','running','uncertain','failed','needs_review']);
+export function workforceTimeline(doc,now=Date.now()){
+ if(!workforceEvidence(doc,now)||!observedTime(doc.admission.observed_at,now)||!Array.isArray(doc.items)||doc.items.length>50)return null;
+ const seen=new Set(),rows=[];
+ for(const x of doc.items){
+  if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.title!=='string'||!x.title.trim()||x.title.length>180||
+   typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||!activityStates.has(x.state)||
+   !['not_recorded','passed','failed'].includes(x.human_review)||!observedTime(x.created_at,now)||
+   ['started_at','finished_at','reviewed_at'].some(k=>x[k]!=null&&!observedTime(x[k],now)))return null;
+  if(['started_at','finished_at','reviewed_at'].some(k=>x[k]!=null&&x[k]<x.created_at))return null;
+  if(x.started_at!=null&&x.finished_at!=null&&x.finished_at<x.started_at)return null;
+  if(x.reviewed_at!=null&&x.finished_at!=null&&x.reviewed_at<x.finished_at)return null;
+  seen.add(x.id);
+  const saved=x.state==='needs_review'&&typeof x.output_sha256==='string'&&activityHash.test(x.output_sha256);
+  const needsDecision=saved&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
+  const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
+  const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
+  let category='problem',label='Not completed';
+  if(unavailable)label=x.state==='uncertain'?'Outcome unknown':'Closed · outcome unknown';
+  else if(x.state==='queued'){category='active';label='Queued';}
+  else if(x.state==='running'){category='active';label='In progress';}
+  else if(needsDecision){category='review';label='Needs your decision';}
+  else if(saved&&ownerVerdict){category='result';label=x.human_review==='passed'?'Owner accepted':'Owner rejected';}
+  else if(saved&&x.walter_verdict==='walter_accepted'){category='result';label='Walter reviewed';}
+  else if(saved&&['queued','running'].includes(x.walter_state)){category='active';label='Walter review pending';}
+  else if(saved){category='result';label='Saved draft';}
+  else if(x.state==='needs_review')label='Result receipt unavailable';
+  else if(x.error_code==='chat_rate_limited')label='Rate limited';
+  else if(x.error_code==='discovery_no_longer_actionable'&&x.started_at==null)label='Skipped · outdated before inference';
+  const usage=saved&&typeof x.actual_model==='string'&&x.actual_model.length<=200&&typeof x.provider==='string'&&x.provider.length<=60&&
+   numeric(x.tokens_input)&&x.tokens_input>0&&numeric(x.tokens_output)&&x.tokens_output>0?
+   {model:x.actual_model,provider:x.provider,input:x.tokens_input,output:x.tokens_output}:null;
+  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,
+   at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
+ }
+ return {observedAt:doc.admission.observed_at,rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
+}
+
 const navItems=[
  ['overview','Overview','M3 10 12 3l9 7v10h-6v-6H9v6H3z'],
  ['network','AI network','M12 5v14M5 12h14M8 8l8 8M16 8l-8 8'],
@@ -180,8 +223,44 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  work.append(workCard,taskCard);
  const activity=views.get('activity'),activityCard=group(doc,'SOURCE EVIDENCE','Engineering activity','View the existing GitHub-backed revision history and task updates.');
+ const recent=group(doc,'ACTIVITY','Latest workforce activity'),recentRows=make(doc,'div','rw-job-list');
+ const recentMeta=make(doc,'p','rw-source');recent.append(recentMeta,recentRows,button(doc,'See all workforce activity',()=>navigate('activity')));
+ overview.append(recent);
+ const jobFeed=group(doc,'PRIVATE D1 LEDGER','Workforce activity','Recent recorded assignments and decisions. GitHub revisions appear separately.');
+ const filter=make(doc,'select','rw-job-filter');filter.setAttribute('aria-label','Filter workforce activity');
+ for(const [id,label] of [['all','All recorded jobs'],['review','Needs decision'],['active','Queued or in progress'],['result','Saved results'],['problem','Failed or uncertain']]){
+  const option=make(doc,'option','',label);option.value=id;filter.append(option);
+ }
+ const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source');jobFeed.append(filter,jobMeta,jobRows);
+ let lastTimeline=null;const paintedJobLists=new WeakMap();
+ function paintJobList(target,rows,empty){
+  const signature=JSON.stringify(rows??null)+empty;
+  if(paintedJobLists.get(target)===signature)return;
+  paintedJobLists.set(target,signature);
+  const active=doc.activeElement,focusedId=target.contains(active)?active?.closest?.('[data-job-id]')?.dataset.jobId:null;
+  const children=(rows||[]).map(j=>{
+   const link=linked(doc,'','/workforce-review.html#job-'+j.id,'rw-job-row');link.dataset.jobId=j.id;
+   const desc=make(doc,'div','rw-job-desc'),header=make(doc,'strong','',j.title);
+   desc.append(header,make(doc,'small','',j.employee+' · '+time(j.at)));
+   if(j.usage)desc.append(make(doc,'small','rw-job-usage',j.usage.provider+' / '+j.usage.model+' · '+j.usage.input+' in / '+j.usage.output+' out'));
+   const state=make(doc,'span','rw-job-state',j.label);state.dataset.category=j.category;link.append(desc,state);return link;
+  });
+  target.replaceChildren(...(children.length?children:[make(doc,'p','rw-muted',empty)]));
+  if(focusedId){const candidate=[...target.children].find(n=>n.dataset.jobId===focusedId);candidate?.focus({preventScroll:true});}
+ }
+ function updateTimeline(model=lastTimeline){
+  lastTimeline=model;
+  const rows=model?.rows||[],selected=filter.value;
+  recentMeta.textContent=model?'Latest ledger snapshot · '+time(model.observedAt):'Private workforce activity unavailable';
+  jobMeta.textContent=model?'Showing the latest '+rows.length+' recorded jobs · '+time(model.observedAt):'Private workforce activity unavailable';
+  const empty=model?'No recorded jobs in this snapshot.':'No verified job activity available.';
+  paintJobList(recentRows,rows.slice(0,3),empty);
+  paintJobList(jobRows,selected==='all'?rows:rows.filter(r=>r.category===selected),model&&selected!=='all'?'No jobs match this filter.':empty);
+ }
+ filter.addEventListener('change',()=>updateTimeline());
+
  activityCard.append(button(doc,'Open recent activity →',()=>openNative('activity')),button(doc,'Repository revisions →',()=>openNative('github')),linked(doc,'Review completed workforce outputs','/workforce-review.html'));
- activity.append(activityCard);
+ activity.append(jobFeed,activityCard);
  const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','The hosted gateway uses a protected owner session. Viewer access does not authorize job or credential changes.');
  const ownerApps=group(doc,'APPLICATIONS','Your workspace');
  const appList=make(doc,'div','rw-app-grid');ownerApps.append(appList,button(doc,'Manage integrations & resources',()=>navigate('system')));overview.append(ownerApps);
@@ -273,8 +352,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
    // Workforce controls must not wait for a slower usage catalog.
    await Promise.allSettled([
     Promise.resolve().then(()=>readWorkforce(signal)).then(
-     value=>{if(!destroyed)updateLedger(workforceEvidence(value,now()));},
-     ()=>{if(!destroyed)updateLedger(null);}),
+     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
+     ()=>{if(!destroyed){updateLedger(null);updateTimeline(null);}}),
     Promise.resolve().then(()=>readHostedUsage(signal)).then(
      value=>{if(!destroyed)updateUsage(value);},
      ()=>{if(!destroyed)updateUsage(null);})
@@ -282,7 +361,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
    if(!destroyed)renderEngineering();
   }finally{win.clearTimeout(timer);pending=null;}
  }
- updateLedger(null);renderEngineering();updateUsage(null);navigate('overview');
+ updateLedger(null);updateTimeline(null);renderEngineering();updateUsage(null);navigate('overview');
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
