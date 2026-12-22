@@ -6788,6 +6788,14 @@
       "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
+        "draft562_followup_review": {
+          "pr": 562,
+          "head": "8e774e0ca67d9d582826049053b2c083eb3ef9a2",
+          "status": "draft; no production cutover",
+          "checks": "88 targeted + 106 broader local tests passed after scoped auth improvement. Prior head had 22/23 exact Actions successful; current head must pass exact hosted CI.",
+          "review": "Current deployed worker continues to contact the private gateway with one eligible route via scoped bootstrap. Missing static variables are by design, not proof the current service is offline. Corrected private gateway address and exact leased model dispatch via stable reviewed multi-member combos, rejected unauthorized account members, required exact zero-price pinned OpenRouter upstream and independent private-chat policy. No credentials or account changes. Explicit optional employee-only scoped channel reuses existing registered companion secret without transferring the general HUD writer; static key and ID still required. Draft retains explicit owner review and STOP. Manual chat not performed by scoped mode.",
+          "activation_guard": "Keep PR draft until private static inference credentials, exact account policy, scope approval and real zero-cost receipt. Do not disable current scoped bootstrap before verified cutover. General writer token not required for employee-only scoped mode."
+        },
         "cloud_recovery_review": {
           "owner": "Amar / Codex cloud recovery",
           "branch": "rovor/unblock-24-7-workforce",
@@ -7139,8 +7147,8 @@
           "acceptance": "Actual service endpoint pin, static key/approved route membership, exact per-job connection dispatch and independently approved rotation after 429, tests without artificial combo switching.",
           "next": "Test targeted worker, policy, and D1 receipt paths; record exact head and remaining activation requirements.",
           "state": "tested_draft_not_live",
-          "verified": "86 targeted code tests + 106 broader tests passed. Independent public pricing metadata helper returned true for exact Google Gemma 31B and Prime Intellect models. Current hosted worker uses a scoped bootstrap and receives eligible route contact; absence of static vars is intentional in current release. Corrected existing service-specific private host, rotated exact leased models in a stable multi-member lane, rejected mixed/duplicate/nested/other-account members and stale policy; explicit privacy verification required for manual chat. No inference, production deploy, or credential changes.",
-          "remaining": "Static restricted OmniRoute key and scoped HUD writer must be privately provisioned and actual free-account policy verified; current bootstrap runtime must not be broken by merging this draft prematurely."
+          "verified": "86 targeted code tests + 106 broader tests passed. Independent public pricing metadata helper returned true for exact Google Gemma 31B and Prime Intellect models. Current hosted worker uses a scoped bootstrap and receives eligible route contact; absence of static vars is intentional in current release. Corrected existing service-specific private host, rotated exact leased models in a stable multi-member lane, rejected mixed/duplicate/nested/other-account members and stale policy; explicit privacy verification required for manual chat. No inference, production deploy, or credential changes. Scoped static employee auth uses registered companion secret instead of generic writer; no arbitrary chat or STOP/control. 88 targeted and 106 broader checks after follow-up.",
+          "remaining": "Static restricted inference key/ID and production reviewed policy still need secure provisioning and actual $0 receipt. Existing scoped credential avoids general writer export. No premature cutover."
         }
       }
     }
