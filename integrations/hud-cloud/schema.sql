@@ -401,3 +401,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_retry_history (
  requeued_at INTEGER NOT NULL, PRIMARY KEY(job_id,lease_digest)
 );
 CREATE INDEX IF NOT EXISTS hosted_retry_time ON hud_hosted_retry_history(rejected_at);
+
+-- Private deterministic tool receipts. Keep these separate from model attempts.
+CREATE TABLE IF NOT EXISTS hud_website_tool_receipts(
+ id TEXT PRIMARY KEY,
+ started_at INTEGER NOT NULL,
+ finished_at INTEGER,
+ actor TEXT NOT NULL CHECK(actor IN ('owner','worker')),
+ report TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_website_tool_recent ON hud_website_tool_receipts(started_at DESC);
