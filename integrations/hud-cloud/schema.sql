@@ -348,3 +348,17 @@ CREATE VIEW IF NOT EXISTS hud_workforce_all_usage AS
  SELECT job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,'direct_gemini' AS transport FROM hud_cloud_workforce_usage
  UNION ALL
  SELECT job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,'hosted_omniroute' AS transport FROM hud_hosted_workforce_usage;
+
+-- Every definitive hosted 429 consumes its route once for this job and
+-- cools the account across worker restarts. Only a new lease may reroute.
+CREATE TABLE IF NOT EXISTS hud_hosted_workforce_rejections (
+ job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ route TEXT NOT NULL,
+ provider TEXT NOT NULL,
+ connection_id TEXT NOT NULL,
+ rejected_at INTEGER NOT NULL,
+ cooldown_until INTEGER NOT NULL,
+ rerouted INTEGER NOT NULL DEFAULT 0 CHECK(rerouted IN (0,1)),
+ PRIMARY KEY(job_id,route)
+);
+CREATE INDEX IF NOT EXISTS hud_hosted_workforce_cooldown ON hud_hosted_workforce_rejections(cooldown_until);
