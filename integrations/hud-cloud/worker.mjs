@@ -1,4 +1,4 @@
-import {usageScreen,requestCounts,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';
+import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
 import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';
@@ -438,6 +438,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
+    if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&!url.search)
+      return response(200,await hostedUsageSnapshot(env.DB,now));
     if(url.pathname==='/api/hud/owner/omniroute-usage')
       return await requestCounts(request,env.DB,await ownerSession(request,env,now),now);
     if(url.pathname==='/api/hud/owner/omniroute')

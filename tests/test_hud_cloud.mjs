@@ -509,3 +509,20 @@ test('hosted usage preserves readable rows when other providers or limits fail',
   throw Error('unavailable');
  },()=>NOW),/usage unavailable/);
 });
+
+test('native hosted usage is same private read boundary, sanitized and no gateway wake',async()=>{
+ const env=environment(),route='/api/hud/omniroute/hosted-usage';
+ for(const token of [null,WRITER])assert.equal((await handle(request(route,{token}),env,NOW)).status,401);
+ const empty=await handle(request(route),env,NOW);
+ assert.equal(empty.status,200);assert.equal(empty.headers.get('cache-control'),'no-store');
+ assert.deepEqual(await empty.json(),{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:null,providers:[]});
+ const raw={at:NOW-1000,rows:[{provider:'groq',calls:3,ok:2,tokens:13,private_id:'do-not-return',limits:[{key:'requests_per_day',total:20,left:19,used:1,reset:null,currency:null,secret:'hidden'}]}]};
+ await env.DB.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?)').bind(raw.at,JSON.stringify(raw)).run();
+ const read=await handle(request(route),env,NOW);
+ const report=await read.json();
+ assert.equal(report.observed_at,raw.at);assert.equal(report.providers.length,1);
+ assert.deepEqual(report.providers[0],{provider:'groq',calls:3,ok:2,tokens:13,limits:[{key:'requests_per_day',total:20,left:19,used:1,reset:null,currency:null}]});
+ assert.equal((await handle(request(route+'?refresh=1'),env,NOW)).status,404);
+ assert.equal((await handle(request(route,{method:'POST',body:{}}),env,NOW)).status,404);
+ assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_omni_tickets').first()).n,0);
+});

@@ -63,7 +63,7 @@ test('Archived full-popup remains explicit; home preview now reads current authe
   assert.match(popup,/function mountPreview\(container,openDetails\)/);
   assert.match(popup,/historical owner-shared report, not current activity/);
   assert.match(popup,/timeZoneName:'short'/);
-  assert.match(popup,/fetch\('\/api\/hud\/omniroute\?period=24h'/);
+  assert.match(popup,/fetch\('\/api\/hud\/omniroute\/hosted-usage'/);
   assert.match(popup,/credentials:'same-origin',cache:'no-store'/);
   assert.match(popup,/REQUEST LOG ≠ QUOTA OR VERIFIED MODEL ADMISSION/);
   assert.match(popup,/data-wl-compact-provider/);
@@ -140,9 +140,9 @@ test('Compact preview shows nine provider choices, eight employees, refresh and 
   sandbox.window.ROVOR_WORKLOAD.mountPreview(host,()=>opened++);
   assert.equal((host.child.innerHTML.match(/data-wl-compact-provider="/g)||[]).length,9);
   assert.match(host.child.innerHTML,/PROVIDERS/);
-  assert.match(host.child.innerHTML,/CHECKING PRIVATE TELEMETRY/);
-  assert.match(host.child.innerHTML,/REFRESH/);
-  assert.match(host.child.innerHTML,/NO FRESH RECEIPT/);
+  assert.match(host.child.innerHTML,/PRIVATE HUD ONLY/);
+  assert.match(host.child.innerHTML,/READ AGAIN/);
+  assert.match(host.child.innerHTML,/NO HOSTED READING/);
   assert.doesNotMatch(host.child.innerHTML,/03 OLD|OCT 24 ARCHIVE/);
   const click=dataset=>host.child.handlers.click({target:{closest(){return{
     dataset,hasAttribute(attr){
@@ -214,4 +214,30 @@ test('Observed outcomes are historical job attempts, never fabricated model usag
   assert.match(popup,/Nemotron 3 Ultra/);
   assert.match(popup,/Nemotron 3.5 Super VL/);
   assert.doesNotMatch(rendered,/>M0[1-9]</);
+});
+
+test('private home reads cloud only, displays dated partial allowance, opens exact provider report',async()=>{
+  const navigations=[],requests=[],now=Date.now();
+  const host={replaceChildren(){},append(node){this.child=node}};
+  const sandbox={window:{location:{hostname:'rovor-hud-telemetry.rovordigital.workers.dev',assign:url=>navigations.push(url)}},
+    fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>({
+     source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,
+     observed_at:now-3600000,providers:[{provider:'groq',calls:3,ok:2,tokens:11,limits:[
+       {key:'requests_per_day',total:20,left:17,used:3,reset:now-1000,currency:null}]}]})}},
+    setInterval:()=>1,document:{hidden:false,activeElement:null,addEventListener(){},createElement(){return {
+      innerHTML:'',handlers:{},contains(){return true},addEventListener(type,fn){this.handlers[type]=fn}
+    }}},Number,Math,Array,Object,String,Date,Set,Map,AbortSignal
+  };
+  vm.runInNewContext(popup,sandbox);
+  sandbox.window.ROVOR_WORKLOAD.mountPreview(host,()=>{throw Error('private provider must navigate to hosted report')});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requests.length,1);assert.equal(requests[0].url,'/api/hud/omniroute/hosted-usage');
+  assert.equal(requests[0].options.credentials,'same-origin');
+  assert.match(host.child.innerHTML,/SAVED CLOUD READ · DATED · 1 \/ 9/);
+  assert.match(host.child.innerHTML,/3 LOGGED CALLS/);
+  assert.match(host.child.innerHTML,/17 \/ 20 requests\/day left · reset passed/);
+  assert.match(host.child.innerHTML,/NO HOSTED READING/);
+  assert.match(host.child.innerHTML,/CLOUD USAGE &amp; REFRESH/);
+  host.child.handlers.click({target:{closest(){return{dataset:{wlCompactProvider:'groq'},hasAttribute:a=>a==='data-wl-compact-provider'}}}});
+  assert.deepEqual(navigations,['/usage?view=cloud#provider-groq']);
 });

@@ -125,3 +125,8 @@
 #workloadPanel .wl-home-foot button{min-height:36px;border:1px solid #438dbb;border-radius:6px;background:#0d3b61;padding:5px 8px;color:#d6f1ff;cursor:pointer;font:700 10px system-ui}
 #workloadPanel .wl-home-foot button:focus-visible,#workloadPanel .wl-home-meta button:focus-visible{outline:2px solid #b3e8ff;outline-offset:2px}
 @media(max-width:380px){#workloadPanel .wl-home-provider{padding:5px;min-height:58px}#workloadPanel .wl-home-provider strong{font-size:10px}#workloadPanel .wl-home-summary span{font-size:8px}}
+
+#workloadPanel .wl-home-limit{color:#b8e2ef;font-variant-numeric:tabular-nums}
+#workloadPanel .wl-home-limit.dated{color:#e1bc80}
+#workloadPanel .wl-cloud-link{display:inline-flex;align-items:center;min-height:44px;padding:5px 9px;border:1px solid #438dbb;border-radius:6px;background:#143f61;color:#e3f5ff;text-decoration:none;font:700 10px system-ui}
+#workloadPanel .wl-cloud-link:focus-visible{outline:2px solid #b3e8ff;outline-offset:2px}

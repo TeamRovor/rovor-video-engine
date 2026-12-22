@@ -136,7 +136,7 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
 }
 export async function verifyGithubHud({origin, readerToken, send = fetch, expectedQuotaAsset = null,
   expectedChatAsset = null, expectCloudGroq = false, expectGroqKeyCatalog = false,
-  requireLiveTelemetry = true, expectedRepoCommit = null, pause = delay}) {
+  requireLiveTelemetry = true, expectedRepoCommit = null, verifyHostedHome = false, pause = delay}) {
   origin = verifiedOrigin(origin);
   if (typeof readerToken !== 'string' || readerToken.length < 32)
     throw Error('readback_credentials_missing');
@@ -177,6 +177,29 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
   if (!html.includes('ROVOR_START_OMNIROUTE') ||
       !html.includes('<script src="/hud-quota.js"></script>'))
     throw Error('original_hud_or_quota_bootstrap_missing');
+  let hostedHome=null;
+  if(verifyHostedHome){
+    if(!html.includes("fetch('/api/hud/omniroute/hosted-usage'")||
+       !html.includes('href="/usage?view=cloud"'))
+      throw Error('hosted_home_navigation_or_source_missing');
+    const route='/api/hud/omniroute/hosted-usage';
+    if((await read(route,false)).status!==401)throw Error('anonymous_hosted_usage_exposed');
+    const cloud=await read(route,true);
+    if(cloud.status!==200||!cloud.headers.get('Cache-Control')?.includes('no-store'))
+      throw Error('private_hosted_usage_readback_unavailable');
+    const doc=await cloud.json(),ids=new Set(['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface']);
+    if(doc.source!=='hosted_omniroute_saved_usage'||doc.window!=='retained_current_connections'||
+       doc.connection_checks_excluded!==true||!Array.isArray(doc.providers)||doc.providers.length>9||
+       new Set(doc.providers.map(p=>p.provider)).size!==doc.providers.length||
+       (doc.providers.length?(!Number.isSafeInteger(doc.observed_at)||doc.observed_at<1e12||doc.observed_at>Date.now()+60000):doc.observed_at!==null)||
+       doc.providers.some(p=>!ids.has(p.provider)||Object.keys(p).sort().join(',')!=='calls,limits,ok,provider,tokens'||
+         ![p.calls,p.ok,p.tokens].every(n=>Number.isSafeInteger(n)&&n>=0)||p.ok>p.calls||!Array.isArray(p.limits)||
+         p.limits.some(q=>Object.keys(q).sort().join(',')!=='currency,key,left,reset,total,used')))
+      throw Error('private_hosted_usage_readback_invalid');
+    hostedHome={hosted_home_readback_verified:true,hosted_home_provider_count:doc.providers.length,
+      hosted_home_observed_at:doc.observed_at,hosted_home_allowance_count:doc.providers.reduce((n,p)=>n+p.limits.length,0)};
+  }
+
   const script = await read('/hud-quota.js', true);
   if (script.status !== 200) throw Error('authenticated_quota_asset_unavailable');
   const js = await script.text();
@@ -311,7 +334,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
     successive_reports_verified: reportTimestamps !== null,
     report_timestamps: reportTimestamps,
     all_nine_usage_readback_verified: reportTimestamps !== null,
-    deployment_verified: true, mac_telemetry_verified: reportTimestamps !== null};
+    deployment_verified: true, mac_telemetry_verified: reportTimestamps !== null,...(hostedHome||{})};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -319,7 +342,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     readerToken: process.env.ROVOR_HUD_READER_TOKEN,
     expectedQuotaAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/live-quota-board.js', import.meta.url), 'utf8'),
     expectedChatAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/hud-chat.js', import.meta.url), 'utf8'),
-    requireLiveTelemetry: false,
+    requireLiveTelemetry: false,verifyHostedHome:true,
     expectedRepoCommit: process.env.GITHUB_SHA,
     expectCloudGroq: groqCloudReady(process.env,Date.now()),
     expectGroqKeyCatalog:typeof process.env.GROQ_HUD_API_KEY==='string'&&process.env.GROQ_HUD_API_KEY.length>=16})
