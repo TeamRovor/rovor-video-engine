@@ -6347,7 +6347,7 @@
       "id": "hud-model-usage-explorer-20261222",
       "title": "Search provider models and compare recorded usage in the existing workload drawer",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Astra usage explorer 20261222",
       "branch": "feat/hud-model-usage-explorer-20261222",
       "scopes": [
@@ -6355,10 +6355,25 @@
         "tests/test_hud_provider_overview_layout.cjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-22T05:07:21.990Z",
-      "next_update": "After hosted HUD regression checks and deployed readback",
-      "next_action": "Join exact model IDs to existing catalog and tracked counters, with a separate optional in-memory snapshot view. No provider calls or routing changes.",
-      "acceptance": "Search by provider and exact model in the existing HUD. Show attempts, successful calls, failures and recorded token counts. Keep missing data distinct from zero, retain account-level quotas separately and keep imported history private."
+      "updated_at": "2026-12-22T05:21:04.419Z",
+      "next_action": "PR #519 merged. Use Workload > Models to review provider and model rows. Follow-up: check the signed-in mobile view with a private snapshot and compare the displayed day counts to gateway records. No inference, eligibility or owner acceptance implied.",
+      "acceptance": "Search by provider and exact model in the existing HUD. Show attempts, successful calls, failures and recorded token counts. Keep missing data distinct from zero, retain account-level quotas separately and keep imported history private.",
+      "evidence": [
+        {
+          "commit": "de7dfb8914a79ed8ed039d14b7f76f8e205b3acb",
+          "platform": "Node 24 on macOS and hosted Actions",
+          "check": "node --test tests/test_hud_provider_overview_layout.cjs tests/test_hud_live_quota_jobs.cjs",
+          "result": "26 focused checks passed. Nine pull request workflows passed, including browser data validation and the responsive workload check.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/519"
+        },
+        {
+          "commit": "21db116770547d12dae043b0174ae95bcc6f8cb0",
+          "platform": "Cloudflare private HUD production via GitHub Actions",
+          "check": "Protected deploy and authenticated quota asset verification",
+          "result": "Deployed. Private endpoint checks passed and the live quota script matched the merged checkout.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50979695258/job/157385550900"
+        }
+      ]
     }
   ]
 }
