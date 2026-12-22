@@ -78,6 +78,18 @@ export async function queueGithubPatch(env,body,now=Date.now()){
   return result(202,{job_id:job.id,state:'queued',branch,execution_started:false});
  }catch(e){return result(409,{error:['reviewed_patch_required','patch_proposal_invalid','patch_source_scope_mismatch'].includes(e.message)?e.message:'patch_queue_unavailable'});}
 }
+// A hosted employee's owner-PASS on an already-scoped source proposal now
+// authorizes its existing draft-PR queue. It never merges or publishes, and
+// never treats a model's self-review as a human decision.
+export async function queueOwnerPassedHostedPatch(env,jobId,outputHash,now=Date.now()){
+ if(env.ROVOR_HOSTED_WORKFORCE!=='1'||typeof jobId!=='string'||!jobId.startsWith('gc-patch-src-'))return null;
+ const row=await env.DB.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256
+  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
+  WHERE j.id=? AND j.output_sha256=? AND j.human_review='passed' AND j.state='needs_review'`).bind(jobId,outputHash).first();
+ if(!row)return null;
+ return queueGithubPatch(env,{job_id:jobId,output_sha256:outputHash},now);
+}
 export async function githubPatchStatus(env){
  const cfg=githubPatchConfiguration(env);
  const ownerRequested=env?.ROVOR_GITHUB_PATCH_OWNER_REQUESTED==='true';
