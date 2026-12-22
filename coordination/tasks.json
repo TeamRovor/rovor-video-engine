@@ -6584,10 +6584,19 @@
       "depends_on": [
         "hud-model-library-20261222"
       ],
-      "updated_at": "2026-12-22T06:15:18.058709Z",
-      "next_update": "After primary reference analysis, real telemetry visualization component and distinct responsive prototypes evaluated",
-      "next_action": "Study Apple design architecture and actual film interface designers, define mission workflows and design/engineering acceptance. Implement data-grounded chart component and compare divergent workspace prototypes before committing to new live visual shell. No production change from an unvalidated concept.",
-      "acceptance": "Document primary research and decisions; at least two genuinely different interaction-focused layouts using the same explicit fixture and reusable validated real-telemetry model. Show meaningful data (not decorative status), accessible keyboard/touch workflow, contrast, source/freshness, responsive and performance measurement. Preserve protected runtime routes, review/STOP, free-only policy; no image-derived UI or marketing mockup deployed as a working product."
+      "updated_at": "2026-12-22T06:38:51.545Z",
+      "next_update": "After comparing native integration with cloud-hosted authenticated usage evidence; prioritize off-Mac operator workflow",
+      "next_action": "Runnable evidence-grounded lab and research shared in draft PR #528. 12 viewport/variant checks, primary reference study, 4 pure tests, 56ms worst local selection-to-two-frames p95. Next use existing private hosted usage readback (Astra owns current gateway/backend route); agree normalized cloud report contract, never require legacy Mac telemetry, exclude connection checks, integrate native current Ask/model library, usage, review and STOP controls. No production aesthetic release until genuine usability and data integration validation.",
+      "acceptance": "Document primary research and decisions; at least two genuinely different interaction-focused layouts using the same explicit fixture and reusable validated real-telemetry model. Show meaningful data (not decorative status), accessible keyboard/touch workflow, contrast, source/freshness, responsive and performance measurement. Preserve protected runtime routes, review/STOP, free-only policy; no image-derived UI or marketing mockup deployed as a working product.",
+      "evidence": [
+        {
+          "commit": "c6ca8da46196aaa8a9b45ac95db33de8fd1f0dd2",
+          "platform": "Node and local Chromium",
+          "check": "Three interactive variants, 4 pure tests and 12 viewport checks, local performance and visual review",
+          "result": "Passed 44px controls, no overflow, genuine inspection, stale/zero/partial, focus, no network writes; synthetic fixture only. Prototype source in draft; native integration not shipped.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/528"
+        }
+      ]
     },
     {
       "id": "hud-chat-route-reliability-20261222",
