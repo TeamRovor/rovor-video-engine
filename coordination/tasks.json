@@ -6783,7 +6783,7 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T20:54:00Z",
+      "updated_at": "2026-12-22T21:01:30Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
       "next_action": "Allow bounded D1 retry to settle. Verify a second hard-free provider account before enabling rotation. Inspect D1 usage, Walter decision and GitHub draft receipt before declaring success.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
@@ -6877,7 +6877,12 @@
         "os_connections_review_merge": "c063dbc9ce276f09d04d832a68848ba6d45d271e",
         "os_connections_review_protected_run": 51166863954,
         "os_connections_review_deploy_job": 158026873479,
-        "os_connections_review_note": "Dedicated hosted connection center and decision review workspace; preserved live START/STOP and approval; protected deployment verified existing activity and file integrity, zero new hosted model calls."
+        "os_connections_review_note": "Dedicated hosted connection center and decision review workspace; preserved live START/STOP and approval; protected deployment verified existing activity and file integrity, zero new hosted model calls.",
+        "os_command_focus_pr": 558,
+        "os_command_focus_merge": "18e6280245d2ff6f69f62f6d6b0892915a84344d",
+        "os_command_focus_protected_run": 51168437649,
+        "os_command_focus_deploy_job": 158032279182,
+        "os_command_focus_note": "Command Center now surfaces private worker contact, actual usage evidence, current workforce next action and five direct workflows; browser-tested mock fixture and protected deployment verified assets/files, zero hosted matched model calls."
       }
     }
   ]
