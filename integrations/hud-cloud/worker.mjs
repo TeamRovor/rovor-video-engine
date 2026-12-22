@@ -1,4 +1,4 @@
-import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';
+import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
 import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';
@@ -15,6 +15,7 @@ import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
   from './approved-workforce.mjs';
+import {prepareBootstrap,activateBootstrap,bootstrapMode} from './hosted-bootstrap.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from './hosted-workforce.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
@@ -401,6 +402,24 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       '=; Path=/api/hud/; Max-Age=0; Secure; HttpOnly; SameSite=Strict');
     return new Response(null,{status:204,headers});
   }
+  if(url.pathname.startsWith('/api/hud/hosted-worker/')){
+    // Companion can only perform the employee transport/bootstrap. The broad
+    // writer token remains in Cloudflare, never in Railway or a browser.
+    try{
+      if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
+      const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
+      if(op==='bootstrap'||op==='activate'){
+        const result=op==='bootstrap'?await prepareBootstrap(env,body,now,fetcher):await activateBootstrap(env,body,now);
+        return response(result.status,result.body);
+      }
+      const allowed=new Set(['policy','claim','authorize','retry','result']);
+      if(!allowed.has(op))return response(404,{error:'unknown_private_worker_operation'});
+      const inner=new Request(url.origin+'/api/hud/workforce/hosted/'+op,{method:'POST',
+        headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
+      return await handle(inner,env,now,fetcher);
+    }catch{return response(503,{error:'private_worker_unavailable'});}
+  }
   if(url.pathname==='/api/hud/omniroute/console-channel'){
     try{return await consoleChannel(request,env.DB,now,boundedJSON);}
     catch{return response(503,{error:'console_unavailable'});}
@@ -571,7 +590,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       return response(result.status,result.body);
     }
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
-      const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1');return response(result.status,result.body);
+      const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB));return response(result.status,result.body);
     }
     if (request.method === 'GET' && url.pathname.startsWith('/api/hud/workforce/draft/')) {
       const result=await workforceDraft(env.DB,url.pathname.slice('/api/hud/workforce/draft/'.length));

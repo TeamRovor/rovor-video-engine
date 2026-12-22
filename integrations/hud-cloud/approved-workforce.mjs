@@ -345,7 +345,7 @@ export async function tick(env,now=Date.now(),send=fetch){
    const closed=await control(db,false);
    return {status:closed.status,body:{state:closed.status===200?'standing_approval_expired':'stop_receipt_unconfirmed',dispatched:0}};
   }
-  if(env.ROVOR_HOSTED_WORKFORCE==='1')return {status:200,body:{state:'hosted_worker_managed',dispatched:0}};
+  if(env.ROVOR_HOSTED_WORKFORCE==='1'||(await db.prepare('SELECT activated_at FROM hud_hosted_bootstrap_route WHERE id=1').first())?.activated_at)return {status:200,body:{state:'hosted_worker_managed',dispatched:0}};
   if(env.ROVOR_GEMINI_FREE_TIER_VERIFIED!=='confirmed'||!env.GEMINI_API_KEY)
    return {status:200,body:{state:'free_tier_not_attested',dispatched:0}};
   // The first real live canary produced a recent per-model D1 completion.

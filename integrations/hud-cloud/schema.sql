@@ -362,3 +362,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_workforce_rejections (
  PRIMARY KEY(job_id,route)
 );
 CREATE INDEX IF NOT EXISTS hud_hosted_workforce_cooldown ON hud_hosted_workforce_rejections(cooldown_until);
+
+-- Private first-route activation, independent of STOP and job authorization.
+CREATE TABLE IF NOT EXISTS hud_hosted_bootstrap_route (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ verified_at INTEGER NOT NULL,
+ activated_at INTEGER,
+ key_id TEXT
+);

@@ -19,9 +19,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if (!html.includes('window.ROVOR_START_OMNIROUTE') || !html.includes('</body>')) throw Error('Original HUD live adapter missing');
   const plain = code => code.replace(/^export (?=(?:(?:async )?function|(?:const|let|class))\b)/gm, '');
   // The legacy Site never participates in owner console ticket issuance or exchange.
-  const consoleImport="import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel} from './omniroute-access.mjs';";
+  const consoleImport="import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';";
   if(core.split(consoleImport).length!==2)throw Error('Unexpected private console import');
-  const noConsole="const usageScreen=()=>new Response(null,{status:404}),hostedUsageSnapshot=()=>null,requestCounts=usageScreen,launchConsole=usageScreen,consoleChannel=usageScreen;\n";
+  const noConsole="const usageScreen=()=>new Response(null,{status:404}),hostedUsageSnapshot=()=>null,requestCounts=usageScreen,launchConsole=usageScreen,consoleChannel=usageScreen,authenticateConsoleWorker=()=>false;\n";
   const monitorImport = "import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';";
   const catalogBridgeImport = "import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';";
   if(core.split(catalogBridgeImport).length!==2)throw Error('Unexpected cloud catalog bridge import');
@@ -39,6 +39,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
     'const workforceStatus=__cloudflareOnlyWorkforce, workforceDraft=__cloudflareOnlyWorkforce;',
     'const workforceReview=__cloudflareOnlyWorkforce, workforceTick=__cloudflareOnlyWorkforce;'
   ].join('\n')+'\n';
+  const bootstrapImport="import {prepareBootstrap,activateBootstrap,bootstrapMode} from './hosted-bootstrap.mjs';";
+  if(core.split(bootstrapImport).length!==2)throw Error('Unexpected bootstrap import');
+  const bootstrapUnavailable='const prepareBootstrap=__cloudflareOnlyWorkforce,activateBootstrap=__cloudflareOnlyWorkforce,bootstrapMode=()=>false;\n';
   const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from './hosted-workforce.mjs';";
   if(core.split(hostedWorkerImport).length!==2)throw Error('Unexpected hosted workforce import');
   const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce;\n';
@@ -112,9 +115,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    workforceUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    workforceUnavailable + bootstrapUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(bootstrapImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +

@@ -82,7 +82,7 @@ export async function queueGithubPatch(env,body,now=Date.now()){
 // authorizes its existing draft-PR queue. It never merges or publishes, and
 // never treats a model's self-review as a human decision.
 export async function queueOwnerPassedHostedPatch(env,jobId,outputHash,now=Date.now()){
- if(env.ROVOR_HOSTED_WORKFORCE!=='1'||typeof jobId!=='string'||!jobId.startsWith('gc-patch-src-'))return null;
+ if(typeof jobId!=='string'||!jobId.startsWith('gc-patch-src-'))return null;
  const row=await env.DB.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j
   JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256
   JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
