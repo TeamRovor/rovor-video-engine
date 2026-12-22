@@ -6755,12 +6755,14 @@
         "integrations/hud-cloud/hosted-bootstrap.mjs",
         "integrations/hud-cloud/omniroute-access.mjs",
         "integrations/hud-cloud/Dockerfile.railway-worker",
-        "tests/test_hud_hosted_bootstrap.mjs"
+        "tests/test_hud_hosted_bootstrap.mjs",
+        "integrations/hud-cloud/verify-cloud-workforce.mjs",
+        "tests/test_hud_native_inference_proof.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T09:04:00Z",
+      "updated_at": "2026-12-22T09:06:00Z",
       "next_update": "Exact production #540 solved legacy Worker redirect handling; hosted price validation, scoped native key/catalog, and one eligible route verified. Continuous private worker booted and respected STOP. No inference yet.",
       "next_action": "Surface authenticated hosted worker contact in existing private review UI, preserve STOP and review admission. Owner must review pending drafts and arm recurring authorization before actual job. Verify exact durable employee receipt when permitted.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
