@@ -12,6 +12,7 @@ const js=fs.readFileSync(path.resolve(__dirname,'../dashboard/command-center/nat
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
+let geminiVerified=false;
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
 const submittedJobs=new Map();
 const callbacks=new Map();
@@ -41,9 +42,9 @@ async function main(){
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js);}
     if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel]});
-    if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-fixture'],verified_model_count:1,model_evidence:[{model:'gemini-fixture',verification:'verified_recent_reply'}]});
+    if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-auto-free','gemini-fixture'],verified_model_count:geminiVerified?1:0,model_evidence:[{model:'gemini-fixture',verification:geminiVerified?'verified_recent_reply':'listed_unverified'}]});
     if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
-    if(route==='/api/chat/models')return respond(res,{models:['@cf/meta/llama-3.1-8b-instruct','groq/openai/gpt-oss-20b']});
+    if(route==='/api/chat/models')return respond(res,{models:['@cf/meta/llama-3.1-8b-instruct','@cf/google/gemma-3-12b-it','@cf/mistralai/mistral-small-3.1-24b-instruct','groq/openai/gpt-oss-20b']});
     if(route==='/api/chat/groq/status')return respond(res,{source:'cloud_direct_groq',model:'groq/openai/gpt-oss-20b',ready:true,mac_required:false,locally_admitted_today:1,last_cloud_completion_at:new Date().toISOString()});
     if(route==='/api/hud/omniroute')return respond(res,{snapshot_at:new Date().toISOString(),
       transport:{connection:'fresh'},connections:['gemini','groq','nvidia','mistral','cohere','sambanova',
@@ -131,11 +132,22 @@ async function main(){
     if(name==='iPhone'){
       assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'gemini','new conversations default to Mac-independent cloud');
       await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="gemini-fixture")'),'Gemini catalog evidence');
+      assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'','unverified Smart must not silently choose a model');
+      assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),true);
+      assert.equal(await evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="gemini-auto-free")'),false);
+      await evaluate('const p=document.querySelector("#rvc-model");p.value="gemini-fixture";p.dispatchEvent(new Event("change",{bubbles:true}));return true');
+      assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),false,'explicit listed model is selectable');
+      geminiVerified=true;
+      await evaluate('document.querySelector(".rvc-refresh").click();return true');
+      await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="gemini-auto-free")'),'Smart appears only after matched verified evidence');
       await evaluate('document.querySelector(".rvc-model-browse").click();return true');
-      assert.match(await evaluate('return document.querySelector(".rvc-route-evidence").textContent'),/VERIFIED reply \(7d\).*3 replies today/);
+      assert(await evaluate('return Array.from(document.querySelectorAll(".rvc-route-evidence")).some(x=>/VERIFIED reply.*3 replies today/.test(x.textContent))'));
       const libraryTargets=await evaluate('return Array.from(document.querySelectorAll(".rvc-library-filter select,.rvc-library-segments button,.rvc-route-pin")).map(x=>x.getBoundingClientRect().height)');
       assert(libraryTargets.every(h=>h>=44),'model library filters and pins must have 44px touch targets: '+JSON.stringify(libraryTargets));
       await evaluate('document.querySelector(".rvc-model-sheet-close").click();return true');
+      await evaluate('const p=document.querySelector("#rvc-source");p.value="cloudflare";p.dispatchEvent(new Event("change",{bubbles:true}));return true');
+      await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="@cf/mistralai/mistral-small-3.1-24b-instruct")'),'Cloudflare active model');
+      assert.deepEqual(await evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).map(x=>x.value)'),['@cf/mistralai/mistral-small-3.1-24b-instruct']);
       await evaluate('const p=document.querySelector("#rvc-source");p.value="groq";p.dispatchEvent(new Event("change",{bubbles:true}));return true');
       await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="groq/openai/gpt-oss-20b")'),'Groq direct cloud route');
       await waitFor(()=>evaluate('return document.querySelector(".rvc-provider-inspect summary").textContent.includes("NO MAC REQUIRED")'),'Groq direct no Mac');
