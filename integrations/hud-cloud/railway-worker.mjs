@@ -1,3 +1,4 @@
+import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
  * PRIVATE_HUD_ORIGIN, HUD_WRITER_TOKEN, OMNIROUTE_API_KEY (restricted),
@@ -74,9 +75,9 @@ export function completionReceipt(doc,headers,route){
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
-export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
+export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null;
- const cooldown=new Map();
+ const cooldown=new Map();let runtimeRecordedAt=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const hud=(path,body)=>{
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
@@ -300,7 +301,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{}}={}){
    // if the private control plane cannot prove STOP is open.
    if(config.bootstrap){
     let policy=null;
-    try{policy=await rpc(PREFIX+'policy',{});}catch{}
+    try{
+     const timestamp=clock(),runtime=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
+     policy=await rpc(PREFIX+'policy',runtime?{runtime}:{});
+     if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
+    }catch{}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){
      routes.clear();lastRefresh=0;stopIdle=null;
      if(contactState!=='unavailable')safeLog('worker_policy_unavailable');
