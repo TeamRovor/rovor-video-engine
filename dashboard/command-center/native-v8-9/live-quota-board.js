@@ -1629,7 +1629,13 @@ function start(){
    const state=await read('/api/hud/state',d=>d?.periods&&Array.isArray(d.limits)?d:null);
    const fresh=accept(state?.periods['24h'],'24h'),hourly=accept(state?.periods['1h'],'1h'),minute=accept(state?.periods['1m'],'1m');
    const providerCatalog=state?.providerCatalog??null;
-   const cloud=null,geminiProject=null,groqCloud=null,geminiCatalog=null,geminiUsage=null;
+   // The separately published legacy Site has its own database and no HUD
+   // state endpoint. Never mix that source into Cloudflare's canonical state.
+   const legacy=window.location?.hostname&&window.location.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev';
+   const cloud=!state&&legacy?await read('/api/ghost/status',d=>
+     d?.execution_source==='cloud_provider'&&Number.isSafeInteger(d.observed_at)&&
+     Array.isArray(d.providers)&&d.providers.length<=20?d:null):null;
+   const geminiProject=null,groqCloud=null,geminiCatalog=null,geminiUsage=null;
    const measured=(state?.limits||[]).filter(q=>Number.isSafeInteger(q.at)&&q.at<=Date.now()&&Date.now()-q.at<900000&&
      q.total>0&&q.left>=0&&q.left<=q.total&&Math.abs(q.used+q.left-q.total)<0.000001&&(!q.reset||q.reset>Date.now()));
    const readings=measured.map(q=>'<p>'+esc(q.id)+' · '+esc(q.key)+' · '+esc(q.left)+' / '+esc(q.total)+' remaining · '+esc(new Date(q.at).toISOString())+'</p>').join('');

@@ -1030,7 +1030,7 @@
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
-        stateLabel.textContent=reviewHost?'Private Railway worker · '+models.length+' approved routes':omni?('Mac bridge reported · '+select.options.length+' allowed routes · confirm a reply to verify use · optional local execution'):
+        stateLabel.textContent=omni&&reviewHost?'Private Railway worker · '+models.length+' approved routes':omni?('Mac bridge reported · '+select.options.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
              ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
@@ -1545,6 +1545,3 @@
   window.ROVOR_HUD_CHAT={start:()=>{if(!document.getElementById('rvc'))build();}};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.ROVOR_HUD_CHAT.start());else window.ROVOR_HUD_CHAT.start();
 })();
-
-
-
