@@ -6887,7 +6887,8 @@
         "os_measured_only_merge": "f9f767fea2c07d2fd769ca36df898b040196380a",
         "os_measured_only_protected_run": 51170973685,
         "os_measured_only_deploy_job": 158041264258,
-        "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference."
+        "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
+        "cloud_recovery_review": {"owner":"Amar / Codex cloud recovery","branch":"rovor/unblock-24-7-workforce","updated_at":"2026-12-22T21:17:10.744Z","scope":"Isolated draft only, D1 recovery, static routing, checkpoints, employee tools and measured HUD state. Preserve active dispatch ownership and outstanding job.","acceptance":"SQLite and worker checks, no paid fallback or duplicate effects","next_update":"Draft PR verification and handoff"}
       }
     }
   ]
