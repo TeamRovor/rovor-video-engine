@@ -10,12 +10,12 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask} from './github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
   from './approved-workforce.mjs';
-import {policyResponse,claimHosted,authorizeHosted,finishHosted} from './hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from './hosted-workforce.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -410,7 +410,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   // Only the existing distinct server-held writer token can enqueue/dispatch
   // immutable canonical jobs or change STOP. Browser readers cannot.
   const workforceWriter = request.method === 'POST' &&
-    ['/api/hud/workforce/intake','/api/hud/workforce/tick','/api/hud/workforce/control','/api/hud/workforce/github-patch','/api/hud/workforce/repo-catchup/refresh','/api/hud/workforce/hosted/policy','/api/hud/workforce/hosted/claim','/api/hud/workforce/hosted/authorize','/api/hud/workforce/hosted/result'].includes(url.pathname);
+    ['/api/hud/workforce/intake','/api/hud/workforce/tick','/api/hud/workforce/control','/api/hud/workforce/github-patch','/api/hud/workforce/repo-catchup/refresh','/api/hud/workforce/hosted/policy','/api/hud/workforce/hosted/claim','/api/hud/workforce/hosted/authorize','/api/hud/workforce/hosted/retry','/api/hud/workforce/hosted/result'].includes(url.pathname);
   // A separate writer-only channel allows the Mac to report its available
   // routes and execute explicitly submitted chat requests via outbound polling.
   const chatWriter = request.method === 'POST' &&
@@ -599,16 +599,24 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(!await ownerSession(request,env,now))
         return response(403,{error:'owner_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_review'});}
-      const result=await workforceReview(env.DB,body,now);return response(result.status,result.body);
+      const result=await workforceReview(env.DB,body,now);
+      if(result.status===200&&body.verdict==='passed'){
+        try{
+          const patch=await queueOwnerPassedHostedPatch(env,body.job_id,body.output_sha256,now);
+          if(patch)result.body.patch_queue={status:patch.status,...patch.body};
+        }catch{result.body.patch_queue={status:503,error:'patch_queue_unconfirmed'};}
+      }
+      return response(result.status,result.body);
     }
     if(request.method==='POST'&&url.pathname.startsWith('/api/hud/workforce/hosted/')){
       if(request.headers.has('Origin')||url.search)return response(403,{error:'private_writer_only'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_operation'});}
       const operation=url.pathname.split('/').at(-1);
       let result;
-      if(operation==='policy')result=policyResponse(env);
+      if(operation==='policy')result=await policyResponse(env,now);
       else if(operation==='claim')result=await claimHosted(env,body,now,fetcher);
       else if(operation==='authorize')result=await authorizeHosted(env,body,now);
+      else if(operation==='retry')result=await retryHosted(env,body,now);
       else if(operation==='result')result=await finishHosted(env,body,now);
       else return response(404,{error:'not_found'});
       return response(result.status,result.body);
