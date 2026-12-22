@@ -20,10 +20,10 @@ const validOpenRouterRequests=q=>q&&typeof q==='object'&&!Array.isArray(q)&&
  Number.isSafeInteger(q.remaining)&&q.limit>0&&q.limit<=10000000&&
  q.used>=0&&q.remaining>=0&&q.used+q.remaining===q.limit;
 const validTime=n=>Number.isSafeInteger(n)&&n>0;
-const secret=env=>{
- const v=env?.GHOST_SITE_SERVICE_TOKEN;
- return typeof v==='string'&&/^[!-~]{32,1024}$/.test(v)&&
-   v!==env.HUD_READER_TOKEN&&v!==env.HUD_WRITER_TOKEN?v:null;
+const secret=(env,name)=>{
+ const v=env?.[name];
+ return typeof v==='string'&&/^[!-~]{32,1017}$/.test(v)&&
+   v!==env.HUD_READER_TOKEN&&v!==env.HUD_WRITER_TOKEN&&v!==env.HUD_OWNER_TOKEN?v:null;
 };
 // The tag stays in private D1. Its fixed domain separates it from provider
 // authentication, and recomputing it requires the currently installed key.
@@ -51,9 +51,10 @@ async function jsonBounded(response){
  for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
 }
-async function siteCall(token,body,send){
+async function siteCall({service,platform},body,send){
  const response=await send(SERVICE,{method:'POST',redirect:'manual',
-  headers:{Authorization:'Bearer '+token,Accept:'application/json',
+  headers:{...(service?{Authorization:'Bearer '+service}:{}),
+   ...(platform?{'OAI-Sites-Authorization':'Bearer '+platform}:{}),Accept:'application/json',
    'Content-Type':'application/json'},
   body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
  if(response.status===401||response.status===403)return {error:'site_auth_denied'};
@@ -62,10 +63,12 @@ async function siteCall(token,body,send){
  catch{return {error:'invalid_contract'};}
 }
 async function inspect(env,provider,now,send){
- const key=secret(env);
- if(!key)return {status:'bridge_unconfigured',models:[],siteD1:false};
+ const service=secret(env,'GHOST_SITE_SERVICE_TOKEN');
+ const platform=secret(env,'GHOST_SITE_PLATFORM_TOKEN');
+ const credentials={service,platform};
+ if((!service&&!platform)||(service&&service===platform))return {status:'bridge_unconfigured',models:[],siteD1:false};
  try{
-  const r=await siteCall(key,{operation:'inventory',provider},send);
+  const r=await siteCall(credentials,{operation:'inventory',provider},send);
   if(r.error)return {status:r.error,models:[],siteD1:false};
   const data=r.value;
   if(data?.provider!==provider||data.status!=='catalog_received'||
@@ -81,9 +84,14 @@ async function inspect(env,provider,now,send){
   // The *inventory* flag alone is not proof that the original Site's D1
   // readback is current. Confirm the exact row through an independent status
   // call. A cached Site check or provider catalog never enables inference.
-  if(data.d1_persisted!==true||data.d1_observed_at!==data.observed_at)
-   return {status:'site_receipt_missing',models,siteD1:false};
-  const checked=await siteCall(key,{operation:'status'},send);
+  const explicitReceipt=Object.hasOwn(data,'d1_persisted')||Object.hasOwn(data,'d1_observed_at');
+  // The current private Site omits these flags on an authenticated inventory
+  // reply. That format must still match the independent D1 status below.
+  const receiptShapeOk=explicitReceipt
+   ? data.d1_persisted===true&&data.d1_observed_at===data.observed_at
+   : Boolean(platform)&&data.authenticated===true;
+  if(!receiptShapeOk)return {status:'site_receipt_missing',models,siteD1:false};
+  const checked=await siteCall(credentials,{operation:'status'},send);
   if(checked.error)return {status:'site_readback_mismatch',models,siteD1:false};
   const state=checked.value;
   const rows=state?.execution_source==='cloud_provider'&&
