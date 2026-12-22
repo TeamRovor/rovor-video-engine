@@ -6749,13 +6749,15 @@
         "tests/test_hud_cloud_workforce.mjs",
         "integrations/hud-cloud/build-sites.mjs",
         "integrations/hud-cloud/github-patch-gateway.mjs",
-        "tests/test_rovor_github_patch.mjs"
+        "tests/test_rovor_github_patch.mjs",
+        "integrations/hud-cloud/verify-github-app.mjs",
+        "tests/test_rovor_github_app_verification.mjs"
       ],
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
       "updated_at": "2026-12-22T08:14:05Z",
-      "next_update": "Actual restricted hosted route + job receipt or specific unavoidable account blocker",
+      "next_update": "Two exact production patch-scope verifications failed after secret bulk; extend bounded exact proof wait and report only safe mismatch booleans. No security relaxation.",
       "next_action": "User changed priority: remove quota endpoint dependency; exact permanent verified hard-free production account policy, durable 429 rotation to another provider with fresh job lease, and queue owner-PASS'd scoped hosted patches through existing draft PR pipeline. Preserve STOP, approval window, attempt and review limits, no paid or trial-only production routes; print exact verified policy route list without secrets.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
