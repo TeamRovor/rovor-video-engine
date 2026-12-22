@@ -259,16 +259,28 @@ export async function status(db,now=Date.now(),hosted=false){
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
     w.error_code AS walter_verdict,w.state AS walter_state,w.id AS walter_id,w.output AS walter_reason,
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
-    u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport
+    u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
+    r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
+    CASE WHEN j.state IN ('running','uncertain') AND c.authorized_at>0 AND c.expires_at<=?
+     AND (j.finished_at IS NULL OR j.finished_at>=c.authorized_at) AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+     AND j.human_review='not_recorded' AND r.job_id IS NULL
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage hu WHERE hu.job_id=j.id)
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage du WHERE du.job_id=j.id)
+     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=0
+     AND (SELECT active FROM hud_cloud_workforce_series WHERE id=1)=0
+     THEN 1 ELSE 0 END AS hosted_uncertain_closable
     FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
     LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
     LEFT JOIN hud_workforce_all_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256
-    WHERE j.id NOT LIKE 'wr-%' ORDER BY CASE
+    LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+    LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
+    WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL) ORDER BY CASE
+      WHEN j.state IN ('running','uncertain') THEN 0
       WHEN j.state='needs_review' AND j.human_review='not_recorded'
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
-       AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 0 ELSE 1 END,
-      j.created_at DESC LIMIT 50`).all();
+       AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
+      j.created_at DESC LIMIT 50`).bind(now).all();
   return {status:200,body:{source:'existing_cloudflare_hud_gemini_workforce',
     mac_required:false,enabled:gate.enabled===1,configured_model:MODEL,
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
@@ -302,9 +314,11 @@ export async function draft(db,id){
  if(!validId(id))return {status:400,body:{error:'invalid_job_id'}};
  try{
   const row=await db.prepare(`SELECT j.id,j.employee,j.title,j.state,j.output,j.output_sha256,
-    j.human_review,j.reviewed_at,u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport
+    j.human_review,j.reviewed_at,j.error_code,u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
+    r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error
     FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
+    LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     WHERE j.id=?`).bind(id).first();
   return row?{status:200,body:row}:{status:404,body:{error:'job_not_found'}};
  }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}

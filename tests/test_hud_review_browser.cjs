@@ -40,15 +40,15 @@ const records=[
   error_code:'discovery_no_longer_actionable',started_at:null,created_at:now-45,finished_at:now,
   actual_model:null,output_sha256:null}
 ];
-const writes=[];let corrupt=false;
+const writes=[];const closures=[];let corrupt=false,ownerMode=false;
 async function main(){
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
   if(route==='/workforce-review.html'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(html);}
   if(route==='/workforce-review.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end(js);}
-  if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,recurring_execution_authorized:true,site_review_ledger_synced:false,items:records,
+  if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
    standing_plan:{max_pending_reviews:3,expires_at:now+600000},native_schedule:{source:'cloudflare_scheduled_event',last_tick:null}});
-  if(route==='/api/hud/owner/session')return respond(res,{configured:false,owner_authenticated:false});
+  if(route==='/api/hud/owner/session')return respond(res,{configured:ownerMode,owner_authenticated:ownerMode});
   if(route==='/api/hud/workforce/github-patch')return respond(res,{configured:false});
   if(route==='/api/hud/workforce/native-discovery')return respond(res,{source:'rovor_native_github_discovery',configured:true,enabled:true,mac_required:false,chatgpt_required:false,github_actions_required:false,last_check:null});
   if(route.startsWith('/api/hud/workforce/evidence/')){
@@ -61,7 +61,14 @@ async function main(){
   if(route.startsWith('/api/hud/workforce/draft/')){
    const r=records.find(x=>x.id===route.split('/').at(-1));
    if(!r)return respond(res,{error:'not_found'},404);
-   return respond(res,{...r,output:r.id==='gc-rec-one'?(corrupt?output+' tampered':output):legacy});
+   return respond(res,{...r,output:r.id==='gc-unknown'?null:r.id==='gc-rec-one'?(corrupt?output+' tampered':output):legacy});
+  }
+  if(route==='/api/hud/owner/workforce'&&req.method==='POST'&&ownerMode){
+   let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);closures.push(body);
+   assert.deepEqual(body,{action:'close_uncertain',job_id:'gc-unknown',confirm:'close_unknown_without_replay'});
+   const r=records.find(x=>x.id===body.job_id);assert.equal(r.state,'uncertain');
+   r.state='failed';r.error_code='owner_closed_unknown_result';r.unknown_closed_at=now;r.hosted_uncertain_closable=0;
+   return respond(res,{job_id:r.id,state:'failed',inference_outcome:'unknown',closed_at:now,replayed:false,stop_preserved:true});
   }
   if(route==='/api/hud/workforce/review'&&req.method==='POST'){
    let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);writes.push(body);
@@ -168,7 +175,22 @@ async function main(){
  await waitFor(()=>evaluate('return !!document.querySelector("#jobs .draft-load-error")'),'corrupted output blocked');
  assert.equal(await evaluate('return document.querySelectorAll("#jobs .approve,#jobs .reject").length'),0);
  assert.equal(writes.length,2);
- console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, history, no auto-mutation.');
+ ownerMode=true;
+ records.push({id:'gc-unknown',task_id:'fixture-unknown',employee:'Hank',kind:'research',title:'Interrupted job',state:'uncertain',
+  human_review:'not_recorded',created_at:now-180000,finished_at:now-60000,actual_model:null,output_sha256:null,
+  error_code:'hosted_claim_expired',hosted_uncertain_closable:1});
+ await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+ await cmd('Page.navigate',{url:origin+'/workforce-review.html?fixture=closure'});
+ await waitFor(()=>evaluate('return [...document.querySelectorAll("#jobs button")].some(b=>b.textContent==="Close unknown result without retry")'),'owner sees expired unknown job');
+ assert.equal(closures.length,0);
+ await evaluate('Array.from(document.querySelectorAll("#jobs button")).find(b=>b.textContent==="Close unknown result without retry").click();return true');
+ assert.equal(closures.length,0);
+ assert(await evaluate('return document.querySelector("#jobs").textContent.includes("outcome and usage remain unknown")'));
+ await evaluate('Array.from(document.querySelectorAll("#jobs button")).find(b=>b.textContent==="Confirm close without retry").click();return true');
+ await waitFor(()=>evaluate('return document.querySelector("#history").textContent.includes("CLOSED · OUTCOME UNKNOWN")'),'closed unknown displayed separately from reviewed work');
+ assert.equal(closures.length,1);assert.equal(writes.length,2);
+ assert(await evaluate('return document.querySelector("#stop-state").textContent==="STOPPED"'));
+ console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{
   try{ws?.close();}catch{}

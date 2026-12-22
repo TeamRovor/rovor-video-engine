@@ -16,7 +16,7 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from './hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -547,6 +547,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
           return response(400,{error:'explicit_patch_authorization_required'});
         const queued=await queueGithubPatch(env,{job_id:body.job_id,output_sha256:body.output_sha256},now);
         return response(queued.status,queued.body);
+      }
+      if(body.action==='close_uncertain'){
+        if(Object.keys(body).sort().join(',')!=='action,confirm,job_id'||body.confirm!=='close_unknown_without_replay')
+          return response(400,{error:'explicit_uncertain_closure_required'});
+        const out=await closeHostedUncertain(env.DB,body.job_id,now);return response(out.status,out.body);
       }
       if(Object.keys(body).sort().join(',')==='action'&&body.action==='stop'){
         const out=await workforceControl(env.DB,false,null,now);return response(out.status,out.body);

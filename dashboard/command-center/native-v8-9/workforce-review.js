@@ -681,6 +681,7 @@ async function refresh(clearNotice=true){
   if(generation!==refreshGeneration)return;
   const rows=data.items;
   const pendingCount=rows.filter(x=>needsOwner(x)).length;
+  const technicalCount=rows.filter(x=>x.state==='uncertain'||x.hosted_uncertain_closable===1).length;
   const reviewedCount=rows.filter(x=>VERDICTS.has(x.human_review)).length;
   pending.textContent=String(pendingCount);
   reviewed.textContent=String(reviewedCount);
@@ -712,15 +713,16 @@ async function refresh(clearNotice=true){
    'Your review queue is full. ROVOR pauses new recurring jobs until you review a result. You can leave any uncertain result undecided.':
    pendingCount>0?'Read the result and decide whether it is useful. Your decision does not run code or publish anything.':
    'You have no outstanding decisions. New work will appear here as it is completed.';
+  if(technicalCount)guidance.textContent+=' '+technicalCount+' interrupted job(s) need a technical decision.';
   guidance.textContent+=' '+admissionGuidance(data.admission);
   jobs.textContent='';history.textContent='';
   const pendingLoads=[],evidenceLoads=[];
   const ordered=rows.slice().sort((a,b)=>{
-   const ap=needsOwner(a)?1:0;
-   const bp=needsOwner(b)?1:0;
+   const ap=a.state==='uncertain'||a.hosted_uncertain_closable===1?2:needsOwner(a)?1:0;
+   const bp=b.state==='uncertain'||b.hosted_uncertain_closable===1?2:needsOwner(b)?1:0;
    return bp-ap||((b.created_at||0)-(a.created_at||0));
   });
-  if(!pendingCount)jobs.append(make('div','job','You’re all caught up. No work needs a decision right now.'));
+  if(!pendingCount&&!technicalCount)jobs.append(make('div','job','You’re all caught up. No work needs a decision right now.'));
   if(!rows.some(x=>!(needsOwner(x))))
    history.append(make('p','history-summary','No past reviews or other jobs yet.'));
   for(const entry of ordered){
@@ -735,7 +737,9 @@ async function refresh(clearNotice=true){
    }
    const superseded=entry.state==='failed'&&entry.error_code==='discovery_no_longer_actionable'&&
     entry.started_at==null&&entry.actual_model==null;
-   const humanState=awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
+   const unknownClosed=entry.error_code==='owner_closed_unknown_result'&&Number.isSafeInteger(entry.unknown_closed_at);
+   const technical=entry.state==='uncertain'||entry.hosted_uncertain_closable===1;
+   const humanState=unknownClosed?'CLOSED · OUTCOME UNKNOWN':technical?'NEEDS TECHNICAL CHECK':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
     entry.human_review==='failed'?'REJECTED · FAIL':entry.walter_verdict==='walter_accepted'?'REVIEWED BY WALTER':
     ['queued','running'].includes(entry.walter_state)?'WALTER REVIEW PENDING':superseded?'SKIPPED · OUTDATED':
     entry.state==='running'?'IN PROGRESS':
@@ -751,6 +755,31 @@ async function refresh(clearNotice=true){
    if(superseded){
     card.append(make('p','explanation','ROVOR checked this discovery against current GitHub metadata and found it was no longer eligible. The job was skipped before any AI inference. No provider tokens were spent on this job, no code was changed, and no owner decision is needed.'));
     card.append(make('p','metadata','Recorded outcome: discovery_no_longer_actionable. A later START will not replay this item.'));
+   }
+   if(unknownClosed)card.append(make('p','explanation','The owner closed this expired attempt without a verified result. Whether inference happened remains unknown. No receipt or PASS was invented, and this job will not be replayed.'));
+   if(technical){
+    card.append(make('p','explanation','A hosted job may have reached a provider, but no result is verified. Check the provider history before deciding what to do. ROVOR will not replay this task or count it as a success.'));
+    if(!data.enabled&&ownerActive&&entry.hosted_uncertain_closable===1){
+     let armed=false;
+     const actions=make('div','actions'),feedback=make('p','review-feedback');
+     const close=actionButton('Close unknown result without retry',async()=>{
+      if(generation!==refreshGeneration||!ownerActive||latestWorkforce?.enabled!==false)return;
+      if(!armed){armed=true;close.textContent='Confirm close without retry';
+       feedback.textContent='Only confirm if you accept that the provider outcome and usage remain unknown. The attempt stays in history; STOP stays active.';return;}
+      close.disabled=true;
+      try{
+       const out=await privateRequest('/api/hud/owner/workforce',{method:'POST',body:{action:'close_uncertain',job_id:entry.id,confirm:'close_unknown_without_replay'}});
+       const saved=await privateRequest('/api/hud/workforce/draft/'+encodeURIComponent(entry.id));
+       if(out.job_id!==entry.id||out.inference_outcome!=='unknown'||out.replayed!==false||out.stop_preserved!==true||
+          saved.id!==entry.id||saved.state!=='failed'||saved.error_code!=='owner_closed_unknown_result'||
+          saved.unknown_closed_at!==out.closed_at||saved.output!==null||saved.output_sha256!==null||saved.human_review!=='not_recorded')
+        throw Error('unknown_closure_unconfirmed');
+       announce('D1 CONFIRMED · unknown outcome closed, no retry or PASS. STOP remains active.');
+       await refresh(false);
+      }catch{feedback.textContent='Closure not confirmed. Refresh and check saved state before trying again.';close.disabled=false;armed=false;close.textContent='Close unknown result without retry';}
+     });
+     actions.append(close);card.append(actions,feedback);
+    }else card.append(make('p','metadata','Closing an expired hosted attempt requires STOP and an authenticated owner session. An active or unverified attempt cannot be closed.'));
    }
    if(awaiting){
     card.append(ownerBrief(entry,context));
@@ -796,7 +825,7 @@ async function refresh(clearNotice=true){
      actions.append(open);card.append(actions);
     }
    }else card.append(receiptDetails(entry));
-   (awaiting?jobs:history).append(card);
+   (awaiting||technical?jobs:history).append(card);
   }
   // At most the three pending recurring drafts are loaded automatically;
   // manual review remains available for any additional historical job.

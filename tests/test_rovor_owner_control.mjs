@@ -95,3 +95,56 @@ test('an absent or invalid owner key never grants PASS/FAIL to the private viewe
  assert.deepEqual(state(),{human_review:'passed',reviewed_at:now});
  assert.equal((await decision(owner.cookie)).status,409,'owner decisions remain first-write-only');
 });
+
+test('owner can close an expired authorized hosted attempt as unknown without retry, PASS, or opening STOP',async()=>{
+ const s=setup(),owner=await login(s),viewer=await login(s,R);
+ const id='gc-unknown-hosted',old=now-180000,expiry=now-60000;
+ s.sql.prepare(`INSERT INTO hud_cloud_workforce_jobs
+ (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,'fixture','Hank','research','Unknown result','fixture',SHA,'v2',old,old,expiry,'uncertain','hosted_claim_expired');
+ s.sql.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),expiry,'groq/model','groq','model','fixture-connection',old+1000);
+ const request=(cookie=owner.cookie,body={action:'close_uncertain',job_id:id,confirm:'close_unknown_without_replay'},extra={})=>
+  handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie,body,...extra}),s.env,now);
+ const status=async()=>await(await handle(s.req('/api/hud/workforce/status',{cookie:owner.cookie}),s.env,now)).json();
+ assert.equal((await status()).items.find(x=>x.id===id).hosted_uncertain_closable,1);
+ assert.equal((await request(viewer.cookie)).status,403);
+ assert.equal((await request(owner.cookie,{action:'close_uncertain',job_id:id})).status,400);
+ assert.equal((await request(owner.cookie,undefined,{requestOrigin:'https://evil.test'})).status,403);
+ s.sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
+ assert.equal((await request()).status,409);
+ s.sql.exec('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1');
+ s.sql.prepare('UPDATE hud_hosted_workforce_claims SET expires_at=? WHERE job_id=?').run(now+1,id);
+ assert.equal((await request()).status,409);
+ s.sql.prepare('UPDATE hud_hosted_workforce_claims SET expires_at=?,authorized_at=NULL WHERE job_id=?').run(expiry,id);
+ assert.equal((await request()).status,409);
+ s.sql.prepare('UPDATE hud_hosted_workforce_claims SET authorized_at=? WHERE job_id=?').run(old+1000,id);
+ const response=await request();assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{job_id:id,state:'failed',inference_outcome:'unknown',closed_at:now,replayed:false,stop_preserved:true});
+ const audit=s.sql.prepare('SELECT * FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id);
+ assert.equal(audit.original_state,'uncertain');assert.equal(audit.original_error_code,'hosted_claim_expired');assert.equal(audit.original_finished_at,expiry);
+ const check=await status();assert.equal(check.enabled,false);assert.equal(check.recurring_execution_authorized,false);
+ assert.equal(check.admission.rolling_day_attempts,1);assert.equal(check.start_readiness.queue_clear,true);
+ const saved=await(await handle(s.req('/api/hud/workforce/draft/'+id,{cookie:owner.cookie}),s.env,now)).json();
+ assert.equal(saved.state,'failed');assert.equal(saved.human_review,'not_recorded');assert.equal(saved.unknown_closed_at,now);assert.equal(saved.output,null);
+ assert.equal(s.sql.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+ assert.equal((await request()).status,409);
+});
+
+test('owner can close expired running Walter claim while stopped, but never another active attempt',async()=>{
+ const s=setup(),owner=await login(s),id='wr-gc-fixture',old=now-180000;
+ s.sql.prepare(`INSERT INTO hud_cloud_workforce_jobs
+ (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(id,'gc-fixture','Walter','code_review','Review pending','fixture',SHA,'v2',old,old,'running');
+ s.sql.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),now-1,'groq/model','groq','model','fixture',old+1000);
+ const read=await(await handle(s.req('/api/hud/workforce/status',{cookie:owner.cookie}),s.env,now)).json();
+ assert.equal(read.items.find(x=>x.id===id).hosted_uncertain_closable,1);
+ s.sql.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(SHA,old,now+60000);
+ const body={action:'close_uncertain',job_id:id,confirm:'close_unknown_without_replay'};
+ const act=()=>handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie:owner.cookie,body}),s.env,now);
+ assert.equal((await act()).status,409);
+ s.sql.exec('UPDATE hud_cloud_workforce_series SET active=0 WHERE id=1');
+ assert.equal((await act()).status,200);
+ const audit=s.sql.prepare('SELECT * FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id);
+ assert.equal(audit.original_state,'running');assert.equal(audit.original_finished_at,null);
+ assert.equal(s.sql.prepare('SELECT finished_at FROM hud_cloud_workforce_jobs WHERE id=?').get(id).finished_at,now);
+});
