@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
+import {policyResponse,claimHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
+import {handle} from '../integrations/hud-cloud/worker.mjs';
+const NOW=Date.parse('2026-12-22T08:26Z'),MODEL='google/gemma-4-31b-it:free',connection='fixture-connection',mask='sk-or-v1****1234';
+const marker=createHash('sha256').update(mask).digest('hex'),id='fixture-key-id',key='k'.repeat(48);
+const price=(overrides={})=>async(url,opt)=>{assert.equal(url,'https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints');assert(!opt.headers.Authorization);return Response.json({data:{id:MODEL,endpoints:[{model_id:MODEL,provider_name:'Google AI Studio',tag:'google-ai-studio',status:0,pricing:{prompt:'0',completion:'0',discount:0},...overrides}]}});};
+function setup(){const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:{changes:stmt.run(...args).changes}})};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {sqlite,DB,env:{DB,HUD_READER_TOKEN:'r'.repeat(48),HUD_WRITER_TOKEN:'w'.repeat(48)}};}
+const proof={route:BOOTSTRAP_ROUTE,connection_id:connection,connection_key_marker_sha256:marker,catalog_listed:true};
+test('exact public price and single permitted endpoint bind one private account; activation leaves STOP closed',async()=>{
+ const f=setup();assert.equal((await prepareBootstrap(f.env,proof,NOW,price())).status,200);
+ assert.equal((await bootstrapPolicy(f.DB,NOW)).length,0);
+ assert.equal((await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW)).status,200);
+ assert.equal(await bootstrapMode(f.DB),true);assert.equal((await bootstrapPolicy(f.DB,NOW)).length,1);
+ assert.equal((await claimHosted(f.env,{proofs:[]},NOW)).body.state,'stopped_or_disabled');
+ assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+ assert.equal((await bootstrapPolicy(f.DB,NOW+301000)).length,0);
+ assert.equal((await prepareBootstrap(f.env,{...proof,connection_id:'new-key'},NOW,price())).status,409);
+});
+test('reject paid, different provider, fake route or unverified key',async()=>{
+ const f=setup();
+ for(const p of [price({pricing:{prompt:'0.00001',completion:'0'}}),price({tag:'nvidia'}),price({status:1})])
+  assert.equal((await prepareBootstrap(f.env,proof,NOW,p)).status,409);
+ assert.equal((await prepareBootstrap(f.env,{...proof,route:'openrouter/auto'},NOW,price())).status,400);
+ assert.equal((await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:false},NOW)).status,400);
+ const anon=await handle(new Request('https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/hosted-worker/bootstrap',{method:'POST',body:JSON.stringify(proof)}),f.env,NOW);
+ assert.equal(anon.status,401);
+});
+test('bootstrap creates and verifies scoped native key in process only, no inference while STOP',async()=>{
+ const f=setup();let created=false,patched=false,logs=[],claims=0;
+ const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123',POLL_INTERVAL_MS:'10000'});
+ const safeKey=()=>({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[BOOTSTRAP_ROUTE],allowedConnections:[connection],allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
+ const send=async(url,opt)=>{
+  if(url.includes('/api/hud/hosted-worker/')){
+   assert.equal(opt.headers.Authorization,'Bearer '+conf.writer);assert.equal(opt.headers['X-ROVOR-Console-Origin'],conf.consoleOrigin);
+   const op=url.split('/').at(-1),body=JSON.parse(opt.body);let r;
+   if(op==='bootstrap')r=await prepareBootstrap(f.env,body,NOW,price());
+   else if(op==='activate')r=await activateBootstrap(f.env,body,NOW);
+   else if(op==='policy')r=await policyResponse(f.env,NOW);
+   else if(op==='claim'){claims++;r=await claimHosted(f.env,body,NOW);}
+   else throw Error('unexpected worker op');
+   return Response.json(r.body,{status:r.status});
+  }
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:connection,provider:'openrouter',isActive:true,apiKey:mask}]});
+  if(url.endsWith('/api/models/catalog?configuredOnly=1'))return Response.json({catalog:{openrouter:{models:[{id:MODEL,type:'chat'}]}}});
+  if(url.endsWith('/api/keys')&&opt.method==='POST'){const b=JSON.parse(opt.body);assert.deepEqual(b.allowedModels,[BOOTSTRAP_ROUTE]);assert.deepEqual(b.allowedConnections,[connection]);assert.deepEqual(b.allowedCombos,[]);created=true;return Response.json({key,id},{status:201});}
+  if(url.endsWith('/api/keys/'+id)&&opt.method==='PATCH'){assert.equal(JSON.parse(opt.body).allowAutoCombos,false);patched=true;return Response.json({});}
+  if(url.endsWith('/api/keys/'+id)&&opt.method==='GET'){assert(patched);return Response.json(safeKey());}
+  if(url.endsWith('/v1/models?prefix=canonical')){assert.equal(opt.headers.Authorization,'Bearer '+key);return Response.json({data:[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter'}]});}
+  throw Error('unexpected native operation; no inference allowed');
+ };
+ const worker=createWorker(conf,{send,clock:()=>NOW,log:x=>logs.push(x)});
+ assert.deepEqual(await worker.listEligible(),[BOOTSTRAP_ROUTE]);assert(created&&patched);
+ assert.equal(claims,0);assert(!JSON.stringify(logs).includes(key));assert.equal(await bootstrapMode(f.DB),true);
+ assert.equal((await worker.runOnce()).state,'idle');assert.equal(claims,1);
+ assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+});
+test('fresh dynamic route uses canonical employee claims and exact D1 results when owner has enabled work',async()=>{
+ const f=setup();
+ await prepareBootstrap(f.env,proof,NOW,price());
+ await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
+ const job='gc-bootstrap-public-test';f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(job,'test','Hank','research','Public test','Draft a public engineering brief.','a'.repeat(40),'v2',NOW);
+ const p={route:BOOTSTRAP_ROUTE,connection_id:connection,connection_key_marker_sha256:marker,observed_at:NOW};
+ const c=(await claimHosted(f.env,{proofs:[p]},NOW)).body.job;
+ assert.equal(c.id,job);
+ const {authorizeHosted,finishHosted}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const lease={job_id:job,lease_token:c.lease_token};
+ assert.equal((await authorizeHosted(f.env,{...lease,proof:p},NOW)).body.authorized,true);
+ assert.equal((await finishHosted(f.env,{...lease,state:'complete',output:'Useful draft',provider:'openrouter',requested_model:BOOTSTRAP_ROUTE,actual_model:MODEL,tokens_input:3,tokens_output:4,cost_usd:0,request_id:'mock-request'},NOW)).body.accepted,true);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job).state,'needs_review');
+});
