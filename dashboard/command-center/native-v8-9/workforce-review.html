@@ -85,13 +85,78 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 .execution-panel{margin:20px 0 22px;padding:18px clamp(14px,3vw,22px);border:1px solid #376789;border-radius:18px;background:linear-gradient(145deg,#102c42,#0a1b2e 70%);box-shadow:0 10px 32px #0003}
 .execution-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}.execution-eyebrow{font-size:11px;font-weight:750;letter-spacing:.12em;color:#97cbe7;margin:0 0 6px;text-transform:uppercase}.execution-heading h2{font-size:20px;font-weight:750;letter-spacing:-.02em}.execution-copy{color:var(--quiet);font-size:13px;line-height:1.55;margin:8px 0}.execution-status{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:10px;margin:15px 0 8px}.execution-status>div{padding:12px;border-radius:12px;background:#071b2a;border:1px solid #31536b;min-width:0}.execution-status strong,.execution-status small{display:block;overflow-wrap:anywhere}.execution-status strong{font-size:17px;color:#e8f7ff;letter-spacing:.01em}.execution-status small{font-size:12px;color:var(--quiet);line-height:1.45;margin-top:6px}.execution-actions{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 8px;align-items:center}.execution-actions button{min-height:48px;border-radius:12px;padding:11px 17px;font-weight:750;font-size:14px}.execution-actions .primary-start{background:#91d9f8;color:#092135;border:1px solid #b9eaff}.execution-actions .quick-stop{background:#372532;border:1px solid #a75c72}.execution-actions a{font-size:13px;color:var(--cyan);font-weight:650;padding:8px 0}.execution-note{color:#e0f2ff;font-size:14px;line-height:1.55;margin:8px 0}.execution-limit{margin:10px 0 0;border-top:1px solid #31536b;padding-top:10px;color:var(--quiet);font-size:12px;line-height:1.55}.execution-panel [role=status]:empty{display:none}
 @media(max-width:560px){.execution-panel{margin:14px 0 18px;padding:14px}.execution-status{grid-template-columns:minmax(0,1fr);gap:8px}.execution-status>div{padding:11px}.execution-actions{gap:8px}.execution-actions button{flex:1 1 100%}.execution-actions a{min-height:44px;display:flex;align-items:center}.execution-heading h2{font-size:19px}}
+
+/* Review is a dedicated decision workspace, not a scrolling technical report. */
+:root{--cyan:#8de2ff;--ink:#f0f5fc;--quiet:#adbed0;--edge:#30465b;--surface:#132235;--back:#090f19}
+body{background:radial-gradient(ellipse at 70% 0,#132b44,transparent 55%),var(--back);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+main{max-width:1540px;padding:16px clamp(13px,3vw,42px) 65px}
+.top{position:sticky;top:0;z-index:8;background:#0c1726f4;backdrop-filter:blur(16px);padding:12px 0 14px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;letter-spacing:.12em}
+.brand-mark{display:grid;place-items:center;width:40px;height:40px;border:1px solid #4d819d;border-radius:12px;background:linear-gradient(145deg,#246080,#112c46);font-size:23px;font-weight:780;letter-spacing:0}
+.brand small{font-size:10px;letter-spacing:.08em;margin-top:4px}
+nav{gap:5px}nav a{min-height:44px;display:inline-flex;align-items:center;padding:8px 12px;border-radius:10px;background:#142a3e;border-color:#314b63}
+nav a:last-child{border-color:#8b6676;background:#332b3b;color:#ffe0e6}
+h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
+.intro{max-width:72ch;line-height:1.55}
+.inbox-overview{max-width:100%;margin:16px 0 12px;gap:10px}
+.inbox-overview div{background:#102033;border-color:var(--edge);padding:16px}
+.inbox-overview strong{font-weight:650;letter-spacing:-.035em}
+.inbox-guidance{padding:13px 15px;border:1px solid var(--edge);border-radius:12px;background:#0e1a2a}
+.review-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,360px);gap:24px;align-items:start}
+.review-content{grid-column:1;grid-row:1;min-width:0;scroll-margin-top:90px}
+.review-rail{grid-column:2;grid-row:1;min-width:0;display:grid;gap:12px}
+.review-rail>*{min-width:0;margin:0}
+.execution-panel{border-color:#455d76;background:linear-gradient(155deg,#182c45,#111e2d);padding:16px}
+.execution-status{grid-template-columns:minmax(0,1fr);gap:8px}
+.execution-status>div{background:#0b192a;border-color:#304960}
+.execution-actions button{flex:1 1 100%}
+.execution-actions a{min-height:44px;display:flex;align-items:center}
+.execution-limit{font-size:12px}
+.review-guide{border:1px solid var(--edge);border-radius:12px;padding:0 14px;background:#101e2f}
+.review-guide summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:13px;font-weight:650;color:#b4e2fb}
+.review-guide summary:after{content:"＋";margin-left:auto}.review-guide[open] summary:after{content:"−"}
+.decision-guide{grid-template-columns:minmax(0,1fr);margin:0 0 12px;gap:6px}
+.decision-guide div{background:#0e1a29;border-color:#2e4357}
+.decision-guide strong,.decision-guide span{display:inline}.decision-guide strong{margin-right:6px}
+.section-head{margin-top:20px}
+.job{background:linear-gradient(160deg,#142438,#101d2d);border-color:#31485c;border-radius:16px}
+.job-header h3{font-size:19px;font-weight:650;line-height:1.35}
+.job .state{white-space:normal;max-width:100%;font-weight:650;letter-spacing:0}
+.task-type{letter-spacing:.06em}
+.owner-brief,.report-claims{background:#0c1929;border-color:#31485c}
+.owner-fact,.report-claim{background:#142337;border-color:#344a61}
+.draft-output,.draft pre{background:#0a1726;border-color:#32485e}
+.technical-panel{background:#102033;border-color:#30465b}
+.technical-panel>summary,.receipt-details>summary,.draft-full>summary{min-height:44px}
+.first-pr-card{background:linear-gradient(150deg,#142a40,#101e2e);border-color:#3f5e78}
+.catalog-grid{grid-template-columns:1fr}
+#first-pr,#workforce-control,#patch-preparation,.job[id^=job-],#history-panel{scroll-margin-top:105px}
+#patch-preparation{overflow-wrap:anywhere}
+#patch-preparation input:not([type=checkbox]),#patch-preparation select,#patch-preparation textarea{min-height:44px}
+#patch-preparation .line-range label{min-width:0}
+#patch-preparation .line-range input{min-width:0}
+@media(max-width:950px){.review-layout{grid-template-columns:minmax(0,1fr) minmax(260px,305px);gap:16px}}
+@media(max-width:740px){
+ main{padding:10px 12px 60px}
+ .top{gap:9px;align-items:center}.brand{font-size:12px}.brand-mark{width:35px;height:35px}
+ nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:5px}nav a{justify-content:center;padding:7px 4px;text-align:center;font-size:11px;line-height:1.15}
+ .review-layout{display:flex;flex-direction:column;gap:16px}.review-rail,.review-content{width:100%}
+ /* STOP remains one tap away via the sticky header; decisions appear first. */
+ .review-content{order:0}.review-rail{order:1}
+ .inbox-overview div{padding:11px 8px}.inbox-overview strong{font-size:clamp(18px,5vw,25px)}
+ .inbox-overview span{font-size:11px}
+ .job{padding:14px}
+ h1{margin:20px 0 6px}
+ .section-head{gap:8px}.refresh{padding:9px 11px}
+ #first-pr,#workforce-control,#patch-preparation,.job[id^=job-],#history-panel,#inbox{scroll-margin-top:120px}
+}
 </style>
 <script type="module" src="/workforce-review.js"></script>
 </head>
 <body>
 <main>
-<header class="top"><div class="brand">ROVOR DIGITAL<small>PRIVATE CLOUD WORKFORCE · OWNER DESK</small></div>
-<nav aria-label="Private navigation"><a href="/">Return to HUD</a><a href="/">Open Ask ROVOR on HUD</a></nav></header>
+<header class="top"><a href="/" class="brand" aria-label="Return to ROVOR OS"><span class="brand-mark" aria-hidden="true">R</span><span>ROVOR DIGITAL<small>WORKFORCE / REVIEW</small></span></a>
+<nav aria-label="Private navigation"><a href="/">Overview</a><a href="#inbox">Inbox</a><a href="#first-pr">Assignment</a><a href="#workforce-control">START / STOP</a></nav></header>
 <h1>Review inbox</h1>
 <p class="intro">Every review explains what the employee attempted, the exact kind of deliverable saved, possible benefits, concerns and what approval does. PASS never certifies a fix or deploys code.</p>
 <section class="inbox-overview" aria-label="Review overview">
@@ -100,7 +165,7 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
  <div><strong id="stop-state">—</strong><span>Workforce</span></div>
 </section>
 <p id="inbox-guidance" class="inbox-guidance">Loading your review queue…</p>
-<section class="execution-panel" aria-label="Cloud workforce controls">
+<div class="review-layout"><aside class="review-rail" aria-label="Workforce management"><section id="workforce-control" class="execution-panel" aria-label="Cloud workforce controls">
  <div class="execution-heading"><div><p class="execution-eyebrow">Cloud execution</p><h2>Workforce control</h2></div><p id="owner-session" class="metadata" role="status">Checking owner access…</p></div>
  <div class="execution-status">
   <div><strong id="native-clock">—</strong><small id="native-detail">Checking private worker contact</small></div>
@@ -114,23 +179,13 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
   <a id="stop-fallback" href="https://github.com/TeamRovor/rovor-video-engine/actions/workflows/cloud-gemini-workforce.yml" rel="noreferrer" hidden>STOP via GitHub</a>
  </div>
  <p id="owner-action-status" class="execution-note" role="status" aria-live="polite"></p>
- <p class="execution-limit">Start authorizes seven days of bounded work, up to three attempts per rolling day. Three waiting reviews pause dispatch. STOP blocks new claims. Free-route eligibility is still checked before every job.</p>
+ <p class="execution-limit">Start authorizes seven days of bounded work. Current attempt and review limits are shown from the private workforce reading. STOP blocks new claims. Free-route eligibility is still checked before every job.</p>
 </section>
 <details class="technical-panel" id="cloud-provider-catalog">
 <summary>Nine-provider cloud checks · <span id="cloud-provider-summary">Checking…</span></summary>
 <p class="metadata">These are real catalog observations, not verified Free-tier inference or quotas. Checks run on the existing Cloudflare clock without a Mac.</p>
 <div id="cloud-provider-grid" class="catalog-grid" role="list" aria-live="off"></div>
 </details>
-<section class="decision-guide" aria-label="How to review work">
- <div><strong>Keep this work</strong><span>The actual report is specific and worth saving. PASS records acceptance, not a verified fix.</span></div>
- <div><strong>Reject this work</strong><span>The report is generic, wrong, outdated or not actionable. FAIL does not start another job.</span></div>
- <div><strong>Not sure?</strong><span>Review later. No decision is recorded.</span></div>
-</section>
-<div class="section-head"><h2>Needs your attention</h2><button class="refresh" id="refresh" type="button">Refresh inbox</button></div>
-<p id="message" role="status" aria-live="polite">Loading your work…</p>
-<div id="jobs" class="grid" aria-live="off"></div>
-<p id="page-status" role="status" aria-live="polite"></p>
-<details class="technical-panel" id="history-panel"><summary>Past reviews &amp; other jobs</summary><div id="history" class="grid"></div></details>
 <section id="first-pr" class="job first-pr-card" aria-label="First ROVOR autonomous draft pull request">
 <h2>First autonomous GitHub draft PR</h2>
 <div id="first-pr-state" role="status" aria-live="polite">Checking protected GitHub permissions and saved jobs…</div>
@@ -160,7 +215,18 @@ h2{font-size:17px;letter-spacing:.02em;margin:0}.refresh{border:1px solid #477ea
 <div class="actions"><button id="patch-task-button" class="approve" disabled>Queue reviewed source task</button></div>
 <p id="patch-preparation-status" class="metadata" role="status"></p>
 </section>
-<footer class="notice">This is the existing Cloudflare HUD review ledger, not the separate private ChatGPT Site database. A successful draft does not prove live nine-provider inference, external remaining free quota, or automatic publication. STOP prevents new claims; it cannot cancel an upstream call already sent.</footer>
+</aside><section class="review-content" id="inbox" aria-label="Review inbox">
+<details class="review-guide"><summary>How decisions work</summary><div class="decision-guide" aria-label="How to review work">
+ <div><strong>Keep this work</strong><span>The actual report is specific and worth saving. PASS records acceptance, not a verified fix.</span></div>
+ <div><strong>Reject this work</strong><span>The report is generic, wrong, outdated or not actionable. FAIL does not start another job.</span></div>
+ <div><strong>Not sure?</strong><span>Review later. No decision is recorded.</span></div>
+</div></details>
+<div class="section-head"><h2>Needs your attention</h2><button class="refresh" id="refresh" type="button">Refresh inbox</button></div>
+<p id="message" role="status" aria-live="polite">Loading your work…</p>
+<div id="jobs" class="grid" aria-live="off"></div>
+<p id="page-status" role="status" aria-live="polite"></p>
+<details class="technical-panel" id="history-panel"><summary>Past reviews &amp; other jobs</summary><div id="history" class="grid"></div></details>
+</section></div><footer class="notice">This is the existing Cloudflare HUD review ledger, not the separate private ChatGPT Site database. A successful draft does not prove live nine-provider inference, external remaining free quota, or automatic publication. STOP prevents new claims; it cannot cancel an upstream call already sent.</footer>
 </main>
 </body>
 </html>
