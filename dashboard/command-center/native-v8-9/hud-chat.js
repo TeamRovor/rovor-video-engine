@@ -413,20 +413,20 @@
     document.head.append(el('style',{textContent:`
 #rvc .rvc-model-sheet-card{background:linear-gradient(145deg,#122e3d,#071823 60%);border-color:#426a7a;border-radius:22px;box-shadow:0 22px 60px #000a;color:#e5f6ff}
 #rvc .rvc-library-filter{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:9px 0 3px;min-width:0}
-#rvc .rvc-library-filter select{min-width:0;width:100%;min-height:44px;font-size:16px!important;padding:7px 10px;border-radius:10px;background:#0b2430;border-color:#38616f}
+#rvc .rvc-library-filter select{min-width:0;width:100%;min-height:46px!important;font-size:16px!important;padding:7px 10px;border-radius:10px;background:#0b2430;border-color:#38616f}
 #rvc .rvc-library-segments{display:flex;gap:3px;background:#061821;border:1px solid #315460;border-radius:12px;padding:3px}
-#rvc .rvc-library-segments button{min-height:44px;padding:6px 11px;border:0;border-radius:8px;background:transparent;color:#a6c8d3;font-size:11px;white-space:nowrap}
+#rvc .rvc-library-segments button{min-height:46px!important;padding:6px 11px;border:0;border-radius:8px;background:transparent;color:#a6c8d3;font-size:11px;white-space:nowrap}
 #rvc .rvc-library-segments button[aria-pressed=true]{background:#1b4350;color:#ddf8ff}
 #rvc .rvc-library-count{font-size:11px;color:#a0c6d6;margin:4px 0;line-height:1.45}
 #rvc .rvc-model-entry-row{display:flex;align-items:stretch;gap:6px;min-width:0;margin-bottom:5px}
 #rvc .rvc-model-entry-row .rvc-model-option{flex:1;min-width:0;margin:0;box-shadow:none;background:#0a222d;border-color:#315363;padding:10px 12px}
 #rvc .rvc-model-entry-row .rvc-model-option[aria-current=true]{background:#163d4c;border-color:#69becb}
-#rvc .rvc-route-pin{flex:0 0 44px;min-width:44px;min-height:44px;align-self:center;border:1px solid #315766;background:#0a222d;color:#aacbd5;border-radius:10px;font-size:22px}
+#rvc .rvc-route-pin{flex:0 0 46px;min-width:46px!important;min-height:46px!important;align-self:center;border:1px solid #315766;background:#0a222d;color:#aacbd5;border-radius:10px;font-size:22px}
 #rvc .rvc-route-pin[aria-pressed=true]{background:#1d424c;color:#e8d08b;border-color:#7d744b}
 #rvc .rvc-model-option .rvc-route-evidence{color:#b9edf3;font-weight:600}
 #rvc .rvc-library-stale{padding:8px;border:1px dashed #3a5863;border-radius:9px;display:flex;align-items:center;justify-content:space-between;gap:8px;color:#a5bbc8;font-size:11px}
 #rvc .rvc-library-stale button{min-height:44px;flex-shrink:0;padding:7px 9px;border-radius:8px}
-@media(max-width:560px){#rvc .rvc-library-filter{grid-template-columns:minmax(0,1fr);gap:5px}#rvc .rvc-library-segments button{flex:1;min-height:44px}#rvc .rvc-model-sheet-card{padding:12px!important}#rvc .rvc-model-option{font-size:13px}}
+@media(max-width:560px){#rvc .rvc-library-filter{grid-template-columns:minmax(0,1fr);gap:5px}#rvc .rvc-library-segments button{flex:1;min-height:46px!important}#rvc .rvc-model-sheet-card{padding:12px!important}#rvc .rvc-model-option{font-size:13px}}
 `}));
     modelSheet.append(el('div',{className:'rvc-model-sheet-card'},modelSheetHeader,modelSearch,modelFilterBar,modelCount,modelSheetInfo,modelRows));
     const stateLabel=el('div',{className:'rvc-state',textContent:'Checking available models…'});

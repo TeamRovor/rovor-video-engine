@@ -134,7 +134,7 @@ async function main(){
       await evaluate('document.querySelector(".rvc-model-browse").click();return true');
       assert.match(await evaluate('return document.querySelector(".rvc-route-evidence").textContent'),/VERIFIED reply \(7d\).*3 replies today/);
       const libraryTargets=await evaluate('return Array.from(document.querySelectorAll(".rvc-library-filter select,.rvc-library-segments button,.rvc-route-pin")).map(x=>x.getBoundingClientRect().height)');
-      assert(libraryTargets.every(h=>h>=44),'model library filters and pins must have 44px touch targets');
+      assert(libraryTargets.every(h=>h>=44),'model library filters and pins must have 44px touch targets: '+JSON.stringify(libraryTargets));
       await evaluate('document.querySelector(".rvc-model-sheet-close").click();return true');
       await evaluate('const p=document.querySelector("#rvc-source");p.value="groq";p.dispatchEvent(new Event("change",{bubbles:true}));return true');
       await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(x=>x.value==="groq/openai/gpt-oss-20b")'),'Groq direct cloud route');
