@@ -209,3 +209,30 @@ export async function finishHosted(env,body,now=Date.now()){
   return value(r.slice(0,2).every(x=>x.meta?.changes===1)?200:503,{accepted:r.slice(0,2).every(x=>x.meta?.changes===1)});
  }catch{return value(503,{error:'result_unconfirmed'});}
 }
+
+
+// Owner route only, after explicit acknowledgment of the unknown result.
+// This is NOT a model result, human PASS, retry, refund, or STOP override.
+export async function closeHostedUncertain(db,id,now=Date.now()){
+ if(!ID.test(id||'')||!n(now)||!now)return value(400,{error:'invalid_uncertain_job'});
+ try{
+  const a=db.prepare(`INSERT INTO hud_hosted_uncertain_closures
+    (job_id,closed_at,original_state,original_error_code,original_finished_at,original_authorized_at)
+    SELECT j.id,?,j.state,j.error_code,j.finished_at,c.authorized_at
+    FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+    WHERE j.id=? AND j.state IN ('running','uncertain') AND j.human_review='not_recorded'
+      AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+      AND c.authorized_at>0 AND (j.finished_at IS NULL OR j.finished_at>=c.authorized_at) AND c.expires_at<=?
+      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=0
+      AND (SELECT active FROM hud_cloud_workforce_series WHERE id=1)=0
+      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
+      AND NOT EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures r WHERE r.job_id=j.id)`).bind(now,id,now);
+  const b=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=COALESCE(finished_at,?),error_code='owner_closed_unknown_result'
+    WHERE id=? AND state IN ('running','uncertain') AND changes()=1
+      AND EXISTS(SELECT 1 FROM hud_hosted_uncertain_closures WHERE job_id=? AND closed_at=?)`).bind(now,id,id,now);
+  const result=await db.batch([a,b]);
+  if(result[0].meta?.changes!==1||result[1].meta?.changes!==1)return value(409,{error:'stopped_expired_uncertain_hosted_job_required'});
+  return value(200,{job_id:id,state:'failed',inference_outcome:'unknown',closed_at:now,replayed:false,stop_preserved:true});
+ }catch{return value(503,{error:'uncertain_closure_unconfirmed'});}
+}
