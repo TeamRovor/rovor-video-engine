@@ -116,3 +116,12 @@ test('verified allowance display never renders unknown, estimated, stale or inco
  const stale=await (await usageScreen(db,null,NOW+900001,'cloud')).text();
  assert.doesNotMatch(stale,/<meter /);assert.match(stale,/No current exact hosted allowance reported/);
 });
+
+test('saved history computes the exact input plus output token aggregate',async()=>{
+ const db=dbFixture(),providers=['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'];
+ const report={at:NOW,rows:providers.map(provider=>({provider,calls:3,ok:1,ti:1,too:2,daily:2,completed:1,dt:2})),meter:null};
+ await db.prepare('INSERT INTO hud_omni_import(id,observed_at,report) VALUES(1,?,?)').bind(NOW,JSON.stringify(report)).run();
+ const html=await (await usageScreen(db,null,NOW,'history')).text();
+ assert.match(html,/27 model calls · 27 tokens/);
+ assert.doesNotMatch(html,/— tokens/);
+});
