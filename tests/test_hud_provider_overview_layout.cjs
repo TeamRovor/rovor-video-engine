@@ -136,7 +136,7 @@ test('one provider with actual Mac limit receipts is not nine verified providers
  const data={
   source:'local_omniroute_read_only_bridge',period:'24h',snapshot_at:now.toISOString(),
   connections:nine(),connection_slots:providers.map(provider=>({provider,account_slot:1,enabled:true})),
-  quota:{records:[{provider:'openrouter',account_slot:1,model_id:'free_daily',used:10,total:50,
+  quota:{records:[{provider:'openrouter',account_slot:1,model_id:'sample-model',used:10,total:50,
      used_percent:20,unit:'requests',fetched_at:now.toISOString(),
      reset_at:new Date(now.getTime()+3600000).toISOString()}]},models:[]
  };
@@ -442,4 +442,64 @@ test('in-memory history supports search, pagination, validation and removal with
  assert.doesNotMatch(box.innerHTML,/test-4/);
  press('clear');
  assert.doesNotMatch(panel.innerHTML,/History only|test-5/);
+});
+
+function accountFixture(){
+ const now=Date.now(),stamp=new Date(now).toISOString(),reset=(Math.floor(now/86400000)+1)*86400000;
+ const rec={provider:'openrouter',account_slot:1,model_id:'free_daily',used:0,total:50,remaining:50,
+   unit:'provider units',fetched_at:stamp,reset_at:new Date(reset).toISOString(),evidence:'recent_authenticated_local_provider_cache'};
+ const records=[rec,{...rec,model_id:'free_rpm',total:20,remaining:20,reset_at:null},
+   {...rec,model_id:'credits',used:4,total:8,remaining:4,reset_at:null},
+   {...rec,provider:'cloudflare-ai',model_id:'neurons',used:230,total:10000,remaining:9770}];
+ const data={snapshot_at:stamp,connections:nine(),quota:{records}};
+ const daily={source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',
+   observed_at:now,resets_at:reset,limit:50,used:7,remaining:43};
+ const catalog={source:'cloudflare_site_catalog_bridge',mac_required:false,providers:providers.map(provider=>({
+   provider,catalog_source:'direct_provider',status:'catalog_received',
+   free_model_daily_requests:provider==='openrouter'?daily:null
+ }))};
+ return {data,daily,catalog,records};
+}
+test('gateway windows retain actual units and cannot fill a verified balance or credit meter',()=>{
+ const {data}=accountFixture(),html=render(data,true);
+ assert.match(html,/0 \/ 50 free requests this day/);
+ assert.match(html,/0 \/ 20 free requests this minute/);
+ assert.match(html,/230 \/ 10,000 neurons used/);
+ assert.match(html,/Estimated 9,770 neurons left/);
+ assert.match(html,/Account balance unknown/);
+ assert.doesNotMatch(html,/MODEL · (free_daily|free_rpm|credits|neurons)|role="progressbar"|50 requests left|AVAILABLE · VERIFIED METERS/);
+});
+test('authenticated account balance takes priority over conflicting local data',()=>{
+ const {data,catalog}=accountFixture(),html=render(data,true,null,catalog);
+ assert.match(html,/43 of 50 free requests left/);
+ assert.doesNotMatch(html,/0 \/ 50 free requests this day|50 requests left/);
+ assert.match(html,/0 \/ 20 free requests this minute/);
+ assert.match(html,/--rvq-angle:14.0%/);
+});
+test('account panel rejects stale minute readings, ambiguous slots and inconsistent totals',()=>{
+ const {data,records,catalog}=accountFixture();
+ records[1].fetched_at=new Date(Date.now()-61000).toISOString();
+ records[3].remaining=4;
+ records.push({...records[0]});
+ catalog.providers.find(p=>p.provider==='openrouter').status='site_auth_denied';
+ const html=render(data,true,null,catalog);
+ assert.match(html,/Private HUD connection rejected<\/strong> · OpenRouter/);
+ assert.doesNotMatch(html,/free requests this|neurons used|43 of 50/);
+ assert.doesNotMatch(render(data,false),/free requests this|neurons used/);
+});
+test('Groq reported headers retain independent reset windows and unknown is never zero',()=>{
+ const q={unit:'requests',window:'day',limit:100,used:12,remaining:88,reset_at:null};
+ const groq={source:'cloud_direct_groq',mac_required:false,observed_at:new Date().toISOString(),catalog:{
+   source:'groq_api_models_catalog',state:'catalog_received',observed_at:new Date().toISOString(),requests_per_day:q,
+   tokens_per_minute:{unit:'tokens',window:'minute',used:200,limit:1000,remaining:800,reset_at:null}}};
+ const window={},document={getElementById:()=>({})};
+ vm.runInNewContext(boardSource,{window,document,Date,Math,Number,String,Array,Map,Set});
+ const view=()=>window.ROVOR_QUOTA_BOARD.render(null,false,null,null,null,null,groq);
+ assert.match(view(),/88 of 100 requests left/);
+ assert.match(view(),/800 of 1,000 tokens left/);
+ groq.catalog.observed_at=new Date(Date.now()-65000).toISOString();
+ assert.doesNotMatch(view(),/800 of 1,000 tokens left/);
+ assert.match(view(),/88 of 100 requests left/);
+ q.used=null;
+ assert.doesNotMatch(view(),/88 of 100 requests left/);
 });
