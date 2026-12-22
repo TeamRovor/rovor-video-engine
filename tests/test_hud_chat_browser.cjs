@@ -58,7 +58,10 @@ async function main(){
     if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
       enabled:false,execution_transport:'hosted_omniroute',recurring_execution_authorized:false,
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
-      admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3,pending_review_limit:3},items:[]});
+      admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3,pending_review_limit:3},items:[
+       {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',created_at:Date.now()-5000,finished_at:Date.now()-2000,output_sha256:'a'.repeat(64),actual_model:'test-model',provider:'test-provider',tokens_input:5,tokens_output:7},
+       {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'}
+      ]});
     if(route==='/home-layout'){
       const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
@@ -207,6 +210,14 @@ async function main(){
     await evaluate('document.querySelector(".rw-workspace-switch button:first-child").click();return true');
     assert(await evaluate(`return document.querySelector(".rw").dataset.rwView==="overview" && !!document.querySelector(".rw [data-app=assign] a[href='/workforce-review.html#first-pr']")`));
     assert.equal(submits,0,'workspace navigation must never dispatch inference');
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Activity"));b.click();return true');
+    assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Review a scoped change")'));
+    assert(await evaluate(`return !!document.querySelector("[data-view-section=activity] a[href='/workforce-review.html#job-gc-timeline-draft']")`));
+    await evaluate('const f=document.querySelector(".rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
+    assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=activity] .rw-job-row").length'),1);
+    assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Rate limited")'));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'activity overflow '+width);
+    assert.equal(submits,0,'read-only activity must never dispatch');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
   }
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&layout=classic'});

@@ -3,6 +3,7 @@
 // No model calls, task submissions, STOP changes or review decisions.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {workforceTimeline} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
 export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
@@ -118,8 +119,11 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now()}={}){
   contactFresh=h.contact_fresh;routeFresh=h.route_proof_fresh;
  }
  const exact=exactItems.length;
+ // Independently exercise the actual user-facing reducer on authenticated D1.
+ // Publish counts only, even if records are malformed or incomplete.
+ const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,model:data.configured_model,
+  writer_only_tick_verified:true,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
