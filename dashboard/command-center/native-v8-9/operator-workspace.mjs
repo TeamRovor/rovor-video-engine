@@ -200,7 +200,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   creative:['Creative Studio','Image, audio, video and rendering tools.'],
   website:['Web Studio','Repository changes and website delivery.'],
   google:['Google Workspace','Company mail, documents, calendar and storage.'],
-  network:['AI network','Inspect recorded hosted model activity and provider-reported allowance.'],
+  network:['Connection Center','Manage existing hosted OmniRoute connections, browse model catalogs, and inspect recorded usage.'],
   work:['Workforce','Review actual private job state. Repository claims are separate.'],
   activity:['Activity','Read the source-verified changes and recorded workforce outputs.'],
   system:['System','Manage business integrations and inspect developer resources separately.']};
@@ -239,10 +239,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
  const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},now});
+ const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
+ const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage existing connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);network.append(connectionHub);
  const modes=make(doc,'div','rw-atlas-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','Provider view');
  const modeMap=button(doc,'Network',()=>setMode('map'),'rw-mode'),modeList=button(doc,'List',()=>setMode('list'),'rw-mode');
  modes.append(modeMap,modeList);function setMode(mode){atlasRoot.dataset.mode=mode;modeMap.setAttribute('aria-pressed',String(mode==='map'));modeList.setAttribute('aria-pressed',String(mode==='list'));}
- setMode(win?.matchMedia('(max-width:350px)').matches?'list':'map');atlasRoot.prepend(modes);
+ setMode('list');atlasRoot.prepend(modes);
  atlasLayout.append(atlasRoot,inspector);network.append(networkSummary,atlasLayout);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>openAsk(),'rw-button rw-primary'));network.append(networkActions,usageCard);
  const ai=views.get('ai'),aiStart=group(doc,'CONVERSATIONS','Ask ROVOR','Use the existing private model composer. Selecting a model does not send a request.');
  aiStart.append(button(doc,'Open AI conversations',()=>openAsk(),'rw-button rw-primary'),button(doc,'Browse provider models',()=>{navigate('network');atlas.openModels();}));
