@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workforceEvidence,workforceNext,engineeringEvidence} from '../native-v8-9/operator-workspace.mjs';
+import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities} from '../native-v8-9/operator-workspace.mjs';
 const now=Date.parse('2026-12-22T07:00:00Z');
 const snapshot={
  source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,
@@ -45,4 +45,30 @@ test('review or START guidance follows D1 readiness and never arms the worker',(
  assert.equal(workforceNext(workforceEvidence({...running,hosted_presence:{...running.hosted_presence,contact_fresh:false}},now)).title,'Worker contact not current');
  assert.equal(workforceNext(workforceEvidence({...running,admission:{...running.admission,running_or_uncertain:1}},now)).title,'Work in flight');
  assert.equal(workforceNext(null).title,'Check workforce');
+});
+
+test('workspace capabilities separate supported actions from unverified integrations',()=>{
+ const rows=workspaceCapabilities();
+ assert.equal(rows.length,12);assert.equal(new Set(rows.map(r=>r.id)).size,12);
+ assert.ok(rows.every(r=>r.state==='unverified'));
+ for(const id of ['drive','google','creative','website']){
+  const r=rows.find(r=>r.id===id);assert.equal(r.action,null);assert.equal(r.group,'management');
+ }
+ assert.equal(rows.find(r=>r.id==='assign').action,'assign');
+ assert.equal(rows.find(r=>r.id==='review').action,'review');
+ assert.ok(!rows.some(r=>/ready|operational/i.test(r.state)));
+});
+test('hosted contact / usage / review evidence are independently identified and never assert execution',()=>{
+ const usage={source:'hosted_omniroute_saved_usage',observedAt:now,reported:9,fresh:true};
+ const engineering={sha:'01234567'};
+ const rows=workspaceCapabilities({workforce:workforceEvidence(hosted,now),usage,engineering});
+ const get=id=>rows.find(r=>r.id===id);
+ assert.equal(get('review').state,'ledger_observed');assert.match(get('review').detail,/3 results/);
+ assert.equal(get('gateway').state,'contact_observed');assert.match(get('gateway').detail,/not a successful inference/);
+ assert.equal(get('intelligence').state,'usage_reported');assert.match(get('intelligence').detail,/not free-route proof/);
+ assert.equal(get('projects').state,'source_verified');
+ assert.equal(get('drive').state,'unverified');
+ assert.equal(workspaceCapabilities({usage:{...usage,fresh:false}}).find(r=>r.id==='intelligence').state,'usage_dated');
+ assert.equal(workspaceCapabilities({usage:{...usage,source:'legacy'}}).find(r=>r.id==='intelligence').state,'unverified');
+ assert.equal(workspaceCapabilities({workforce:{observedAt:now,enabled:'yes'}}).find(r=>r.id==='review').state,'unverified');
 });
