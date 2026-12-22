@@ -12,7 +12,7 @@ const js=fs.readFileSync(path.resolve(__dirname,'../dashboard/command-center/nat
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false;
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0;
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
 const submittedJobs=new Map();
 const callbacks=new Map();
@@ -47,6 +47,11 @@ async function main(){
       // fixture substitutes its own host to exercise otherwise identical UI.
       if(route==='/operator-workspace-start.mjs')body=body.replace("const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev'","const PRIVATE='127.0.0.1'");
       res.writeHead(200,{'Content-Type':route.endsWith('.css')?'text/css':'text/javascript'});return res.end(body);
+    }
+    if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
+    if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
+      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,bytes:123,anchor_elements:4,sha256:'a'.repeat(64)}};
+      return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
       const at=Date.now();
@@ -251,6 +256,15 @@ async function main(){
       assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'app overflow '+app+' '+width);
       assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'app touch targets '+app+' '+width);
     }
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("website");return true');
+    const beforeWebsite=websiteInspections;
+    await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'website receipt loaded');
+    await evaluate('const b=[...document.querySelectorAll("[data-view-section=website] button")].find(x=>x.textContent==="Inspect live website");b.click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website")'),'owner actual website inspection UI');
+    assert.equal(websiteInspections,beforeWebsite+1);
+    assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Public HTML retrieved")'));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'website receipt overflow '+width);
+    assert.equal(submits,0,'website tool must never submit inference');
     assert.equal(submits,0,'read-only activity must never dispatch');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
   }
