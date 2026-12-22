@@ -213,10 +213,33 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Activity"));b.click();return true');
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Review a scoped change")'));
     assert(await evaluate(`return !!document.querySelector("[data-view-section=activity] a[href='/workforce-review.html#job-gc-timeline-draft']")`));
-    await evaluate('const f=document.querySelector(".rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
+    await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=activity] .rw-job-row").length'),1);
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Rate limited")'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'activity overflow '+width);
+
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
+    await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
+    assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row").length'),1);
+    assert(await evaluate('return document.querySelector(".rw-file-row").textContent.includes("Review a scoped change")'));
+    assert(await evaluate('return document.querySelector(".rw-file-row [data-file-action=download]").getAttribute("href")==="/api/hud/workforce/artifact/gc-timeline-draft/"+"a".repeat(64)'));
+    await evaluate('const field=document.querySelector(".rw-search");field.value="Hank";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row").length'),0);
+    await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row").length'),1);
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'files overflow '+width);
+    assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'file touch targets '+width);
+    await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
+    await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
+    assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=work] .rw-job-row").length'),1);
+    assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Rate limited")'));
+    for(const app of ["ai","projects","creative","website","google"]){
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate('+JSON.stringify(app)+');return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),app);
+      assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'app overflow '+app+' '+width);
+      assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'app touch targets '+app+' '+width);
+    }
     assert.equal(submits,0,'read-only activity must never dispatch');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
   }
