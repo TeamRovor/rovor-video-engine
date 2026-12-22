@@ -6379,7 +6379,7 @@
       "id": "hud-account-windows-20261222",
       "title": "Separate account allowance, gateway reference windows and missing quota sources in Workload",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Astra account windows 20261222",
       "branch": "fix/hud-account-windows-20261222",
       "scopes": [
@@ -6389,10 +6389,25 @@
       "depends_on": [
         "hud-model-usage-explorer-20261222"
       ],
-      "updated_at": "2026-12-22T05:24:49.456Z",
-      "next_update": "After exact account scope regressions and private production readback",
-      "next_action": "Resolve cache window identity and unit mismatches, prefer authenticated account counters, and surface missing provider evidence at the existing HUD entry point.",
-      "acceptance": "No local free counter, stale RPM, monetary balance, or estimate promoted to a verified free allowance. Show authentic daily and minute units separately and explain unavailable account readings without invoking models."
+      "updated_at": "2026-12-22T05:32:26.004Z",
+      "next_action": "PR #520 merged and released. Follow up separately on private service authentication and provider-specific quota sources before claiming account coverage. Reference windows do not establish paid or free route eligibility.",
+      "acceptance": "No local free counter, stale RPM, monetary balance, or estimate promoted to a verified free allowance. Show authentic daily and minute units separately and explain unavailable account readings without invoking models.",
+      "evidence": [
+        {
+          "commit": "00420bacbce935856c5b070af954fbae4152c7af",
+          "platform": "Node 24 on macOS and hosted Actions",
+          "check": "node --test tests/test_hud_provider_overview_layout.cjs tests/test_hud_live_quota_jobs.cjs tests/test_hud_verified_quota.mjs",
+          "result": "39 focused checks and nine pull request workflows passed, including stale cache handling and responsive workload checks.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/520"
+        },
+        {
+          "commit": "850c219a8c3d04abc771ca02fc9d5c9540b6ba21",
+          "platform": "Cloudflare private HUD production via GitHub Actions",
+          "check": "Protected deployment and authenticated quota script comparison",
+          "result": "Private endpoint checks passed and production quota asset matched the merged source. No inference initiated.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50981555342/job/157390909449"
+        }
+      ]
     }
   ]
 }
