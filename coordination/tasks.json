@@ -6501,13 +6501,14 @@
         "dashboard/command-center/native-v8-9/live-quota-board.js",
         "tests/test_hud_cloud.mjs",
         "integrations/hud-cloud/verify-github-deploy.mjs",
-        "integrations/hud-cloud/OMNIROUTE-CLOUD.md"
+        "integrations/hud-cloud/OMNIROUTE-CLOUD.md",
+        "integrations/hud-cloud/build-sites.mjs"
       ],
       "depends_on": [
         "hud-operator-redesign-20261222",
         "hud-persistent-telemetry-20261024"
       ],
-      "updated_at": "2026-12-22T06:03:26.144Z",
+      "updated_at": "2026-12-22T06:14:48.032Z",
       "next_update": "After owner-only launch checks and deployment readback",
       "next_action": "Connect a privately networked pinned gateway to an authenticated launch from the existing Workload view. Keep provider migration, workforce authorization and inference separate.",
       "acceptance": "Owner-only expiring access with fixed destination and one-use redemption, anonymous and reader denial, no model proxy or provider-key disclosure, native runtime health check and ordered off-device handoff."
