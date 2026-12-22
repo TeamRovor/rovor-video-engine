@@ -6490,7 +6490,7 @@
       "id": "hud-private-hosted-omniroute-20261222",
       "title": "Connect the private HUD owner to a hosted OmniRoute instance without exposing a model proxy",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Astra hosted gateway 20261222",
       "branch": "feat/private-omniroute-access-20261222",
       "scopes": [
@@ -6508,10 +6508,32 @@
         "hud-operator-redesign-20261222",
         "hud-persistent-telemetry-20261024"
       ],
-      "updated_at": "2026-12-22T06:14:48.032Z",
-      "next_update": "After owner-only launch checks and deployment readback",
-      "next_action": "Connect a privately networked pinned gateway to an authenticated launch from the existing Workload view. Keep provider migration, workforce authorization and inference separate.",
-      "acceptance": "Owner-only expiring access with fixed destination and one-use redemption, anonymous and reader denial, no model proxy or provider-key disclosure, native runtime health check and ordered off-device handoff."
+      "updated_at": "2026-12-22T06:35:51.551Z",
+      "next_action": "Keep STOP closed. Next wire a single named route from the cloud job ledger to private OmniRoute and preserve review capacity limits. Validate one owner-approved draft and its usage receipt with the laptop off before enabling shifts. The interactive owner walkthrough remains outstanding.",
+      "acceptance": "Owner-only expiring access with fixed destination and one-use redemption, anonymous and reader denial, no model proxy or provider-key disclosure, native runtime health check and ordered off-device handoff.",
+      "evidence": [
+        {
+          "commit": "86cdda481a408dfe8f09c65424774ee618085e11",
+          "platform": "Node 24 and hosted Actions",
+          "check": "Private deployment and usage checks",
+          "result": "Owner-only launch, replay protection, viewer denial, imported usage history and connection-check exclusion passed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/524"
+        },
+        {
+          "commit": "e402871844ea1185424decf50a11e13be495a44d",
+          "platform": "Railway, Cloudflare Worker and D1",
+          "check": "Authenticated inventory and owner-only refresh",
+          "result": "A private read with the transfer function inactive reached every expected provider slot. The gateway read persisted an aggregate snapshot without sending prompts.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/525"
+        },
+        {
+          "commit": "1c3ab106bcf9f7eb7ad00ff4e4e7c038b1eeeb87",
+          "platform": "Cloudflare Worker and D1",
+          "check": "Private production readback, historical and hosted views",
+          "result": "Hosted inventory complete, saved history received, anonymous access denied and STOP preserved. Provider inference and end-user browser session are separate.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/50991342408/job/157423027110"
+        }
+      ]
     },
     {
       "id": "hud-model-library-20261222",
