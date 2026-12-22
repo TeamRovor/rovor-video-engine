@@ -48,7 +48,7 @@ async function availableRoutes(db,env,proofs,now,jobId=null){
 export async function policyResponse(env,now=Date.now()){
  const rules=routePolicies(env),routes=rules.length?rules:await bootstrapPolicy(env.DB,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>?').bind(now).all()).results||[]:[];
- return value(200,{enabled:env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB),routes,blocked_connections:blocked.map(r=>r.connection_id)});
+ return value(200,{enabled:env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB),routes,stop_open:await gate(env.DB),blocked_connections:blocked.map(r=>r.connection_id)});
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
 export async function claimHosted(env,body,now=Date.now(),send=fetch){
