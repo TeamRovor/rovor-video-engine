@@ -56,7 +56,9 @@ async function main(){
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
     if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
-      enabled:false,admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3},items:[]});
+      enabled:false,execution_transport:'hosted_omniroute',recurring_execution_authorized:false,
+      hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
+      admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3,pending_review_limit:3},items:[]});
     if(route==='/home-layout'){
       const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
@@ -154,6 +156,11 @@ async function main(){
     await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
     await waitFor(()=>evaluate('return document.body.classList.contains("rw-active") && document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'native workspace ledger '+width);
     await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
+    assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
+    assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
+    assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
+    assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
+    assert(await evaluate('return document.querySelector(".rw-attention .rw-contact").textContent.includes("Hosted worker connected")'));
     assert.equal(await evaluate('return document.querySelector("#hud").hidden'),true);
     assert.equal(await evaluate('return document.querySelector("#hud").inert'),true);
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'workspace overflow at '+width);

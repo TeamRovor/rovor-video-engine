@@ -10,7 +10,41 @@ export function workforceEvidence(doc,now=Date.now()){
     typeof doc.enabled!=='boolean'||a?.source!=='read_only_private_D1'||!Number.isSafeInteger(a.observed_at)||
     Math.abs(now-a.observed_at)>300000||
     ![a.queued_jobs,a.running_or_uncertain,a.pending_reviews].every(numeric))return null;
- return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews};
+ const h=doc.hosted_presence,r=doc.start_readiness;
+ const transport=['hosted_omniroute','direct_gemini'].includes(doc.execution_transport)?doc.execution_transport:null;
+ const contactAt=transport==='hosted_omniroute'&&h?.source==='authenticated_private_hosted_policy'&&
+  Number.isSafeInteger(h.last_contact_at)&&h.last_contact_at>0&&h.last_contact_at<=now&&h.inference_proven===false?h.last_contact_at:null;
+ const contact=transport==='hosted_omniroute'?(contactAt===null?'unknown':
+  h.contact_fresh===true&&now-contactAt<=120000?'fresh':'stale'):null;
+ const readinessKeys=['prior_owner_pass','stopped','standing_inactive','queue_clear','review_slot_available','attempt_slot_available'];
+ const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
+  readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
+ return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
+  reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
+  recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
+  transport,contact,contactAt,readiness,
+  discoveries:numeric(a.fresh_unattempted_discoveries)?a.fresh_unattempted_discoveries:null};
+}
+/** A next action derived from authoritative evidence, not a dispatch toggle.
+ *  The review desk remains the only owner control entry point. */
+export function workforceNext(model){
+ if(!model)return {title:'Check workforce',detail:'Private job state is unavailable. No activity is assumed.',action:'Open review desk'};
+ if(model.running>0)return {title:'Work in flight',detail:'Check the active or uncertain job before making changes.',action:'Inspect job status'};
+ const reviewAction='Review '+model.reviews+' '+(model.reviews===1?'result':'results');
+ if(model.readiness?.review_slot_available===false||
+    model.reviewLimit!==null&&model.reviews>=model.reviewLimit)return {
+  title:'Review queue full',detail:'Review a result to free capacity. No new recurring jobs can be claimed.',action:reviewAction};
+ if(!model.enabled){
+  if(model.readiness&&['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>model.readiness[k]))
+   return {title:'Ready for owner START',detail:'The owner can authorize recurring work in the review desk. Provider checks still apply.',action:'Open START / STOP'};
+  return {title:'Workforce paused',detail:'STOP is active. Open the review desk to check the remaining start requirements.',action:model.reviews>0?reviewAction:'Open START / STOP'};
+ }
+ if(model.recurring!==true)return {title:'Recurring work not confirmed',detail:'STOP is off, but a current recurring authorization is not confirmed.',action:'Open START / STOP'};
+ if(model.transport==='hosted_omniroute'&&model.contact!=='fresh')return {
+  title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
+ if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
+ if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
+ return {title:'Waiting for work',detail:'Recurring authorization is active; no queued or running work is recorded.',action:'Open review desk'};
 }
 export function engineeringEvidence(state){
  if(state?.mode!=='verified'||!Array.isArray(state.tasks)||typeof state.sha!=='string'||!/^[a-f0-9]{7,64}$/i.test(state.sha))return null;
@@ -57,7 +91,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
  const doc=host.ownerDocument,win=doc.defaultView;
- const root=make(doc,'div','rw');root.dataset.rwView='network';
+ const root=make(doc,'div','rw');root.dataset.rwView='overview';
  const sidebar=make(doc,'aside','rw-sidebar'),brand=make(doc,'div','rw-brand');
  brand.append(make(doc,'span','rw-mark','R'),make(doc,'div','rw-brand-text','ROVOR DIGITAL'));brand.lastChild.append(make(doc,'small','','Intelligence workspace'));
  const nav=make(doc,'nav','rw-nav');nav.setAttribute('aria-label','Workspace navigation');
@@ -85,20 +119,21 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  }
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);
  const overview=views.get('overview');
- const mission=make(doc,'div','rw-mission');
  const command=group(doc,'COMMAND','Ask your models','Choose an available model and send a request when ready.');
  command.classList.add('rw-command');const askMain=button(doc,'Open chat →',()=>openAsk(),'rw-button rw-primary');
  const commandActions=make(doc,'div','rw-actions');commandActions.append(askMain,linked(doc,'OmniRoute →','/api/hud/owner/omniroute','rw-button'));command.append(commandActions);
- const attention=group(doc,'WORKFORCE','Needs attention');const overviewLedger=make(doc,'div','rw-ledger');
- const overviewReview=linked(doc,'Review work / STOP →','/workforce-review.html','rw-button');
- attention.append(overviewLedger,overviewReview);mission.append(command,attention);overview.append(mission);
+ const attention=group(doc,'WORKFORCE','Checking workforce');attention.classList.add('rw-attention');
+ const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
+ const overviewReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
+ attention.append(overviewDetail,overviewLedger,overviewReview);
+ overview.append(attention,command);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
  const totals=make(doc,'div','rw-metrics'),calls=metric(doc,'Logged calls'),ok=metric(doc,'Logged successes'),coverage=metric(doc,'Reported providers');
  totals.append(calls.root,ok.root,coverage.root);usageCard.append(totals);
  const usageMeta=make(doc,'p','rw-source','No saved cloud reading yet.');
  const usageActions=make(doc,'div','rw-actions');
  usageActions.append(button(doc,'Inspect AI network →',()=>navigate('network')),linked(doc,'Cloud usage & refresh','/usage?view=cloud'));
- usageCard.append(usageMeta,usageActions);overview.prepend(usageCard);
+ usageCard.append(usageMeta,usageActions);overview.append(usageCard);
  const engineering=group(doc,'ENGINEERING','Project queue','GitHub work records do not attest that an AI employee is running.');
  const engineeringRows=make(doc,'div','rw-metrics'),engKeys=[['ready','Ready'],['active','Claimed'],['blocked','Blocked'],['done','Done']];
  const engMetrics=engKeys.map(([key,label])=>[key,metric(doc,label)]);
@@ -115,7 +150,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  setMode(win?.matchMedia('(max-width:350px)').matches?'list':'map');atlasRoot.prepend(modes);
  atlasLayout.append(atlasRoot,inspector);network.append(networkSummary,atlasLayout);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>openAsk(),'rw-button rw-primary'));network.append(networkActions);
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
- workCard.append(workLedger,linked(doc,'Review outputs / STOP →','/workforce-review.html','rw-button rw-primary'));
+ const workReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
+ workCard.append(workLedger,workReview);
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  work.append(workCard,taskCard);
@@ -125,7 +161,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','The hosted gateway uses a protected owner session. Viewer access does not authorize job or credential changes.');
  systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')),button(doc,'Legacy display settings →',()=>openNative('settings')),linked(doc,'Switch to classic layout','/?layout=classic'));
  system.append(systemCard);
- let current='network',pending=null,destroyed=false;
+ let current='overview',pending=null,destroyed=false;
  function navigate(id){
   if(!views.has(id))return;
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
@@ -141,7 +177,22 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   for(const [key,label] of [['queued','Queued'],['running','In flight*'],['reviews','Review']]){
    const m=metric(doc,label);m.value.textContent=showCount(model?.[key]??null);values.append(m.root);
   }
-  box.append(values,make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+' · *includes uncertain jobs.':'No inferred job counts.'));
+  box.append(values);
+  if(model?.transport==='hosted_omniroute'){
+   const contact=make(doc,'p','rw-contact',model.contact==='fresh'?'Hosted worker connected':
+    model.contact==='stale'?'Hosted worker contact stale':'Hosted worker contact unknown');
+   contact.dataset.state=model.contact;contact.prepend(make(doc,'i','rw-dot'));box.append(contact);
+   if(model.contactAt!==null)box.append(make(doc,'p','rw-source','Private contact '+time(model.contactAt)+' · not proof of inference.'));
+  }else if(model?.transport==='direct_gemini')box.append(make(doc,'p','rw-contact','Direct Cloudflare execution'));
+  if(model?.recurring!==null&&model?.recurring!==undefined)box.append(make(doc,'p','rw-source',model.recurring?'Recurring work authorized':'Recurring work not authorized'));
+  box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+' · *includes uncertain jobs.':'No inferred job counts.'));
+ }
+ function updateLedger(ledger){
+  renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
+  const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
+  overviewReview.textContent=workReview.textContent=next.action+' →';
+  attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
+  reviewBadge.hidden=!ledger;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'';
  }
  function renderEngineering(){
   let e=null;try{e=engineeringEvidence(getEngineering());}catch{}
@@ -159,14 +210,19 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   pending=new AbortController();const signal=pending.signal;
   const timer=win.setTimeout(()=>pending?.abort(),10000);
   try{
-   const [u,w]=await Promise.allSettled([Promise.resolve().then(()=>readHostedUsage(signal)),Promise.resolve().then(()=>readWorkforce(signal))]);
-   if(destroyed)return;
-   updateUsage(u.status==='fulfilled'?u.value:null);
-   const ledger=w.status==='fulfilled'?workforceEvidence(w.value,now()):null;
-   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);renderEngineering();reviewBadge.hidden=!ledger;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'';
+   // Workforce controls must not wait for a slower usage catalog.
+   await Promise.allSettled([
+    Promise.resolve().then(()=>readWorkforce(signal)).then(
+     value=>{if(!destroyed)updateLedger(workforceEvidence(value,now()));},
+     ()=>{if(!destroyed)updateLedger(null);}),
+    Promise.resolve().then(()=>readHostedUsage(signal)).then(
+     value=>{if(!destroyed)updateUsage(value);},
+     ()=>{if(!destroyed)updateUsage(null);})
+   ]);
+   if(!destroyed)renderEngineering();
   }finally{win.clearTimeout(timer);pending=null;}
  }
- renderLedger(overviewLedger,null);renderLedger(workLedger,null);renderEngineering();updateUsage(null);navigate('network');
+ updateLedger(null);renderEngineering();updateUsage(null);navigate('overview');
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
