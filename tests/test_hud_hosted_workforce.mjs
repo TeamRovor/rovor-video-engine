@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {createWorker,readConfig,verifyOpenRouterEndpoint} from '../integrations/hud-cloud/railway-worker.mjs';
+import {readHostedRateLimit,normalizeHostedRateLimit} from '../integrations/hud-cloud/hosted-rate-limit.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
 const NOW=Date.parse('2026-12-22T07:55:00Z');
 const writer='w'.repeat(48),reader='r'.repeat(48),key='k'.repeat(48),password='p'.repeat(64);
@@ -49,6 +50,7 @@ function setup(scoped=false){
   const req=JSON.parse(opts.body),r=[rule,rule2].find(x=>x.connection_id===opts.headers['x-omniroute-connection']);
   assert.equal(req.model,r.route);
   assert.equal(opts.headers['x-omniroute-connection'],r.connection_id);posts.push(r.route);
+  if(fault==='429-long')return new Response(JSON.stringify({error:{message:'private upstream text must not persist'}}),{status:429,headers:{'Retry-After':'7200'}});
   if(fault==='429'||(fault==='429-first'&&r.provider==='groq'))return new Response('',{status:429});
   const headers={'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':fault==='cost'?'0.0000000001':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-'+posts.length};
   return Response.json({model:r.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Concrete review draft'}}]},{headers});
@@ -376,4 +378,35 @@ test('atomic operator plan is immutable and rejects arbitrary executable tools',
  assert.equal((await intake(f.DB,packet,NOW)).status,200);
  packet.plan.lane='rnd';
  assert.equal((await intake(f.DB,packet,NOW)).status,409);
+});
+
+test('long gateway 429 holds survive refresh and D1 readback without storing upstream text',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);f.setFault('429-long');
+ assert.equal((await f.worker.runOnce()).state,'employee_rate_limited');
+ const rows=f.sqlite.prepare('SELECT limit_source,retry_not_before,hint_kind FROM hud_hosted_rate_limit_evidence WHERE job_id=?').all(id);
+ assert.equal(rows.length,2);
+ for(const r of rows){assert.equal(r.limit_source,'unknown');assert.equal(r.retry_not_before,NOW+7200000);assert.equal(r.hint_kind,'gateway_retry_after');}
+ const holds=f.sqlite.prepare('SELECT cooldown_until FROM hud_hosted_workforce_rejections WHERE job_id=?').all(id);
+ assert(holds.every(row=>row.cooldown_until===NOW+7200000));
+ const response=await handle(new Request(HUD+'/api/hud/workforce/status',{headers:{Authorization:'Bearer '+reader}}),f.env,NOW);
+ const result=await response.json();const saved=result.items.find(x=>x.id===id);
+ assert.equal(saved.rate_limit_source,'unknown');assert.equal(saved.rate_retry_not_before,NOW+7200000);
+ assert(!JSON.stringify(result).includes('private upstream text'));
+ assert(!JSON.stringify(result).includes('lease_digest'));
+ f.setNow(NOW+3600000);f.setFault(null);await f.enqueue(2);
+ await f.worker.runOnce();assert.equal(f.posts.length,2);
+});
+test('only explicit structured OpenRouter source and valid reset times survive projection',async()=>{
+ const reset=NOW+300000;
+ const body={error:{metadata:{limit_source:'openrouter_free_tier_per_minute',headers:{'X-RateLimit-Reset':String(reset)},raw:'sensitive!'}}};
+ const got=await readHostedRateLimit(Response.json(body,{status:429,headers:{'Retry-After':'60'}}),'openrouter',NOW);
+ assert.deepEqual(got,{limit_source:'openrouter_free_tier_per_minute',retry_not_before:reset,hint_kind:'openrouter_reset'});
+ assert.deepEqual(normalizeHostedRateLimit(got,'openrouter',NOW),got);
+ assert.deepEqual(normalizeHostedRateLimit(got,'groq',NOW),{limit_source:'unknown',retry_not_before:null,hint_kind:null});
+ const wrapped={upstream_details:{error:{metadata:{limit_source:'upstream_provider_shared_pool'}}}};
+ assert.deepEqual(await readHostedRateLimit(Response.json(wrapped,{status:429}),'openrouter',NOW),{limit_source:'upstream_provider_shared_pool',retry_not_before:null,hint_kind:null});
+ for(const content of ['x'.repeat(20000),'{"error":{"message":"openrouter_free_tier_daily"}}','invalid json']){
+  assert.deepEqual(await readHostedRateLimit(new Response(content,{status:429,headers:{'Retry-After':'999999'}}),'openrouter',NOW),{limit_source:'unknown',retry_not_before:null,hint_kind:null});
+ }
+ assert.deepEqual(await readHostedRateLimit(new Response('{}',{status:429,headers:{'Retry-After':new Date(reset).toUTCString()}}),'openrouter',NOW),{limit_source:'unknown',retry_not_before:reset,hint_kind:'gateway_retry_after'});
 });

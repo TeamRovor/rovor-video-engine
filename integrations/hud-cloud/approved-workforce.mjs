@@ -273,6 +273,7 @@ export async function status(db,now=Date.now(),hosted=false){
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
+    lim.limit_source AS rate_limit_source,lim.retry_not_before AS rate_retry_not_before,lim.hint_kind AS rate_hint_kind,
     CASE WHEN j.state IN ('running','uncertain') AND c.authorized_at>0 AND c.expires_at<=?
      AND (j.finished_at IS NULL OR j.finished_at>=c.authorized_at) AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
      AND j.human_review='not_recorded' AND r.job_id IS NULL
@@ -287,6 +288,8 @@ export async function status(db,now=Date.now(),hosted=false){
     LEFT JOIN hud_workforce_all_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
+    LEFT JOIN hud_hosted_rate_limit_evidence lim ON lim.rowid=(SELECT e.rowid FROM hud_hosted_rate_limit_evidence e
+      WHERE e.job_id=j.id AND j.error_code='chat_rate_limited' ORDER BY e.rejected_at DESC LIMIT 1)
     WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL) ORDER BY CASE
       WHEN j.state IN ('running','uncertain') THEN 0
       WHEN j.state='needs_review' AND j.human_review='not_recorded'

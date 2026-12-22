@@ -4,6 +4,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg chromium
 RUN bun add --exact @aws-sdk/client-s3@3.850.0 remotion@4.0.400 @remotion/bundler@4.0.400 @remotion/renderer@4.0.400 react@19.1.1 react-dom@19.1.1
 COPY integrations/hud-cloud/render-*.mjs /app/
 RUN node --input-type=module -e "import {bundle} from '@remotion/bundler'; await bundle({entryPoint:'/app/render-composition.mjs',outDir:'/app/template'});"
-COPY integrations/hud-cloud/railway-worker.mjs integrations/hud-cloud/omniroute-door.mjs integrations/hud-cloud/storage-router.mjs /app/integrations/hud-cloud/
+COPY integrations/hud-cloud/railway-worker.mjs integrations/hud-cloud/omniroute-door.mjs integrations/hud-cloud/storage-router.mjs integrations/hud-cloud/hosted-rate-limit.mjs /app/integrations/hud-cloud/
 USER bun
 CMD ["bun","/app/integrations/hud-cloud/railway-worker.mjs"]

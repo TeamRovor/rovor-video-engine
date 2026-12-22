@@ -1,3 +1,4 @@
+import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob} from './approved-workforce.mjs';
 import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
@@ -182,10 +183,12 @@ export async function retryHosted(env,body,now=Date.now()){
   const oldDigest=await hash(body.lease_token);
   const recent=await db.prepare('SELECT COUNT(*) n FROM (SELECT rejected_at,connection_id FROM hud_hosted_workforce_rejections UNION ALL SELECT rejected_at,connection_id FROM hud_hosted_retry_history) WHERE connection_id=? AND rejected_at>?').bind(c.connection_id,now-3600000).first();
   const delay=Math.min(3600000,COOLDOWN_MS*2**Math.min(5,recent.n));
+  const evidence=normalizeHostedRateLimit(body.rate_limit,c.provider,now);
+  const cooldownUntil=Math.max(now+delay,evidence.retry_not_before||0);
   const reject=db.prepare(`INSERT INTO hud_hosted_workforce_rejections(job_id,route,provider,connection_id,rejected_at,cooldown_until,rerouted)
     SELECT job_id,route,provider,connection_id,?,?,0 FROM hud_hosted_workforce_claims
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND expires_at>?
-    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`).bind(now,now+delay,c.job_id,oldDigest,now,c.job_id);
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`).bind(now,cooldownUntil,c.job_id,oldDigest,now,c.job_id);
   const change=next?db.prepare(`UPDATE hud_hosted_workforce_claims SET lease_digest=?,expires_at=?,route=?,provider=?,actual_model=?,connection_id=?,authorized_at=NULL
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND changes()=1
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
@@ -195,7 +198,11 @@ export async function retryHosted(env,body,now=Date.now()){
   const finish=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='chat_rate_limited'
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=?)
     AND EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE job_id=? AND route=?)`).bind(now,c.job_id,c.job_id,oldDigest,c.job_id,c.route);
-  const batch=await db.batch(next?[reject,change,mark,finish]:[reject,finish]);
+  // Immutable metadata keyed by the attempt, so a scoped requeue cannot erase it.
+  const evidenceWrite=db.prepare(`INSERT OR IGNORE INTO hud_hosted_rate_limit_evidence(job_id,lease_digest,rejected_at,limit_source,retry_not_before,hint_kind)
+   SELECT job_id,?,rejected_at,?,?,? FROM hud_hosted_workforce_rejections
+   WHERE job_id=? AND route=? AND rejected_at=?`).bind(oldDigest,evidence.limit_source,evidence.retry_not_before,evidence.hint_kind,c.job_id,c.route,now);
+  const batch=await db.batch(next?[reject,change,mark,finish,evidenceWrite]:[reject,finish,evidenceWrite]);
   if(batch[0].meta?.changes!==1)return value(409,{error:'rate_limit_already_recorded'});
   if(!next||batch[1].meta?.changes!==1)return value(200,{job:null,state:'rate_limited'});
   const j=await db.prepare("SELECT prompt,employee FROM hud_cloud_workforce_jobs WHERE id=? AND state='running'").bind(c.job_id).first();
