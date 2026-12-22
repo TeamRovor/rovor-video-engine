@@ -342,7 +342,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const [history,hosted]=await Promise.all(['history','cloud'].map(readPage));
       if(!hosted.includes('Refresh cloud usage')||!history.includes('Saved connection history'))throw Error('usage_view_mismatch');
       console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,
-        snapshot_received:history.includes('Snapshot ending'),cloud_usage_view:true,hosted_inventory_complete:hosted.includes('9 of 9 connections')}));
+        snapshot_received:history.includes('Snapshot ending'),cloud_usage_view:true,hosted_inventory_complete:hosted.includes('9 of 9 connections'),
+        cloud_usage_labels:['requests per day','tokens per minute','daily neurons','API budget'].filter(label=>hosted.includes('class="allowance">'+label))}));
       if (!result.mac_telemetry_verified)
         console.warn('::warning::Optional local OmniRoute telemetry is stale or incomplete. Mac is NOT required for configured cloud Groq chat; no live inference is asserted without an actual cloud receipt.');
     })
