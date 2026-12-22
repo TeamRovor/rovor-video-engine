@@ -120,12 +120,32 @@ export function workforceTimeline(doc,now=Date.now()){
  return {observedAt:doc.admission.observed_at,rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
 }
 
+/** Build file references from the same validated recent D1 snapshot.
+ * Never construct a download URL from a filename or an arbitrary URL.
+ * The existing private artifact handler checks authorization and exact bytes. */
+export function workspaceFiles(doc,now=Date.now()){
+ const model=workforceTimeline(doc,now);
+ if(!model)return null;
+ const ids=new Map(doc.items.map(x=>[x.id,x]));
+ return {observedAt:model.observedAt,files:model.rows.filter(x=>x.saved).map(x=>{
+  const raw=ids.get(x.id);
+  return {id:x.id,title:x.title,employee:x.employee,at:x.at,status:x.label,
+   href:'/api/hud/workforce/artifact/'+x.id+'/'+raw.output_sha256,
+   review:'/workforce-review.html#job-'+x.id};
+ })};
+}
 const navItems=[
- ['overview','Overview','M3 10 12 3l9 7v10h-6v-6H9v6H3z'],
- ['network','AI network','M12 5v14M5 12h14M8 8l8 8M16 8l-8 8'],
- ['work','Workforce','M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4'],
- ['activity','Activity','M3 12h4l3-7 4 14 3-7h4'],
- ['system','System','M4 7h16M4 12h16M4 17h16M8 4v6m7-1v6m-5-1v6']
+ ['overview','Overview','M3 10 12 3l9 7v10h-6v-6H9v6H3z','Workspace'],
+ ['ai','AI','M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Workspace'],
+ ['projects','Projects','M3 7h7l2 3h9v10H3z','Workspace'],
+ ['work','Workforce','M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Workspace'],
+ ['files','Files','M3 5h7l2 3h9v12H3z','Workspace'],
+ ['activity','Activity','M3 12h4l3-7 4 14 3-7h4','Workspace'],
+ ['creative','Creative Studio','M3 5h18v14H3zm0 10 5-5 4 4 3-3 6 6','Tools'],
+ ['website','Web Studio','M3 4h18v16H3zM3 8h18m-10 4-3 3 3 3m2-6 3 3-3 3','Tools'],
+ ['google','Google Workspace','M4 4h16v16H4zm0 4 8 5 8-5','Tools'],
+ ['network','AI network','M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Infrastructure'],
+ ['system','System','M4 7h16M4 12h16M4 17h16M8 4v6m7-1v6m-5-1v6','Infrastructure']
 ];
 function make(doc,tag,cls='',text=''){
  const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
@@ -171,29 +191,37 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const ask=button(doc,'Ask ROVOR',()=>openAsk(),'rw-ask');ask.prepend(icon(doc,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'));
  const statusWrap=make(doc,'div','rw-toolbar-status'),status=make(doc,'span','','Cloud readings pending');status.setAttribute('role','status');
  const reviewBadge=linked(doc,'Review / STOP','/workforce-review.html','rw-review-mini');statusWrap.append(status,reviewBadge);
- toolbar.append(breadcrumb,statusWrap,ask);main.append(toolbar);
+ const appFinder=button(doc,'Apps',()=>navigate('system'),'rw-app-finder');appFinder.prepend(icon(doc,'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'));toolbar.append(breadcrumb,statusWrap,appFinder,ask);main.append(toolbar);
  const content=make(doc,'div','rw-content');
- const titles={overview:['Overview','Manage work and review decisions from one private workspace.'],
+ const titles={overview:['Overview','Your company, work and decisions in one place.'],
+  ai:['AI','Choose a model, open conversations and inspect the actual provider connection.'],
+  projects:['Projects','Prepare a scoped assignment and follow the repository backlog.'],
+  files:['Files','Find and retrieve exact saved employee deliverables.'],
+  creative:['Creative Studio','Image, audio, video and rendering tools.'],
+  website:['Web Studio','Repository changes and website delivery.'],
+  google:['Google Workspace','Company mail, documents, calendar and storage.'],
   network:['AI network','Inspect recorded hosted model activity and provider-reported allowance.'],
   work:['Workforce','Review actual private job state. Repository claims are separate.'],
   activity:['Activity','Read the source-verified changes and recorded workforce outputs.'],
   system:['System','Manage business integrations and inspect developer resources separately.']};
  const hero=make(doc,'header','rw-heading'),h1=make(doc,'h1','','Overview'),sub=make(doc,'p','rw-muted',titles.overview[1]);
  hero.append(make(doc,'p','rw-kicker','ROVOR / OWNER WORKSPACE'),h1,sub);content.append(hero);
- for(const [id,label,path] of navItems){
-  const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.prepend(icon(doc,path));nav.append(b);navButtons.set(id,b);
+ let lastGroup='';
+ for(const [id,label,path,category] of navItems){
+  if(category!==lastGroup){nav.append(make(doc,'p','rw-nav-group',category));lastGroup=category;}
+  const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.prepend(icon(doc,path));nav.append(b);navButtons.set(id,b);
   const view=make(doc,'section','rw-view');view.dataset.viewSection=id;view.hidden=id!=='overview';views.set(id,view);content.append(view);
  }
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);
  const overview=views.get('overview');
  const command=group(doc,'YOUR COMPANY','What would you like done?','Start a conversation, prepare a scoped assignment, or review actual employee output.');
  command.classList.add('rw-command');const askMain=button(doc,'Open chat →',()=>openAsk(),'rw-button rw-primary');
- const commandActions=make(doc,'div','rw-actions');commandActions.append(askMain,linked(doc,'Assign repository work','/workforce-review.html#first-pr'),linked(doc,'Review output','/workforce-review.html'));command.append(commandActions);
+ const commandActions=make(doc,'div','rw-actions');commandActions.append(askMain,button(doc,'Files',()=>navigate('files')),linked(doc,'Assign repository work','/workforce-review.html#first-pr'),linked(doc,'Review output','/workforce-review.html'));command.append(commandActions);
  const attention=group(doc,'WORKFORCE','Checking workforce');attention.classList.add('rw-attention');
  const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
  const overviewReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
  attention.append(overviewDetail,overviewLedger,overviewReview);
- attention.append(linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));overview.append(command,attention);
+ attention.append(linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));const mission=make(doc,'div','rw-mission');mission.append(command,attention);overview.append(mission);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
  const totals=make(doc,'div','rw-metrics'),calls=metric(doc,'Logged calls'),ok=metric(doc,'Logged successes'),coverage=metric(doc,'Reported providers');
  totals.append(calls.root,ok.root,coverage.root);usageCard.append(totals);
@@ -216,6 +244,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  modes.append(modeMap,modeList);function setMode(mode){atlasRoot.dataset.mode=mode;modeMap.setAttribute('aria-pressed',String(mode==='map'));modeList.setAttribute('aria-pressed',String(mode==='list'));}
  setMode(win?.matchMedia('(max-width:350px)').matches?'list':'map');atlasRoot.prepend(modes);
  atlasLayout.append(atlasRoot,inspector);network.append(networkSummary,atlasLayout);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>openAsk(),'rw-button rw-primary'));network.append(networkActions,usageCard);
+ const ai=views.get('ai'),aiStart=group(doc,'CONVERSATIONS','Ask ROVOR','Use the existing private model composer. Selecting a model does not send a request.');
+ aiStart.append(button(doc,'Open AI conversations',()=>openAsk(),'rw-button rw-primary'),button(doc,'Browse provider models',()=>{navigate('network');atlas.openModels();}));
+ const aiProvider=group(doc,'MODEL ACCESS','Providers & routing','Review the exact hosted model catalog, recorded usage and allowance evidence before sending.');
+ aiProvider.append(button(doc,'Open AI network',()=>navigate('network')),linked(doc,'Provider usage','/usage?view=cloud'));
+ ai.append(aiStart,aiProvider);
+ const projects=views.get('projects'),projectStart=group(doc,'NEW ASSIGNMENT','Create repository work','Prepare a bounded assignment using the existing worker approval process.');
+ projectStart.append(linked(doc,'Prepare assignment','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
+ projects.append(projectStart);
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
  workCard.append(workLedger,workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
@@ -232,7 +268,38 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   const option=make(doc,'option','',label);option.value=id;filter.append(option);
  }
  const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source');jobFeed.append(filter,jobMeta,jobRows);
- let lastTimeline=null;const paintedJobLists=new WeakMap();
+ let lastTimeline=null,lastFiles=null;const paintedJobLists=new WeakMap();
+ const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables');
+ const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.placeholder='Search files or employees';fileSearch.setAttribute('aria-label','Search saved deliverables');
+ const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');
+ filePanel.append(fileSearch,fileMeta,fileRows);
+ const storage=group(doc,'CLOUD STORAGE','ROVOR Drive / TeraBox','Cloud storage is not connected or verified. The files above are retrieved from the existing private D1 receipt store, not from TeraBox.');
+ const storageMetrics=make(doc,'div','rw-metrics');for(const label of ['Used','Total','Free'])storageMetrics.append(metric(doc,label).root);storage.append(storageMetrics);
+ files.append(filePanel,storage);
+ function paintFiles(model=lastFiles){
+  lastFiles=model;
+  const query=fileSearch.value.trim().toLocaleLowerCase(),all=model?.files||[];
+  const rows=all.filter(x=>!query||(x.title+' '+x.employee+' '+x.status).toLocaleLowerCase().includes(query));
+  fileMeta.textContent=model?rows.length+' of '+all.length+' saved deliverables · '+time(model.observedAt):'Private file listing unavailable.';
+  const focused=doc.activeElement,focusId=fileRows.contains(focused)?focused?.closest('[data-file-id]')?.dataset.fileId:null;
+  const focusAction=focused?.dataset?.fileAction;
+  const entries=rows.map(f=>{
+   const row=make(doc,'article','rw-file-row');row.dataset.fileId=f.id;
+   const fileIcon=make(doc,'span','rw-file-icon');fileIcon.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
+   const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+f.status+' · '+time(f.at)));
+   const actions=make(doc,'div','rw-file-actions'),review=linked(doc,'Review',f.review),download=linked(doc,'Download',f.href,'rw-button rw-primary');
+   review.dataset.fileAction='review';download.dataset.fileAction='download';download.download='';actions.append(review,download);row.append(fileIcon,name,actions);return row;
+  });
+  fileRows.replaceChildren(...(entries.length?entries:[make(doc,'p','rw-muted',model?(query?'No matching deliverables.':'No saved output in this recent snapshot.'):'No verified saved output available.')]));
+  if(focusId){const row=[...fileRows.children].find(r=>r.dataset.fileId===focusId);[...(row?.querySelectorAll('[data-file-action]')||[])].find(a=>a.dataset.fileAction===focusAction)?.focus({preventScroll:true});}
+ }
+ fileSearch.addEventListener('input',()=>paintFiles());
+ const workerJobs=group(doc,'ASSIGNMENTS','Employee work history','Only employees with actual recorded jobs appear in this recent snapshot.');
+ const employeeSelect=make(doc,'select','rw-job-filter');employeeSelect.setAttribute('aria-label','Filter by employee');
+ const allEmployees=make(doc,'option','','All employees');allEmployees.value='';employeeSelect.append(allEmployees);
+ const workerRows=make(doc,'div','rw-job-list');workerJobs.append(employeeSelect,workerRows);work.append(workerJobs);
+ employeeSelect.addEventListener('change',()=>updateTimeline());
+ 
  function paintJobList(target,rows,empty){
   const signature=JSON.stringify(rows??null)+empty;
   if(paintedJobLists.get(target)===signature)return;
@@ -256,6 +323,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
   const empty=model?'No recorded jobs in this snapshot.':'No verified job activity available.';
   paintJobList(recentRows,rows.slice(0,3),empty);
   paintJobList(jobRows,selected==='all'?rows:rows.filter(r=>r.category===selected),model&&selected!=='all'?'No jobs match this filter.':empty);
+  const employees=[...new Set(rows.map(r=>r.employee))].sort();
+  const currentEmployee=employeeSelect.value;
+  if(JSON.stringify([...employeeSelect.options].slice(1).map(o=>o.value))!==JSON.stringify(employees)){
+   employeeSelect.replaceChildren(allEmployees,...employees.map(name=>{const o=make(doc,'option','',name);o.value=name;return o;}));
+   employeeSelect.value=employees.includes(currentEmployee)?currentEmployee:'';
+  }
+  paintJobList(workerRows,rows.filter(r=>!employeeSelect.value||r.employee===employeeSelect.value),empty);
  }
  filter.addEventListener('change',()=>updateTimeline());
 
@@ -273,7 +347,29 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  const managerMode=button(doc,'Management',()=>showSystem('management'),'rw-mode');
  const developerMode=button(doc,'Developer',()=>showSystem('developer'),'rw-mode');
  modeStrip.append(ownerMode,managerMode,developerMode);
- const devSection=make(doc,'div','rw-system-section');devSection.append(developer,systemCard,engineering);
+ const devSection=make(doc,'div','rw-system-section');devSection.append(developer,systemCard);
+ projects.append(engineering);
+ const launch=group(doc,'APPLICATIONS','All workspaces');
+ const launchList=make(doc,'div','rw-launch-list');
+ for(const [id,label,path,category] of navItems.filter(x=>x[0]!=='system')){
+  const item=button(doc,label,()=>navigate(id),'rw-launch');item.prepend(icon(doc,path));item.append(make(doc,'small','',category));launchList.append(item);
+ }
+ launch.append(launchList);
+ const creative=views.get('creative'),creativeTools=group(doc,'MEDIA PRODUCTION','Creative tools','Cloud generation and editing are not connected or verified. No generation buttons are offered until an actual tool is available.');
+ const toolRows=make(doc,'div','rw-tool-list');
+ for(const [label,detail] of [['Image Studio','Image generation and editing'],['Video Studio','Generation, FFmpeg editing and exports'],['Audio Studio','Voice and audio production'],['3D & Render','Cloud Blender and render jobs']]){
+  const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'span','',detail),make(doc,'small','','Not connected'));toolRows.append(row);
+ }
+ creativeTools.append(toolRows);creative.append(creativeTools,group(doc,'PROVIDERS','Multimedia providers','Veoaifree-web and Pollinations are candidates, not verified free production routes.'));
+ const website=views.get('website'),webTools=group(doc,'SOURCE & REVIEW','Website changes','The existing GitHub workflow can prepare scoped repository changes for review. Live Netlify publishing is not verified.');
+ webTools.append(linked(doc,'Prepare repository change','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Inspect source tasks',()=>openNative('tasks')),linked(doc,'Review pending changes','/workforce-review.html'));
+ website.append(webTools,group(doc,'PUBLISH','Netlify','Preview and publish access have not been verified. No deployment action is exposed.'));
+ const google=views.get('google'),googleTools=group(doc,'COMPANY ACCOUNT','Google authorization','Persistent cloud OAuth is not verified. Company tools require an authorized scoped connection.');
+ const googleRows=make(doc,'div','rw-tool-list');
+ for(const label of ['Gmail','Drive','Docs','Sheets','Calendar','People','Analytics','Search Console']){
+  const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'small','','Not connected'));googleRows.append(row);
+ }
+ googleTools.append(googleRows);google.append(googleTools);
  function showSystem(level){
   management.hidden=level!=='management';devSection.hidden=level!=='developer';
   managerMode.setAttribute('aria-pressed',String(level==='management'));developerMode.setAttribute('aria-pressed',String(level==='developer'));
@@ -299,7 +395,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
  }
 
  systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')),button(doc,'Legacy display settings →',()=>openNative('settings')),linked(doc,'Switch to classic layout','/?layout=classic'));
- system.append(modeStrip,management,devSection);showSystem('management');
+ system.append(launch,modeStrip,management,devSection);showSystem('management');
  let current='overview',pending=null,destroyed=false;
  function navigate(id){
   if(!views.has(id))return;
@@ -352,8 +448,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
    // Workforce controls must not wait for a slower usage catalog.
    await Promise.allSettled([
     Promise.resolve().then(()=>readWorkforce(signal)).then(
-     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
-     ()=>{if(!destroyed){updateLedger(null);updateTimeline(null);}}),
+     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));paintFiles(workspaceFiles(value,now()));}},
+     ()=>{if(!destroyed){updateLedger(null);updateTimeline(null);paintFiles(null);}}),
     Promise.resolve().then(()=>readHostedUsage(signal)).then(
      value=>{if(!destroyed)updateUsage(value);},
      ()=>{if(!destroyed)updateUsage(null);})
@@ -361,7 +457,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,openA
    if(!destroyed)renderEngineering();
   }finally{win.clearTimeout(timer);pending=null;}
  }
- updateLedger(null);updateTimeline(null);renderEngineering();updateUsage(null);navigate('overview');
+ updateLedger(null);updateTimeline(null);paintFiles(null);renderEngineering();updateUsage(null);navigate('overview');
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
