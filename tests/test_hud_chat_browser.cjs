@@ -988,6 +988,16 @@ async function main(){
     assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-concept-export a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===1080&&i.naturalHeight===1920&&a.download.endsWith(".png")})()'));
     assert.equal(conceptSubmits,beforeConcept+1,'exporting a saved original never triggers generation');assert.equal(submits,0);
     await evaluate('document.querySelector(".rw-concept-export").open=false;return true');
+    if(width===390){
+      await evaluate('document.querySelector(".rw-audio-tool").open=true;const b=new Uint8Array(1644),v=new DataView(b.buffer),str=(a,s)=>{for(let i=0;i<s.length;i++)b[a+i]=s.charCodeAt(i)};str(0,"RIFF");v.setUint32(4,1636,true);str(8,"WAVE");str(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,"data");v.setUint32(40,1600,true);for(let i=0;i<800;i++)v.setInt16(44+i*2,Math.round(Math.sin(i/10)*16000),true);const dt=new DataTransfer();dt.items.add(new File([b],"local-audio.wav",{type:"audio/wav"}));const f=document.querySelector(".rw-audio-tool input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-audio-tool").textContent.includes("0.100 s selected")'),'local WAV parsed and waveform displayed');
+      await evaluate('const inputs=document.querySelectorAll(".rw-audio-tool input[type=number]");inputs[0].value="0.025";inputs[1].value="0.075";inputs[1].dispatchEvent(new Event("input"));[...document.querySelectorAll(".rw-audio-tool button")].find(b=>b.textContent==="Prepare WAV").click();return true');
+      await waitFor(()=>evaluate('const a=document.querySelector(".rw-audio-tool a");return !a.hidden&&a.href.startsWith("blob:")&&a.download==="rovor-trimmed.wav"&&document.querySelector(".rw-audio-tool").textContent.includes("844 bytes")'),'actual exact sample-range WAV export');
+      assert.equal(conceptSubmits,beforeConcept+1,'local WAV processing does not generate images');assert.equal(submits,0,'local WAV processing never starts inference');
+      assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'local WAV editor fits phone');
+      await evaluate('document.querySelector(".rw-audio-tool").open=false;return true');
+    }
+
 
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'concept studio overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'concept studio touch targets '+width);

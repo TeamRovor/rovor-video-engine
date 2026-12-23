@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
+import {parsePcmWav,trimPcmWav,conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -263,4 +263,15 @@ test('concept export fits the entire original into standard frames without cropp
  assert.deepEqual(conceptExportGeometry(768,432,'square'),{width:1080,height:1080,drawWidth:1080,drawHeight:608,x:0,y:236});
  assert.deepEqual(conceptExportGeometry(432,768,'landscape'),{width:1920,height:1080,drawWidth:608,drawHeight:1080,x:656,y:0});
  for(const [w,h,f] of [[0,512,'square'],[999,512,'square'],[512,512,'custom'],[512,512,'__proto__']])assert.equal(conceptExportGeometry(w,h,f),null);
+});
+
+test('local WAV trimmer preserves exact PCM samples, boundaries and original bytes',()=>{
+ const raw=new Uint8Array(52),v=new DataView(raw.buffer),text=(at,str)=>{for(let i=0;i<str.length;i++)raw[at+i]=str.charCodeAt(i);};
+ text(0,'RIFF');v.setUint32(4,44,true);text(8,'WAVE');text(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);text(36,'data');v.setUint32(40,8,true);
+ [100,-200,32767,-32768].forEach((x,i)=>v.setInt16(44+i*2,x,true));const original=raw.slice();
+ const m=parsePcmWav(raw);assert.equal(m.frames,4);assert.equal(m.rate,8000);
+ const trimmed=trimPcmWav(raw,1/8000,3/8000);assert.equal(parsePcmWav(trimmed).frames,2);
+ const t=new DataView(trimmed.buffer);assert.equal(t.getInt16(44,true),-200);assert.equal(t.getInt16(46,true),32767);assert.deepEqual(raw,original);
+ assert.equal(trimPcmWav(raw,-1,1),null);assert.equal(trimPcmWav(raw,0,1),null);assert.equal(parsePcmWav(raw.subarray(0,50)),null);
+ const unsupported=raw.slice();new DataView(unsupported.buffer).setUint16(20,3,true);assert.equal(parsePcmWav(unsupported),null);
 });
