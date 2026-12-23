@@ -7385,6 +7385,14 @@
           "observed_at": "2026-12-23T08:06:51Z",
           "proof": "Seven exact PR workflows and protected deployment success. Existing Files now has a bounded owner-only native D1 text document library: explicit save .txt/.md/.json with exact original UTF-8 bytes and SHA-256, up to 20 active documents x 16 KiB and 1000 lifetime IDs, byte totals only for that library. Owner session plus same-origin mutation required; protected actual anonymous and reader read/write/download denial confirmed, legacy Site excluded. Two-click removal scrubs active byte data/name, retains ID/digest tombstone, no backup deletion claim. 151 target tests incl original BOM/CRLF/Unicode exact bytes, non-owner denial, oversize/binary/digest mismatch, capacity and tombstone; protected all responsive browser views verify original byte save and removal. No production owner document created or read, no provider or external submission, no new paid service and no binary upload. Actual D1 26 jobs, 13/24 attempts, zero queue/running/review/fresh discovery, scoped 3 refusals/2 requeues and 4 other immutable 429s unchanged, hosted contact fresh, zero matched inference."
         }
+      },
+      "groq_binding_claim": {
+        "participant": "ROVOR / Codex 20261223",
+        "branch": "fix/hosted-groq-binding-20261223",
+        "scope": "Hosted Railway bootstrap and D1 binding for existing Groq connection, independent of UI work",
+        "updated_at": "2026-12-23T08:45:00Z",
+        "acceptance": "Exact credential marker match, one model, closed on key changes, existing authorization and receipt checks, tested deployment.",
+        "next_update": "After targeted tests and hosted verification"
       }
     }
   ]
