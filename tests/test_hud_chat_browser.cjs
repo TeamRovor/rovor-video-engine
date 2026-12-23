@@ -369,7 +369,7 @@ async function main(){
     await evaluate('document.querySelector("[aria-label=\'Find existing assignment\']").value="Mike";[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Find assignment").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose existing assignment\']").options.length>1'),'assignment search result');
     await evaluate('document.querySelector("[aria-label=\'Choose existing assignment\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Link selected").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("Review a scoped change")'),'assignment link readback');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'),'assignment link readback');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'));
     await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Unlink").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("No assignments linked")'),'assignment unlink readback');

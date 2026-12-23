@@ -739,6 +739,10 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal((await linkWrite(link)).status,200);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,1);
  assert.equal((await(await read(route+'?id='+id)).json()).assignments[0].id,job.id);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='passed',reviewed_at=? WHERE id=?").run(now,job.id);
+ assert.equal((await(await read(route+'?id='+id)).json()).assignments[0].human_review,'passed');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='not_recorded',reviewed_at=NULL WHERE id=?").run(job.id);
+
  const {projectAssignments}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
  assert(projectAssignments(linkedData.assignments,now));
  assert.equal(projectAssignments([{...linkedData.assignments[0],output_sha256:'bad'}],now),null);
