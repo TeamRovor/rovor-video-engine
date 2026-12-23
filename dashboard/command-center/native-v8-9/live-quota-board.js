@@ -644,9 +644,9 @@ function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()
    Array.isArray(catalog.providers)&&catalog.providers.length===9?catalog.providers:[];
  for(const p of bridge){
    if(!MONITORED_PROVIDER_IDS.includes(p?.provider)||p.provider==='openrouter'&&reported)continue;
-   const reason=p.status==='site_auth_denied'?'Private HUD connection rejected':
-     p.direct_setup_blocker==='no_provider_key'?'No direct cloud credential':
-     p.direct_setup_blocker==='missing_account'?'Account connection incomplete':
+   const reason=p.status==='site_auth_denied'?'Legacy Site check denied (not the hosted gateway)':
+     p.direct_setup_blocker==='no_provider_key'?'Separate Worker-local credential absent':
+     p.direct_setup_blocker==='missing_account'?'Separate Worker-local account not configured':
      p.direct_error_category==='provider_auth_denied'?'Provider authentication rejected':null;
    if(reason){
      if(!notes.has(reason))notes.set(reason,new Set());
@@ -656,7 +656,7 @@ function accountWindows(slots,records,cloudProviders,catalog,groq,now=Date.now()
  if(!meters.length&&!notes.size)return '';
  return '<section class="rvq-windows" aria-label="Account limits and gateway readings"><h4>Usage and limits</h4>'+
    (meters.length?'<div class="rvq-window-grid">'+meters.join('')+'</div>':'')+
-   [...notes].map(([reason,names])=>'<p><strong>'+esc(reason)+'</strong> · '+esc([...names].join(', '))+'</p>').join('')+
+   (notes.size?'<details><summary>Separate direct-check diagnostics</summary><p>These are not the provider connections saved in hosted OmniRoute.</p>'+[...notes].map(([reason,names])=>'<p><strong>'+esc(reason)+'</strong> · '+esc([...names].join(', '))+'</p>').join('')+'</details>':'')+
    '<p>Gateway estimates do not confirm free capacity. Each account window is shared across models.</p></section>';
 }
 

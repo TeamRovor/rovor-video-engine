@@ -1320,6 +1320,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "discovery-current-failure-20261223": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }

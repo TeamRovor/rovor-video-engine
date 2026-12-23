@@ -222,7 +222,7 @@ test('nine cloud catalog statuses are visible without claiming paid/free inferen
  const end=pageJS.indexOf('async function refreshProviderCatalog(',start);
  assert(start>=0&&end>start);
  const context={};
- vm.runInNewContext(pageJS.slice(start,end)+'\nthis.label=catalogReadable;',context);
+ vm.runInNewContext(pageJS.slice(start,end)+'\nthis.label=catalogReadable;this.hosted=hostedCatalogEvidence;',context);
  const label=context.label;
  assert.equal(label({freshness:'fresh',status:'catalog_received',site_d1_verified:true}),
   'Catalog and Site D1 confirmed');
@@ -232,6 +232,18 @@ test('nine cloud catalog statuses are visible without claiming paid/free inferen
   'No recent catalog verification');
  assert.equal(label({freshness:'fresh',status:'bridge_unconfigured',site_d1_verified:false}),
   'Private service credential unavailable');
+ assert.equal(label({direct_setup_blocker:'no_provider_key',status:'site_auth_denied'}),
+  'Separate Worker-local key absent; legacy Site check denied');
+ assert.match(pageJS,/privateRequest\('\/api\/hud\/omniroute\/hosted-usage'\)/);
+ assert.match(pageJS,/Separate direct check/);
+ const now=Date.now(),provider='openrouter',catalog={reported:1,complete:true,models:[{id:'example/free',free_tag:true}]};
+ const source={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now-1000,providers:[{provider}],model_details:[{provider,at:now-1000,catalog}]};
+ assert.equal(context.hosted(source,now).get(provider).listed,1);
+ assert.equal(context.hosted(source,now).get(provider).fresh,true);
+ assert.equal(context.hosted(source,now+901000).get(provider).fresh,false);
+ assert.equal(context.hosted({...source,model_details:[{...source.model_details[0],at:now}]},now).size,0);
+ assert.equal(context.hosted({...source,model_details:[{...source.model_details[0],catalog:null}]},now).size,0);
+ assert.equal(context.hosted({...source,model_details:[{...source.model_details[0],catalog:{...catalog,reported:0}}]},now).size,0);
 });
 
 
