@@ -22,6 +22,7 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
+import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
@@ -728,6 +729,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
       const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
+      if(op==='cf-bootstrap'||op==='cf-activate'){
+        const result=op==='cf-bootstrap'?await prepareCloudflareBootstrap(env,body,now):await activateCloudflareBootstrap(env,body,now);
+        return response(result.status,result.body);
+      }
       if(op==='bootstrap'||op==='activate'){
         const result=op==='bootstrap'?await prepareBootstrap(env,body,now,fetcher):await activateBootstrap(env,body,now);
         return response(result.status,result.body);

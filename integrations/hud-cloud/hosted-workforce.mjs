@@ -3,6 +3,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from './approved-workforce.mjs';
 import {prepareWalterReview,walterAcceptedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
+import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -34,7 +35,8 @@ export function routePolicies(env){
 }
 function proofRoute(p,proof,now){
  return p&&proof&&proof.route===p.route&&proof.connection_id===p.connection_id&&proof.connection_key_marker_sha256===p.connection_key_marker_sha256&&
-  n(proof.observed_at)&&proof.observed_at<=now+5000&&now-proof.observed_at<=90000;
+  n(proof.observed_at)&&proof.observed_at<=now+5000&&now-proof.observed_at<=90000&&
+  (p.route!==CF_ROUTE||!p.account_sha256||(proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at));
 }
 export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
  if(!Array.isArray(proofs)||proofs.length>100)return [];
@@ -44,7 +46,7 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 // accounts, never letting a static row override its exact live price proof.
 async function effectivePolicies(env,now){
  const dynamic=await bootstrapPolicy(env.DB,now),active=await bootstrapMode(env.DB);
- const other=routePolicies(env).filter(r=>!(active&&r.route===BOOTSTRAP_ROUTE)&&!dynamic.some(x=>x.route===r.route));
+ const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE))&&!dynamic.some(x=>x.route===r.route));
  const groq=active&&!other.some(r=>r.provider==='groq')?await groqBinding(env):null;
  return [...(groq?[groq]:[]),...dynamic,...other];
 }

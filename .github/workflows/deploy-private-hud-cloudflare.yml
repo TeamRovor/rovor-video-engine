@@ -25,6 +25,9 @@ on:
       - 'integrations/hud-cloud/verify-cloud-gemini.mjs'
       - 'integrations/hud-cloud/verify-cloudflare-free-account.mjs'
       - 'tests/test_hud_cloudflare_free_account.mjs'
+      - 'tests/test_hud_hosted_cloudflare.mjs'
+      - 'tests/test_hud_hosted_bootstrap.mjs'
+      - 'tests/test_hud_hosted_workforce.mjs'
       - 'integrations/hud-cloud/verify-live-gemini-catalog.mjs'
       - 'integrations/hud-cloud/private-worker-secret-payload.mjs'
       - 'tests/test_hud_gemini_key_activation.mjs'
@@ -72,6 +75,9 @@ on:
       - 'integrations/hud-cloud/verify-cloud-gemini.mjs'
       - 'integrations/hud-cloud/verify-cloudflare-free-account.mjs'
       - 'tests/test_hud_cloudflare_free_account.mjs'
+      - 'tests/test_hud_hosted_cloudflare.mjs'
+      - 'tests/test_hud_hosted_bootstrap.mjs'
+      - 'tests/test_hud_hosted_workforce.mjs'
       - 'integrations/hud-cloud/verify-live-gemini-catalog.mjs'
       - 'integrations/hud-cloud/private-worker-secret-payload.mjs'
       - 'tests/test_hud_gemini_key_activation.mjs'
@@ -140,7 +146,7 @@ jobs:
           node --check integrations/hud-cloud/cloud-gemini-chat.mjs
           node --check integrations/hud-cloud/verify-cloud-gemini.mjs
           node --check integrations/hud-cloud/verify-cloudflare-free-account.mjs
-          node --test tests/test_hud_cloudflare_free_account.mjs
+          node --test tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs
           node --check integrations/hud-cloud/verify-live-gemini-catalog.mjs
           node --check integrations/hud-cloud/private-worker-secret-payload.mjs
           node --check integrations/hud-cloud/prepare-github-deploy.mjs
