@@ -590,9 +590,10 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-connection-admission .rw-tool-row>span,.rw .rw-connection-admission .rw-tool-row small,.rw .rw-card-limit{font-size:14px;line-height:1.45;color:#c1d2e1}
 .rw .rw-connection-admission small.rw-provider-output{color:#abe2c8}
 .rw .rw-card-limit{font-variant-numeric:tabular-nums}
-.rw .rw-card-limit meter{display:block;width:100%}
 .rw .rw-card-limit div{font-size:12px}
 .rw .rw-provider-actions{margin-top:auto;padding-top:6px}
-.rw .rw-inspect{flex:1;color:#9ee5ff}
+.rw .rw-inspect{flex:1 1 110px;color:#9ee5ff}
+.rw .rw-provider-actions button{max-width:100%;white-space:normal}
+.rw .rw-connection-admission button:focus-visible{outline:2px solid #86e6ff;outline-offset:2px}
 .rw .rw-employee-model-usage summary{cursor:pointer;padding:12px 0;font-size:14px}
 @media(max-width:700px){.rw .rw-fleet{grid-template-columns:1fr 1fr}.rw .rw-fleet .rw-metric{padding:11px}.rw .rw-filters{display:grid;grid-template-columns:1fr 1fr}.rw .rw-filters button{padding:6px}}
