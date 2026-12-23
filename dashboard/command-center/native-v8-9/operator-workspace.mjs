@@ -226,9 +226,11 @@ export function workforceTimeline(doc,now=Date.now()){
   const saved=x.state==='needs_review'&&typeof x.output_sha256==='string'&&activityHash.test(x.output_sha256);
   const sourceApplied=saved&&/^[a-f0-9]{40}$/.test(x.applied_commit||'')&&observedTime(x.applied_at,now)&&
    observedTime(x.finished_at,now)&&x.applied_at>=x.finished_at;
+  const sourceSuperseded=saved&&x.superseded_reason==='independent_header_repair'&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')&&observedTime(x.superseded_at,now)&&
+   observedTime(x.finished_at,now)&&x.superseded_at>=x.finished_at;
   const verifiedHosted=verifiedHostedWorkforceReceipt(x,now);
   if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
-  const needsDecision=saved&&!sourceApplied&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
+  const needsDecision=saved&&!sourceApplied&&!sourceSuperseded&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
   const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
   let category='problem',label='Not completed';
@@ -236,6 +238,7 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(x.state==='queued'){category='active';label='Queued';}
   else if(x.state==='running'){category='active';label='In progress';}
   else if(sourceApplied){category='result';label='Applied on main';}
+  else if(sourceSuperseded){category='result';label='Independent fix · model output not applied';}
   else if(needsDecision){category='review';label='Needs your decision';}
   else if(saved&&ownerVerdict){category='result';label=x.human_review==='passed'?'Owner accepted':'Owner rejected';}
   else if(saved&&x.walter_verdict==='walter_accepted'){category='result';label='Walter reviewed';}

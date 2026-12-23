@@ -290,6 +290,17 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_applied_sources (
  observed_at INTEGER NOT NULL
 );
 
+-- An independently repaired exact source supersedes a malformed model result.
+-- Keeps the original output/usage, and never represents it as model-applied.
+CREATE TABLE IF NOT EXISTS hud_github_patch_superseded_sources (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ commit_sha TEXT NOT NULL CHECK(length(commit_sha)=40),
+ blob_sha TEXT NOT NULL CHECK(length(blob_sha)=40),
+ reason TEXT NOT NULL CHECK(reason='independent_header_repair'),
+ observed_at INTEGER NOT NULL
+);
+
 -- Cached private current GitHub evidence, never an approval or inference.
 CREATE TABLE IF NOT EXISTS hud_workforce_review_evidence (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
