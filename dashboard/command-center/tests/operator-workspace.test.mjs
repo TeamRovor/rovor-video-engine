@@ -1,3 +1,4 @@
+import {websiteLinkEvidence} from '../native-v8-9/studio-web-links.mjs';
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
 import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
@@ -293,4 +294,13 @@ test('local video frame export fits source aspect and never upscales',()=>{
  assert.deepEqual(videoFrameGeometry(1080,1920),{width:607,height:1080});
  assert.deepEqual(videoFrameGeometry(64,48),{width:64,height:48});
  assert.equal(videoFrameGeometry(99999,2160),null);assert.equal(videoFrameGeometry(0,480),null);
+});
+
+test('website link evidence is exact observed company path, owner receipt and honest HEAD status',()=>{
+ const r={source:'rovor_public_website_tool',tool:'website.check_link',path:'/about',requested_url:'https://rovordigital.com/about',state:'redirect_observed',http_status:302,observed_at:now};
+ const value={source:'rovor_website_link_receipts',in_progress:false,receipt:{actor:'owner',result:r}};
+ assert.equal(websiteLinkEvidence(value,now,'/about').status,302);
+ assert.equal(websiteLinkEvidence(value,now,'/other'),null);
+ assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:r}},now),null);
+ for(const bad of [{requested_url:'https://outside.example/about'},{path:'/api/private',requested_url:'https://rovordigital.com/api/private'},{state:'reachable'}])assert.equal(websiteLinkEvidence({...value,receipt:{actor:'owner',result:{...r,...bad}}},now),null);
 });

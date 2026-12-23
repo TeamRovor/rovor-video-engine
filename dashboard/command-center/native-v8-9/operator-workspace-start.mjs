@@ -138,6 +138,12 @@ function start(){
    readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),
    readToolReports:signal=>read('/api/hud/tools/reports',signal),
    readWebsite:signal=>read('/api/hud/tools/website',signal),
+   readWebsiteLink:signal=>read('/api/hud/tools/website-link',signal),
+   checkWebsiteLink:async(path,signal)=>{
+    const r=await fetch('/api/hud/owner/website-link-check',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({path}),cache:'no-store',signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    const value=await r.json();if(!r.ok)throw Error(value.error||'website_link_unavailable');return value;
+   },
    inspectWebsite:async signal=>{
     const r=await fetch('/api/hud/owner/website-inspect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});
     if(r.status===401||r.status===403)throw Error('owner_access_required');
