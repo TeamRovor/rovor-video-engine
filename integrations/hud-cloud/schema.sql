@@ -545,3 +545,24 @@ CREATE TABLE IF NOT EXISTS hud_concept_images (
 );
 CREATE INDEX IF NOT EXISTS hud_concept_image_time ON hud_concept_images(started_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS hud_concept_image_hold ON hud_concept_images(cooldown_until);
+
+-- Native explicit owner chat only; isolated from historical Mac relay jobs.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_presence (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ demand_until INTEGER NOT NULL,
+ updated_at INTEGER,
+ models TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_jobs (
+ id TEXT PRIMARY KEY,
+ state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed')),
+ model TEXT NOT NULL, request_body TEXT, created_at INTEGER NOT NULL,
+ started_at INTEGER, lease_digest TEXT, lease_expires_at INTEGER, authorized_at INTEGER,
+ provider TEXT, actual_model TEXT, connection_id TEXT,
+ output TEXT, output_sha256 TEXT, tokens_input INTEGER,tokens_output INTEGER,cost_usd REAL,
+ request_id TEXT,error TEXT,finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS hud_hosted_chat_queue ON hud_hosted_chat_jobs(state,created_at);
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_holds (
+ connection_id TEXT PRIMARY KEY,route TEXT NOT NULL,provider TEXT NOT NULL,cooldown_until INTEGER NOT NULL
+);

@@ -192,6 +192,7 @@ async function main(){
       return res.end(home.replace('</head>','<style>'+css+'</style></head>'));
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
+    if(route==='/api/hud/chat/ready')return respond(res,{online:true,models:[model,otherModel],transport:'hosted_omniroute',mac_required:false});
     if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{transport:'hosted_omniroute',mac_required:false}:{source:'omniroute_outbound_bridge'})});
     if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-auto-free','gemini-fixture'],verified_model_count:geminiVerified?1:0,model_evidence:[{model:'gemini-fixture',verification:geminiVerified?'verified_recent_reply':'listed_unverified'}]});
     if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
@@ -216,7 +217,7 @@ async function main(){
       polls++;job.polls++;
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
-        {state:'complete',requested_model:job.model,output:'Confirmed mocked backend response. '+job.model});}
+        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:'a'.repeat(64),model_attribution:'exact_hosted_receipt',output:'Confirmed mocked backend response. '+job.model});}
     if(route.startsWith('/api/hud/chat/cancel/'))return respond(res,{cancelled:false,error:'request_already_running'},409);
     if(route==='/api/chat'){res.writeHead(200,{'Content-Type':'text/event-stream'});
       return res.end('data: {"choices":[{"delta":{"content":"Cloud reply"}}]}\n\ndata: [DONE]\n\n');}

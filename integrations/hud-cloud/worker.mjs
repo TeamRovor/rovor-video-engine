@@ -23,7 +23,8 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes} from './hosted-workforce.mjs';
+import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat} from './hosted-chat-relay.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -737,6 +738,16 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         const result=op==='bootstrap'?await prepareBootstrap(env,body,now,fetcher):await activateBootstrap(env,body,now);
         return response(result.status,result.body);
       }
+      // Only opted-in owner chat messages under dedicated short-lived leases.
+      // This does not grant arbitrary reader/writer access to private records.
+      if(['chat-bridge','chat-claim','chat-authorize','chat-result'].includes(op)){
+        if(!await bootstrapMode(env.DB))return response(409,{error:'hosted_chat_unavailable'});
+        const routes=op==='chat-result'?[]:await verifiedHostedChatRoutes(env,op==='chat-authorize'?[body?.proof]:body?.proofs,now);
+        const result=op==='chat-bridge'?await publishHostedChat(env.DB,routes,now):
+          op==='chat-claim'?await claimHostedChat(env.DB,routes,now):
+          op==='chat-authorize'?await authorizeHostedChat(env.DB,body,routes,now):await finishHostedChat(env.DB,body,now);
+        return response(result.status,result.body);
+      }
       if(op==='tools/website-inspect'){
         const inner=new Request(url.origin+'/api/hud/workforce/tools/website-inspect',{method:'POST',headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
         return await handle(inner,env,now,fetcher);
@@ -773,7 +784,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -882,6 +893,22 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     // The browser never receives gateway credentials. Writer requests require
     // a distinct token. All inference happens in the private Mac-side client.
+    // Existing Mac bridge cannot see or claim native owner-hosted chat jobs.
+    if(url.pathname.startsWith('/api/hud/chat/')&&await bootstrapMode(env.DB)){
+      if(chatWriter)return response(409,{error:'legacy_chat_bridge_disabled'});
+      if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
+      if(url.pathname==='/api/hud/chat/models'&&request.method==='GET')return response(200,await hostedChatCatalog(env.DB,now));
+      let result;
+      if(url.pathname==='/api/hud/chat/ready'&&request.method==='POST')result=await readyHostedChat(env.DB,now);
+      else if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){
+        let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_chat'});}
+        result=await enqueueHostedChat(env.DB,data,now);
+      }else if(url.pathname.startsWith('/api/hud/chat/status/')&&request.method==='GET')result=await statusHostedChat(env.DB,url.pathname.slice('/api/hud/chat/status/'.length),now);
+      else if(url.pathname.startsWith('/api/hud/chat/cancel/')&&request.method==='POST')result=await cancelHostedChat(env.DB,url.pathname.slice('/api/hud/chat/cancel/'.length),now);
+      else return response(404,{error:'unknown_hosted_chat_operation'});
+      return response(result.status,result.body);
+    }
     if (request.method === 'GET' && url.pathname === '/api/hud/chat/models')
       return response(200, {source:'omniroute_outbound_bridge', ...await relayCatalog(env.DB, now)});
     if (request.method === 'POST' && url.pathname === '/api/hud/chat/bridge') {
@@ -1273,7 +1300,10 @@ export default {
     // Discovery still precedes the associated inference; STOP gates remain
     // inside each unchanged operator-approved task executor.
     return runCloudScheduledLanes({
-      maintain:()=>expireChat(env.DB,Date.now()),
+      maintain:async()=>{
+        const now=Date.now();await expireChat(env.DB,now);
+        if(await bootstrapMode(env.DB))await expireHostedChat(env.DB,now);
+      },
       discover:()=>nativeDiscoveryTick(env,Date.now()),
       workforce:startedAt=>workforceTick(env,startedAt),
       record:(startedAt,finishedAt,result)=>

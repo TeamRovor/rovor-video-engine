@@ -498,7 +498,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   relabel(summary,'Tools & saved ideas');
   const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
   advanced.append(safetyCopy);restores.push(()=>safetyCopy.remove());
-  relabel(context,'Send asks a model. Save idea only stores a private review draft.');
+  relabel(context,'Send shares this conversation with the selected model via Railway. No files are attached. Save idea stays private.');
   const defaultFeedback=feedback.textContent;
   if(defaultFeedback.startsWith('Ideas are private and need owner approval')){
    advanced.append(make(doc,'p','rw-chat-safety rw-chat-inbox-note',defaultFeedback));

@@ -79,7 +79,7 @@ export function completionReceipt(doc,headers,route){
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
- let cfBootstrapVerified=false;
+ let cfBootstrapVerified=false,chatDemand=false,workDemand=null;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
@@ -240,7 +240,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   }
   bootstrapAt=clock();safeLog('bootstrap_restricted_key_verified');
  }
- async function publish(){if(config.bootstrap)return; const d=await rpc('/api/hud/chat/bridge',{models:[...routes.keys()]});if(d.accepted!==true||d.count!==routes.size)throw Error('bridge_unconfirmed');}
+ async function publish(){
+  if(config.bootstrap){
+   if(!chatDemand)return;
+   const d=await rpc(PRIVATE+'chat-bridge',{proofs:[...routes.values()].map(r=>r.proof)});
+   if(d.accepted!==true||!count(d.count)||d.count>routes.size)throw Error('hosted_chat_bridge_unconfirmed');
+   return;
+  }
+  const d=await rpc('/api/hud/chat/bridge',{models:[...routes.keys()]});if(d.accepted!==true||d.count!==routes.size)throw Error('bridge_unconfirmed');
+ }
  async function refresh(advertise=true){
   const now=clock();routes=new Map();lastRefresh=now;
   try{
@@ -327,8 +335,28 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   }
   heldUntil=clock()+120000;return 'employee_rotation_exhausted';
  }
+ async function hostedChat(){
+  if(!chatDemand||!routes.size)return 'idle';
+  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...routes.values()].map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  if(result?.job===null)return 'idle';
+  const j=result?.job,r=routes.get(j?.model);
+  if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+  const lease={job_id:j.id,lease_token:j.lease_token},req=validatedRequest(j);
+  let proof=null;
+  if(req&&!req.error)try{proof=await connectionProof(r);}catch{}
+  let auth;try{auth=await rpc(PRIVATE+'chat-authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'chat_authorization_unconfirmed';}
+  if(auth.authorized!==true)return 'chat_not_authorized';
+  // Authorization only occurs for a valid request and current selected route.
+  // Never replay an uncertain response, silently switch models or forward source files.
+  const answer=req&&!req.error?await execute(r,req):failure('model_not_available');
+  try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
+  catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
+  lastRefresh=0;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
+  return answer.state==='complete'?'chat_complete':'chat_failed';
+ }
  async function chat(){
-  if(config.bootstrap||!routes.size)return 'idle';
+  if(config.bootstrap)return hostedChat();
+  if(!routes.size)return 'idle';
   let result;try{result=await rpc('/api/hud/chat/claim',{});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   if(result?.job===null)return 'idle';
   const j=result?.job;
@@ -358,7 +386,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
      if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
     }catch{}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){
-     routes.clear();lastRefresh=0;stopIdle=null;demandIdle=false;
+     routes.clear();lastRefresh=0;stopIdle=null;demandIdle=false;chatDemand=false;workDemand=null;
      if(contactState!=='unavailable')safeLog('worker_policy_unavailable');
      contactState='unavailable';return {state:'policy_unavailable'};
     }
@@ -367,17 +395,18 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     contactState=contact;
     const open=policy.enabled===true&&policy.stop_open===true;
     if(!open){
-     routes.clear();lastRefresh=0;
+     routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;
      if(stopIdle!==true)safeLog('worker_idle_stop');
      stopIdle=true;demandIdle=false;return {state:'stopped_or_disabled'};
     }
     if(stopIdle!==false)safeLog('worker_dispatch_enabled');
     stopIdle=false;
+    chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;
     if(policy.bind_groq===true&&clock()>=nextGroqBind)await bindGroq();
     // Idle means Cloudflare has no presently claimable work, not that the
     // gateway or any provider is healthy. Continue contact/resource polling.
     // Missing or unknown hints retain the existing conservative refresh path.
-    if(policy.work_demand==='idle'||policy.work_demand==='reconcile'){
+    if((policy.work_demand==='idle'&&!chatDemand)||policy.work_demand==='reconcile'){
      routes.clear();lastRefresh=0;
      if(policy.work_demand==='reconcile'){
       demandIdle=false;
@@ -398,6 +427,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     demandIdle=false;
    }
    if(!lastRefresh||clock()-lastRefresh>=25000)await refresh();
+   if(config.bootstrap&&workDemand==='idle'&&chatDemand)return {state:await chat()};
    // Alternate priority to avoid starving either queue. Cloudflare STOP is
    // checked by claim + immediate authorization; chat is an explicit user request.
    if(rotation%2===0){const a=await employee();if(a.startsWith('employee_'))return {state:a};return {state:await chat()};}
