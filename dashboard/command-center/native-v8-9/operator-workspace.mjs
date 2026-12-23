@@ -362,6 +362,12 @@ export function workspaceDockPreference(value){
  const selectable=new Set(navItems.filter(x=>x[0]!=='overview'&&x[0]!=='system').map(x=>x[0]));
  return Array.isArray(value)&&value.length===3&&value.every(x=>selectable.has(x))&&new Set(value).size===3?value.slice():dockDefaults.slice();
 }
+// Only generic workspace names belong in a link, never a private project,
+ // conversation, model, task ID, search query or credential.
+export function workspaceViewFromHash(hash){
+ const match=typeof hash==='string'&&/^#workspace=([a-z]+)$/.exec(hash);
+ return match&&navItems.some(x=>x[0]===match[1])?match[1]:'overview';
+}
 function make(doc,tag,cls='',text=''){
  const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
 }
@@ -2148,8 +2154,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   if(event.key==='Enter'&&doc.activeElement===findInput&&rows.length){event.preventDefault();rows[0].click();}
  });
  let current='overview',pending=null,destroyed=false;
- function navigate(id,preferredRoute=null){
+ function setWorkspaceLocation(id,replace=false){
+  const hash='#workspace='+id;if(win.location.hash===hash)return;
+  try{const url=new URL(win.location.href);url.hash=hash;win.history[replace?'replaceState':'pushState'](null,'',url.href);}catch{}
+ }
+ function navigate(id,preferredRoute=null,rememberLocation=true){
   if(!views.has(id))return;
+  if(rememberLocation&&current!==id)setWorkspaceLocation(id);
+
   if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();}
   if(current==='ai'&&id!=='ai')leaveFocusedChat();
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
@@ -2247,11 +2259,21 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    if(!destroyed){renderEngineering();if(current==='network')void loadAdmission();}
   }finally{win.clearTimeout(timer);pending=null;}
  }
- updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);navigate('overview');
+ updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);
+ navigate(workspaceViewFromHash(win.location.hash),null,false);
+ // Browser history returns to the previous section without rebuilding the
+ // private app, reloading a draft, or submitting anything. A modal remains
+ // active if the browser changes history while an edit/decision is underway.
+ const followWorkspaceLocation=()=>{
+  const id=workspaceViewFromHash(win.location.hash);if(id===current)return;
+  if(root.querySelector('dialog[open]')||doc.querySelector('#screen:not([hidden])')){setWorkspaceLocation(current,true);return;}
+  navigate(id,null,false);
+ };
+ win.addEventListener('popstate',followWorkspaceLocation);win.addEventListener('hashchange',followWorkspaceLocation);
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }

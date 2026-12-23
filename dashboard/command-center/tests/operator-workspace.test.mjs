@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference} from '../native-v8-9/operator-workspace.mjs';
+import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -8,6 +8,10 @@ const snapshot={
  source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,
  admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:1,pending_reviews:3}
 };
+test('native workspace deep links contain only known generic sections',()=>{
+ for(const id of ['overview','ai','projects','files','creative','website','google','network','work','activity','system'])assert.equal(workspaceViewFromHash('#workspace='+id),id);
+ for(const invalid of ['',null,'#job-gc-id','#workspace=ai&private=1','#workspace=../ai','#workspace=secret','#workspace=AI'])assert.equal(workspaceViewFromHash(invalid),'overview');
+});
 test('phone shortcuts preserve stable home and more with exactly three distinct valid workspaces',()=>{
  assert.deepEqual(workspaceDockPreference(null),['ai','work','network']);
  assert.deepEqual(workspaceDockPreference(['projects','files','creative']),['projects','files','creative']);
