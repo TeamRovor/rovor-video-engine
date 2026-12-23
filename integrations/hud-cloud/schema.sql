@@ -272,6 +272,14 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_task_sources (
  end_line INTEGER NOT NULL,authorized_at INTEGER NOT NULL
 );
 
+-- Explicit browser-directed, public-safe one-file visual edit authorizations.
+-- A draft still requires exact independent worker and review receipts.
+CREATE TABLE IF NOT EXISTS hud_github_patch_chat_edits (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ request_sha256 TEXT NOT NULL UNIQUE, session_sha256 TEXT NOT NULL,
+ area TEXT NOT NULL, authorized_at INTEGER NOT NULL, cancelled_at INTEGER
+);
+
 -- Cached private current GitHub evidence, never an approval or inference.
 CREATE TABLE IF NOT EXISTS hud_workforce_review_evidence (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),

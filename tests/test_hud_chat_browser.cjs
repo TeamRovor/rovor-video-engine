@@ -15,7 +15,8 @@ const model='openrouter/example:free',otherModel='mistral/owner-approved-test-ro
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
-let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
+let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null;
+const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
@@ -193,6 +194,10 @@ async function main(){
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
     if(route==='/api/hud/chat/ready')return respond(res,{online:true,models:[model,otherModel],transport:'hosted_omniroute',mac_required:false});
+    if(route==='/api/hud/chat/edit-options')return respond(res,{source:'rovor_hud_css_edit',configured:true,areas:[{id:'header',label:'Mobile panel headers'}],draft_only:true});
+    if(route==='/api/hud/chat/edit-preview'){let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{area:'header'});return respond(res,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,snippet:editFixtureSource,start_line:1,end_line:3,github_written:false,provider_called:false});}
+    if(route==='/api/hud/chat/edit-queue'){let raw='';for await(const part of req)raw+=part.toString();editPayload=JSON.parse(raw);editQueues++;return respond(res,{state:'queued',job_id:editFixtureId,snippet_sha256:editFixtureHash,github_written:false,route_policy:'hosted_verified_free'},202);}
+    if(route==='/api/hud/chat/edit-status/'+editFixtureId)return respond(res,{id:editFixtureId,source:'rovor_hud_css_edit',state:'queued',draft_only:true});
     if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{transport:'hosted_omniroute',mac_required:false}:{source:'omniroute_outbound_bridge'})});
     if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-auto-free','gemini-fixture'],verified_model_count:geminiVerified?1:0,model_evidence:[{model:'gemini-fixture',verification:geminiVerified?'verified_recent_reply':'listed_unverified'}]});
     if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
@@ -738,6 +743,19 @@ async function main(){
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
   assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:'Native explicit test prompt'}],context:false,confirm_send:'selected_hosted_provider_v1'});
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');
+  await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await evaluate('document.querySelector("#rvc .rvc-edit-hud").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'native edit action available');
+  assert(await evaluate('const r=document.querySelector("#rvc .rvc-edit-dialog").getBoundingClientRect();return r.width<=innerWidth&&r.height<innerHeight'));
+  await evaluate('const area=document.querySelector("#rvc-edit-area");area.value="header";area.dispatchEvent(new Event("change"));const brief=document.querySelector("#rvc-edit-brief");brief.value="Increase mobile header text size.";brief.dispatchEvent(new Event("input"));return true');
+  await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'exact CSS source preview');
+  assert.equal(editQueues,0);assert.equal(submits,4);assert(await evaluate('return document.querySelector("#rvc .rvc-edit-start").disabled'));
+  await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-start").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Assignment queued")'),'browser edit assignment receipt');
+  assert.equal(editQueues,1);assert.equal(submits,4);assert.deepEqual(editPayload,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,brief:'Increase mobile header text size.',confirm:'authorize_public_hud_css_draft'});
+  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
