@@ -473,6 +473,17 @@ function assignmentStatus(x){
 }
 const CONCEPT_STATUS={running:'In progress',saved:'Saved',failed:'Failed',uncertain:'Unconfirmed'};
 const CONCEPT_ASPECT={square:'Square',landscape:'Landscape',portrait:'Portrait'};
+const CONCEPT_EXPORT_FRAMES=Object.freeze({square:[1080,1080],portrait:[1080,1920],landscape:[1920,1080]});
+// Fit, never crop: the original picture and its watermark remain visible.
+// Output pixels are not newly AI-generated detail.
+export function conceptExportGeometry(width,height,frame){
+ if(!Number.isSafeInteger(width)||width<32||width>768||!Number.isSafeInteger(height)||height<32||height>768||
+    typeof frame!=='string'||!Object.hasOwn(CONCEPT_EXPORT_FRAMES,frame))return null;
+ const [outWidth,outHeight]=CONCEPT_EXPORT_FRAMES[frame],scale=Math.min(outWidth/width,outHeight/height);
+ const drawWidth=Math.min(outWidth,Math.round(width*scale)),drawHeight=Math.min(outHeight,Math.round(height*scale));
+ return {width:outWidth,height:outHeight,drawWidth,drawHeight,x:Math.floor((outWidth-drawWidth)/2),y:Math.floor((outHeight-drawHeight)/2)};
+}
+
 function conceptItem(x,now){
  if(!x||!projectId(x.id)||typeof x.prompt!=='string'||x.prompt.length<8||x.prompt.length>480||
   !Object.hasOwn(CONCEPT_ASPECT,x.aspect)||!Object.hasOwn(CONCEPT_STATUS,x.state)||!observedTime(x.started_at,now)||
@@ -1821,16 +1832,71 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const conceptTitle=make(doc,'strong','','Saved preview'),conceptImage=make(doc,'img','rw-concept-image');conceptImage.alt='Generated concept';conceptImage.hidden=true;
  const conceptEmpty=make(doc,'p','rw-muted','Select a saved image or create a new concept.'),conceptInfo=make(doc,'p','rw-source');
  const conceptDownload=linked(doc,'Download original','#','rw-button rw-primary');conceptDownload.download='';conceptDownload.hidden=true;
+ const conceptExport=make(doc,'details','rw-concept-export'),exportSummary=make(doc,'summary','','Resize & export copy');
+ conceptExport.hidden=true;
+ const exportLabel=make(doc,'label','rw-project-field','Output size'),exportFrame=make(doc,'select','rw-project-input');
+ exportFrame.setAttribute('aria-label','Concept export size');
+ for(const [id,label] of [['square','Square · 1080 × 1080'],['portrait','Story / vertical · 1080 × 1920'],['landscape','Landscape · 1920 × 1080']]){
+  const option=make(doc,'option','',label);option.value=id;exportFrame.append(option);
+ }
+ exportLabel.append(exportFrame);
+ const exportCanvas=make(doc,'canvas','rw-concept-export-preview');exportCanvas.hidden=true;exportCanvas.setAttribute('role','img');
+ exportCanvas.style.cssText='max-width:100%;max-height:260px;width:auto;height:auto;object-fit:contain';
+ const exportStatus=make(doc,'p','rw-source');exportStatus.setAttribute('role','status');
+ const exportButton=button(doc,'Prepare PNG',()=>prepareConceptExport(),'rw-button rw-primary');exportButton.disabled=true;
+ const exportDownload=linked(doc,'Download PNG','#','rw-button');exportDownload.download='';exportDownload.hidden=true;
+ conceptExport.append(exportSummary,make(doc,'p','rw-muted','A private browser-only copy. Fits the entire original with a neutral background; preserves the watermark. No new image detail or provider request.'),exportLabel,exportCanvas,exportStatus,exportButton,exportDownload);
+
  conceptForm.append(promptLabel,aspectRow,consent,conceptAvailability,conceptSend,conceptNotice);
- conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptDownload);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
+ conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptDownload,conceptExport);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
  const conceptGallery=group(doc,'PRIVATE IMAGE LIBRARY','Saved concepts & attempts','Preview and download stored originals. A cached image is not a new generation; failures are not saved as artwork.');
  const conceptRows=make(doc,'div','rw-project-rows'),conceptMeta=make(doc,'p','rw-source');conceptMeta.setAttribute('role','status');
  const conceptNav=make(doc,'div','rw-actions'),conceptPrev=button(doc,'Previous',()=>{if(conceptStack.length>1){conceptStack.pop();void loadConcepts();}}),conceptNext=button(doc,'Next',()=>{if(conceptDoc?.next){conceptStack.push(conceptDoc.next);void loadConcepts();}}),conceptRefresh=button(doc,'Refresh',()=>{conceptStack=[null];void loadConcepts();});
  conceptNav.append(conceptPrev,conceptNext,conceptRefresh);conceptGallery.append(conceptMeta,conceptRows,conceptNav);creative.append(concept,conceptGallery);
  let conceptDoc=null,conceptBusy=false,conceptCtl=null,conceptImageCtl=null,conceptObjectUrl=null,conceptTimer=null,conceptStack=[null],conceptRequest=null,selectedConcept=null;
  const conceptPath=x=>'/api/hud/tools/concept-image/'+x.id+'/'+x.sha256;
+ let exportUrl=null,exportEpoch=0,exportItem=null,exportBusy=false;
+ function clearExportCopy(){
+  exportEpoch++;exportBusy=false;
+  if(exportUrl){win.URL.revokeObjectURL(exportUrl);exportUrl=null;}
+  exportDownload.hidden=true;exportDownload.href='#';exportDownload.download='';
+ }
+ function clearConceptExport(){
+  clearExportCopy();exportItem=null;conceptExport.open=false;conceptExport.hidden=true;
+  exportCanvas.width=exportCanvas.height=1;exportCanvas.hidden=true;exportButton.disabled=true;exportStatus.textContent='';
+ }
+ function renderConceptExport(){
+  clearExportCopy();exportCanvas.hidden=true;exportButton.disabled=true;
+  if(!conceptExport.open||!exportItem||conceptImage.hidden)return;
+  const g=conceptExportGeometry(exportItem.width,exportItem.height,exportFrame.value);
+  if(!g)return;
+  try{
+   exportCanvas.width=g.width;exportCanvas.height=g.height;
+   const ctx=exportCanvas.getContext('2d');if(!ctx)throw Error('canvas unavailable');
+   ctx.fillStyle='#101820';ctx.fillRect(0,0,g.width,g.height);
+   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+   ctx.drawImage(conceptImage,g.x,g.y,g.drawWidth,g.drawHeight);
+   exportCanvas.setAttribute('aria-label','Export preview, '+g.width+' by '+g.height+' pixels, entire original visible');
+   exportCanvas.hidden=false;exportButton.disabled=false;exportStatus.textContent=g.width+' × '+g.height+' PNG · original fully visible.';
+  }catch{exportStatus.textContent='This browser could not prepare an image preview. The original download remains available.';}
+ }
+ function prepareConceptExport(){
+  if(exportBusy||exportButton.disabled||!exportItem||exportCanvas.hidden)return;
+  clearExportCopy();const epoch=exportEpoch,item=exportItem,frame=exportFrame.value;
+  exportBusy=true;exportButton.disabled=true;exportStatus.textContent='Preparing PNG locally…';
+  try{exportCanvas.toBlob(blob=>{
+   if(destroyed||exportEpoch!==epoch||exportItem!==item||exportFrame.value!==frame)return;
+   exportBusy=false;exportButton.disabled=false;
+   if(!blob||blob.type!=='image/png'||blob.size<=0||blob.size>16*1024*1024){exportStatus.textContent='PNG conversion unavailable. Use the verified original download.';return;}
+   exportUrl=win.URL.createObjectURL(blob);exportDownload.href=exportUrl;exportDownload.download='rovor-concept-'+frame+'.png';exportDownload.hidden=false;
+   exportStatus.textContent='PNG ready · '+exportCanvas.width+' × '+exportCanvas.height+' · '+blob.size.toLocaleString()+' bytes. Original unchanged.';
+  },'image/png');}catch{exportBusy=false;exportButton.disabled=false;exportStatus.textContent='PNG conversion unavailable. Use the verified original download.';}
+ }
+ exportFrame.addEventListener('change',renderConceptExport);
+ conceptExport.addEventListener('toggle',()=>{if(conceptExport.open)renderConceptExport();else{clearExportCopy();exportCanvas.width=exportCanvas.height=1;exportCanvas.hidden=true;exportButton.disabled=true;}});
+
  function clearConceptPreview(){
-  conceptImageCtl?.abort();conceptImageCtl=null;
+  clearConceptExport();conceptImageCtl?.abort();conceptImageCtl=null;
   if(conceptObjectUrl){win.URL.revokeObjectURL(conceptObjectUrl);conceptObjectUrl=null;}
   conceptImage.hidden=true;conceptImage.removeAttribute('src');conceptDownload.hidden=true;conceptInfo.textContent='';conceptEmpty.hidden=false;
  }
@@ -1845,7 +1911,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(conceptImage.naturalWidth!==item.width||conceptImage.naturalHeight!==item.height)throw Error('image size mismatch');
    conceptImage.hidden=false;conceptEmpty.hidden=true;conceptImage.alt=item.prompt;
    conceptInfo.textContent=item.width+' × '+item.height+' · '+item.bytes.toLocaleString()+' bytes · '+(item.cache==='MISS'?'Provider recorded fresh generation':'Retrieved from provider cache')+' · watermark retained';
-   conceptDownload.href=conceptPath(item);conceptDownload.hidden=false;
+   conceptDownload.href=conceptPath(item);conceptDownload.hidden=false;exportItem=item;conceptExport.hidden=false;
   }catch{if(conceptImageCtl===ctl&&!destroyed){clearConceptPreview();conceptEmpty.textContent='The image could not be verified. Try reopening it.';}}
   finally{win.clearTimeout(timer);}
  }

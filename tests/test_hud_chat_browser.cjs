@@ -979,6 +979,16 @@ async function main(){
     assert.equal(conceptSubmits,beforeConcept+1);
     assert(await evaluate('return document.querySelector(".rw-concept-preview a").href.endsWith('+JSON.stringify('/'+fixtureJpegSha)+')'));
     assert(await evaluate('return document.querySelector(".rw-concept-preview").textContent.includes("64 × 64")'));
+    await evaluate('document.querySelector(".rw-concept-export").open=true;return true');
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export-preview").hidden'),'verified original export preview');
+    await evaluate('const s=document.querySelector(".rw-concept-export select");s.value="portrait";s.dispatchEvent(new Event("change"));return true');
+    assert(await evaluate('const c=document.querySelector(".rw-concept-export-preview");return c.width===1080&&c.height===1920&&Array.from(c.getContext("2d").getImageData(10,10,1,1).data).join(",")==="16,24,32,255"'));
+    await evaluate('[...document.querySelectorAll(".rw-concept-export button")].find(b=>b.textContent==="Prepare PNG").click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export a").hidden&&document.querySelector(".rw-concept-export a").href.startsWith("blob:")'),'actual locally encoded PNG copy');
+    assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-concept-export a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===1080&&i.naturalHeight===1920&&a.download.endsWith(".png")})()'));
+    assert.equal(conceptSubmits,beforeConcept+1,'exporting a saved original never triggers generation');assert.equal(submits,0);
+    await evaluate('document.querySelector(".rw-concept-export").open=false;return true');
+
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'concept studio overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'concept studio touch targets '+width);
     await evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));return true');

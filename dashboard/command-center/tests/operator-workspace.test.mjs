@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
+import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -256,4 +256,11 @@ test('lost queue response recognizes only fresh exact durable records, never abs
  assert.equal(recoveredCanonicalAssignments(doc,[item],now+6000,now+6000),null);
  assert.equal(recoveredCanonicalAssignments(doc,[item],now-200,now+61000),null);
  assert.equal(recoveredCanonicalAssignments(doc,[item,item],now-200,now),null);
+});
+
+test('concept export fits the entire original into standard frames without cropping',()=>{
+ assert.deepEqual(conceptExportGeometry(512,512,'portrait'),{width:1080,height:1920,drawWidth:1080,drawHeight:1080,x:0,y:420});
+ assert.deepEqual(conceptExportGeometry(768,432,'square'),{width:1080,height:1080,drawWidth:1080,drawHeight:608,x:0,y:236});
+ assert.deepEqual(conceptExportGeometry(432,768,'landscape'),{width:1920,height:1080,drawWidth:608,drawHeight:1080,x:656,y:0});
+ for(const [w,h,f] of [[0,512,'square'],[999,512,'square'],[512,512,'custom'],[512,512,'__proto__']])assert.equal(conceptExportGeometry(w,h,f),null);
 });
