@@ -972,7 +972,7 @@ async function main(){
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor .rw-source:last-child").textContent.includes("#1")'),'project history readback');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-form > .rw-source:last-child").textContent.includes("#1")'),'project history readback');
     assert(await evaluate('return document.querySelector("[aria-label=Objective]").value.includes("<script>inert</script>") && !document.querySelector(".rw-project-editor script")'));
     assert(await evaluate('return document.querySelector("[aria-label=\'Milestone done\']").checked && document.querySelector("[aria-label=Stage]").value==="review"'));
     assert(await evaluate('return document.querySelector("[aria-label=\'Milestone due date\']").value==="2050-12-31"&&document.querySelector(".rw-project-milestone [role=status]").textContent==="Completed"'));
