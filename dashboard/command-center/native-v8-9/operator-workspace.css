@@ -369,3 +369,21 @@ body.rw-active #rvc[data-workspace=true] .rvc-provider-inspect{margin:0 10px}
 .rw-project-milestone{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center}
 .rw-project-milestone input[type=checkbox]{width:28px;height:28px;justify-self:center;accent-color:#87d5ff}
 @media(max-width:520px){.rw-project-row{grid-template-columns:minmax(0,1fr) auto 10px;gap:7px}.rw-project-stage{font-size:10px;padding:4px 6px}.rw-project-fields{grid-template-columns:1fr}.rw-project-milestone{grid-template-columns:32px minmax(0,1fr) auto;gap:5px}.rw-project-milestone .rw-button{padding:8px}}
+
+/* Creative concept tool: one deliberate send, original shown at real size. */
+.rw-concept-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px;align-items:start}
+.rw-concept-form{display:grid;gap:14px;min-width:0}
+.rw-concept-aspects{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;min-width:0}
+.rw-concept-aspects legend{font-size:13px;color:#c7dce8;padding-bottom:6px}
+.rw-concept-aspect{display:flex;flex-direction:column;gap:5px;border:1px solid #425c74;background:#0c1927;border-radius:12px;padding:10px;color:#c8deeb;min-width:0;cursor:pointer}
+.rw-concept-aspect:has(input:checked){border-color:#a4dfff;background:#1e3b53;color:#fff}
+.rw-concept-aspect input{width:19px;height:19px;accent-color:#9be0ff}
+.rw-concept-aspect span{font-weight:650;font-size:13px}
+.rw-concept-aspect small{font-size:11px;color:#aabfd2}
+.rw-concept-consent{display:grid;grid-template-columns:28px minmax(0,1fr);gap:9px;padding:12px;background:#0d1d2c;border:1px solid #39516b;border-radius:12px;font-size:13px;line-height:1.5;color:#cbddea;cursor:pointer}
+.rw-concept-consent input{width:24px;height:24px;accent-color:#9be0ff}
+.rw-concept-preview{display:grid;gap:12px;min-width:0;background:#090f18;border:1px solid #2f4359;border-radius:14px;padding:15px}
+.rw-concept-image{display:block;width:100%;max-height:512px;object-fit:contain;border-radius:10px;background:#0e1a26}
+.rw-concept-preview [hidden]{display:none!important}
+.rw-concept-preview .rw-muted{min-height:120px;display:grid;place-items:center;text-align:center}
+@media(max-width:740px){.rw-concept-layout{grid-template-columns:1fr}.rw-concept-preview{padding:12px}.rw-concept-aspect{padding:8px}}

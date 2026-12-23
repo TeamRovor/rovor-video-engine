@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T00:37:45Z",
+      "updated_at": "2026-12-23T00:46:23Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
-      "next_action": "Continue verified hard-free provider eligibility and actual hosted employee output; private chat provenance; native Creative Studio zero-cost concept image workflow. Projects now supports private owner plans, manual lifecycle, milestones, revision history and a verified existing deliverable link. No dispatch from plan creation.",
+      "next_action": "Continue verified hard-free provider eligibility and actual hosted employee output; private chat provenance. Native Projects and concept image gallery deployed. Investigate real independent public-only text route with source/model/usage and no payment; do not replace or claim original nine-provider hub. Continue practical Google/production tools and cross-device project assignment.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6977,7 +6977,7 @@
                 [
                   "storage",
                   "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery; file tagging, duplicate detection, project/assignment association, sharing permissions and full-text search",
-                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified.",
+                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified. Private bounded concept image originals and gallery deployed; not general media upload or R2/Drive.",
                   "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
                 ],
                 [
@@ -6989,7 +6989,7 @@
                 [
                   "media",
                   "Image generation/editing (Pillow/ImageMagick), audio, video editing/FFmpeg, Remotion, Blender/3D, generation provider capability routing",
-                  "unverified in production HUD; one anonymous $0 Classic SANA cloud integration probe decoded a watermarked 512px JPEG; no private project prompt or account, no production tool yet.",
+                  "partial; native private Creative Studio receives explicitly owner-approved public concepts via documented Classic SANA free route, stores digest-checked bounded JPEG and gallery. Actual anonymous cloud probe fresh image decoded; protected live library verified, owner generation not yet recorded. Video/audio/3D and other providers remain unverified.",
                   "real media files and exact usage/cost, approved storage export; no device requirement"
                 ],
                 [
@@ -7078,7 +7078,7 @@
                 [
                   "studio",
                   "Creative and video timeline, source assets, prompts/scripts, storyboard, audio/captions, revision and vertical/final export",
-                  "unverified",
+                  "partial; bounded manual public-prompt visual concept tool, canvas choices, saved originals and download deployed; timeline, video/audio/assets/storyboard/captions and final export not connected. Watermarked concept only.",
                   "end-to-end editable media project"
                 ],
                 [
@@ -7212,6 +7212,19 @@
           "source": "https://github.com/pollinations/pollinations/blob/main/gen.pollinations.ai/src/docs/quick-start.md",
           "evidence": "Official Classic image route is unauthenticated, no account/payment, SANA, one image per 45 seconds per IP, <=768px area, watermark. One generic non-sensitive anonymous cloud integration probe returned HTTP 200 image/jpeg, x-cache MISS, x-auth-status unauthenticated, decoded 512x512 JPEG. Not production HUD, account-level allowance, employee inference or commercial release approval. Public prompts only with explicit per-request owner consent; no paid fallback.",
           "limitations": "User-facing concept generation only, no claim of watermark-free or video/audio. Provider terms and specific output license need review before publication. Do not send confidential project data or route automatic employee prompts."
+        },
+        "native_concept_image_studio_20261223_0046": {
+          "pr": 569,
+          "merge": "3b93b312ed1f1c619188ab3f8a76329d3f5a16a2",
+          "protected_run": 51211275033,
+          "deploy_job": 158178701824,
+          "observed_at": "2026-12-23T00:46:23Z",
+          "proof": "Protected native workspace assets and authenticated concept library verified; anonymous reads and reader-only generation denied. Actual prior unauthenticated cloud Classic image probe HTTP 200, x-cache MISS, x-auth-status unauthenticated, real decoded 512x512 JPEG and visible watermark. Local SQLite and hosted real Chromium fixture verified STOP, explicit public-prompt consent, one idempotent request, bounded cooldown and quota, exact original digest and actual JPEG preview/download. Production private library readback initially empty; no live owner prompt submitted, no hosted employee inference.",
+          "limits": "Only documented no-account no-payment Classic SANA concept route, no keys or redirects/paid fallback, explicit owner public prompt approval, never autonomous or private data. Local 12 attempts/day, 100 saved <=512KB each, durable hold 60s or longer provider Retry-After. Watermark, no commercial release without verifying rights, no video/audio/employee provider admission, no new cloud host."
+        },
+        "classic_text_candidate_20261223_0046": {
+          "source": "https://github.com/pollinations/pollinations/blob/master/text.pollinations.ai/cloudflare-cache/src/origin.js",
+          "finding": "Source fixes openai-fast alias to nvidia/nemotron-3.5-lightning:classic, 45-second interval, 100 free replies per network/day, usage headers and OpenAI completion response. Paid x402 outside limits must not be followed. One anonymous generic POST to Classic /v1/chat/completions returned HTTP 400 without payment requirement. No successful text receipt, exact model or tokens verified. Do not repeat unchanged or activate."
         }
       }
     }
