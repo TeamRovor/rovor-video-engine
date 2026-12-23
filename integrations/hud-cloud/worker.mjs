@@ -894,7 +894,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     // The browser never receives gateway credentials. Writer requests require
     // a distinct token. All inference happens in the private Mac-side client.
     // Existing Mac bridge cannot see or claim native owner-hosted chat jobs.
-    if(url.pathname.startsWith('/api/hud/chat/')&&await bootstrapMode(env.DB)){
+    if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&url.pathname.startsWith('/api/hud/chat/')&&await bootstrapMode(env.DB)){
       if(chatWriter)return response(409,{error:'legacy_chat_bridge_disabled'});
       if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
       if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
