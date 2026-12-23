@@ -3,7 +3,7 @@
 import {fetchCanonicalQueue} from '../ghost-cloud/approved-feed.mjs';
 import {planOwnerSelectedJob} from '../ghost-cloud/owner-selected-job.mjs';
 import {getRepoSource} from './repo-source.mjs';
-import {intake,status as workforceStatus} from './approved-workforce.mjs';
+import {intake,validOwnerAssignmentProject,status as workforceStatus} from './approved-workforce.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 const SHA=/^[a-f0-9]{40}$/,HASH=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,REV=/^v(?:[2-9]|[1-9][0-9]+)$/;
 const ret=(status,body)=>({status,body});
@@ -47,7 +47,9 @@ export async function listOwnerCanonicalAssignments(env,request,now,send=fetch){
 }
 export async function queueOwnerCanonicalAssignment(env,request,body,now,send=fetch){
  const started=Date.now();
- if(!body||Array.isArray(body)||Object.keys(body).sort().join(',')!=='confirm,packet_sha256,revision,source_commit,task_id'||
+ const withProject=Object.hasOwn(body||{},'project'),project=withProject?body.project:null;
+ if(!body||Array.isArray(body)||Object.keys(body).sort().join(',')!==(withProject?'confirm,packet_sha256,project,revision,source_commit,task_id':'confirm,packet_sha256,revision,source_commit,task_id')||
+    (withProject&&!validOwnerAssignmentProject(project))||
     body.confirm!=='queue_one_public_canonical_assignment'||!ID.test(body.task_id||'')||!REV.test(body.revision||'')||
     !SHA.test(body.source_commit||'')||!HASH.test(body.packet_sha256||''))
   return ret(400,{error:'explicit_canonical_selection_required'});
@@ -62,6 +64,6 @@ export async function queueOwnerCanonicalAssignment(env,request,body,now,send=fe
    return ret(409,{error:'existing_immutable_assignment'});
   // Same immutable job identity as hosted_once. The atomic intake also
   // rechecks STOP, queue, worker contact, authorization and attempt/review caps.
-  return intake(env.DB,{approval:'trusted_canonical_owner_approval_v1',job,revision:body.revision},now+Math.max(0,Date.now()-started),body.packet_sha256);
+  return intake(env.DB,{approval:'trusted_canonical_owner_approval_v1',job,revision:body.revision},now+Math.max(0,Date.now()-started),body.packet_sha256,project);
  }catch{return ret(503,{error:'canonical_assignment_intake_unavailable'});}
 }
