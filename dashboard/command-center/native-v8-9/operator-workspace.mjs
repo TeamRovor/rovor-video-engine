@@ -3,79 +3,15 @@
  *  actions and validated authenticated readbacks are injected by the host. */
 import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
-import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
+import {mountWorkforceJobInspector,savedResultProof,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
-import {mountProjectRevisions} from './project-revisions.mjs';
+import {mountProjectRevisions,ideaProjectFields} from './project-revisions.mjs';
 import {canonicalAssignmentEvidence,assignmentReadinessMessage} from './assignment-readiness.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
-export function workforceEvidence(doc,now=Date.now()){
- const a=doc?.admission;
- if(doc?.source!=='existing_cloudflare_hud_gemini_workforce'||doc.mac_required!==false||
-    typeof doc.enabled!=='boolean'||a?.source!=='read_only_private_D1'||!Number.isSafeInteger(a.observed_at)||
-    Math.abs(now-a.observed_at)>300000||
-    ![a.queued_jobs,a.running_or_uncertain,a.pending_reviews].every(numeric))return null;
- const h=doc.hosted_presence,r=doc.start_readiness;
- const transport=['hosted_omniroute','direct_gemini'].includes(doc.execution_transport)?doc.execution_transport:null;
- const contactAt=transport==='hosted_omniroute'&&h?.source==='authenticated_private_hosted_policy'&&
-  Number.isSafeInteger(h.last_contact_at)&&h.last_contact_at>0&&h.last_contact_at<=now&&h.inference_proven===false?h.last_contact_at:null;
- const contact=transport==='hosted_omniroute'?(contactAt===null?'unknown':
-  h.contact_fresh===true&&now-contactAt<=120000?'fresh':'stale'):null;
- const readinessKeys=['prior_owner_pass','stopped','standing_inactive','queue_clear','review_slot_available','attempt_slot_available'];
- const attempts=numeric(a.rolling_day_attempts)&&numeric(a.rolling_day_limit)&&a.rolling_day_limit>0&&
-  (a.rolling_day_attempts<a.rolling_day_limit?a.earliest_rolling_slot_at===null:Number.isSafeInteger(a.earliest_rolling_slot_at)&&a.earliest_rolling_slot_at>a.observed_at&&a.earliest_rolling_slot_at<=a.observed_at+86400001)
-  ?{used:a.rolling_day_attempts,limit:a.rolling_day_limit,nextAt:a.earliest_rolling_slot_at}:null;
- const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
-  readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
- return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
-  reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
-  recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
-  transport,contact,contactAt,readiness,...(attempts?{attempts}:{}),
-  discoveries:numeric(a.fresh_unattempted_discoveries)?a.fresh_unattempted_discoveries:null};
-}
-// The registered companion reports its own process/container resources.
-// No estimate of hosting cost, provider quota, or other Railway services.
-export function runtimeEvidence(doc,now=Date.now()){
- if(!workforceEvidence(doc,now))return null;
- const r=doc.hosted_runtime,bytes=2**40,n=(v,max,min=0)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
- if(doc.execution_transport!=='hosted_omniroute'||!r||r.source!=='registered_railway_worker_process'||r.version!==1||
-  !n(r.observed_at,now,1)||now-r.observed_at>180000||!n(r.rss_bytes,bytes)||!n(r.heap_used_bytes,bytes)||!n(r.uptime_seconds,315360000)||
-  !((r.cpu_millicores===null&&r.cpu_interval_ms===null)||(n(r.cpu_millicores,64000)&&n(r.cpu_interval_ms,180000,1000)))||
-  !((r.cgroup_memory_bytes===null&&r.cgroup_limit_bytes===null)||(n(r.cgroup_memory_bytes,bytes)&&n(r.cgroup_limit_bytes,bytes,1))))return null;
- return {observedAt:r.observed_at,uptime:r.uptime_seconds,rss:r.rss_bytes,heap:r.heap_used_bytes,cpu:r.cpu_millicores,
-  interval:r.cpu_interval_ms,container:r.cgroup_memory_bytes,containerLimit:r.cgroup_limit_bytes};
-}
-/** A next action derived from authoritative evidence, not a dispatch toggle. */
-export function workforceNext(model){
- if(!model)return {title:'Check workforce',detail:'Private job state is unavailable. No activity is assumed.',action:'Open review desk'};
- if(model.running>0)return {title:'Work in flight',detail:'Check the active or uncertain job before making changes.',action:'Inspect job status'};
- const reviewAction='Review '+model.reviews+' '+(model.reviews===1?'result':'results');
- if(model.readiness?.review_slot_available===false||
-    model.reviewLimit!==null&&model.reviews>=model.reviewLimit)return {
-  title:'Review queue full',detail:'Review a result to free capacity. No new recurring jobs can be claimed.',action:reviewAction};
- if(!model.enabled){
-  if(model.readiness&&['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>model.readiness[k]))
-   return {title:'Ready for owner START',detail:'Authorize bounded recurring work here or in the review desk. Provider checks still apply.',action:'Open START / STOP'};
-  return {title:'Workforce paused',detail:'STOP is active. Open the review desk to check the remaining start requirements.',action:model.reviews>0?reviewAction:'Open START / STOP'};
- }
- if(model.recurring!==true)return {title:'Recurring work not confirmed',detail:'STOP is off, but a current recurring authorization is not confirmed.',action:'Open START / STOP'};
- if(model.transport==='hosted_omniroute'&&model.contact!=='fresh')return {
-  title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
- if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
- if(model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
- if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
- return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Create a task; free-route checks apply.',action:'Assign task',href:'/workforce-review.html#canonical-assignment'};
-}
-/** Match the authoritative owner endpoint and independent D1 readback. */
-export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
- if(!workforceEvidence(check,now))return false;
- if(action==='stop')return saved?.enabled===false&&check.enabled===false&&check.recurring_execution_authorized===false;
- return action==='start'&&saved?.enabled===true&&saved.recurring_authorized===true&&check.enabled===true&&
-  check.recurring_execution_authorized===true&&Number.isSafeInteger(saved.expires_at)&&saved.expires_at>now&&
-  check.standing_plan?.expires_at===saved.expires_at;
-}
+export {workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl};
 // The same signed-in browser route catalog as Ask ROVOR. A model can be
 // selected, not presumed to have remaining quota or a successful inference.
 export {hostedAdmissionEvidence};
@@ -1289,6 +1225,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(!canSwitch())return;projectRead?.abort();projectRead=null;
   renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
  }
+ function stageSavedIdea(entry,action){
+  const idea=ideaProjectFields(entry);if(!idea||!controlsOwner)return false;
+  if(action==='file')return preparePrivateTextFromChat(idea.text,'idea');
+  if(action!=='project'||!idea.project||typeof saveProject!=='function'||!canSwitch())return false;
+  projectRead?.abort();projectRead=null;
+  renderProject({id:win.crypto.randomUUID(),revision:0,...idea.project,next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});
+  projectDirty=true;navigate('projects');projectNotice.textContent='Saved idea copied into this project. Save the project to keep it; no task or AI request started.';projectTitle.focus({preventScroll:true});return true;
+ }
  async function showProject(id,force=false,noteId=null){
   if(!force&&!canSwitch())return;projectRead?.abort();const ctl=new AbortController();projectRead=ctl;
   reportCtl?.abort();reportCtl=null;reportBox.hidden=true;
@@ -1502,9 +1446,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
     ownerMutation||ownerTitle.value||ownerText.value)return false;
   const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
-  ownerTitle.value=kind==='conversation'?conversationArchiveFilename(text,stamp):'rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):'response')+'-'+stamp+'.txt';ownerText.value=text;archiveDraft=kind==='conversation';pendingOwnerText=null;
+  ownerTitle.value=kind==='conversation'?conversationArchiveFilename(text,stamp):'rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):kind==='idea'?'idea':'response')+'-'+stamp+'.txt';ownerText.value=text;archiveDraft=kind==='conversation';pendingOwnerText=null;
   ownerCreate.open=true;if(current!=='files')navigate('files');ownerFormState();
-  ownerNotice.textContent=kind==='conversation'?'Resumable chat archive ready to save. Open the saved file on another device and choose Resume in Ask AI.':(kind==='deliverable'?'Employee result':'Response')+' ready to edit and save as a separate document. Original unchanged.';
+  ownerNotice.textContent=kind==='conversation'?'Resumable chat archive ready to save. Open the saved file on another device and choose Resume in Ask AI.':(kind==='deliverable'?'Employee result':kind==='idea'?'Saved idea':'Response')+' ready to edit and save as a separate document. Original unchanged.';
   return true;
  }
  function ownerFormState(){
@@ -2461,7 +2405,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){
-   let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat)===true;}catch{}
+   let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat,stageSavedIdea)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
   if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}

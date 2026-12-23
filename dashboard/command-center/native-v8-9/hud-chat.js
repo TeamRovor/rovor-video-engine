@@ -1078,7 +1078,7 @@
         reviewLink.dataset.pending='false';
       }
     }
-    let priorOverflow=null,autoRefresh=null,workspaceHost=null,workspaceDraft=null;
+    let priorOverflow=null,autoRefresh=null,workspaceHost=null,workspaceDraft=null,workspaceIdea=null;
     const toggle=open=>{
       if(panel.dataset.open===String(open))return;
       panel.dataset.open=String(open);
@@ -1846,9 +1846,19 @@
         if(!data.items.length){ideaList.textContent=reviewHost?'No saved ideas on this page.':'No ideas queued yet.';return;}
         for(const entry of data.items){
           if(entry?.state!=='pending_review'||typeof entry.text!=='string')continue;
-          ideaList.append(el('div',{className:'rvc-idea-row'},
+          const row=el('div',{className:'rvc-idea-row'},
             el('div',{textContent:entry.text.slice(0,1600)}),
-            el('small',{textContent:(entry.source==='autonomous_discovery'?'AUTOMATIC GITHUB FINDING':'USER-SUBMITTED IDEA')+' · PENDING OWNER REVIEW · '+(entry.created_at?new Date(entry.created_at).toLocaleString():'time unknown')+' · no AI or GitHub job started'})));
+            el('small',{textContent:(entry.source==='autonomous_discovery'?'AUTOMATIC GITHUB FINDING':'USER-SUBMITTED IDEA')+' · PENDING OWNER REVIEW · '+(entry.created_at?new Date(entry.created_at).toLocaleString():'time unknown')+' · no AI or GitHub job started'}));
+          if(reviewHost&&workspaceIdea&&entry.source==='ask_rovor'){
+            const actions=el('div',{className:'rvc-idea-pager'});
+            const use=(action,label)=>el('button',{type:'button',textContent:label,onclick:()=>{
+              if(busy||!workspaceIdea)return;
+              if(!workspaceIdea(entry,action))ideaFeedback.textContent='Use existing owner access and finish unsaved project or file edits first. Your idea is unchanged.';
+            }});
+            if(entry.text.length<=1200)actions.append(use('project','Create project'));
+            actions.append(use('file','Save private file'));row.append(actions);
+          }
+          ideaList.append(row);
         }
       }catch{if(epoch===ideaEpoch&&ideaInbox.open)ideaList.textContent='Private idea inbox is unavailable. This does not mean cloud inference is offline.';}
     }
@@ -1966,10 +1976,10 @@
     };
     // Only the private workspace host invokes these hooks. Reparent the same
     // controller and DOM; no duplicate conversation, model or queue.
-    window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null,preparePrivateText=null)=>{
+    window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null,preparePrivateText=null,prepareIdea=null)=>{
       if(!slot?.isConnected||slot.ownerDocument!==document)return false;
       if(reviewHost&&!busy&&typeof route==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(route))workspaceRouteIntent=route;
-      workspaceDraft=typeof preparePrivateText==='function'?preparePrivateText:null;saveConversation.hidden=!reviewHost||!workspaceDraft;
+      workspaceDraft=typeof preparePrivateText==='function'?preparePrivateText:null;workspaceIdea=typeof prepareIdea==='function'?prepareIdea:null;saveConversation.hidden=!reviewHost||!workspaceDraft;
       if(workspaceHost===slot){if(!busy)redraw(true);return true;}
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
@@ -2012,7 +2022,7 @@
     };
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
-      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;saveConversation.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
+      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
       footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
