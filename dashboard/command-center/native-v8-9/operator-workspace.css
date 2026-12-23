@@ -387,3 +387,28 @@ body.rw-active #rvc[data-workspace=true] .rvc-provider-inspect{margin:0 10px}
 .rw-concept-preview [hidden]{display:none!important}
 .rw-concept-preview .rw-muted{min-height:120px;display:grid;place-items:center;text-align:center}
 @media(max-width:740px){.rw-concept-layout{grid-template-columns:1fr}.rw-concept-preview{padding:12px}.rw-concept-aspect{padding:8px}}
+
+/* Spotlight: one keyboard and one touch entry, real bounded private matches. */
+.rw-find{display:inline-flex;align-items:center;gap:7px;min-height:44px;min-width:44px;white-space:nowrap;background:#142638;border:1px solid #41617a;border-radius:11px;color:#dceefc;padding:8px 12px;font-size:13px!important;font-weight:640!important}
+.rw-find svg,.rw-spot-head>svg{width:20px;height:20px;color:#a6d9f4;flex:none}
+.rw-find-shortcut{font-family:inherit;color:#9db8ca;font-size:11px}
+.rw-spotlight{width:min(720px,calc(100vw - 24px));max-width:none;max-height:min(80svh,720px);padding:0;border:1px solid #55748e;border-radius:21px;background:#101e2c;color:#eff6fb;box-shadow:0 24px 100px #000c;overflow:auto;overscroll-behavior:contain}
+.rw-spotlight::backdrop{background:#050c17b8;backdrop-filter:blur(7px)}
+.rw-spot-head{position:sticky;top:0;display:flex;align-items:center;gap:11px;background:#16283a;padding:15px;z-index:2;border-bottom:1px solid #3a5168}
+.rw-spot-input{flex:1;width:100%;min-width:0;min-height:44px;outline:0;border:0;background:transparent;color:#f6fbff;font:inherit;font-size:20px}
+.rw-spot-input:focus-visible{outline:2px solid #99d7ff;outline-offset:1px;border-radius:7px}
+.rw-spot-help,.rw-spotlight>.rw-source{padding:10px 17px 0;color:#adbfce;font-size:12px}
+.rw-spot-results{display:grid;gap:10px;padding:14px 16px 18px}
+.rw-spot-group{display:grid;gap:5px}
+.rw-spot-group h3{font-size:11px!important;color:#a6c4da;letter-spacing:.09em;text-transform:uppercase;padding:4px 3px;margin:0}
+.rw-spot-row{display:flex;gap:8px;min-width:0;align-items:center}
+.rw-spot-result{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:52px;flex:1;min-width:0;text-align:left;background:#172a3d;border:1px solid #304b62;border-radius:11px;color:#f0f6fc;padding:11px}
+.rw-spot-result:hover,.rw-spot-result:focus-visible{background:#25435c;border-color:#79bbdf}
+.rw-spot-label{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.rw-spot-label strong{font-size:14px;font-weight:650}
+.rw-spot-label small{font-size:12px;color:#b4c9db}
+.rw-spot-chevron{font-size:23px;color:#a5daf6}
+.rw .rw-app[data-state=tool_installed] .rw-app-status{color:#a8e5f7}
+@media(max-width:880px){.rw-find-shortcut{display:none}.rw-find{padding:7px 10px}}
+@media(max-width:390px){.rw-find{font-size:11px!important;padding:6px}.rw-find svg{width:16px;height:16px}.rw-toolbar{column-gap:5px}.rw-app-finder{padding:6px}.rw-spot-head{padding:10px;gap:7px}.rw-spot-input{font-size:16px}.rw-spot-results{padding:12px 10px}}
+@media(max-width:350px){.rw-breadcrumb{display:none}.rw-toolbar .rw-app-finder{margin-left:0}}

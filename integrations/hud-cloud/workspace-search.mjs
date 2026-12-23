@@ -1,0 +1,52 @@
+// Authenticated metadata-only search. Fixed SQL, literal substring matching,
+// bounded result groups; no content, secrets, private prompts, model calls or
+// remote gateway refresh. The full retained records stay behind their own APIs.
+import {hostedUsageSnapshot} from './omniroute-access.mjs';
+const LIMIT=8,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,SHA=/^[a-f0-9]{64}$/;
+const providers=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface']);
+const valid=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n;
+function group(rows){return {items:rows.slice(0,LIMIT),more:rows.length>LIMIT};}
+export async function findWorkspace(db,params,now=Date.now()){
+ const keys=[...params.keys()],q=params.get('q');
+ if(keys.length!==1||keys[0]!=='q'||typeof q!=='string'||q!==q.trim()||q.length<2||q.length>80||/[\x00-\x1f\x7f]/.test(q))
+  return {status:400,body:{error:'invalid_search_query'}};
+ const projects=(await db.prepare(`SELECT r.id,r.title,r.stage,r.updated_at
+ FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) p
+ ON r.id=p.id AND r.revision=p.revision
+ WHERE instr(lower(r.title),lower(?))>0 OR instr(lower(r.id),lower(?))>0
+ ORDER BY r.updated_at DESC,r.id LIMIT 9`).bind(q,q).all()).results.filter(x=>UUID.test(x.id)&&valid(x.title,120));
+ const jobs=(await db.prepare(`SELECT id,title,employee,state,human_review,COALESCE(finished_at,started_at,created_at) AS at,
+ CASE WHEN state='needs_review' AND output IS NOT NULL AND length(output)>0 AND length(output_sha256)=64 AND length(CAST(output AS BLOB))<=120000 THEN output_sha256 ELSE NULL END AS file_sha,
+ CASE WHEN state='needs_review' AND output IS NOT NULL AND length(output)>0 AND length(output_sha256)=64 AND length(CAST(output AS BLOB))<=120000 THEN length(CAST(output AS BLOB)) ELSE NULL END AS file_bytes
+ FROM hud_cloud_workforce_jobs WHERE instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(lower(id),lower(?))>0
+ ORDER BY at DESC,id LIMIT 9`).bind(q,q,q).all()).results.filter(x=>ID.test(x.id)&&valid(x.title,180)&&valid(x.employee,50))
+ .map(x=>typeof x.file_sha==='string'&&SHA.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000?x:{...x,file_sha:null,file_bytes:null});
+ const employees=(await db.prepare(`SELECT employee AS name,COUNT(*) AS recorded_jobs FROM hud_cloud_workforce_jobs
+ WHERE instr(lower(employee),lower(?))>0 GROUP BY employee ORDER BY employee LIMIT 9`).bind(q).all()).results.filter(x=>valid(x.name,50));
+ // Concept prompts here are the explicitly public prompts the owner approved,
+ // already visible in the authenticated image gallery. Never search AI chat,
+ // idea text, private project objectives, workforce prompts or deliverable bytes.
+ const images=(await db.prepare(`SELECT id,prompt,aspect,started_at,finished_at,state,reason,cache,width,height,size AS bytes,sha256
+ FROM hud_concept_images WHERE state='saved' AND content IS NOT NULL AND size BETWEEN 32 AND 512000 AND length(content)=size AND (instr(lower(prompt),lower(?))>0 OR instr(lower(id),lower(?))>0)
+ ORDER BY started_at DESC,id LIMIT 9`).bind(q,q).all()).results.filter(x=>UUID.test(x.id)&&valid(x.prompt,480)&&SHA.test(x.sha256));
+ let models=[],model_observed_at=null;
+ const hosted=await hostedUsageSnapshot(db,now);
+ if(Number.isSafeInteger(hosted.observed_at)&&hosted.observed_at>0){
+  model_observed_at=hosted.observed_at;const query=q.toLowerCase(),seen=new Set();
+  for(const detail of hosted.model_details){
+   if(!providers.has(detail.provider))continue;
+   for(const [source,list] of [['catalog',detail.catalog?.models],['logged',detail.usage?.models]]){
+    for(const m of list||[]){
+     if(!valid(m.id,180)||!(m.id.toLowerCase().includes(query)||detail.provider.toLowerCase().includes(query)))continue;
+     const key=detail.provider+'/'+m.id;if(seen.has(key))continue;seen.add(key);
+     models.push({provider:detail.provider,model:m.id,source});
+     if(models.length>LIMIT)break;
+    }
+    if(models.length>LIMIT)break;
+   }
+   if(models.length>LIMIT)break;
+  }
+ }
+ return {status:200,body:{source:'private_d1_workspace_search',observed_at:now,query:q,projects:group(projects),jobs:group(jobs),
+  employees:group(employees),images:group(images),models:group(models),model_observed_at}};
+}

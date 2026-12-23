@@ -75,6 +75,14 @@ async function main(){
       if(sha===fixtureJpegSha&&fixtureConcepts.some(x=>x.id===id)){res.writeHead(200,{'Content-Type':'image/jpeg','X-ROVOR-Output-SHA256':fixtureJpegSha});return res.end(fixtureJpeg);}
       return respond(res,{error:'not_found'},404);
     }
+    if(route==='/api/hud/search'){
+      const query=new URL(req.url,'http://127.0.0.1').searchParams.get('q'),q=query.toLowerCase(),match=v=>v.toLowerCase().includes(q),group=items=>({items,more:false}),at=Date.now();
+      const projects=[...fixtureProjects.values()].map(rows=>rows[0]).filter(x=>match(x.title)).map(({id,title,stage,updated_at})=>({id,title,stage,updated_at}));
+      const job={id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',at:fileStamp,file_sha:fileDigest,file_bytes:Buffer.byteLength(fixtureFile)};
+      const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
+      const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
+      return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
+    }
     if(route==='/api/hud/projects'){
       const q=new URL(req.url,'http://127.0.0.1').searchParams,id=q.get('id'),source='private_d1_project_library';
       if(req.method==='POST'){
@@ -376,6 +384,22 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-concept-preview").textContent.includes("64 × 64")'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'concept studio overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'concept studio touch targets '+width);
+    await evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));return true');
+    assert(await evaluate('return document.querySelector(".rw-spotlight").open'));
+    await evaluate('const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="Mike";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Review a scoped change") && document.querySelector(".rw-spot-results").textContent.includes("recorded jobs")'),'Spotlight actual private fixture job and employee');
+    assert(await evaluate('const d=document.querySelector(".rw-spotlight").getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+2'));
+    await evaluate('[...document.querySelectorAll(".rw-spot-row button")].find(x=>x.textContent==="File").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files" && document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'Spotlight deep-link original file');
+    await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="model-a";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("gr/model-a")'),'Spotlight saved model catalog');
+    await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes("gr/model-a")&&!x.textContent.includes("high")).click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network" && document.querySelector("[aria-label=\'Search selected provider models\']").value==="gr/model-a"'),'Spotlight deep-link exact model');
+    await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value='+JSON.stringify(fixtureTitle)+';f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes('+JSON.stringify(fixtureTitle)+')'),'Spotlight project record');
+    await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects" && document.querySelector("[aria-label=\'Project name\']").value==='+JSON.stringify(fixtureTitle)),'Spotlight project editor');
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'Spotlight responsive viewport '+width);
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("website");return true');
     const beforeWebsite=websiteInspections;
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'website receipt loaded');
