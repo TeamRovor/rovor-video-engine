@@ -1428,16 +1428,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const docId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
  const docName=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
  const validDoc=x=>x&&docId.test(x.id)&&docName.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&/^[a-f0-9]{64}$/.test(x.sha256)&&Number.isSafeInteger(x.created_at)&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
- function preparePrivateTextFromChat(text){
+ function preparePrivateTextFromChat(text,kind='response'){
   // User selected one completed response. Stage it in the existing private
   // document composer, but do not save or send anything automatically.
   if(typeof text!=='string'||!text.length||new TextEncoder().encode(text).length>16384||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
     ownerMutation||ownerTitle.value||ownerText.value)return false;
   const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
-  ownerTitle.value='rovor-response-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
+  ownerTitle.value='rovor-'+(kind==='conversation'?'conversation':'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
   ownerCreate.open=true;navigate('files');ownerFormState();
-  ownerNotice.textContent='Response ready to save. Nothing has been uploaded or shared.';
+  ownerNotice.textContent=(kind==='conversation'?'Conversation':'Response')+' ready to save. Nothing has been uploaded or shared.';
   return true;
  }
  function ownerFormState(){
