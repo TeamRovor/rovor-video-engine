@@ -1303,7 +1303,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(url.pathname==='/api/hud/search'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
-      const result=await findWorkspace(env.DB,url.searchParams,now);return response(result.status,result.body);
+      const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/tools/concept-images'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});

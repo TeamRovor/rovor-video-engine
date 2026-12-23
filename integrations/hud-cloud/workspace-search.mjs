@@ -6,7 +6,7 @@ const LIMIT=8,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a
 const providers=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface']);
 const valid=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n;
 function group(rows){return {items:rows.slice(0,LIMIT),more:rows.length>LIMIT};}
-export async function findWorkspace(db,params,now=Date.now()){
+export async function findWorkspace(db,params,now=Date.now(),owner=false){
  const keys=[...params.keys()],q=params.get('q');
  if(keys.length!==1||keys[0]!=='q'||typeof q!=='string'||q!==q.trim()||q.length<2||q.length>80||/[\x00-\x1f\x7f]/.test(q))
   return {status:400,body:{error:'invalid_search_query'}};
@@ -56,6 +56,12 @@ export async function findWorkspace(db,params,now=Date.now()){
    if(models.length>LIMIT)break;
   }
  }
+ // The owner document index is more restricted than the ordinary private
+ // search. Do not even query filenames for a reader; no contents are read.
+ const documents=owner===true?(await db.prepare(`SELECT id,name,bytes,sha256,created_at FROM hud_owner_documents
+ WHERE deleted_at IS NULL AND (instr(lower(name),lower(?))>0 OR instr(lower(id),lower(?))>0)
+ ORDER BY created_at DESC,id LIMIT 9`).bind(q,q).all()).results.filter(x=>UUID.test(x.id)&&/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&SHA.test(x.sha256)&&Number.isSafeInteger(x.created_at))
+ .map(x=>({...x,href:'/api/hud/owner/document/'+x.id+'/'+x.sha256})):null;
  return {status:200,body:{source:'private_d1_workspace_search',observed_at:now,query:q,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),
-  employees:group(employees),images:group(images),models:group(models),model_observed_at}};
+  employees:group(employees),images:group(images),models:group(models),model_observed_at,...(documents!==null?{documents:group(documents)}:{})}};
 }

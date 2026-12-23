@@ -177,7 +177,7 @@ async function main(){
       const job={id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',at:fileStamp,file_sha:fileDigest,file_bytes:Buffer.byteLength(fixtureFile)};
       const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
       const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
-      return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
+      return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at,...(ownerSessionValid?{documents:group([...fixtureOwnerDocs.values()].filter(x=>match(x.name)).map(({original,...x})=>x))}:{})});
     }
     if(route==='/api/hud/projects/documents'){
       const q=new URL(req.url,'http://127.0.0.1').searchParams;let id=q.get('id'),revision=Number(q.get('revision')),b=null;
@@ -1462,8 +1462,10 @@ async function main(){
   const archive=JSON.parse(transcript);assert.equal(archive.source,'rovor_private_conversation_v1');
   assert(archive.messages.every(m=>!Object.hasOwn(m,'receipt')&&!Object.hasOwn(m,'hosted_receipt')&&!Object.hasOwn(m,'model')));
   const beforeIDs=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)');
-  await evaluate('[...document.querySelector("[data-owner-document]").querySelectorAll("button")].find(b=>b.textContent==="Preview").click();return true');
-  await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-owner-documents button")].some(b=>b.textContent==="Resume in Ask AI"&&!b.hidden)'),'verified original resumable archive');
+  await evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true}));const q=document.querySelector(".rw-spot-input");q.value="rovor-conversation";q.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-spot-result")].some(b=>b.textContent.includes("rovor-conversation")&&b.closest(".rw-spot-group").textContent.includes("Private documents"))'),'private saved chat discoverable by filename');
+  await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(b=>b.textContent.includes("rovor-conversation")).click();return true');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-owner-documents button")].some(b=>b.textContent==="Resume in Ask AI"&&!b.hidden)'),'exact original resumed from Spotlight');
   await evaluate('[...document.querySelectorAll(".rw-owner-documents button")].find(b=>b.textContent==="Resume in Ask AI").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc-log").textContent.includes("RESTORED TEXT")&&document.querySelector("#rvc-log").textContent.includes("Native explicit test prompt")'),'restore actual archived text into new chat');
   const after=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))');

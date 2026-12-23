@@ -305,6 +305,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
    const privateSearch=await request(resource,true);if(privateSearch.status!==200)throw Error('private_workspace_search_unavailable');
    const raw=await privateSearch.text();if(raw.length>50000)throw Error('workspace_search_too_large');
    const parsed=JSON.parse(raw),at=now+Math.max(0,Date.now()-startedWall);
+   if(Object.hasOwn(parsed,'documents'))throw Error('owner_document_search_reader_exposed');
    issue=workspaceSearchIssue(parsed,q,at);
    if(issue===null){verified=workspaceSearch(parsed,q,at);break;}
    // During an atomic release, edge propagation may briefly serve the previous

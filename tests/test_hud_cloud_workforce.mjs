@@ -913,6 +913,30 @@ test('Spotlight searches actual historical metadata beyond recent activity, late
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,63);
 });
 
+test('Spotlight indexes only owner document names and exact references, never reader metadata or content',async()=>{
+ const s=setup(),owner='o'.repeat(40),stamp=Date.now(),route='/api/hud/search';s.env.HUD_OWNER_TOKEN=owner;
+ const send=()=>{throw Error('search must not call a provider')};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,stamp,send);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const id=crypto.randomUUID(),removed=crypto.randomUUID(),raw=Buffer.from('UnsearchablePrivateContent');
+ const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');
+ const seed=s.db.prepare('INSERT INTO hud_owner_documents(id,name,bytes,sha256,content_b64,created_at,deleted_at) VALUES(?,?,?,?,?,?,?)');
+ seed.run(id,'rovor-conversation-Website-Plan.json',raw.length,sha,raw.toString('base64'),stamp-10,null);
+ seed.run(removed,'rovor-conversation-Removed.json',raw.length,sha,raw.toString('base64'),stamp-5,stamp-2);
+ const query=q=>route+'?q='+encodeURIComponent(q);
+ const readerResult=await(await handle(jsonRequest(query('conversation'),reader),s.env,stamp,send)).json();
+ assert(!Object.hasOwn(readerResult,'documents'));assert(!JSON.stringify(readerResult).includes(id));
+ const owned=async q=>await(await handle(new Request(origin+query(q),{headers:{Cookie:cookie}}),s.env,stamp,send)).json();
+ const data=await owned('conversation');assert.equal(data.documents.items.length,1);
+ const f=data.documents.items[0];assert.deepEqual(f,{id,name:'rovor-conversation-Website-Plan.json',bytes:raw.length,sha256:sha,created_at:stamp-10,href:'/api/hud/owner/document/'+id+'/'+sha});
+ assert(!JSON.stringify(data).includes(raw.toString()));assert(!JSON.stringify(data).includes(raw.toString('base64')));
+ assert.equal((await owned('UnsearchablePrivateContent')).documents.items.length,0);assert.equal((await owned('Removed')).documents.items.length,0);
+ const {workspaceSearch}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ assert(workspaceSearch(data,'conversation',stamp));
+ assert.equal(workspaceSearch({...data,documents:{items:[{...f,content_b64:raw.toString('base64')}],more:false}},'conversation',stamp),null);
+ assert.equal((await handle(new Request(origin+query('conversation')),s.env,stamp,send)).status,401);
+});
+
 test('canonical engineering handoff is pinned, bounded, public-only, and not execution proof',async()=>{
  const {engineeringMission,engineeringHandoff}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
  const now=Date.now(),sha='b'.repeat(40);
