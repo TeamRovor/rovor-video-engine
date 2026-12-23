@@ -65,3 +65,21 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
  dialog.addEventListener('cancel',e=>{e.preventDefault();stop();});
  return {open,clear:()=>stop(false)};
 }
+
+// The caller has independently checked the exact saved output SHA256. These
+// references must also match the selected D1 job and finished receipt.
+export function savedResultProof(d,selected,now=Date.now()){
+ if(!d||!selected||d.id!==selected.id||d.title!==selected.title||d.employee!==selected.employee||d.state!=='needs_review'||
+    d.output_sha256!==selected.digest||!/^[a-f0-9]{64}$/.test(d.output_sha256||'')||!validAt(d.finished_at,now))return null;
+ const commit=/^[a-f0-9]{40}$/;
+ let source=null;
+ if(!d.superseded_commit&&typeof d.applied_commit==='string'&&commit.test(d.applied_commit)&&validAt(d.applied_at,now)&&d.applied_at>=d.finished_at)
+  source={label:'Open applied source commit',href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+d.applied_commit,note:'The ledger records this exact output as applied on main.'};
+ else if(!d.applied_commit&&d.superseded_reason==='independent_header_repair'&&typeof d.superseded_commit==='string'&&commit.test(d.superseded_commit)&&validAt(d.superseded_at,now)&&d.superseded_at>=d.finished_at)
+  source={label:'Open independent fix',href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+d.superseded_commit,note:'Independent fix applied; the model output itself was not applied.'};
+ const providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
+ let usage=null;
+ if(d.transport==='hosted_omniroute'&&providers.includes(d.provider)&&typeof d.requested_model==='string'&&d.requested_model.startsWith(d.provider+'/')&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(d.requested_model)&&count(d.tokens_input)&&count(d.tokens_output)&&d.tokens_input>0&&d.tokens_output>0)
+  usage={label:d.requested_model,input:d.tokens_input,output:d.tokens_output};
+ return {source,usage};
+}
