@@ -912,8 +912,9 @@ async function refresh(clearNotice=true){
    const superseded=entry.state==='failed'&&entry.error_code==='discovery_no_longer_actionable'&&
     entry.started_at==null&&entry.actual_model==null;
    const unknownClosed=entry.error_code==='owner_closed_unknown_result'&&Number.isSafeInteger(entry.unknown_closed_at);
+   const ownerCancelled=entry.state==='failed'&&entry.error_code==='owner_cancelled_before_claim';
    const technical=entry.state==='uncertain'||entry.hosted_uncertain_closable===1;
-   const humanState=sourceApplied(entry)?'APPLIED ON MAIN':sourceSuperseded(entry)?'INDEPENDENT FIX · NOT MODEL APPLIED':unknownClosed?'CLOSED · OUTCOME UNKNOWN':technical?'NEEDS TECHNICAL CHECK':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
+   const humanState=sourceApplied(entry)?'APPLIED ON MAIN':sourceSuperseded(entry)?'INDEPENDENT FIX · NOT MODEL APPLIED':unknownClosed?'CLOSED · OUTCOME UNKNOWN':ownerCancelled?'CANCELLED BY OWNER':technical?'NEEDS TECHNICAL CHECK':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
     entry.human_review==='failed'?'REJECTED · FAIL':entry.walter_verdict==='walter_accepted'?'REVIEWED BY WALTER':
     ['queued','running'].includes(entry.walter_state)?'WALTER REVIEW PENDING':superseded?'SKIPPED · OUTDATED':
     entry.state==='running'?'IN PROGRESS':
@@ -932,6 +933,7 @@ async function refresh(clearNotice=true){
     card.append(make('p','explanation','ROVOR checked this discovery against current GitHub metadata and found it was no longer eligible. The job was skipped before any AI inference. No provider tokens were spent on this job, no code was changed, and no owner decision is needed.'));
     card.append(make('p','metadata','Recorded outcome: discovery_no_longer_actionable. A later START will not replay this item.'));
    }
+   if(ownerCancelled)card.append(make('p','explanation','The owner cancelled this queued assignment before a new claim. It cannot be replayed. Any earlier recorded refusals or attempt history remain unchanged.'));
    if(unknownClosed)card.append(make('p','explanation','The owner closed this expired attempt without a verified result. Whether inference happened remains unknown. No receipt or PASS was invented, and this job will not be replayed.'));
    if(technical){
     card.append(make('p','explanation','A hosted job may have reached a provider, but no result is verified. Check the provider history before deciding what to do. ROVOR will not replay this task or count it as a success.'));

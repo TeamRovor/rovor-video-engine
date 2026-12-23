@@ -148,3 +148,39 @@ test('owner can close expired running Walter claim while stopped, but never anot
  assert.equal(audit.original_state,'running');assert.equal(audit.original_finished_at,null);
  assert.equal(s.sql.prepare('SELECT finished_at FROM hud_cloud_workforce_jobs WHERE id=?').get(id).finished_at,now);
 });
+
+test('owner cancels only a currently queued scoped job, preserves STOP and immutable attempt history',async()=>{
+ const s=setup(),owner=await login(s),viewer=await login(s,R),old=now-180000;
+ const add=(id,task=id,state='queued')=>s.sql.prepare(`INSERT INTO hud_cloud_workforce_jobs
+   (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
+   VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id,task,'Hank','research','Actual fixture work','public fixture',SHA,'v2',old,state);
+ const source='gc-patch-src-fixture',canonical='gc-canonical-fixture',discovery='gc-rec-fixture',legacy='gc-legacy-fixture',walter='wr-gc-patch-src-fixture',active='gc-rec-active',claimed='gc-rec-claimed';
+ add(source);add(canonical);add(discovery,'cloud-discovery-issue-12');add(legacy);add(walter);add(active,'cloud-discovery-issue-13','running');add(claimed,'cloud-discovery-issue-14');
+ s.sql.prepare('INSERT INTO hud_owner_canonical_assignments VALUES(?,?,?)').run(canonical,DIGEST,old);
+ s.sql.prepare('INSERT INTO hud_github_patch_task_sources VALUES(?,?,?,?,?,?,?,?,?)').run(source,'public.css',SHA,SHA,DIGEST,'public source',1,1,old);
+ s.sql.prepare('INSERT INTO hud_github_patch_chat_edits VALUES(?,?,?,?,?,NULL)').run(source,'e'.repeat(64),'f'.repeat(64),'header',old);
+ s.sql.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(claimed,'c'.repeat(64),now+60000,'groq/example','groq','example','fixture',null);
+ s.sql.prepare('INSERT INTO hud_hosted_retry_history VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(source,'b'.repeat(64),'groq/example','groq','fixture','example',old-1000,old+1000,old,old+5000,old+10000);
+ s.sql.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(SHA,old,now+86400000);
+ s.sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
+ const act=(id=source,cookie=owner.cookie,extra={})=>handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie,body:{action:'cancel_queued',job_id:id,confirm:'cancel_one_queued_assignment'},...extra}),s.env,now);
+ const status=async()=>await(await handle(s.req('/api/hud/workforce/status',{cookie:owner.cookie}),s.env,now)).json();
+ const before=await status(),byId=id=>before.items.find(x=>x.id===id);
+ assert.equal(byId(source).owner_queue_cancel_ready,1);assert.equal(byId(canonical).owner_queue_cancel_ready,1);assert.equal(byId(discovery).owner_queue_cancel_ready,1);
+ for(const id of [legacy,active,claimed])assert.equal(byId(id).owner_queue_cancel_ready,0);
+ assert.equal((await act(source,viewer.cookie)).status,403);
+ assert.equal((await act(source,owner.cookie,{requestOrigin:'https://evil.test'})).status,403);
+ assert.equal((await act(source,owner.cookie,{body:{action:'cancel_queued',job_id:source}})).status,400);
+ for(const id of [legacy,walter,active,claimed,'gc-missing'])assert.equal((await act(id)).status,409);
+ const r=await act();assert.equal(r.status,200);assert.deepEqual(await r.json(),{job_id:source,state:'failed',error_code:'owner_cancelled_before_claim',cancelled_at:now,no_new_claim:true,replayed:false});
+ const check=await(await handle(s.req('/api/hud/workforce/draft/'+source,{cookie:owner.cookie}),s.env,now)).json();
+ assert.equal(check.state,'failed');assert.equal(check.error_code,'owner_cancelled_before_claim');assert.equal(check.finished_at,now);assert.equal(check.owner_queue_cancel_ready,0);
+ assert.equal(check.human_review,'not_recorded');assert.equal(check.output,null);
+ assert.equal(s.sql.prepare('SELECT cancelled_at FROM hud_github_patch_chat_edits WHERE job_id=?').get(source).cancelled_at,now);
+ assert.equal(s.sql.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(source).n,1);
+ const after=await status();assert.equal(after.enabled,true);assert.equal(after.recurring_execution_authorized,true);assert.equal(after.admission.rolling_day_attempts,before.admission.rolling_day_attempts);
+ assert.equal(after.items.find(x=>x.id===canonical).state,'queued');assert.equal(after.items.find(x=>x.id===discovery).state,'queued');assert.equal(after.items.find(x=>x.id===active).state,'running');
+ assert.equal((await act()).status,409);assert.equal((await act(canonical)).status,200);
+ // Cancelling a standing discovery also does not change its identity for refill.
+ assert.equal((await act(discovery)).status,200);assert.equal(s.sql.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(discovery).task_id,'cloud-discovery-issue-12');
+});
