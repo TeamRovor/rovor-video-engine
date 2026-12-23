@@ -399,7 +399,26 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+// The native task picker consumes exactly the same reviewed public packets
+// as the existing owner assignment desk. No free-form private prompt and
+// no inference when opening/previewing the picker.
+export async function canonicalAssignmentEvidence(data,digest){
+ if(data?.source!=='pinned_public_owner_assignments'||data.mac_required!==false||data.model_call_started!==false||
+  !/^[a-f0-9]{40}$/.test(data.source_commit||'')||typeof data.ready!=='boolean'||!Array.isArray(data.candidates)||data.candidates.length>8)return null;
+ const seen=new Set(),items=[];
+ for(const x of data.candidates){
+  if(!x||typeof x.title!=='string'||!x.title.trim()||x.title.length>200||
+   typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||typeof x.kind!=='string'||!x.kind||x.kind.length>60||
+   typeof x.prompt!=='string'||!x.prompt.trim()||x.prompt.length>4000||x.source_commit!==data.source_commit||
+   !/^[a-z0-9][a-z0-9-]{0,149}$/.test(x.task_id||'')||!/^v(?:[2-9]|[1-9][0-9]+)$/.test(x.revision||'')||
+   !/^gc-[a-f0-9]{48}$/.test(x.job_id||'')||seen.has(x.job_id)||!/^[a-f0-9]{64}$/.test(x.packet_sha256||'')||
+   await digest(JSON.stringify([x.job_id,x.task_id,x.employee,x.kind,x.title,x.prompt,x.source_commit]))!==x.packet_sha256)return null;
+  seen.add(x.job_id);items.push({job_id:x.job_id,task_id:x.task_id,employee:x.employee,kind:x.kind,title:x.title,prompt:x.prompt,source_commit:x.source_commit,revision:x.revision,packet_sha256:x.packet_sha256});
+ }
+ return {ready:data.ready,sourceCommit:data.source_commit,items};
+}
+
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -445,7 +464,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  command.classList.add('rw-command');const askMain=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary');
  const commandActions=make(doc,'div','rw-actions');const quickItems=[
   [askMain,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Open model conversations'],
-  [linked(doc,'Assign a task','/workforce-review.html#canonical-assignment'),'M12 4v16M4 12h16','Choose an employee task'],
+  [button(doc,'Assign a task',()=>openAssignment()),'M12 4v16M4 12h16','Choose an employee task'],
   [linked(doc,'Review output','/workforce-review.html'),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
   [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Browse models and usage'],
   mountChat?[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']:
@@ -618,8 +637,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   const edit=aiMount.querySelector('#rvc .rvc-edit-hud');
   if(edit&&!edit.hidden&&!edit.disabled)edit.click();
  }
- const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Preparing a project does not dispatch an employee or publish a result. Use the approved assignment process separately.');
- projectStart.append(linked(doc,'Prepare assignment','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
+ const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Choose a reviewed public task and queue it directly through your cloud workforce.');
+ projectStart.append(button(doc,'Assign an employee',()=>openAssignment(),'rw-button rw-primary'),linked(doc,'Advanced source task','/workforce-review.html#first-pr'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
  const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Your plans are saved in the cloud, available on the phone or desktop. Status and milestones are your own decisions.');
  const projectStatus=make(doc,'p','rw-source','Open Projects to load saved plans.');projectStatus.setAttribute('role','status');
  const projectActions=make(doc,'div','rw-actions'),projectRows=make(doc,'div','rw-project-rows'),projectEdit=make(doc,'section','rw-project-editor');
@@ -1498,6 +1517,77 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
 
  systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')),button(doc,'Legacy display settings →',()=>openNative('settings')),linked(doc,'Switch to classic layout','/?layout=classic'));
  system.append(launch,modeStrip,management,devSection);showSystem('management');
+ const assignDialog=make(doc,'dialog','rw-assign-dialog');assignDialog.setAttribute('aria-label','Assign a task');
+ const assignHead=make(doc,'div','rw-assign-head'),assignTitle=make(doc,'h2','','Assign a task'),assignClose=button(doc,'Close',()=>closeAssignment(),'rw-button');
+ assignHead.append(assignTitle,assignClose);
+ const assignIntro=make(doc,'p','rw-muted','Choose a reviewed public task, inspect its instructions, then queue it for the hosted workforce.');
+ const assignStatus=make(doc,'p','rw-source');assignStatus.setAttribute('role','status');
+ const assignList=make(doc,'div','rw-assign-list'),assignDetail=make(doc,'section','rw-assign-detail');assignDetail.hidden=true;
+ const assignName=make(doc,'h3','',''),assignMeta=make(doc,'p','rw-source'),assignPrompt=make(doc,'pre','rw-source-excerpt');
+ const assignConsent=make(doc,'input','');assignConsent.type='checkbox';const assignLabel=make(doc,'label','rw-assign-consent');
+ assignLabel.append(assignConsent,make(doc,'span','','I reviewed this exact public task. Queue it through the free hosted workforce.'));
+ const assignSubmit=button(doc,'Queue task',()=>void submitAssignment(),'rw-button rw-primary');
+ const assignReview=linked(doc,'Open workforce results','/workforce-review.html','rw-button');assignReview.hidden=true;
+ assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit);
+ const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
+ assignDialog.append(assignHead,assignIntro,assignStatus,assignList,assignDetail,assignReload,assignReview);root.append(assignDialog);
+ let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null;
+ function assignmentControls(){
+  assignSubmit.disabled=assignBusy||!assignModel?.ready||!assignSelected||!assignConsent.checked||latestLedger?.enabled!==true;
+  assignReload.disabled=assignBusy;assignClose.disabled=assignSubmitting;assignConsent.disabled=assignBusy;
+ }
+ assignConsent.addEventListener('change',assignmentControls);
+ function selectAssignment(item){
+  assignSelected=item;assignConsent.checked=false;assignDetail.hidden=!item;
+  assignName.textContent=item?.title||'';assignMeta.textContent=item?item.employee+' · '+item.kind+' · Source '+item.source_commit.slice(0,12):'';
+  assignPrompt.textContent=item?.prompt||'';
+  for(const b of assignList.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.jobId===item?.job_id));
+  assignmentControls();if(item)assignDetail.scrollIntoView({block:'nearest'});
+ }
+ async function loadAssignments(){
+  if(assignBusy||!assignDialog.open)return;
+  assignCtrl?.abort();assignCtrl=new AbortController();const ctl=assignCtrl,timer=win.setTimeout(()=>ctl.abort(),12000);
+  assignBusy=true;assignModel=null;assignList.replaceChildren();selectAssignment(null);assignReview.hidden=true;assignmentControls();
+  assignStatus.textContent='Reading current reviewed public assignments…';
+  try{
+   const value=await readCanonicalAssignments(ctl.signal);
+   const checked=await canonicalAssignmentEvidence(value,async text=>Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join(''));
+   if(destroyed||assignCtrl!==ctl||!assignDialog.open)return;
+   if(!checked)throw Error('assignment_packet_unconfirmed');
+   assignModel=checked;
+   for(const item of checked.items){
+    const b=button(doc,'',()=>selectAssignment(item),'rw-assign-choice');
+    b.dataset.jobId=item.job_id;b.setAttribute('aria-pressed','false');
+    b.append(make(doc,'small','',item.employee+' · '+item.kind),make(doc,'strong','',item.title));assignList.append(b);
+   }
+   assignStatus.textContent=!checked.items.length?'No new reviewed canonical tasks are available.':
+    checked.ready?'Choose an assignment to see its exact instructions.':'You can inspect these tasks; dispatch capacity or STOP currently prevents queueing.';
+  }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
+  finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
+ }
+ async function submitAssignment(){
+  if(assignSubmit.disabled||!assignSelected)return;
+  const item=assignSelected,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),15000);
+  assignBusy=true;assignSubmitting=true;assignmentControls();assignStatus.textContent='Queueing the exact selected assignment…';
+  try{
+   const value=await queueCanonicalAssignment({confirm:'queue_one_public_canonical_assignment',task_id:item.task_id,revision:item.revision,source_commit:item.source_commit,packet_sha256:item.packet_sha256},ctl.signal);
+   if(value?.id!==item.job_id||value.queued!==true||value.execution_started!==false||value.owner_review_required!==true)throw Error('assignment_intake_unconfirmed');
+   if(destroyed||assignCtrl!==ctl)return;
+   assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent=item.employee+' · '+item.title+' queued. The cloud worker will check available free routes.';
+   assignReview.href='/workforce-review.html#job-'+item.job_id;assignReview.hidden=false;void refresh();
+  }catch{if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent='Assignment not confirmed. Check the task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
+  finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
+ }
+ function openAssignment(){
+  if(typeof readCanonicalAssignments!=='function'||typeof queueCanonicalAssignment!=='function'){win.location.assign('/workforce-review.html#canonical-assignment');return;}
+  if(assignDialog.open)return;assignReturn=doc.activeElement;assignDialog.showModal();void loadAssignments();
+ }
+ function closeAssignment(){
+  if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;selectAssignment(null);
+  if(assignDialog.open)assignDialog.close();
+  if(assignReturn?.isConnected)assignReturn.focus({preventScroll:true});assignReturn=null;
+ }
+ assignDialog.addEventListener('cancel',event=>{event.preventDefault();closeAssignment();});
  const findDialog=make(doc,'dialog','rw-spotlight');findDialog.setAttribute('aria-label','Find in ROVOR');
  const findHeader=make(doc,'div','rw-spot-head'),findInput=make(doc,'input','rw-spot-input');findInput.type='search';findInput.placeholder='Search ROVOR…';findInput.maxLength=80;findInput.setAttribute('aria-label','Search ROVOR records');
  const findClose=button(doc,'Close',()=>closeSearch(),'rw-button');findHeader.append(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'),findInput,findClose);
@@ -1613,7 +1703,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   readContact.value.textContent=ledger?.contact==='fresh'?'Connected':ledger?.contact==='stale'?'Stale':ledger?.transport==='direct_gemini'?'Cloud':'Unknown';
   readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
-  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;renderCapabilities();
+  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;assignmentControls();renderCapabilities();
  }
  function renderEngineering(){
   let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}
@@ -1666,6 +1756,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

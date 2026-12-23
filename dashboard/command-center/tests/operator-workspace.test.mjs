@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {canonicalAssignmentEvidence} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -165,4 +167,15 @@ test('independent source repair never counts a nonconforming model output as app
  assert.deepEqual(view.hostedOutputs,{count:1,applied:0,visibleJobs:1});
  assert.equal(view.rows[0].label,'Independent fix · model output not applied');
  assert.equal(workforceTimeline(timelineDoc([{...result,superseded_at:now-1200}]),now).rows[0].label,'Needs your decision');
+});
+
+test('native assignment chooser validates exact reviewed public packets without accepting substituted prompt',async()=>{
+ const source='a'.repeat(40),item={job_id:'gc-'+'b'.repeat(48),task_id:'public-task',employee:'Mike',kind:'code_review',title:'Review public UI',prompt:'Review the exact public excerpt.',source_commit:source,revision:'v2'};
+ const hash=v=>createHash('sha256').update(v).digest('hex');
+ item.packet_sha256=hash(JSON.stringify([item.job_id,item.task_id,item.employee,item.kind,item.title,item.prompt,item.source_commit]));
+ const data={source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:source,ready:true,candidates:[item]};
+ assert.deepEqual(await canonicalAssignmentEvidence(data,hash),{ready:true,sourceCommit:source,items:[item]});
+ assert.equal(await canonicalAssignmentEvidence({...data,candidates:[{...item,prompt:'different prompt'}]},hash),null);
+ assert.equal(await canonicalAssignmentEvidence({...data,candidates:[item,item]},hash),null);
+ assert.equal(await canonicalAssignmentEvidence({...data,model_call_started:true},hash),null);
 });

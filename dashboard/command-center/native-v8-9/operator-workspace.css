@@ -423,8 +423,8 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-find{display:inline-flex;align-items:center;gap:7px;min-height:44px;min-width:44px;white-space:nowrap;background:#142638;border:1px solid #41617a;border-radius:11px;color:#dceefc;padding:8px 12px;font-size:13px!important;font-weight:640!important}
 .rw-find svg,.rw-spot-head>svg{width:20px;height:20px;color:#a6d9f4;flex:none}
 .rw-find-shortcut{font-family:inherit;color:#9db8ca;font-size:11px}
-.rw-spotlight{width:min(720px,calc(100vw - 24px));max-width:none;max-height:min(80svh,720px);padding:0;border:1px solid #55748e;border-radius:21px;background:#101e2c;color:#eff6fb;box-shadow:0 24px 100px #000c;overflow:auto;overscroll-behavior:contain}
-.rw-spotlight::backdrop{background:#050c17b8;backdrop-filter:blur(7px)}
+.rw-spotlight,.rw-assign-dialog{width:min(720px,calc(100vw - 24px));max-width:none;max-height:min(80svh,720px);padding:0;border:1px solid #55748e;border-radius:21px;background:#101e2c;color:#eff6fb;box-shadow:0 24px 100px #000c;overflow:auto;overscroll-behavior:contain}
+.rw-spotlight::backdrop,.rw-assign-dialog::backdrop{background:#050c17b8;backdrop-filter:blur(7px)}
 .rw-spot-head{position:sticky;top:0;display:flex;align-items:center;gap:11px;background:#16283a;padding:15px;z-index:2;border-bottom:1px solid #3a5168}
 .rw-spot-input{flex:1;width:100%;min-width:0;min-height:44px;outline:0;border:0;background:transparent;color:#f6fbff;font:inherit;font-size:20px}
 .rw-spot-input:focus-visible{outline:2px solid #99d7ff;outline-offset:1px;border-radius:7px}
@@ -482,3 +482,16 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 
 /* Selectable routes are exact identifiers, not uncontrolled-width cards. */
 .rw .rw-live-route{max-width:100%;min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+
+/* Same-login task assignment sheet: readable on phones without duplicating
+   the separate advanced source review or hiding the exact public packet. */
+.rw-assign-dialog[open]{padding:18px;display:flex;flex-direction:column;gap:12px;max-height:min(85svh,760px)}
+.rw-assign-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.rw-assign-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rw-assign-choice{display:grid;gap:5px;text-align:left;color:#e4f1fb;background:#122638;border:1px solid #405b72;border-radius:12px;padding:11px;min-height:60px;min-width:0;overflow-wrap:anywhere}
+.rw-assign-choice small{font-size:12px;color:#a6c8db}.rw-assign-choice[aria-pressed=true]{border-color:#8bdcff;background:#17364b}
+.rw-assign-detail{display:grid;gap:10px;padding:12px;border:1px solid #405b72;border-radius:12px;background:#0d1e2c;min-width:0}
+.rw-assign-detail h3{margin:0;font-size:16px}.rw-assign-consent{display:flex;gap:10px;align-items:center;min-height:44px;line-height:1.4;font-size:14px}
+.rw-assign-consent input{width:20px;height:20px;flex:none;accent-color:#8bdcff}
+.rw-assign-dialog .rw-source{padding:0}.rw-assign-dialog .rw-source-excerpt{max-height:230px}
+@media(max-width:600px){.rw-assign-dialog{padding:14px}.rw-assign-list{grid-template-columns:minmax(0,1fr)}}

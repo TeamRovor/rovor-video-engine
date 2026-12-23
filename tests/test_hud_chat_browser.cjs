@@ -20,6 +20,10 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
+let canonicalEnabled=false,canonicalSubmissions=0;
+const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
+canonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([canonicalItem.job_id,canonicalItem.task_id,canonicalItem.employee,canonicalItem.kind,canonicalItem.title,canonicalItem.prompt,canonicalItem.source_commit])).digest('hex');
+
 const sourceText='/* real fixture styling */\n.rw{color:white}',sourceDigest=createHash('sha256').update(sourceText).digest('hex');
 const missionSha='b'.repeat(40),missionId='hud-hosted-worker-employee-dispatch-20261222';
 const missionFixture={id:missionId,title:'Fixture shared engineering objective',status:'active',updated_at:new Date().toISOString(),next_action:'Prove exact free route before a real assignment',acceptance:'Exact receipt and zero paid fallback',evidence:{product_scope_register:{revision:'fixture-r1',scope:'Full product roadmap, not execution evidence',roadmap:[{gate:'P0 / foundation',features:[['free-routes','Independent account entitlement','Unverified','Exact free receipt'],['chat','Hosted chat','Partial','Actual response']]}]}}};
@@ -177,11 +181,20 @@ async function main(){
       return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
     }
     if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
+    if(route==='/api/hud/owner/canonical-assignments'){
+      if(req.method==='POST'){
+        let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
+        assert(canonicalEnabled,'native canonical task cannot queue while STOP is active');
+        assert.deepEqual(value,{confirm:'queue_one_public_canonical_assignment',task_id:canonicalItem.task_id,revision:canonicalItem.revision,source_commit:canonicalItem.source_commit,packet_sha256:canonicalItem.packet_sha256});
+        canonicalSubmissions++;return respond(res,{id:canonicalItem.job_id,queued:true,execution_started:false,owner_review_required:true},202);
+      }
+      return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:[canonicalItem]});
+    }
     if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
-      enabled:false,execution_transport:'hosted_omniroute',recurring_execution_authorized:false,
+      enabled:canonicalEnabled,execution_transport:'hosted_omniroute',recurring_execution_authorized:false,
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
-      admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:3,pending_review_limit:3},items:[
+      admission:{source:'read_only_private_D1',observed_at:Date.now(),queued_jobs:0,running_or_uncertain:0,pending_reviews:canonicalEnabled?0:3,pending_review_limit:3},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,output_sha256:'a'.repeat(64),actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7},
        {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'}
       ]});
@@ -336,6 +349,30 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'overview-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     assert(await evaluate('return document.querySelector(".rw-toolbar-status").textContent.includes("Usage reports · 1/9")'));
+    if(width===320){
+      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Assign a task");b.click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native task chooser');
+      await evaluate('document.querySelector(".rw-assign-choice").click();document.querySelector(".rw-assign-consent input").click();return true');
+      assert(await evaluate('return document.querySelector(".rw-assign-dialog .rw-source-excerpt").textContent.includes("Review only the supplied public source")'));
+      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'));
+      assert.equal(canonicalSubmissions,0,'STOP forbids submission');
+      canonicalEnabled=true;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("Dispatch enabled")'),'native assignment capacity state');
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Reload tasks").click();return true');
+      await waitFor(()=>evaluate('return !!document.querySelector(".rw-assign-choice")'),'ready reviewed task choices');
+      await evaluate('document.querySelector(".rw-assign-choice").click();return true');
+      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'));
+      await evaluate('document.querySelector(".rw-assign-consent input").click();return true');
+      await waitFor(()=>evaluate('return ![...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'),'explicit consent and ready state');
+      await evaluate('[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("queued. The cloud worker")'),'exact queued task receipt');
+      assert.equal(canonicalSubmissions,1);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      canonicalEnabled=false;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore initial STOP state');
+    }
+
     await evaluate('const edit=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Edit HUD");edit.click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens real editor '+width);
     assert.equal(editQueues,0,'opening the editor from Overview never queues work');
