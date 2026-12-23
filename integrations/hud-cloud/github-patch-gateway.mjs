@@ -413,7 +413,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
  if(pathPolicy(env).some(cssPath)&&await bootstrapMode(db)){
-  try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
+  try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{await maintainHudChatReview(env,now,send);await maintainHudChatDraft(env,now);}catch{console.warn('hud_chat_draft_maintenance_failed');}
  }
  // Interrupted claims never replay; unresolved external effects block new
@@ -862,6 +862,48 @@ export async function maintainStandingHeaderApplied(env,now,send=fetch){
   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources r WHERE r.job_id=j.id)`)
+  .bind(scope.base_commit,scope.blob_sha,now,row.id,row.output_sha256).run();
+}
+
+// Independent engineering can release an exact validated public CSS change
+// even when a model reviewer escalated it. Observe the exact source already
+// on main, preserving Walter's original escalation and human_review. This
+// does not authorize automatic draft or merge and does not call a model.
+export async function maintainStandingDrawerApplied(env,now,send=fetch){
+ const db=env.DB;
+ if(!ready(env)||!pathPolicy(env).includes(MOBILE)||!await gate(db))return;
+ const row=await db.prepare(`SELECT j.id,j.source_commit,j.output,j.output_sha256,j.prompt,s.path,s.blob_sha,s.snippet,s.snippet_sha256,s.start_line,s.end_line
+  FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.employee='Walter'
+  JOIN hud_hosted_workforce_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256 AND wu.cost_usd=0
+  WHERE j.employee='Mike' AND j.kind='code_review' AND j.state='needs_review' AND j.human_review='not_recorded'
+  AND s.path=? AND instr(j.prompt,?)>0 AND u.tokens_input>0 AND u.tokens_output>0
+  AND w.state='needs_review' AND w.error_code='walter_escalated' AND wu.tokens_input>0 AND wu.tokens_output>0
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources r WHERE r.job_id=j.id)
+  ORDER BY s.authorized_at LIMIT 1`).bind(MOBILE,drawerSafeAreaObjective).first();
+ if(!row||await digest(row.output)!==row.output_sha256||await digest(row.snippet)!==row.snippet_sha256||!drawerIssue(row.snippet))return;
+ let packet,c;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));c=parsePatch(row.output,row.source_commit,env).change;}catch{return;}
+ if(!approvedDrawerSafeArea(c)||c.path!==row.path||c.blob_sha!==row.blob_sha||packet.objective!==drawerSafeAreaObjective||
+  packet.source_excerpt!==row.snippet||packet.path!==row.path||packet.blob_sha!==row.blob_sha||packet.base_commit!==row.source_commit)return;
+ const before=c.before.trim(),after=c.after.trim();
+ if(row.snippet.split(before).length!==2)return;
+ const scope=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true});
+ if(scope.blob_sha===row.blob_sha||scope.snippet!==row.snippet.replace(before,after)||!await exactAppliedReplacement(env,row,scope,before,after,now,send))return;
+ await db.prepare(`INSERT OR IGNORE INTO hud_github_patch_applied_sources(job_id,output_sha256,commit_sha,blob_sha,observed_at)
+  SELECT j.id,j.output_sha256,?,?,? FROM hud_cloud_workforce_jobs j
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.employee='Walter'
+  JOIN hud_hosted_workforce_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256 AND wu.cost_usd=0
+  WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review='not_recorded'
+  AND w.state='needs_review' AND w.error_code='walter_escalated' AND wu.tokens_input>0 AND wu.tokens_output>0
+  AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources r WHERE r.job_id=j.id)`)
   .bind(scope.base_commit,scope.blob_sha,now,row.id,row.output_sha256).run();

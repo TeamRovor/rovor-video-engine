@@ -292,6 +292,12 @@ async function main(){
         await evaluate('document.querySelector("#screen").hidden=false;return true');
         const notch=await evaluate('const header=document.querySelector("#screen .drawer header"),style=getComputedStyle(header),close=header.querySelector(".close").getBoundingClientRect();return {left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),closeRight:close.right,closeWidth:close.width,viewport:innerWidth}');
         assert(notch.left>=47&&notch.right>=35&&notch.closeRight<=notch.viewport-35+1&&notch.closeWidth>=44,'landscape close control outside cutout '+JSON.stringify(notch));
+        // The actual scrolling area must also respect both horizontal
+        // cutouts and the home indicator, without changing the header.
+        await cmd('Emulation.setSafeAreaInsetsOverride',{insets:{left:47,right:35,top:0,bottom:43}});
+        const content=await evaluate('const pane=document.querySelector("#screen .drawer-inner"),style=getComputedStyle(pane),r=pane.getBoundingClientRect();return {left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),bottom:parseFloat(style.paddingBottom),top:parseFloat(style.paddingTop),contentLeft:r.left+parseFloat(style.paddingLeft),contentRight:r.right-parseFloat(style.paddingRight),viewport:innerWidth,overflow:style.overflowY}');
+        assert(content.left>=47&&content.right>=35&&content.bottom>=43&&content.top===16&&content.contentLeft>=47&&content.contentRight<=content.viewport-35+1&&content.overflow==='auto','landscape detail content outside cutout '+JSON.stringify(content));
+        console.log('PASS simulated landscape cutout safe scrolling content');
         await evaluate('document.querySelector("#screen").hidden=true;return true');
         await cmd('Emulation.setSafeAreaInsetsOverride',{insets:{left:0,right:0,top:0,bottom:0}});
         console.log('PASS simulated landscape cutout safe header');
