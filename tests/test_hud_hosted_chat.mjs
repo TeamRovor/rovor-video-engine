@@ -442,3 +442,24 @@ test('slow exact account binding leaves one bounded authorized chat result windo
  assert.equal(done.status,200);assert.equal(done.body.accepted,true);
  assert.equal((await statusHostedChat(f.DB,id,NOW+130000,session)).body.state,'complete');
 });
+
+test('normal hosted chat status polling is read only; timeout and retention cleanup are scoped to the exact session job',async()=>{
+ const f=await enrolled();await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,[route],NOW);
+ const otherSession='f'.repeat(64),a=await enqueueHostedChat(f.DB,prompt,NOW,session),b=await enqueueHostedChat(f.DB,prompt,NOW,otherSession);
+ const id=a.body.job_id,other=b.body.job_id;
+ f.sqlite.prepare('UPDATE hud_hosted_chat_jobs SET created_at=? WHERE id=?').run(NOW-100000,other);
+ const original=f.DB.prepare;let writes=0;f.DB.prepare=q=>{if(/^\s*(?:UPDATE|INSERT|DELETE)/i.test(q))writes++;return original(q);};
+ assert.equal((await statusHostedChat(f.DB,id,NOW+1,otherSession)).status,404);
+ assert.equal((await statusHostedChat(f.DB,id,NOW+1,session)).body.state,'queued');
+ assert.equal((await statusHostedChat(f.DB,id,NOW+2,session)).body.state,'queued');
+ assert.equal(writes,0,'normal and cross-session denied polls must not perform global writes');
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_hosted_chat_jobs WHERE id=?').get(other).state,'queued');
+ const expired=await statusHostedChat(f.DB,id,NOW+90001,session);
+ assert.equal(expired.body.state,'failed');assert.equal(expired.body.error,'relay_timeout');
+ assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_hosted_chat_jobs WHERE id=?').get(other).state,'queued');
+ assert.equal((await statusHostedChat(f.DB,id,NOW+690002,session)).status,404);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs WHERE id=?').get(id).n,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_access WHERE job_id=?').get(id).n,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs WHERE id=?').get(other).n,1);
+});

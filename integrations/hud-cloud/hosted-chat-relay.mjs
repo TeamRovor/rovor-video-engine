@@ -157,9 +157,24 @@ export async function finishHostedChat(db,b,now){
 export async function statusHostedChat(db,id,now,session){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
  if(!ID.test(id))return ret(400,{error:'invalid_job_id'});
- await expireHostedChat(db,now);
- const j=await sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
- if(!j)return ret(404,{error:'job_not_found'});
+ // Polling is frequent. Read the exact session-bound row first, without
+ // global maintenance writes. Scheduled/claim/intake cleanup still runs.
+ const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,lease_expires_at,finished_at FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
+ let j=await read();if(!j)return ret(404,{error:'job_not_found'});
+ if((j.state==='queued'&&j.created_at<now-TTL)||(j.state==='running'&&Number.isSafeInteger(j.lease_expires_at)&&j.lease_expires_at<now)){
+  // An authorization or completion may race this read. Only expire the
+  // requested job if its durable state and current deadline still match.
+  await sql(db,`UPDATE hud_hosted_chat_jobs SET state='failed',error='relay_timeout',request_body=NULL,finished_at=?
+   WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)
+   AND ((state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?))`,now,id,id,session,now-TTL,now).run();
+  j=await read();if(!j)return ret(404,{error:'job_not_found'});
+ }
+ if(Number.isSafeInteger(j.finished_at)&&j.finished_at<now-RETAIN){
+  await db.batch([
+   sql(db,`DELETE FROM hud_hosted_chat_jobs WHERE id=? AND finished_at<? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)`,id,now-RETAIN,id,session),
+   sql(db,`DELETE FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=? AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE id=?)`,id,session,id)]);
+  return ret(404,{error:'job_not_found'});
+ }
  const completed=j.state==='complete';
  return ret(200,{state:j.state,requested_model:j.model,output:completed?j.output:null,error:j.error??null,
   ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt'}:{})});
