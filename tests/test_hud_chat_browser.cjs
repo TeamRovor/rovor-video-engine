@@ -385,7 +385,7 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'concept studio overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'concept studio touch targets '+width);
     await evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));return true');
-    assert(await evaluate('return document.querySelector(".rw-spotlight").open'));
+    assert(await evaluate('return document.querySelector(".rw-spotlight").open && document.querySelector("#screen").hidden'), 'native shortcut must not open the classic command drawer');
     await evaluate('const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="Mike";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Review a scoped change") && document.querySelector(".rw-spot-results").textContent.includes("recorded jobs")'),'Spotlight actual private fixture job and employee');
     assert(await evaluate('const d=document.querySelector(".rw-spotlight").getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+2'));
