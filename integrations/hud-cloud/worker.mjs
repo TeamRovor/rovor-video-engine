@@ -1030,7 +1030,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/route-admission'&&!url.search){
       if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'cloudflare_only'});
-      const result=await hostedRouteAdmissionSummary(env,now);return response(result.status,result.body);
+      const result=await hostedRouteAdmissionSummary(env,now,await ownerSession(request,env,now));return response(result.status,result.body);
     }
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&!url.search){
       const hosted=await hostedUsageSnapshot(env.DB,now);

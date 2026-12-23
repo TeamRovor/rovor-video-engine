@@ -257,6 +257,15 @@ test('provider admission visibility never invents quota or makes stale proof sel
  const measured={...data,providers:providers.map(x=>({...x,tokens_input_30d:x.provider==='groq'?30:null,tokens_output_30d:x.provider==='groq'?12:null}))};
  assert.equal(hostedAdmissionEvidence(measured,at).rows.find(x=>x.provider==='groq').receiptInput,30);
  assert.equal(hostedAdmissionEvidence(measured,at).rows.find(x=>x.provider==='mistral').receiptInput,undefined);
+ const receipt={provider:'groq',model:'openai/gpt-oss-20b',outputs:1,input_tokens:30,output_tokens:12,last_output_at:providers.find(x=>x.provider==='groq').last_output_at};
+ const modelUsage={...measured,model_receipts_30d:[receipt]};
+ assert.deepEqual(hostedAdmissionEvidence(modelUsage,at).rows.find(x=>x.provider==='groq').receiptModels,[receipt]);
+ for(const malformed of [[{...receipt,input_tokens:31}],[receipt,receipt],[{...receipt,last_output_at:at-1}],[{...receipt,job_id:'private'}],[{...receipt,provider:'mistral'}]]){
+  const result=hostedAdmissionEvidence({...modelUsage,model_receipts_30d:malformed},at);
+  assert.equal(result.rows.find(x=>x.provider==='groq').receiptModels,undefined);
+  assert.equal(result.rows.find(x=>x.provider==='groq').receiptInput,30);
+ }
+
  assert.equal(hostedAdmissionEvidence({...measured,providers:measured.providers.map(x=>x.provider==='groq'?{...x,tokens_output_30d:0}:x)},at),null);
  assert.equal(hostedAdmissionEvidence({...measured,providers:measured.providers.map(x=>x.provider==='mistral'?{...x,tokens_input_30d:3,tokens_output_30d:4}:x)},at),null);
 

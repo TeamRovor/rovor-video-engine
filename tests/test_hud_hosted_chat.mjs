@@ -388,6 +388,20 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  add.run('gc-mismatch','task-2','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-mismatch','b'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'mismatch-fixture');
  doc=await(await req(null,login,NOW+1)).json();assert.equal(by('openrouter').output_count_30d,1);assert.equal(by('openrouter').last_output_at,NOW-1000);assert.equal(by('openrouter').tokens_input_30d,3);assert.equal(by('openrouter').tokens_output_30d,4);
  assert.equal(by('mistral').output_count_30d,0);assert.equal(by('mistral').last_output_at,null);assert.equal(by('mistral').tokens_input_30d,null);assert.equal(by('mistral').tokens_output_30d,null);assert(!JSON.stringify(doc).includes('gc-proof'));assert(!JSON.stringify(doc).includes('Private prompt'));
+ assert(!Object.hasOwn(doc,'model_receipts_30d'));
+ const ownerLogin=await loginCookie(f,owner,NOW+1),other='fixture/second:free';
+ add.run('gc-second','task-3','a'.repeat(40),NOW-4000,NOW-3000,NOW-2000,other,'c'.repeat(64));
+ usage.run('gc-second','c'.repeat(64),'openrouter','openrouter/'+other,other,5,6,NOW-2000,'second-fixture');
+ const ownerDoc=await(await req(null,ownerLogin,NOW+1)).json();
+ assert.deepEqual(ownerDoc.model_receipts_30d.sort((a,b)=>a.model.localeCompare(b.model)),[
+  {provider:'openrouter',model:other,outputs:1,input_tokens:5,output_tokens:6,last_output_at:NOW-2000},
+  {provider:'openrouter',model,outputs:1,input_tokens:3,output_tokens:4,last_output_at:NOW-1000}
+ ].sort((a,b)=>a.model.localeCompare(b.model)));
+ const parent=ownerDoc.providers.find(x=>x.provider==='openrouter');
+ assert.equal(parent.output_count_30d,2);assert.equal(parent.tokens_input_30d,8);assert.equal(parent.tokens_output_30d,10);
+ assert(!JSON.stringify(ownerDoc).includes('gc-second'));assert(!JSON.stringify(ownerDoc).includes('Private prompt'));
+ const readerDoc=await(await req(reader,'',NOW+1)).json();
+ assert(!Object.hasOwn(readerDoc,'model_receipts_30d'));assert.equal(readerDoc.providers.find(x=>x.provider==='openrouter').output_count_30d,2);
 });
 
 test('public canonical preview caches only resolved matching commit for a bounded interval; writes remain uncached',async()=>{

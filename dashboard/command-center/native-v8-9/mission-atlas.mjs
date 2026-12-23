@@ -383,3 +383,39 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};
 }
+
+// Optional owner-only model receipt detail must reconcile exactly with the
+// corresponding already-validated provider totals. Unknown detail stays hidden.
+export function employeeModelUsage(detail,rows,observedAt){
+ if(!Array.isArray(detail)||detail.length>100)return null;
+ const groups=new Map(rows.map(r=>[r.provider,[]])),seen=new Set();
+ for(const m of detail){
+  const group=groups.get(m?.provider),key=m?.provider+':'+m?.model;
+  if(!group||Object.keys(m).sort().join(',')!=='input_tokens,last_output_at,model,output_tokens,outputs,provider'||
+     !/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(m.model||'')||seen.has(key)||
+     ![m.outputs,m.input_tokens,m.output_tokens].every(x=>validCount(x)&&x>0)||!Number.isSafeInteger(m.last_output_at)||
+     m.last_output_at<observedAt-30*86400000||m.last_output_at>observedAt)return null;
+  seen.add(key);group.push(m);
+ }
+ for(const r of rows){
+  const g=groups.get(r.provider);
+  if(g.reduce((n,m)=>n+m.outputs,0)!==r.outputCount)return null;
+  if(g.length&&(g.reduce((n,m)=>n+m.input_tokens,0)!==r.receiptInput||g.reduce((n,m)=>n+m.output_tokens,0)!==r.receiptOutput||
+    Math.max(...g.map(m=>m.last_output_at))!==r.lastOutputAt))return null;
+  g.sort((a,b)=>b.outputs-a.outputs||b.last_output_at-a.last_output_at||a.model.localeCompare(b.model));
+ }
+ return groups;
+}
+export function appendEmployeeUsage(doc,make,row,r,time,expanded){
+ if(!r.outputCount)return;
+ row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)+(r.receiptInput!==undefined?' · '+r.receiptInput.toLocaleString()+' input / '+r.receiptOutput.toLocaleString()+' output tokens':'')));
+ if(!r.receiptModels?.length)return;
+ const details=make(doc,'details','rw-employee-model-usage');details.dataset.provider=r.provider;details.open=expanded;details.style.cssText='grid-column:1/-1;min-width:0';
+ details.append(make(doc,'summary','','Models used for employee work'));
+ const list=make(doc,'div','rw-tool-list');
+ for(const m of r.receiptModels){
+  const item=make(doc,'div','rw-tool-row'),name=make(doc,'strong','',m.model),usage=make(doc,'small','',m.outputs+' completed · '+m.input_tokens.toLocaleString()+' input / '+m.output_tokens.toLocaleString()+' output tokens');
+  item.style.cssText='grid-template-columns:minmax(0,1fr);min-height:0;gap:4px;padding:8px 0';name.style.overflowWrap='anywhere';usage.style.cssText='grid-column:1;grid-row:auto;justify-self:start';item.append(name,usage);list.append(item);
+ }
+ details.append(list);row.append(details);
+}

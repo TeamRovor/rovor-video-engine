@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount} from './mission-atlas.mjs';
+import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,employeeModelUsage,appendEmployeeUsage} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
 import {mountLocalMediaTools} from './studio-image.mjs';
@@ -76,7 +76,7 @@ export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
 // selected, not presumed to have remaining quota or a successful inference.
 const ADMISSION_PROVIDERS=Object.freeze(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
 export function hostedAdmissionEvidence(doc,now=Date.now()){
- if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
+ if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>k!=='model_receipts_30d').sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
   !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
   !Array.isArray(doc.providers)||doc.providers.length!==ADMISSION_PROVIDERS.length)return null;
  const at=doc.catalog_observed_at;
@@ -98,6 +98,7 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
  }
  // A live catalog cannot remain advertised after the underlying proof expires.
  if(at!==null&&now-at>45000)return null;
+ const usage=employeeModelUsage(doc.model_receipts_30d,rows,doc.observed_at);if(usage)for(const r of rows)r.receiptModels=usage.get(r.provider);
  return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open};
 }
 export function hostedRouteEvidence(doc,now=Date.now()){
@@ -795,7 +796,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const providerNames={'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face'};
  function paintAdmission(model){
   win.clearTimeout(admissionTimer);admissionTimer=null;
-  admissionView=model;admissionRows.replaceChildren();admissionSummary.textContent=!model?'Provider availability · not verified':!model.stopOpen?'Provider availability · paused':model.catalogAt===null?'Provider availability · live check pending':'Provider availability · '+model.rows.filter(r=>r.state==='selectable').length+' selectable now';
+  const expanded=new Set([...admissionRows.querySelectorAll(".rw-employee-model-usage[open]")].map(x=>x.dataset.provider));admissionView=model;admissionRows.replaceChildren();admissionSummary.textContent=!model?'Provider availability · not verified':!model.stopOpen?'Provider availability · paused':model.catalogAt===null?'Provider availability · live check pending':'Provider availability · '+model.rows.filter(r=>r.state==='selectable').length+' selectable now';
   if(!model){admissionMeta.textContent='Current route eligibility unavailable. Connection inventory is separate.';return;}
   admissionMeta.textContent='Read '+time(model.observedAt)+' · current registered free-route policy and cooldowns, not remaining quota.';
   const labels={stopped:'Paused by STOP',owner_paused:'Paused by you',no_current_free_policy:'No current verified $0 route',cooldown:'Temporarily on cooldown',
@@ -804,7 +805,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const row=make(doc,'div','rw-tool-row'),detail=labels[r.state]+(r.pausedAt!==null&&r.state==='stopped'?' · Individually paused':'')+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
     (r.retry!==null?' · cooldown until '+time(r.retry):'');
    row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'span','',detail));
-   if(r.outputCount>0)row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)+(r.receiptInput!==undefined?' · '+r.receiptInput.toLocaleString()+' input / '+r.receiptOutput.toLocaleString()+' output tokens':'')));
+   appendEmployeeUsage(doc,make,row,r,time,expanded.has(r.provider));
    if(typeof changeProviderPause==='function'&&controlsOwner){
     const action=r.pausedAt===null?'pause':'resume',word=action==='pause'?'Pause':'Resume';
     const armed=providerPauseArmed?.provider===r.provider&&providerPauseArmed.pausedAt===r.pausedAt;
