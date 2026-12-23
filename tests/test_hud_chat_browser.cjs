@@ -108,6 +108,14 @@ async function main(){
       websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
+    if(route==='/api/hud/omniroute/route-admission'){
+      const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>{
+        if(provider==='openrouter'||provider==='mistral')return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable'};
+        if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown'};
+        return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy'};
+      });
+      return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers});
+    }
     if(route==='/api/hud/omniroute/hosted-usage'){
       const at=Date.now();
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
@@ -546,6 +554,15 @@ async function main(){
     assert.equal(submits,0,'provider-specific launcher does not send inference');
     await evaluate('const select=document.querySelector("#rvc-model");select.value="openrouter/example:free";select.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'re-enter Network');
+    if(width===320){
+      await waitFor(()=>evaluate('return document.querySelector(".rw-connection-admission summary").textContent.includes("2 selectable now")'),'admitted live provider count');
+      await evaluate('document.querySelector(".rw-connection-admission").open=true;return true');
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-connection-admission .rw-tool-row").length'),9);
+      assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=cooldown]")].some(x=>x.textContent.includes("Groq")&&x.textContent.includes("cooldown until"))'));
+      assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=no_current_free_policy]")].some(x=>x.textContent.includes("Gemini"))'));
+      await evaluate('document.querySelector(".rw-connection-admission").open=false;return true');
+    }
+
     await evaluate('if(!document.querySelector(".rw-connection-directory").open)document.querySelector(".rw-connection-directory summary").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".ma-row")].find(x=>x.textContent.includes("Groq"));b.click();return true');
 

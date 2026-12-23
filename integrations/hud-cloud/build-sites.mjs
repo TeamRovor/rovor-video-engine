@@ -66,9 +66,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const runtimeImport="import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';";
   if(core.split(runtimeImport).length!==2)throw Error('Unexpected hosted runtime import');
   const runtimeUnavailable='const recordHostedRuntime=()=>false;\n';
-  const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes} from './hosted-workforce.mjs';";
+  const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from './hosted-workforce.mjs';";
   if(core.split(hostedWorkerImport).length!==2)throw Error('Unexpected hosted workforce import');
-  const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce,closeHostedUncertain=__cloudflareOnlyWorkforce,verifiedHostedChatRoutes=()=>[];\n';
+  const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce,closeHostedUncertain=__cloudflareOnlyWorkforce,verifiedHostedChatRoutes=()=>[],hostedRouteAdmissionSummary=__cloudflareOnlyWorkforce;\n';
   const hostedChatImport="import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat} from './hosted-chat-relay.mjs';";
   if(core.split(hostedChatImport).length!==2)throw Error('Unexpected hosted chat import');
   const hostedChatUnavailable='const hostedChatCatalog=__cloudflareOnlyWorkforce,readyHostedChat=__cloudflareOnlyWorkforce,publishHostedChat=__cloudflareOnlyWorkforce,enqueueHostedChat=__cloudflareOnlyWorkforce,claimHostedChat=__cloudflareOnlyWorkforce,authorizeHostedChat=__cloudflareOnlyWorkforce,finishHostedChat=__cloudflareOnlyWorkforce,statusHostedChat=__cloudflareOnlyWorkforce,cancelHostedChat=__cloudflareOnlyWorkforce,expireHostedChat=()=>{};\n';

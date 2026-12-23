@@ -532,3 +532,11 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-owner-create .rw-project-form{padding:0 0 12px;min-width:0;border:0;background:transparent}
 .rw .rw-owner-create textarea{width:100%;min-height:140px;resize:vertical;font-size:16px;line-height:1.5}
 .rw .rw-owner-documents .rw-file-actions{flex-wrap:wrap}
+
+.rw .rw-connection-admission{margin-top:12px;padding:0 12px;border:1px solid #30495e;border-radius:12px;background:#102131}
+.rw .rw-connection-admission>summary{min-height:46px;display:flex;align-items:center;cursor:pointer;color:#caeaff;font-weight:650}
+.rw .rw-connection-admission>summary::before{content:"+";font-size:18px;margin-right:9px}
+.rw .rw-connection-admission[open]>summary::before{content:"−"}
+.rw .rw-connection-admission .rw-tool-row{grid-template-columns:minmax(80px,.6fr) minmax(0,1.4fr)}
+.rw .rw-connection-admission .rw-tool-row[data-provider-state=selectable] span{color:#a7e5cf}
+.rw .rw-connection-admission .rw-tool-row[data-provider-state=cooldown] span{color:#ffc691}

@@ -252,3 +252,23 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  assert.deepEqual(after.candidates.map(x=>x.task_id),['new-gus-check']);
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
+
+test('native provider admission summary is read-only, exact-policy scoped and never reveals connection identities',async()=>{
+ const f=await enrolled(),path='/api/hud/omniroute/route-admission',login=await loginCookie(f,reader);
+ const req=(token=null,cookie='',at=NOW)=>handle(new Request(origin+path,{headers:{...(token?{Authorization:'Bearer '+token}:{}),...(cookie?{Cookie:cookie}:{})}}),f.env,at,()=>{throw Error('no external request permitted');});
+ assert.equal((await req()).status,401);assert.equal((await req(writer)).status,401);
+ let out=await req(null,login);assert.equal(out.status,200);let doc=await out.json();
+ assert.equal(doc.providers.length,9);const by=id=>doc.providers.find(x=>x.provider===id);
+ assert.equal(by('openrouter').state,'awaiting_live_check');assert.equal(by('openrouter').selectable_routes,null);
+ assert.equal(by('mistral').state,'no_current_free_policy');assert.equal(by('mistral').verified_policy_routes,0);
+ assert(!JSON.stringify(doc).includes(conn)&&!JSON.stringify(doc).includes(marker));
+ await publishHostedChat(f.DB,[route],NOW);
+ doc=await(await req(null,login)).json();assert.equal(by('openrouter').state,'selectable');assert.equal(by('openrouter').selectable_routes,1);
+ f.sqlite.prepare('INSERT INTO hud_hosted_chat_holds VALUES(?,?,?,?)').run(conn,BOOTSTRAP_ROUTE,'openrouter',NOW+120000);
+ doc=await(await req(null,login)).json();assert.equal(by('openrouter').state,'cooldown');assert.equal(by('openrouter').selectable_routes,0);assert.equal(by('openrouter').cooldown_retry_at,NOW+120000);
+ doc=await(await req(null,login,NOW+46000)).json();assert.equal(by('openrouter').state,'cooldown');assert.equal(by('openrouter').selectable_routes,null);
+ await control(f.DB,false,null,NOW+1);
+ doc=await(await req(null,login,NOW+1)).json();assert(doc.providers.every(x=>x.state==='stopped'&&x.selectable_routes===null));
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});

@@ -67,6 +67,28 @@ export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
 }
 // The same signed-in browser route catalog as Ask ROVOR. A model can be
 // selected, not presumed to have remaining quota or a successful inference.
+const ADMISSION_PROVIDERS=Object.freeze(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+export function hostedAdmissionEvidence(doc,now=Date.now()){
+ if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
+  !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
+  !Array.isArray(doc.providers)||doc.providers.length!==ADMISSION_PROVIDERS.length)return null;
+ const at=doc.catalog_observed_at;
+ if(at!==null&&(!Number.isSafeInteger(at)||at>doc.observed_at||doc.observed_at-at>45000))return null;
+ const seen=new Set(),rows=[];
+ for(const r of doc.providers){
+  const n=r?.verified_policy_routes,h=r?.held_routes,q=r?.selectable_routes,retry=r?.cooldown_retry_at;
+  if(!ADMISSION_PROVIDERS.includes(r?.provider)||Object.keys(r).sort().join(',')!=='cooldown_retry_at,held_routes,provider,selectable_routes,state,verified_policy_routes'||seen.has(r.provider)||!numeric(n)||n>100||!numeric(h)||h>n||
+   (at===null?q!==null:!numeric(q)||q>n-h)||
+   (h===0?retry!==null:!Number.isSafeInteger(retry)||retry<=doc.observed_at||retry<=now))return null;
+  const expected=!doc.stop_open?'stopped':n===0?'no_current_free_policy':h===n?'cooldown':
+   q>0?'selectable':at===null?'awaiting_live_check':'not_advertised';
+  if(r.state!==expected)return null;
+  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry});
+ }
+ // A live catalog cannot remain advertised after the underlying proof expires.
+ if(at!==null&&now-at>45000)return null;
+ return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open};
+}
 export function hostedRouteEvidence(doc,now=Date.now()){
  const route=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
  if(doc?.source!=='registered_private_railway_chat'||doc.transport!=='hosted_omniroute'||doc.mac_required!==false||
@@ -464,7 +486,7 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -610,10 +632,43 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const routeStatus=make(doc,'p','rw-source','Open Ask ROVOR to check currently selectable models.');
  routeStatus.setAttribute('role','status');
  const routeRows=make(doc,'div','rw-actions'),routeCheck=button(doc,'Check live models',()=>void loadLiveRoutes(true),'rw-button');
+ const admissionDetails=make(doc,'details','rw-connection-admission'),admissionSummary=make(doc,'summary','','Provider availability'),admissionRows=make(doc,'div','rw-tool-list'),admissionMeta=make(doc,'p','rw-source');
+ admissionDetails.append(admissionSummary,admissionMeta,admissionRows);admissionMeta.setAttribute('role','status');
+ let admissionCtl=null,admissionTimer=null;
+ 
+ function clearAdmission(){
+  admissionCtl?.abort();admissionCtl=null;win.clearTimeout(admissionTimer);admissionTimer=null;admissionRows.replaceChildren();admissionSummary.textContent='Provider availability';admissionMeta.textContent='';
+ }
+ const providerNames={'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face'};
+ function paintAdmission(model){
+  win.clearTimeout(admissionTimer);admissionTimer=null;
+  admissionRows.replaceChildren();admissionSummary.textContent=!model?'Provider availability · not verified':!model.stopOpen?'Provider availability · paused':model.catalogAt===null?'Provider availability · live check pending':'Provider availability · '+model.rows.filter(r=>r.state==='selectable').length+' selectable now';
+  if(!model){admissionMeta.textContent='Current route eligibility unavailable. Connection inventory is separate.';return;}
+  admissionMeta.textContent='Read '+time(model.observedAt)+' · current registered free-route policy and cooldowns, not remaining quota.';
+  const labels={stopped:'Paused by STOP',no_current_free_policy:'No current verified $0 route',cooldown:'Temporarily on cooldown',
+   selectable:'Selectable hosted route',awaiting_live_check:'Waiting for a fresh gateway check',not_advertised:'Approved route not currently advertised'};
+  for(const r of model.rows){
+   const row=make(doc,'div','rw-tool-row'),detail=labels[r.state]+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
+    (r.retry!==null?' · cooldown until '+time(r.retry):'');
+   row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'span','',detail));row.dataset.providerState=r.state;admissionRows.append(row);
+  }
+  const next=[model.catalogAt===null?null:model.catalogAt+45001,...model.rows.map(r=>r.retry)].filter(t=>Number.isSafeInteger(t)&&t>now()).sort((a,b)=>a-b)[0];
+  if(next)admissionTimer=win.setTimeout(()=>{if(current==='network')void loadAdmission();},Math.max(100,next-now()));
+ }
+ async function loadAdmission(force=false){
+  if(destroyed||current!=='network'||typeof readRouteAdmission!=='function'||admissionCtl&&!force)return;
+  if(force)admissionCtl?.abort();
+  const ctl=new AbortController();admissionCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
+  try{const value=await readRouteAdmission(ctl.signal);if(!destroyed&&current==='network'&&admissionCtl===ctl)paintAdmission(hostedAdmissionEvidence(value,now()));}
+  catch{if(!destroyed&&current==='network'&&admissionCtl===ctl)paintAdmission(null);}
+  finally{win.clearTimeout(timer);if(admissionCtl===ctl)admissionCtl=null;}
+ }
+
  let routeCtl=null,routeTimer=null,routeDeadline=null,routeView=null;routeRows.hidden=true;
  if(typeof readChatRoutes==='function'&&typeof requestChatRoutes==='function'){
   connectionHub.append(routeStatus,routeRows,routeCheck);
  }
+ if(typeof readRouteAdmission==='function')connectionHub.append(admissionDetails);
  function clearLiveRoutes(){
   routeCtl?.abort();routeCtl=null;win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);routeTimer=null;routeDeadline=null;routeView=null;routeRows.replaceChildren();routeRows.hidden=true;routeCheck.disabled=false;atlas.setLiveRoutes(null);
  }
@@ -642,7 +697,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
     if(ctl.signal.aborted||current!=='network'||destroyed)return;
     const result=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());
     if(ctl.signal.aborted||routeCtl!==ctl||current!=='network'||destroyed)return;
-    if(!explicit||result?.state==='selectable'||result?.state==='stopped'||i===23){paintLiveRoutes(result);return;}
+    if(!explicit||result?.state==='selectable'||result?.state==='stopped'||i===23){paintLiveRoutes(result);void loadAdmission(explicit);return;}
     await new Promise(resolve=>win.setTimeout(resolve,1800));
    }
   }catch{if(routeCtl===ctl&&!ctl.signal.aborted&&!destroyed&&current==='network')paintLiveRoutes(null);}
@@ -2015,7 +2070,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  let current='overview',pending=null,destroyed=false;
  function navigate(id,preferredRoute=null){
   if(!views.has(id))return;
-  if(current==='network'&&id!=='network')clearLiveRoutes();
+  if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();}
   if(current==='ai'&&id!=='ai')leaveFocusedChat();
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
@@ -2028,7 +2083,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='network')void loadLiveRoutes();
+  if(id==='network'){void loadLiveRoutes();void loadAdmission();}
   if(id==='website'){void loadWebsite();void loadDiscovery();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
@@ -2109,7 +2164,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
      value=>{if(!destroyed)updateUsage(value);},
      ()=>{if(!destroyed)updateUsage(null);})
    ]);
-   if(!destroyed)renderEngineering();
+   if(!destroyed){renderEngineering();if(current==='network')void loadAdmission();}
   }finally{win.clearTimeout(timer);pending=null;}
  }
  updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);navigate('overview');
@@ -2117,6 +2172,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

@@ -61,6 +61,7 @@ function start(){
     const value=await r.json();if(!r.ok)throw Error(value.error||'assignment_intake_unconfirmed');return value;
    },
    readChatRoutes:signal=>read('/api/hud/chat/models',signal),
+   readRouteAdmission:signal=>read('/api/hud/omniroute/route-admission',signal),
    requestChatRoutes:async signal=>{
     const r=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}',signal});
     if(!r.ok)throw Error('hosted_route_check_unavailable');return r.json();

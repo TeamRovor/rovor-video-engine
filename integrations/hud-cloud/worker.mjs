@@ -24,7 +24,7 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes} from './hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from './hosted-workforce.mjs';
 import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat} from './hosted-chat-relay.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
@@ -898,6 +898,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       return response(200,await runWebsiteInspection(env.DB,isOwner?'owner':'worker',now,fetcher));
     }
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
+    if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/route-admission'&&!url.search){
+      if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'cloudflare_only'});
+      const result=await hostedRouteAdmissionSummary(env,now);return response(result.status,result.body);
+    }
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&!url.search){
       const hosted=await hostedUsageSnapshot(env.DB,now);
       return hosted?response(200,hosted):response(404,{error:'cloudflare_only'});
