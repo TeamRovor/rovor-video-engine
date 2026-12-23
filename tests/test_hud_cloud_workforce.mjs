@@ -1046,3 +1046,26 @@ test('project document references require owner, exact revision and immutable pr
  assert.equal((await(await read(path)).json()).items.length,12);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
+
+test('owner agenda uses only current incomplete dated milestones across projects, reader list unchanged',async()=>{
+ const s=setup(),owner='o'.repeat(40),route='/api/hud/projects';s.env.HUD_OWNER_TOKEN=owner;
+ const noUpstream=()=>{throw Error('no inference or external call')};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,noUpstream);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const req=(body)=>handle(new Request(origin+route,{method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)}),s.env,now,noUpstream);
+ const plan=(title,milestones)=>({id:crypto.randomUUID(),request_id:crypto.randomUUID(),base_revision:0,title,objective:'PRIVATE objective',next_action:'',priority:'normal',stage:'draft',milestones,artifact:null});
+ const milestone=(title,due_date,done=false)=>({title,due_date,done});
+ const a=plan('Project A',[milestone('Old title','2026-12-01'),milestone('Done','2026-12-02',true),{title:'Undated',done:false}]);
+ const b=plan('Project B',[milestone('Earliest','2026-12-03'),...Array.from({length:7},(_,i)=>milestone('Date '+i,'2027-01-0'+(i+1)))]);
+ const c=plan('Closed project',[milestone('Closed hidden','2026-11-01')]);
+ for(const p of [a,b,c])assert.equal((await req(p)).status,201);
+ assert.equal((await req({...a,request_id:crypto.randomUUID(),base_revision:1,stage:'active',milestones:[milestone('New title','2026-12-04')]})).status,201);
+ assert.equal((await req({...c,request_id:crypto.randomUUID(),base_revision:1,stage:'closed'})).status,201);
+ const data=await(await handle(new Request(origin+route,{headers:{Cookie:cookie}}),s.env,now,noUpstream)).json();
+ const agenda=data.deadline_agenda;assert.equal(agenda.total,9);assert.equal(agenda.items.length,8);
+ assert.equal(agenda.items[0].title,'Earliest');assert.equal(agenda.items[1].title,'New title');assert.equal(agenda.items[1].revision,2);
+ assert(!JSON.stringify(agenda).includes('Old title'));assert(!JSON.stringify(agenda).includes('Closed hidden'));assert(!JSON.stringify(data).includes('PRIVATE objective'));
+ const read=await(await handle(jsonRequest(route,reader),s.env,now,noUpstream)).json();assert(!Object.hasOwn(read,'deadline_agenda'));
+ assert.equal((await handle(jsonRequest(route,null),s.env,now,noUpstream)).status,401);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});

@@ -6,7 +6,7 @@ import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
 import {mountLocalMediaTools} from './studio-image.mjs';
 import {mountProjectDocumentLinks} from './project-documents.mjs';
-import {mountProjectMilestones,validMilestoneDate} from './project-milestones.mjs';
+import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions} from './project-revisions.mjs';
 import {canonicalAssignmentEvidence,assignmentReadinessMessage} from './assignment-readiness.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
@@ -1324,15 +1324,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch{if(projectRead===ctl&&!destroyed){projectStatus.textContent='Project unavailable. Try opening it again.';reportBox.hidden=!projectCurrent?.revision;if(projectCurrent?.revision)void loadReportLinks();}}
   finally{win.clearTimeout(timer);}
  }
+ const agenda=mountProjectAgenda({doc,make,button,now,openProject:showProject});
  let projectListController=null;
  async function loadProjects(){
   if(destroyed||typeof readProjects!=='function')return;projectListController?.abort();
   const ctl=new AbortController();projectListController=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
-  projectStatus.textContent='Reading private project library…';
+  agenda.clear();projectStatus.textContent='Reading private project library…';
   try{
    const d=projectIndex(await readProjects(new URLSearchParams(),ctl.signal),now());
    if(projectListController!==ctl||destroyed)return;if(!d)throw Error('invalid list');
-   projectStatus.textContent=d.items.length+' saved projects · '+d.capacity+' project limit';
+   agenda.load(d);projectStatus.textContent=d.items.length+' saved projects · '+d.capacity+' project limit';
    projectRows.replaceChildren(...(d.items.length?d.items.map(p=>{
     const b=button(doc,'',()=>void showProject(p.id),'rw-project-row');b.dataset.projectId=p.id;
     const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',p.title),make(doc,'small','',PROJECT_PRIORITIES[p.priority]+' priority · '+(p.milestones_total?p.milestones_done+'/'+p.milestones_total+' milestones · ':'')+time(p.updated_at)));
@@ -1360,7 +1361,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  });
  const newProjectButton=button(doc,'New project',newProject,'rw-button rw-primary');newProjectButton.disabled=typeof saveProject!=='function';
  projectActions.append(newProjectButton,button(doc,'Refresh',()=>void loadProjects()));
- projectLibrary.append(projectActions,projectStatus,projectRows,projectEdit);
+ projectLibrary.append(projectActions,projectStatus,agenda.box,projectRows,projectEdit);
  const sharedMission=group(doc,'SHARED ROVOR PLAN','Current engineering mission','The same repository task used by engineering agents. The recorded roadmap is not proof of workforce execution.');
  sharedMission.classList.add('rw-shared-mission');
  const missionStatus=make(doc,'p','rw-source','Loading the pinned repository plan…');missionStatus.setAttribute('role','status');

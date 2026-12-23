@@ -9,6 +9,14 @@ const string=(v,min,max)=>typeof v==='string'&&v===v.trim()&&v.length>=min&&v.le
 const validDueDate=value=>typeof value==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(Date.parse(value+'T00:00:00Z')).toISOString().slice(0,10)===value;
 const validMilestone=m=>(keys(m,'done,title')||keys(m,'done,due_date,title')&&validDueDate(m.due_date))&&typeof m.done==='boolean'&&string(m.title,1,180);
 const summary=r=>{const milestones=JSON.parse(r.milestones);return {id:r.id,revision:r.revision,title:r.title,priority:r.priority,stage:r.stage,updated_at:r.updated_at,milestones_total:milestones.length,milestones_done:milestones.filter(m=>m.done===true).length};};
+// A bounded owner-only agenda from the same latest saved revisions as the
+// project list. Completed, undated and closed-project milestones never appear.
+function deadlineAgenda(rows){
+ const dates=rows.flatMap(r=>r.stage==='closed'?[]:JSON.parse(r.milestones).flatMap((m,index)=>
+  validMilestone(m)&&m.done===false&&validDueDate(m.due_date)?[{project_id:r.id,revision:r.revision,index,title:m.title,due_date:m.due_date}]:[]));
+ dates.sort((a,b)=>a.due_date.localeCompare(b.due_date)||a.project_id.localeCompare(b.project_id)||a.index-b.index);
+ return {total:dates.length,items:dates.slice(0,8)};
+}
 const details=r=>({...summary(r),objective:r.objective,next_action:r.next_action,milestones:JSON.parse(r.milestones),artifact:r.artifact_id?{id:r.artifact_id,sha256:r.artifact_sha256}:null});
 const source='private_d1_project_library';
 const latestQuery=(db,id)=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id);
@@ -95,7 +103,7 @@ export async function changeProjectAssignment(db,b,now=Date.now()){
  if(assignments.some(x=>x.id===b.job_id)!==(b.action==='link'))return ret(409,{error:'assignment_unavailable_or_capacity'});
  return ret(200,{source,project_id:b.project_id,assignments,observed_at:now});
 }
-export async function readProjects(db,params,now=Date.now()){
+export async function readProjects(db,params,now=Date.now(),includeAgenda=false){
  const p=[...params.keys()],id=params.get('id');
  if(p.length>(id?1:0)||p.some(k=>k!=='id')||(id!==null&&!UUID.test(id)))return ret(400,{error:'invalid_project_query'});
  if(id){
@@ -106,7 +114,7 @@ export async function readProjects(db,params,now=Date.now()){
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h
    ON r.id=h.id AND r.revision=h.revision ORDER BY r.updated_at DESC,r.id DESC LIMIT ${LIMIT}`).all();
- return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT});
+ return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
 }
 // Historical plans are owner-only on the native route. No historical file,
  // knowledge, assignment or report contents/links are returned or restored.

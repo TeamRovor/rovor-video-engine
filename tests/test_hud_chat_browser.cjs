@@ -223,7 +223,8 @@ async function main(){
       }
       if(id){const rows=fixtureProjects.get(id);if(!rows)return respond(res,{error:'project_not_found'},404);
        return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[]});}
-      return respond(res,{source,observed_at:Date.now(),capacity:100,items:[...fixtureProjects.values()].map(rows=>{const {id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}=rows[0];return {id,revision,title,priority,stage,updated_at,milestones_total,milestones_done};})});
+      const current=[...fixtureProjects.values()].map(rows=>rows[0]),dates=current.flatMap(p=>p.stage==='closed'?[]:p.milestones.flatMap((m,index)=>m.done||!m.due_date?[]:[{project_id:p.id,revision:p.revision,index,title:m.title,due_date:m.due_date}])).sort((a,b)=>a.due_date.localeCompare(b.due_date)||a.project_id.localeCompare(b.project_id)||a.index-b.index);
+      return respond(res,{source,observed_at:Date.now(),capacity:100,deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
     }
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id');
@@ -959,6 +960,10 @@ async function main(){
     await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
     assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
+    assert(await evaluate('return !document.querySelector(".rw-project-agenda").hidden && [...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("2050-12-31"))'));
+    await evaluate('[...document.querySelectorAll(".rw-project-agenda-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Project name\']").value==='+JSON.stringify(fixtureTitle)+' && document.querySelector("[aria-label=Objective]").value.includes("legitimate fixture") && [...document.querySelectorAll("[data-view-section=projects] [role=status]")].some(x=>x.textContent==="Project loaded from private cloud.")'),'agenda opens saved project');
+
     if(width===320){
       const original=Buffer.from('Private attachment fixture'),id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaab',sha256=createHash('sha256').update(original).digest('hex');
       fixtureOwnerDocs.set(id,{id,name:'Owner-attachment.txt',bytes:original.length,created_at:Date.now(),sha256,href:'/api/hud/owner/document/'+id+'/'+sha256,original});
@@ -996,6 +1001,8 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 2")'),'second revision');
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
+    assert(await evaluate('return ![...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'completed milestone leaves agenda');
+
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-form > .rw-source:last-child").textContent.includes("#1")'),'project history readback');
     assert(await evaluate('return document.querySelector("[aria-label=Objective]").value.includes("<script>inert</script>") && !document.querySelector(".rw-project-editor script")'));
