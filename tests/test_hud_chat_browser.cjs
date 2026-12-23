@@ -981,7 +981,7 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-concept-preview").textContent.includes("64 × 64")'));
     await evaluate('document.querySelector(".rw-concept-export").open=true;return true');
     await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export-preview").hidden'),'verified original export preview');
-    await evaluate('const s=document.querySelector("[aria-label=\"Concept export size\"]");s.value="portrait";s.dispatchEvent(new Event("change"));return true');
+    await evaluate('const s=document.querySelector(".rw-concept-export select");s.value="portrait";s.dispatchEvent(new Event("change"));return true');
     assert(await evaluate('const c=document.querySelector(".rw-concept-export-preview");return c.width===1080&&c.height===1920&&Array.from(c.getContext("2d").getImageData(10,10,1,1).data).join(",")==="16,24,32,255"'));
     await evaluate('[...document.querySelectorAll(".rw-concept-export button")].find(b=>b.textContent==="Prepare PNG").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export a").hidden&&document.querySelector(".rw-concept-export a").href.startsWith("blob:")'),'actual locally encoded PNG copy');
