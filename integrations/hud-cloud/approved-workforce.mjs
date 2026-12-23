@@ -84,6 +84,9 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,
      error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%')`).bind(now),
+    // Explicit owner chats queued before STOP must not revive on a later START.
+    db.prepare(`UPDATE hud_hosted_chat_jobs SET state='failed',error='workforce_stopped',request_body=NULL,finished_at=?
+      WHERE state='queued' OR (state='running' AND authorized_at IS NULL)`).bind(now),
     // A separately authorized draft PR is also work: STOP permanently
     // revokes every *queued* approval. It cannot rearm on a later START.
     // Leave in-flight/uncertain rows intact for manual reconciliation.

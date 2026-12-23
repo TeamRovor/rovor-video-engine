@@ -192,6 +192,7 @@ async function main(){
       return res.end(home.replace('</head>','<style>'+css+'</style></head>'));
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
+    if(route==='/api/hud/chat/ready')return respond(res,{online:true,models:[model,otherModel],transport:'hosted_omniroute',mac_required:false});
     if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{transport:'hosted_omniroute',mac_required:false}:{source:'omniroute_outbound_bridge'})});
     if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-auto-free','gemini-fixture'],verified_model_count:geminiVerified?1:0,model_evidence:[{model:'gemini-fixture',verification:geminiVerified?'verified_recent_reply':'listed_unverified'}]});
     if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
@@ -216,7 +217,7 @@ async function main(){
       polls++;job.polls++;
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
-        {state:'complete',requested_model:job.model,output:'Confirmed mocked backend response. '+job.model});}
+        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:'a'.repeat(64),model_attribution:'exact_hosted_receipt',output:'Confirmed mocked backend response. '+job.model});}
     if(route.startsWith('/api/hud/chat/cancel/'))return respond(res,{cancelled:false,error:'request_already_running'},409);
     if(route==='/api/chat'){res.writeHead(200,{'Content-Type':'text/event-stream'});
       return res.end('data: {"choices":[{"delta":{"content":"Cloud reply"}}]}\n\ndata: [DONE]\n\n');}
@@ -719,6 +720,24 @@ async function main(){
   assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("mistral/owner-approved-test-route")'),
     'second model reply missing from transcript');
   console.log('PASS opt-in two-model task routing: two distinct requested IDs and separate completion receipts.');
+  // Exercise the real native owner composer, not just the legacy relay.
+  // Opening, choosing, and typing are not inference. Explicit Send carries
+  // only the newly typed conversation, exact model and consent marker.
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
+  await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'native workspace for explicit send');
+  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'native hosted catalog ready');
+  await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+  await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new native conversation catalog');
+  await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value="Native explicit test prompt";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  assert.equal(submits,3,'opening, selecting and typing native chat must not submit');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'native Send enabled');
+  await evaluate('document.querySelector("#rvc form").requestSubmit();return true');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'),'native exact hosted receipt',200);
+  assert.equal(submits,4);
+  assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
+  assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:'Native explicit test prompt'}],context:false,confirm_send:'selected_hosted_provider_v1'});
+  console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
+import {prepareBootstrap,activateBootstrap,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
+import {verifiedHostedChatRoutes,policyResponse,claimHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {control} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
+import {handle} from '../integrations/hud-cloud/worker.mjs';
+const NOW=Date.parse('2026-12-23T08:40Z'),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',reader='r'.repeat(48),writer='w'.repeat(48),owner='o'.repeat(48),model='google/gemma-4-31b-it:free',conn='fixture-or',mask='12345678****abcd',key='k'.repeat(48),keyID='fixture-id';
+const marker=createHash('sha256').update(mask).digest('hex');
+const route={route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,connection_id:conn,connection_key_marker_sha256:marker},proof={...route,observed_at:NOW,catalog_listed:true};
+const prompt={model:BOOTSTRAP_ROUTE,context:false,messages:[{role:'user',content:'Public example question.'}],confirm_send:HOSTED_CHAT_CONSENT};
+const price=async()=>Response.json({data:{id:model,endpoints:[{model_id:model,provider_name:'Google AI Studio',tag:'google-ai-studio',status:0,pricing:{prompt:'0',completion:'0',discount:0}}]}});
+function setup(){const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:{changes:stmt.run(...args).changes}})};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {sqlite,DB,env:{DB,HUD_READER_TOKEN:reader,HUD_WRITER_TOKEN:writer,HUD_OWNER_TOKEN:owner}};}
+async function enrolled(){const f=setup();assert.equal((await prepareBootstrap(f.env,proof,NOW,price)).status,200);assert.equal((await activateBootstrap(f.env,{...proof,key_id:keyID,restricted_key_verified:true},NOW)).status,200);await control(f.DB,true,null,NOW);return f;}
+async function ownerCookie(f){const r=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:owner})}),f.env,NOW);assert.equal(r.status,204);return r.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');}
+test('explicit owner presence only wakes the registered worker; old Mac relay cannot claim native chat',async()=>{
+ const f=await enrolled(),cookie=await ownerCookie(f),path='/api/hud/chat/';
+ const req=(suffix,method='GET',headers={},b={})=>handle(new Request(origin+path+suffix,{method,headers,...(method==='POST'?{body:JSON.stringify(b)}:{})}),f.env,NOW);
+ assert.equal((await req('models')).status,401);
+ assert.equal((await req('models','GET',{Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await req('ready','POST',{Cookie:cookie,Origin:'https://example.invalid'})).status,403);
+ assert.equal((await req('ready','POST',{Cookie:cookie,Origin:origin})).status,200);
+ assert(await hostedChatDemand(f.DB,NOW));assert.equal((await hostedChatCatalog(f.DB,NOW)).online,false);
+ assert.equal((await req('claim','POST',{Authorization:'Bearer '+writer})).status,409);
+ assert.equal((await req('bridge','POST',{Authorization:'Bearer '+writer},{models:[BOOTSTRAP_ROUTE]})).status,409);
+ const anon=await handle(new Request(origin+'/api/hud/hosted-worker/chat-claim',{method:'POST',body:'{}'}),f.env,NOW);assert.equal(anon.status,401);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_chat_jobs').get().n,0);
+ const rows=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ assert.equal((await publishHostedChat(f.DB,rows,NOW)).body.count,1);
+ assert.deepEqual((await (await req('models','GET',{Cookie:cookie})).json()).models,[BOOTSTRAP_ROUTE]);
+ for(const unsafe of [{...prompt,confirm_send:undefined},{...prompt,context:true},{...prompt,repo_file:'coordination/TASK-INTAKE.md'},{...prompt,messages:[{role:'user',content:'gsk_'+'a'.repeat(32)}]}]){
+  assert.equal((await req('submit','POST',{Cookie:cookie,Origin:origin},unsafe)).status,400);
+ }
+ const added=await req('submit','POST',{Cookie:cookie,Origin:origin},prompt);assert.equal(added.status,202);
+ const id=(await added.json()).job_id;
+ assert.equal((await req('status/'+id,'GET',{Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await req('cancel/'+id,'POST',{Cookie:cookie,Origin:origin})).status,200);
+ assert.equal((await statusHostedChat(f.DB,id,NOW)).body.error,'user_cancelled');
+ assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+});
+test('one exact lease and receipt, no extractable prompt after success, no STOP resurrection',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
+ const a=await enqueueHostedChat(f.DB,prompt,NOW),id=a.body.job_id;assert.equal(a.status,202);
+ assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
+ const j=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(j.id,id);
+ assert.equal((await claimHostedChat(f.DB,routes,NOW)).body.job,null);
+ const b={job_id:id,lease_token:j.lease_token};assert.equal((await authorizeHostedChat(f.DB,b,routes,NOW)).body.authorized,true);
+ assert.equal((await authorizeHostedChat(f.DB,b,routes,NOW)).status,409);
+ const receipt={...b,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'fixture-id',output:'Real fixture response'};
+ for(const v of [{...receipt,tokens_input:0},{...receipt,cost_usd:0.01},{...receipt,actual_model:'wrong'},{...receipt,provider:'groq'}])assert.equal((await finishHostedChat(f.DB,v,NOW)).status,400);
+ assert.equal((await finishHostedChat(f.DB,receipt,NOW)).body.accepted,true);
+ assert.equal((await finishHostedChat(f.DB,receipt,NOW)).status,409);
+ const out=(await statusHostedChat(f.DB,id,NOW)).body;assert.equal(out.model_attribution,'exact_hosted_receipt');assert.equal(out.actual_model,model);assert.equal(out.tokens_input,7);assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ await publishHostedChat(f.DB,routes,NOW);
+ const a2=await enqueueHostedChat(f.DB,prompt,NOW);assert.equal(a2.status,202);
+ const j2=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+ await control(f.DB,false,null,NOW+1);await control(f.DB,true,null,NOW+2);
+ assert.equal((await authorizeHostedChat(f.DB,{job_id:j2.id,lease_token:j2.lease_token},routes,NOW+2)).status,409);
+ assert.equal((await statusHostedChat(f.DB,j2.id,NOW+2)).body.error,'workforce_stopped');
+});
+test('definitive chat rate limit durably blocks that account for employee and chat dispatch, with no replay',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
+ const a=await enqueueHostedChat(f.DB,prompt,NOW),j=(await claimHostedChat(f.DB,routes,NOW)).body.job,b={job_id:j.id,lease_token:j.lease_token};
+ assert.equal((await authorizeHostedChat(f.DB,b,routes,NOW)).body.authorized,true);
+ assert.equal((await finishHostedChat(f.DB,{...b,state:'failed',error:'chat_rate_limited',http_status:429},NOW)).body.accepted,true);
+ assert.equal((await statusHostedChat(f.DB,a.body.job_id,NOW)).body.error,'chat_rate_limited');
+ assert.deepEqual(await verifiedHostedChatRoutes(f.env,[proof],NOW),[]);
+ assert.deepEqual((await policyResponse(f.env,NOW)).body.blocked_connections,[conn]);
+ assert.equal((await claimHosted(f.env,{proofs:[proof]},NOW)).body.job,null);
+ assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
+});
+test('actual Railway loop with SQLite: owner opens chat then explicitly sends; exact live-transport fixture completes without an employee job',async()=>{
+ const f=await enrolled();let now=NOW,posts=0,auth=0;
+ const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ let allowedModels=[],allowedConnections=[];
+ const send=async(url,o)=>{
+  if(url.includes('/api/hud/hosted-worker/')){
+   const op=url.split('/').at(-1),body=JSON.parse(o.body);let out;
+   if(op==='policy'){out=await policyResponse(f.env,now);out.body.contact_recorded=true;}
+   else if(op==='bootstrap')out=await prepareBootstrap(f.env,body,now,price);
+   else if(op==='activate')out=await activateBootstrap(f.env,body,now);
+   else if(op==='chat-bridge')out=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
+   else if(op==='chat-claim')out=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
+   else if(op==='chat-authorize'){auth++;out=await authorizeHostedChat(f.DB,body,await verifiedHostedChatRoutes(f.env,[body.proof],now),now);}
+   else if(op==='chat-result')out=await finishHostedChat(f.DB,body,now);
+   else throw Error('unexpected scoped operation '+op);
+   return Response.json(out.body,{status:out.status});
+  }
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:conn,provider:'openrouter',isActive:true,apiKey:mask}]});
+  if(url.includes('/api/models/catalog?'))return Response.json({catalog:{openrouter:{models:[{id:BOOTSTRAP_ROUTE,type:'chat'}]}}});
+  if(url.endsWith('/api/keys')&&o.method==='POST'){const b=JSON.parse(o.body);allowedModels=b.allowedModels;allowedConnections=b.allowedConnections;return Response.json({key,id:keyID},{status:201});}
+  if(url.endsWith('/api/keys/'+keyID)&&o.method==='PATCH')return Response.json({});
+  if(url.endsWith('/api/keys/'+keyID)&&o.method==='GET')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,modelAccessMode:'restricted',allowedModels,allowedConnections,allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
+  if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter',type:'chat'}]});
+  if(url.endsWith('/v1/chat/completions')){
+   posts++;assert.equal(auth,1);const b=JSON.parse(o.body);assert.equal(b.model,BOOTSTRAP_ROUTE);assert.equal(b.messages.at(-1).content,prompt.messages[0].content);assert.equal(o.headers['x-omniroute-connection'],conn);
+   return Response.json({model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Fixture response'}}]},{headers:{'X-OmniRoute-Provider':'openrouter','X-OmniRoute-Model':model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-receipt'}});
+  }
+  throw Error('unexpected native operation');
+ };
+ const worker=createWorker(cfg,{send,clock:()=>now});assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);
+ assert.equal((await hostedChatCatalog(f.DB,now)).online,true);const a=await enqueueHostedChat(f.DB,prompt,now);assert.equal(a.status,202);
+ assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);
+ assert.equal((await statusHostedChat(f.DB,a.body.job_id,now)).body.output,'Fixture response');
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
