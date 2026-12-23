@@ -365,7 +365,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -600,6 +600,63 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  assignmentsBox.append(make(doc,'h3','','Linked assignments'),make(doc,'p','rw-source','Link existing cloud jobs and inspect their actual state. This never dispatches work.'),assignmentRows,prepareLinkedAssignment,button(doc,'Refresh job states',()=>void refreshAssignments()),assignmentQuery,assignmentFind,assignmentPicker,assignmentAdd,assignmentNotice);
  assignmentFind.disabled=typeof readSearch!=='function';assignmentAdd.disabled=typeof changeProjectAssignment!=='function';
  assignmentQuery.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void searchAssignments();}});
+ const reportBox=make(doc,'section','rw-project-assignments rw-project-reports');
+ const reportRows=make(doc,'div','rw-project-rows'),reportNotice=make(doc,'p','rw-source'),reportPicker=make(doc,'select','rw-project-input');
+ reportNotice.setAttribute('role','status');reportPicker.setAttribute('aria-label','Choose saved website report');reportPicker.hidden=true;
+ let reportCtl=null,reportBusy=false,reportLinks=[],reportCandidates=[];
+ const reportId=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/,reportHash=/^[a-f0-9]{64}$/;
+ const reportTitle=kind=>kind==='website'?'Website inspection':'Search discovery audit';
+ const validReport=x=>['website','search-discovery'].includes(x.kind)&&reportId.test(x.report_id)&&reportHash.test(x.sha256)&&Number.isSafeInteger(x.finished_at);
+ const reportPath=x=>'/api/hud/tools/report/'+x.kind+'/'+x.report_id+'/'+x.sha256;
+ function paintReportLinks(data,id,revision){
+  if(data?.source!=='private_d1_project_reports'||data.project_id!==id||data.project_revision!==revision||!Array.isArray(data.links)||data.links.length>12||!data.links.every(validReport))throw Error('invalid report links');
+  reportLinks=data.links;reportRows.replaceChildren();
+  for(const x of reportLinks){
+   const row=make(doc,'div','rw-assignment-row'),name=make(doc,'span','rw-project-name'),actions=make(doc,'span','rw-actions');
+   name.append(make(doc,'strong','',reportTitle(x.kind)),make(doc,'small','',time(x.finished_at)+' · exact saved report'));
+   const file=linked(doc,'Download JSON',reportPath(x));file.download='';
+   actions.append(file,button(doc,'Unlink report',()=>void updateReport('unlink',x)));row.append(name,actions);reportRows.append(row);
+  }
+  if(!reportLinks.length)reportRows.append(make(doc,'p','rw-muted','No reports linked.'));
+ }
+ async function loadReportLinks(){
+  if(!projectCurrent?.revision||typeof readProjectReports!=='function'||reportBusy)return;
+  const id=projectCurrent.id,revision=projectCurrent.revision;reportCtl?.abort();const ctl=new AbortController();reportCtl=ctl;
+  const timer=win.setTimeout(()=>ctl.abort(),10000);reportNotice.textContent='Reading linked reports…';
+  try{const data=await readProjectReports(id,revision,ctl.signal);if(destroyed||reportCtl!==ctl||projectCurrent?.id!==id||projectCurrent.revision!==revision)return;paintReportLinks(data,id,revision);reportNotice.textContent='';}
+  catch{if(!destroyed&&reportCtl===ctl)reportNotice.textContent='Report links unavailable. Reopen this project.';}
+  finally{win.clearTimeout(timer);}
+ }
+ async function chooseReports(){
+  if(!projectCurrent?.revision||reportBusy||typeof readToolReports!=='function')return;
+  const id=projectCurrent.id,revision=projectCurrent.revision;reportCtl?.abort();const ctl=new AbortController();reportCtl=ctl;
+  const timer=win.setTimeout(()=>ctl.abort(),10000);reportNotice.textContent='Reading recent saved reports…';
+  try{
+   const data=await readToolReports(ctl.signal);
+   if(destroyed||reportCtl!==ctl||projectCurrent?.id!==id||projectCurrent.revision!==revision)return;
+   if(data?.source!=='private_d1_tool_reports'||!Array.isArray(data.items)||data.items.length>20)throw Error('invalid');
+   reportCandidates=data.items.map(x=>({kind:x.kind,report_id:x.id,sha256:x.sha256,finished_at:x.finished_at})).filter(validReport).filter(x=>!reportLinks.some(y=>y.kind===x.kind&&y.report_id===x.report_id));
+   reportPicker.replaceChildren();const blank=make(doc,'option','','Choose a saved report');blank.value='';reportPicker.append(blank);
+   reportCandidates.forEach((x,i)=>{const o=make(doc,'option','',reportTitle(x.kind)+' · '+time(x.finished_at));o.value=String(i);reportPicker.append(o);});
+   reportPicker.hidden=false;reportNotice.textContent=reportCandidates.length?'Choose a report, then attach it.':'No unlinked recent reports. Run a check in Web Studio.';
+  }catch{if(!destroyed&&reportCtl===ctl)reportNotice.textContent='Saved reports unavailable.';}
+  finally{win.clearTimeout(timer);}
+ }
+ async function updateReport(action,x){
+  if(reportBusy||projectBusy||assignmentBusy||knowledgeBusy||!projectCurrent?.revision||!x||!validReport(x)||typeof changeProjectReport!=='function')return;
+  if(projectDirty||knowledgeDirty){reportNotice.textContent='Save or discard pending edits before linking reports.';return;}
+  const id=projectCurrent.id,revision=projectCurrent.revision;reportCtl?.abort();const ctl=new AbortController();reportCtl=ctl;reportBusy=true;
+  const timer=win.setTimeout(()=>ctl.abort(),10000);reportNotice.textContent='Saving report reference…';
+  try{
+   const data=await changeProjectReport({action,project_id:id,project_revision:revision,kind:x.kind,report_id:x.report_id,sha256:x.sha256},ctl.signal);
+   if(destroyed||reportCtl!==ctl||projectCurrent?.id!==id||projectCurrent.revision!==revision)return;
+   paintReportLinks(data,id,revision);reportPicker.hidden=true;reportNotice.textContent=action==='link'?'Report attached. No model or scan was run.':'Reference removed. The saved report remains in Files.';
+  }catch(err){if(!destroyed&&reportCtl===ctl)reportNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed.':'Link not confirmed. Reopen the project or refresh reports.';}
+  finally{win.clearTimeout(timer);reportBusy=false;}
+ }
+ const reportChoose=button(doc,'Find saved reports',()=>void chooseReports()),reportAdd=button(doc,'Attach selected report',()=>{if(reportPicker.value!=='')void updateReport('link',reportCandidates[Number(reportPicker.value)]);});
+ reportChoose.disabled=typeof readToolReports!=='function';reportAdd.disabled=typeof changeProjectReport!=='function';
+ reportBox.append(make(doc,'h3','','Website evidence'),make(doc,'p','rw-source','Attach exact saved reports to this project for review or export. No external upload or model access.'),reportRows,reportChoose,reportPicker,reportAdd,reportNotice);
  const knowledgeBox=make(doc,'section','rw-project-assignments rw-project-knowledge');
  const knowledgeRows=make(doc,'div','rw-project-rows'),knowledgeNotice=make(doc,'p','rw-source');
  knowledgeNotice.setAttribute('role','status');
@@ -664,7 +721,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy||knowledgeBusy)return;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before reopening the project.';return;}if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
- projectEdit.append(projectEditorTitle,projectForm,assignmentsBox,knowledgeBox);projectEdit.hidden=true;
+ projectEdit.append(projectEditorTitle,projectForm,assignmentsBox,knowledgeBox,reportBox);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
   projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;projectEdit.hidden=false;
@@ -679,9 +736,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   else{paintAssignments([]);if(p.revision)assignmentNotice.textContent='Reopen the project to refresh its linked assignments.';}
   knowledgeCtl?.abort();knowledgeCtl=null;knowledgeForm.hidden=true;knowledgeCurrent=null;knowledgeDirty=false;knowledgeDeleteArmed=false;
   knowledgeBox.hidden=!p.revision;knowledgeNotice.textContent='';handoffDownload.href='/api/hud/projects/handoff?'+new URLSearchParams({id:p.id});paintKnowledge(notes);
+  reportCtl?.abort();reportCtl=null;reportRows.replaceChildren();reportLinks=[];reportCandidates=[];reportPicker.hidden=true;reportNotice.textContent='';reportBox.hidden=!p.revision;if(p.revision)void loadReportLinks();
   projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
  }
- function canSwitch(){if(projectBusy||assignmentBusy||knowledgeBusy)return false;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the knowledge note before switching projects.';return false;}if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
+ function canSwitch(){if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy)return false;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the knowledge note before switching projects.';return false;}if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
  function newProject(){
   if(!canSwitch())return;projectRead?.abort();projectRead=null;
   renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
@@ -719,7 +777,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   finally{win.clearTimeout(timer);}
  }
  projectForm.addEventListener('submit',async event=>{
-  event.preventDefault();if(projectBusy||assignmentBusy||knowledgeBusy||!projectCurrent||typeof saveProject!=='function')return;
+  event.preventDefault();if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy||!projectCurrent||typeof saveProject!=='function')return;
   if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before saving the project.';return;}
   const data={id:projectCurrent.id,base_revision:projectCurrent.revision,title:projectTitle.value.trim(),objective:projectObjective.value.trim(),next_action:projectNext.value.trim(),priority:projectPriority.value,stage:projectStage.value,
    milestones:[...milestonesList.children].map(row=>({title:row.querySelector('input[type=text],input:not([type])').value.trim(),done:row.querySelector('input[type=checkbox]').checked})),artifact:projectCurrent.artifact};
@@ -1379,6 +1437,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

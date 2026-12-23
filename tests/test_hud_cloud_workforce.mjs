@@ -897,3 +897,38 @@ test('canonical engineering handoff is pinned, bounded, public-only, and not exe
   assert.equal(engineeringMission(bad,now),null);
  }
 });
+
+test('project links exact tool report references without dispatch, snapshots in handoff and leaves original intact',async()=>{
+ const s=setup(),owner='o'.repeat(40),base='/api/hud/projects',route=base+'/reports';s.env.HUD_OWNER_TOKEN=owner;
+ const fetcher=()=>{throw Error('no upstream or inference allowed')};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,fetcher);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const project_id=crypto.randomUUID(),plan={id:project_id,request_id:crypto.randomUUID(),base_revision:0,title:'Private project',objective:'Review website',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
+ const write=(path,b,requestOrigin=origin)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:requestOrigin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(b)}),s.env,now,fetcher);
+ const read=path=>handle(jsonRequest(path,reader),s.env,now,fetcher);
+ assert.equal((await write(base,plan)).status,201);
+ const report_id=crypto.randomUUID(),raw='{"source":"rovor_public_website_tool","tool":"website.inspect_home","title":"Exact report body"}';
+ s.db.prepare('INSERT INTO hud_website_tool_receipts(id,started_at,finished_at,actor,report) VALUES(?,?,?,?,?)').run(report_id,now-1000,now-500,'owner',raw);
+ const report=(await(await read('/api/hud/tools/reports')).json()).items[0];
+ const b={action:'link',project_id,project_revision:1,kind:'website',report_id,sha256:report.sha256};
+ const path=route+'?id='+project_id+'&revision=1';
+ assert.equal((await handle(jsonRequest(path,null),s.env,now,fetcher)).status,401);
+ assert.equal((await handle(jsonRequest(route,reader,'POST',b),s.env,now,fetcher)).status,403);
+ assert.equal((await handle(jsonRequest(route,writer,'POST',b),s.env,now,fetcher)).status,401);
+ assert.equal((await write(route,b,'https://evil.invalid')).status,403);
+ assert.equal((await write(route,{...b,project_revision:2})).status,409);
+ assert.equal((await write(route,{...b,sha256:'a'.repeat(64)})).status,409);
+ assert.equal((await write(route,b)).status,200);
+ assert.equal((await write(route,b)).status,200);
+ const linked=await(await read(path)).json();assert.equal(linked.links.length,1);assert.equal(linked.links[0].sha256,b.sha256);
+ const handoff=await(await read(base+'/handoff?id='+project_id)).json();assert.equal(handoff.tool_reports[0].report_id,report_id);
+ assert(!JSON.stringify(handoff).includes('Exact report body'));
+ s.db.prepare('UPDATE hud_website_tool_receipts SET report=? WHERE id=?').run(raw+' ',report_id);
+ assert.equal((await read(report.href)).status,404);
+ assert.equal((await write(route,b)).status,409);
+ assert.equal((await write(route,{...b,action:'unlink',sha256:'e'.repeat(64)})).status,409);
+ assert.equal((await write(route,{...b,action:'unlink'})).status,200);
+ assert.equal((await(await read(path)).json()).links.length,0);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_website_tool_receipts').get().n,1);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});

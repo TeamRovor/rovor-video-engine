@@ -1,6 +1,6 @@
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
-import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff} from './project-library.mjs';
+import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
@@ -583,13 +583,53 @@ async function toolReportIndex(db){
  const items=(await Promise.all(results.slice(0,20).map(toolReportRecord))).filter(Boolean);
  return {source:'private_d1_tool_reports',items,more:results.length>20,unreadable:results.slice(0,20).length-items.length};
 }
-async function toolReportDownload(db,kind,id,digest){
+async function toolReportRow(db,kind,id){
  const row=kind==='website'?await db.prepare("SELECT 'website' AS kind,id,actor,started_at,finished_at,report FROM hud_website_tool_receipts WHERE id=? AND finished_at IS NOT NULL").bind(id).first():
   await db.prepare("SELECT 'search-discovery' AS kind,id,'owner' AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE id=? AND finished_at IS NOT NULL").bind(id).first();
+ return row;
+}
+async function toolReportDownload(db,kind,id,digest){
+ const row=await toolReportRow(db,kind,id);
  const item=await toolReportRecord(row);
  if(!item||item.sha256!==digest)return response(404,{error:'report_unavailable_or_changed'});
  return new Response(row.report,{headers:{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="rovor-'+kind+'-'+id+'.json"',
   'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-ROVOR-Output-SHA256':digest}});
+}
+
+const PROJECT_REPORT_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const REPORT_DIGEST=/^[a-f0-9]{64}$/;
+const reportProjectRevision=async(db,id)=>(await db.prepare('SELECT MAX(revision) AS revision FROM hud_project_revisions WHERE id=?').bind(id).first())?.revision;
+async function readProjectReports(db,id,revision){
+ const [p,f]=await db.batch([db.prepare('SELECT MAX(revision) AS revision FROM hud_project_revisions WHERE id=?').bind(id),projectReportQuery(db,id)]);
+ if(p.results?.[0]?.revision!==revision)return response(409,{error:'project_revision_conflict'});
+ return response(200,{source:'private_d1_project_reports',project_id:id,project_revision:revision,links:f.results});
+}
+async function changeProjectReport(db,b,now){
+ if(!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).sort().join(',')!=='action,kind,project_id,project_revision,report_id,sha256'||
+    !PROJECT_REPORT_UUID.test(b.project_id)||!Number.isSafeInteger(b.project_revision)||b.project_revision<1||
+    !['link','unlink'].includes(b.action)||!['website','search-discovery'].includes(b.kind)||!TOOL_REPORT_ID.test(b.report_id)||!REPORT_DIGEST.test(b.sha256))
+  return response(400,{error:'invalid_report_link'});
+ if(await reportProjectRevision(db,b.project_id)!==b.project_revision)return response(409,{error:'project_revision_conflict'});
+ if(b.action==='link'){
+  const row=await toolReportRow(db,b.kind,b.report_id),item=await toolReportRecord(row);
+  if(!item||item.sha256!==b.sha256)return response(409,{error:'report_unavailable_or_changed'});
+  // The exact checked bytes and project revision must still exist at commit.
+  const table=b.kind==='website'?'hud_website_tool_receipts':'hud_search_discovery_audits';
+  await db.prepare(`INSERT INTO hud_project_report_links(project_id,kind,report_id,sha256,finished_at,linked_at)
+    SELECT ?,?,?,?,?,? WHERE (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?
+    AND (SELECT COUNT(*) FROM hud_project_report_links WHERE project_id=?)<12
+    AND EXISTS(SELECT 1 FROM ${table} WHERE id=? AND finished_at=? AND report=?)
+    ON CONFLICT DO NOTHING`).bind(b.project_id,b.kind,b.report_id,b.sha256,item.finished_at,now,b.project_id,b.project_revision,
+     b.project_id,b.report_id,item.finished_at,row.report).run();
+ }else{
+  await db.prepare(`DELETE FROM hud_project_report_links WHERE project_id=? AND kind=? AND report_id=? AND sha256=?
+    AND (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?`).bind(b.project_id,b.kind,b.report_id,b.sha256,b.project_id,b.project_revision).run();
+ }
+ const result=await readProjectReports(db,b.project_id,b.project_revision);
+ if(!result.ok)return result;
+ const saved=await result.json(),linked=saved.links.find(x=>x.kind===b.kind&&x.report_id===b.report_id);
+ if(b.action==='link'?linked?.sha256!==b.sha256:!!linked)return response(409,{error:'report_link_conflict_or_capacity'});
+ return response(200,saved);
 }
 
 
@@ -665,7 +705,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -883,6 +923,17 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       const match=/^\/api\/hud\/tools\/concept-image\/([a-f0-9-]{36})\/([a-f0-9]{64})$/.exec(url.pathname);
       if(!match)return response(400,{error:'invalid_image_reference'});
       const result=await conceptFile(env.DB,match[1],match[2]);return result instanceof Response?result:response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/projects/reports'){
+      if(request.method==='GET'){
+        const p=url.searchParams,id=p.get('id'),revision=p.get('revision');
+        if([...p.keys()].length!==2||!PROJECT_REPORT_UUID.test(id||'')||!/^\d{1,5}$/.test(revision||'')||Number(revision)<1)return response(400,{error:'invalid_project_query'});
+        return await readProjectReports(env.DB,id,Number(revision));
+      }
+      if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_report_link'});}
+      return await changeProjectReport(env.DB,body,now);
     }
     if(url.pathname==='/api/hud/projects/knowledge'){
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});

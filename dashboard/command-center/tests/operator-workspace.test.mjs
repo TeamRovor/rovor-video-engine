@@ -50,9 +50,9 @@ test('review or START guidance follows D1 readiness and never arms the worker',(
 test('workspace capabilities separate supported actions from unverified integrations',()=>{
  const rows=workspaceCapabilities();
  assert.equal(rows.length,12);assert.equal(new Set(rows.map(r=>r.id)).size,12);
- assert.ok(rows.every(r=>r.state==='unverified'));
+ assert.ok(rows.every(r=>['unverified','tool_installed'].includes(r.state)));
  for(const id of ['drive','google','creative']){
-  const r=rows.find(r=>r.id===id);assert.equal(r.action,null);assert.equal(r.group,'management');
+  const r=rows.find(r=>r.id===id);assert.equal(r.action,({drive:'files',google:null,creative:'creative'})[id]);assert.equal(r.group,'management');
  }
  assert.equal(rows.find(r=>r.id==='website').action,'website');assert.match(rows.find(r=>r.id==='website').detail,/publishing is not verified/);
  assert.equal(rows.find(r=>r.id==='assign').action,'assign');
@@ -67,8 +67,8 @@ test('hosted contact / usage / review evidence are independently identified and 
  assert.equal(get('review').state,'ledger_observed');assert.match(get('review').detail,/3 results/);
  assert.equal(get('gateway').state,'contact_observed');assert.match(get('gateway').detail,/not a successful inference/);
  assert.equal(get('intelligence').state,'usage_reported');assert.match(get('intelligence').detail,/not free-route proof/);
- assert.equal(get('projects').state,'source_verified');
- assert.equal(get('drive').state,'unverified');
+ assert.equal(get('projects').state,'tool_installed');assert.equal(get('git').state,'source_verified');
+ assert.equal(get('drive').state,'tool_installed');
  assert.equal(workspaceCapabilities({usage:{...usage,fresh:false}}).find(r=>r.id==='intelligence').state,'usage_dated');
  assert.equal(workspaceCapabilities({usage:{...usage,source:'legacy'}}).find(r=>r.id==='intelligence').state,'unverified');
  assert.equal(workspaceCapabilities({workforce:{observedAt:now,enabled:'yes'}}).find(r=>r.id==='review').state,'unverified');
@@ -107,14 +107,16 @@ test('timeline rejects stale, unbounded, malformed, duplicate and future ledger 
 });
 
 test('file library uses only exact server-validated references from current saved outputs',async()=>{
- const {workspaceFiles}=await import('../native-v8-9/operator-workspace.mjs');
- const result=workspaceFiles(timelineDoc([draftJob,{...draftJob,id:'gc-rate-limited',state:'failed',output_sha256:null}]),now);
+ const {artifactPage}=await import('../native-v8-9/operator-workspace.mjs');
+ const row={id:'gc-example',title:'Bounded repository assignment',employee:'Mike',finished_at:now-1000,output_sha256:'a'.repeat(64),bytes:8,human_review:'not_recorded'};
+ const packet={source:'private_d1_artifact_index',query:'',observed_at:now,items:[row],next:null};
+ const result=artifactPage(packet,'',now);
  assert.equal(result.files.length,1);
  assert.equal(result.files[0].href,'/api/hud/workforce/artifact/gc-example/'+'a'.repeat(64));
- assert.equal(result.files[0].review,'/workforce-review.html#job-gc-example');
- assert.equal(workspaceFiles(timelineDoc([{...draftJob,id:'../x'}]),now),null);
- assert.equal(workspaceFiles(timelineDoc([{...draftJob,output_sha256:'bad'}]),now).files.length,0);
- assert.equal(workspaceFiles(timelineDoc([draftJob]),now+300001),null);
+ assert.equal(artifactPage({...packet,items:[{...row,id:'../x'}]},'',now),null);
+ assert.equal(artifactPage({...packet,items:[{...row,output_sha256:'bad'}]},'',now),null);
+ assert.equal(artifactPage(packet,'',now+300001),null);
+ assert.equal(artifactPage({...packet,next:{before_id:row.id,before_at:row.finished_at}},'',now),null);
 });
 
 test('empty authorized workforce routes the primary action to a real task preparation surface',()=>{
