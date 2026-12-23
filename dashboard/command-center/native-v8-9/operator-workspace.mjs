@@ -3,6 +3,7 @@
  *  actions and validated authenticated readbacks are injected by the host. */
 import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,showCount} from './mission-atlas.mjs';
 import {mountLocalWavTool} from './studio-audio.mjs';
+import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountLocalVideoTool} from './studio-video.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
@@ -570,7 +571,7 @@ export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.
  return matches;
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -1975,13 +1976,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const websiteTool=group(doc,'CLOUD WEB TOOL','Inspect public website','Read the ROVOR Digital home page from the cloud. No model call, no publishing, no Mac required.');
  const websiteState=make(doc,'p','rw-source','No saved inspection loaded.'),websiteFacts=make(doc,'div','rw-tool-list');
  const websiteNavigation=make(doc,'details','rw-website-navigation');websiteNavigation.hidden=true;
+ const websiteLink=mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,checkWebsiteLink,now,isActive:()=>current==='website',isDestroyed:()=>destroyed});
  websiteState.setAttribute('role','status');
  let websitePrompt=null,discoveryPrompt=null;
  const askWebsite=button(doc,'Ask AI about this inspection',()=>openPublicContext(websitePrompt,'website'),'rw-button');
  const askDiscovery=button(doc,'Ask AI about these results',()=>openPublicContext(discoveryPrompt,'search-discovery'),'rw-button');
  askWebsite.hidden=askDiscovery.hidden=true;
  function renderWebsiteReceipt(doc){
-  websiteNavigation.hidden=true;websiteNavigation.replaceChildren();
+  websiteNavigation.hidden=true;websiteNavigation.replaceChildren();websiteLink.setPaths([]);
   websitePrompt=publicWebsitePrompt('website',doc,now());askWebsite.hidden=!websitePrompt||typeof stageChatContext!=='function';
   const receipt=doc?.source==='rovor_website_receipts'?doc.receipt:null;
   const r=receipt?.result;
@@ -2016,7 +2018,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
       websiteNavigation.hidden=false;websiteNavigation.append(summary,make(docNode,'p','rw-muted',(partial?'Sampled HTML prefix':'Complete HTML response')+' · observed page paths only, not a link-health check. '+nav.fragment_refs+' page anchor reference'+(nav.fragment_refs===1?'':'s')+' observed.'+(nav.relative_suppressed?' Relative links omitted because a base tag was present.':'')));
       const links=make(docNode,'div','rw-actions');
       for(const path of nav.paths){const a=linked(docNode,path,'https://rovordigital.com'+path);a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
-      if(nav.paths.length)websiteNavigation.append(links);else websiteNavigation.append(make(docNode,'p','rw-source','No simple public page paths observed in this reading.'));
+      if(nav.paths.length){websiteLink.setPaths(nav.paths);websiteNavigation.append(links,websiteLink.root);}else websiteNavigation.append(make(docNode,'p','rw-source','No simple public page paths observed in this reading.'));
     }
 
     if(!partial&&Number.isSafeInteger(r.bytes))rows.push(['HTML bytes',r.bytes.toLocaleString()]);
@@ -2464,6 +2466,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();if(usageRefreshCtl){usageRefreshCtl.abort();usageRefreshCtl=null;usageEpoch++;refreshProviderButton.disabled=false;}usageRefreshStatus.hidden=true;}
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
+  if(current==='website'&&id!=='website')websiteLink.clear();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;localAudio.clear();localVideo.clear();}
   if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
@@ -2475,7 +2478,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
   if(id==='network'){void loadLiveRoutes();void loadAdmission();}
-  if(id==='website'){void loadWebsite();void loadDiscovery();}
+  if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
   if(id==='files'){fileStack=[null];void loadFiles();void loadToolReports();void loadOwnerFiles();}
@@ -2573,6 +2576,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }

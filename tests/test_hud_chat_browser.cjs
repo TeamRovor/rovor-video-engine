@@ -14,7 +14,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false,websiteReceipt=null,websiteInspections=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-web-links.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -107,6 +107,12 @@ async function main(){
       return respond(res,{source:'rovor_search_discovery_receipts',receipt:discoveryReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
+    if(route==='/api/hud/tools/website-link')return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false});
+    if(route==='/api/hud/owner/website-link-check'&&req.method==='POST'){
+      let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);assert.deepEqual(value,{path:'/services'});websiteLinkChecks++;const at=Date.now();
+      websiteLinkReceipt={id:'fixture-link',actor:'owner',started_at:at,finished_at:at,result:{source:'rovor_public_website_tool',tool:'website.check_link',path:'/services',requested_url:'https://rovordigital.com/services',observed_at:at,state:'redirect_observed',http_status:302}};
+      return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false,reused:false});
+    }
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
       websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
@@ -1043,6 +1049,12 @@ async function main(){
     await waitFor(()=>evaluate('return !document.querySelector(".rw-website-navigation").hidden'),'actual navigation receipt shown');
     await evaluate('document.querySelector(".rw-website-navigation").open=true;return true');
     assert(await evaluate('const d=document.querySelector(".rw-website-navigation");return d.textContent.includes("not a link-health check")&&[...d.querySelectorAll("a")].map(a=>a.href).join(",")==="https://rovordigital.com/services,https://rovordigital.com/about"'));
+    const beforeChecks=websiteLinkChecks;
+    await evaluate('const p=document.querySelector(".rw-website-link-check select");p.value="/services";p.dispatchEvent(new Event("change"));return true');
+    assert.equal(websiteLinkChecks,beforeChecks,'choosing a path does not check it');
+    await evaluate('document.querySelector(".rw-website-link-check button").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-website-link-check [role=status]").textContent.includes("HTTP 302 · Redirect observed")'),'explicit HEAD receipt shown');
+    assert.equal(websiteLinkChecks,beforeChecks+1);assert.equal(submits,0,'website link check does not start inference');
     await evaluate('document.querySelector(".rw-website-navigation").open=false;return true');
 
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'new website inspection complete');

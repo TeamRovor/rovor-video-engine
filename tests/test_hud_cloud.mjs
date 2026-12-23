@@ -787,3 +787,28 @@ test('public homepage navigation inventory is same-domain, bounded, private-path
  const capped=await inspect('<html><body>'+Array.from({length:20},(_,i)=>'<a href="/page-'+i+'">page</a>').join('')+'</body></html>');
  assert.equal(capped.navigation.paths.length,12);assert.equal(capped.navigation.more,true);
 });
+
+test('owner checks only an observed company path, HEAD only, no redirect follow or repeated request, exact private receipt',async()=>{
+ const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example',homePath='/api/hud/owner/website-inspect',linkPath='/api/hud/owner/website-link-check',readPath='/api/hud/tools/website-link';
+ const calls=[],paths=['/services','/about','/portfolio','/contact','/faq'];
+ const send=async(url,opts)=>{calls.push([url,opts.method]);assert.equal(opts.redirect,'manual');assert.equal(opts.credentials,'omit');assert(!new Headers(opts.headers).has('Authorization'));
+  if(opts.method==='GET'){assert.equal(url,'https://rovordigital.com/');return new Response('<html><body>'+paths.map(p=>'<a href="'+p+'">page</a>').join('')+'</body></html>',{headers:{'content-type':'text/html'}});}
+  assert.equal(opts.method,'HEAD');assert(paths.some(p=>url==='https://rovordigital.com'+p));return url.endsWith('/services')?new Response(null,{status:302,headers:{Location:'https://outside.example/secret'}}):new Response(null,{status:200});};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const owner=(path,b,at=NOW)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:JSON.stringify(b)}),env,at,send);
+ assert.equal((await handle(request(linkPath,{method:'POST',body:{path:'/services'}}),env,NOW,send)).status,403);
+ assert.equal((await owner(linkPath,{path:'/services'})).status,409);assert.equal(calls.length,0);
+ const home=await (await owner(homePath,{})).json();assert(home.receipt.result.navigation.paths.includes('/services'));
+ for(const bad of ['https://outside.example/x','/api/private','/services?token=bad','/a/../admin'])assert.equal((await owner(linkPath,{path:bad},NOW+1)).status,400);
+ assert.equal((await owner(linkPath,{path:'/not-observed'},NOW+1)).status,409);assert.equal(calls.length,1);
+ const result=await (await owner(linkPath,{path:'/services'},NOW+100)).json();assert.equal(result.receipt.result.state,'redirect_observed');assert.equal(result.receipt.result.http_status,302);
+ assert.deepEqual(calls,[['https://rovordigital.com/','GET'],['https://rovordigital.com/services','HEAD']]);assert.doesNotMatch(JSON.stringify(result),/outside|secret/);
+ const reused=await (await owner(linkPath,{path:'/services'},NOW+200)).json();assert.equal(reused.reused,true);assert.equal(reused.receipt.id,result.receipt.id);assert.equal(calls.length,2);
+ for(const p of paths.slice(1,4))assert.equal((await owner(linkPath,{path:p},NOW+300+calls.length)).status,200);
+ assert.equal((await owner(linkPath,{path:'/faq'},NOW+400)).status,429);assert.equal(calls.length,5);
+ assert.equal((await (await handle(request('/api/hud/tools/website'),env,NOW+500)).json()).receipt.id,home.receipt.id);
+ const link=await(await handle(request(readPath),env,NOW+500)).json();assert.equal(link.receipt.result.tool,'website.check_link');
+ const reports=await(await handle(request('/api/hud/tools/reports'),env,NOW+500)).json();assert.equal(reports.items.length,5);assert.equal(reports.unreadable,0);
+ assert.equal((await handle(request(readPath,{token:null}),env,NOW)).status,401);
+});
