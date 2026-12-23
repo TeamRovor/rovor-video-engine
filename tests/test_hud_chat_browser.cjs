@@ -16,7 +16,7 @@ const fixtureFile='Original private text <script>never active</script> 🎬',fil
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
-const submittedJobs=new Map();
+const submittedJobs=new Map(),fixtureProjects=new Map();
 const callbacks=new Map();
 const cmd=(method,params={})=>new Promise((resolve,reject)=>{
   const id=++serial;callbacks.set(id,{resolve,reject});
@@ -61,6 +61,19 @@ async function main(){
        connection_checks_excluded:true,observed_at:at,providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:at+3600000,currency:null}]}],
        model_details:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
+    }
+    if(route==='/api/hud/projects'){
+      const q=new URL(req.url,'http://127.0.0.1').searchParams,id=q.get('id'),source='private_d1_project_library';
+      if(req.method==='POST'){
+        let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),prev=fixtureProjects.get(b.id)||[];
+        if(b.base_revision!==prev.length)return respond(res,{error:'project_revision_conflict'},409);
+        const {base_revision,request_id,...fields}=b;
+        const p={...fields,revision:base_revision+1,updated_at:Date.now(),milestones_total:b.milestones.length,milestones_done:b.milestones.filter(x=>x.done).length};
+        fixtureProjects.set(b.id,[p,...prev]);return respond(res,{source,project:p,duplicate:false},201);
+      }
+      if(id){const rows=fixtureProjects.get(id);if(!rows)return respond(res,{error:'project_not_found'},404);
+       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at}))});}
+      return respond(res,{source,observed_at:Date.now(),capacity:100,items:[...fixtureProjects.values()].map(rows=>{const {id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}=rows[0];return {id,revision,title,priority,stage,updated_at,milestones_total,milestones_done};})});
     }
     if(route==='/api/hud/workforce/artifacts'){
       const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id');
@@ -306,6 +319,27 @@ async function main(){
     await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=work] .rw-job-row").length'),1);
     assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Rate limited")'));
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
+    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=projects] .rw-project-rows").textContent.includes("No projects yet")||document.querySelectorAll(".rw-project-row").length>0'),'project library loaded');
+    await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
+    const fixtureTitle='Project fixture '+width;
+    await evaluate('document.querySelector("[aria-label=\'Project name\']").value='+JSON.stringify(fixtureTitle)+';document.querySelector("[aria-label=Objective]").value="A legitimate fixture objective <script>inert</script>";document.querySelector("[aria-label=\'Next action\']").value="Review source";[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Add milestone").click();document.querySelector("[aria-label=\'Milestone name\']").value="Plan source";return true');
+    await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
+    assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
+    await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Find deliverable").click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose saved deliverable\']").hidden && document.querySelector("[aria-label=\'Choose saved deliverable\']").options.length>1'),'project artifact selector');
+    await evaluate('const a=document.querySelector("[aria-label=\'Choose saved deliverable\']");a.selectedIndex=1;a.dispatchEvent(new Event("change",{bubbles:true}));const stage=document.querySelector("[aria-label=Stage]");stage.value="review";document.querySelector("[aria-label=\'Milestone done\']").checked=true;document.querySelector(".rw-project-form").requestSubmit();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 2")'),'second revision');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
+    await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor .rw-source:last-child").textContent.includes("#1")'),'project history readback');
+    assert(await evaluate('return document.querySelector("[aria-label=Objective]").value.includes("<script>inert</script>") && !document.querySelector(".rw-project-editor script")'));
+    assert(await evaluate('return document.querySelector("[aria-label=\'Milestone done\']").checked && document.querySelector("[aria-label=Stage]").value==="review"'));
+    assert(await evaluate('return [...document.querySelectorAll(".rw-project-editor a")].some(a=>a.href.endsWith('+JSON.stringify('/gc-timeline-draft/'+fileDigest)+'))'));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'project editor overflow '+width);
+    assert.equal(submits,0,'project save must never dispatch inference');
     for(const app of ["ai","projects","creative","website","google"]){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate('+JSON.stringify(app)+');return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),app);

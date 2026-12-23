@@ -110,3 +110,21 @@ test('protected verifier checks anonymous denial and exact saved file bytes with
  await assert.rejects(()=>answer({exposeIndex:true}),/anonymous_artifact_index_exposed/);
  await assert.rejects(()=>answer({invalidIndex:true}),/private_artifact_index_invalid/);
 });
+
+test('protected project index exposes no private plan and rejects reader mutation',async()=>{
+ const id='abcde123-1234-4123-8123-123456789abc',title='Private fixture project';
+ const reply=({anon=false,write=false,content=false}={})=>verifyWorkforce({now,token,verifyProjects:true,send:async(url,init)=>{
+  if(url.endsWith('/api/hud/projects')){
+   if(!init.headers.Authorization)return new Response(null,{status:anon?200:401});
+   if(init.method==='POST')return new Response(null,{status:write?200:403});
+   return Response.json({source:'private_d1_project_library',observed_at:now,capacity:100,items:[{id,title,priority:'normal',stage:'draft',revision:1,updated_at:now,milestones_total:0,milestones_done:0,...(content?{objective:'private body'}:{})}]});
+  }
+  if(init.method==='POST'||!init.headers.Authorization)return new Response(null,{status:401});
+  return Response.json(base);
+ }});
+ const value=await reply();assert.equal(value.private_project_library_verified,true);assert.equal(value.private_project_count,1);
+ assert(!JSON.stringify(value).includes(title));assert(!JSON.stringify(value).includes(id));
+ await assert.rejects(()=>reply({anon:true}),/anonymous_project_library_exposed/);
+ await assert.rejects(()=>reply({write:true}),/reader_project_write_not_denied/);
+ await assert.rejects(()=>reply({content:true}),/private_project_library_invalid/);
+});
