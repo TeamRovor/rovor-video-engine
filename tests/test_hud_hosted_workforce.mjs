@@ -489,3 +489,19 @@ test('Gemini route requires exact key/project lookup and a current unlinked bill
  paid=true;assert.equal((await prepareGeminiBinding(f.env,body,NOW+2,send,tokenProvider)).status,409);
  assert.equal(await geminiBinding(f.env,NOW+2),null,'failed current proof invalidates even a fresh old lease');
 });
+
+test('slow fresh account proof cannot consume the one authorized result window',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ const claimed=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
+ const lease={job_id:id,lease_token:claimed.lease_token};
+ f.setNow(NOW+60000);
+ assert.equal((await(await f.request(path+'authorize',{...lease,proof:proof(rule,NOW+60000)})).json()).authorized,true);
+ const before=f.sqlite.prepare('SELECT expires_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).expires_at;assert.equal(before,NOW+180000);
+ f.setNow(NOW+61000);assert.equal((await f.request(path+'authorize',{...lease,proof:proof(rule,NOW+61000)})).status,409);
+ assert.equal(f.sqlite.prepare('SELECT expires_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(id).expires_at,before);
+ f.setNow(NOW+130000);
+ const saved=await f.request(path+'result',{...lease,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'slow-fixture',output:'Useful output fixture'});
+ assert.equal(saved.status,200);assert.equal((await saved.json()).accepted,true);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'needs_review');
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,1);
+});
