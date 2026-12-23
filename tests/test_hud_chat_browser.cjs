@@ -385,6 +385,10 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent.includes("groq")&&x.textContent.includes("$0"))'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),5);
+    const visibleNav=await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)');
+    if(mobile){assert.deepEqual(visibleNav,['overview','ai','work','network','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
+    else assert.equal(visibleNav.length,11);
+
     assert(await evaluate('return document.querySelector(".rw-attention").getBoundingClientRect().top<document.querySelector(".rw-command").getBoundingClientRect().top'));
 
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
@@ -673,6 +677,15 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'activity overflow '+width);
 
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
+    if(width===320){
+      await evaluate('document.querySelector(".rw-dock-settings").open=true;const s=document.querySelectorAll(".rw-dock-settings select");s[0].value="projects";s[1].value="files";s[2].value="network";[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Save shortcuts").click();return true');
+      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','projects','files','network','system']);
+      assert.equal(await evaluate('return localStorage.getItem("rovor.workspace.dock.v1")'),JSON.stringify(['projects','files','network']));
+      await evaluate('const s=document.querySelectorAll(".rw-dock-settings select");s[1].value="projects";[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Save shortcuts").click();return true');
+      assert(await evaluate('return document.querySelector(".rw-dock-settings [role=status]").textContent.includes("three different")'));
+      await evaluate('[...document.querySelectorAll(".rw-dock-settings button")].find(b=>b.textContent==="Reset defaults").click();document.querySelector(".rw-dock-settings").open=false;return true');
+      assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)'),['overview','ai','work','network','system']);
+    }
     await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===24'),'server artifact index');
