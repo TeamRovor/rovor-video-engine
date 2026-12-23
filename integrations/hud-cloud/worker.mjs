@@ -459,7 +459,7 @@ async function chat(request, env, now, fetcher = fetch) {
 // The first approved website is the user's existing public company home.
 const WEBSITE_TOOL_URL='https://rovordigital.com/';
 const WEBSITE_TOOL_HOSTS=new Set(['rovordigital.com','www.rovordigital.com']);
-const WEBSITE_TOOL_INTERVAL=15*60000,WEBSITE_TOOL_MAX_BYTES=512*1024;
+const WEBSITE_TOOL_INTERVAL=15*60000,WEBSITE_MAINTENANCE_INTERVAL=12*3600000,WEBSITE_TOOL_MAX_BYTES=512*1024;
 const websiteTarget=u=>u.protocol==='https:'&&WEBSITE_TOOL_HOSTS.has(u.hostname)&&!u.port&&
  !u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash;
 const textOne=(v,max=180)=>String(v||'').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
@@ -638,13 +638,13 @@ async function websiteWorkerAllowed(db,now){
  const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  return enabled?.enabled===1&&plan?.active===1&&Number.isSafeInteger(plan.expires_at)&&plan.expires_at>now;
 }
-async function runWebsiteInspection(db,actor,now,send){
+async function runWebsiteInspection(db,actor,now,send,interval=WEBSITE_TOOL_INTERVAL){
  const id=crypto.randomUUID(),wallStarted=Date.now(),clock=()=>now+Math.max(0,Date.now()-wallStarted);
  // Atomic lease. Repeated button clicks, retries, parallel requests and
  // redeploy verification reuse the last observation, even on HTTP failure.
  const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor)
   SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE started_at>? AND ${HOME_RECEIPT_FILTER})`)
-  .bind(id,now,actor,now-WEBSITE_TOOL_INTERVAL).run();
+  .bind(id,now,actor,now-interval).run();
  if(claim.meta?.changes!==1)return {...await latestWebsiteInspection(db,now),reused:true};
  const report=actor==='worker'&&!await websiteWorkerAllowed(db,clock())?
   {source:'rovor_public_website_tool',tool:'website.inspect_home',requested_url:WEBSITE_TOOL_URL,final_url:WEBSITE_TOOL_URL,observed_at:clock(),state:'stopped_before_fetch',http_status:null}:
@@ -655,6 +655,17 @@ async function runWebsiteInspection(db,actor,now,send){
  const result=await latestWebsiteInspection(db,now);
  if(result.receipt?.id!==id)throw Error('website_tool_readback_unconfirmed');
  return {...result,reused:false};
+}
+
+// Use the existing five-minute cron and the existing public company-home
+// tool grant. At most one automatic observation per 12h while the standing
+// plan is active and STOP open. Owner-requested inspection remains separate.
+export async function scheduledWebsiteInspection(env,now=Date.now(),send=fetch){
+ if(!env.DB||!Number.isSafeInteger(now)||now<1||!await websiteWorkerAllowed(env.DB,now))return {state:'not_authorized'};
+ const latest=await env.DB.prepare(`SELECT started_at FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
+ if(latest&&latest.started_at>now-WEBSITE_MAINTENANCE_INTERVAL)return {state:'not_due'};
+ const result=await runWebsiteInspection(env.DB,'worker',now,send,WEBSITE_MAINTENANCE_INTERVAL);
+ return {state:result.reused?'reused':'recorded',receipt:result.receipt??null};
 }
 
 // Explicit owner-only reachability check for one path already observed in
@@ -1551,7 +1562,7 @@ export default {
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now())]);
+        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now())]);
       },
       patch:()=>githubPatchTick(env,Date.now())
     });
