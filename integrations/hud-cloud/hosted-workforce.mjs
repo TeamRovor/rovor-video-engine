@@ -1,7 +1,7 @@
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from './approved-workforce.mjs';
-import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
+import {prepareWalterReview,walterAcceptedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
@@ -286,10 +286,18 @@ export async function findDueScopedRejection(db,now,approvedAt){
  AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND instr(j.prompt,?)=0
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs parent WHERE parent.id=j.task_id
+   AND parent.id<>j.id AND instr(parent.prompt,?)>0)
+ AND (SELECT COUNT(*) FROM (
+   SELECT lease_digest FROM hud_hosted_retry_history WHERE job_id=j.id
+   UNION SELECT lease_digest FROM hud_hosted_rate_limit_evidence WHERE job_id=j.id
+   UNION SELECT c.lease_digest
+ ))<3
  AND (SELECT COUNT(*) FROM hud_hosted_retry_history WHERE job_id=j.id)<2
  AND r.rejected_at + CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_retry_history WHERE job_id=j.id)
  THEN 900000 ELSE 300000 END<=?
- ORDER BY r.rejected_at LIMIT 1`).bind(approvedAt,now,now).first();
+ ORDER BY r.rejected_at LIMIT 1`).bind(approvedAt,now,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,now).first();
 }
 export async function retryScopedRejection(db,now,approvedAt){
  const prior=await findDueScopedRejection(db,now,approvedAt);
@@ -302,8 +310,16 @@ export async function retryScopedRejection(db,now,approvedAt){
    FROM hud_hosted_workforce_claims c JOIN hud_hosted_workforce_rejections r ON c.job_id=r.job_id AND r.route=c.route
    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
    WHERE c.job_id=? AND c.lease_digest=? AND j.state='failed' AND j.error_code='chat_rate_limited'
+    AND instr(j.prompt,?)=0 AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs parent
+      WHERE parent.id=j.task_id AND parent.id<>j.id AND instr(parent.prompt,?)>0)
+    AND (SELECT COUNT(*) FROM (
+      SELECT lease_digest FROM hud_hosted_retry_history WHERE job_id=j.id
+      UNION SELECT lease_digest FROM hud_hosted_rate_limit_evidence WHERE job_id=j.id
+      UNION SELECT c.lease_digest
+    ))<3
+    AND (SELECT COUNT(*) FROM hud_hosted_retry_history WHERE job_id=j.id)<2
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
-    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)`).bind(now,id,key,approvedAt,now),
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)`).bind(now,id,key,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,approvedAt,now),
   db.prepare(`DELETE FROM hud_hosted_workforce_rejections WHERE job_id=? AND rerouted=0 AND changes()=1
    AND route=(SELECT route FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(id,id),
   db.prepare('DELETE FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=? AND changes()=1').bind(id,key),

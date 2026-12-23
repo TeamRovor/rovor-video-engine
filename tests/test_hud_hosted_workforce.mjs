@@ -266,6 +266,32 @@ test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceil
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,2);
 });
 
+test('absolute definitive 429 evidence caps scoped requeues even when old retry history is incomplete; retired matrix is never retried',async()=>{
+ const {retryScopedRejection,findDueScopedRejection}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {RETIRED_MOBILE_MATRIX_OBJECTIVE}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const f=setup(),db=f.sqlite;
+ db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run('a'.repeat(40),NOW,NOW+86400000);
+ db.exec("UPDATE hud_cloud_workforce_control SET enabled=1");
+ const seed=(id,prompt,task=id)=>{
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at,error_code) VALUES(?,?, 'Mike','code_review','CSS',?,?,'v2',?,'failed',?,?,'chat_rate_limited')").run(id,task,prompt,'a'.repeat(40),NOW,NOW,NOW+1);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'a'.repeat(64),NOW+120000,'route','provider','model','connection',NOW);
+  db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,'route','provider','connection',NOW+1,NOW+120001);
+ };
+ const old='gc-patch-src-retired',child='wr-gc-patch-src-retired',exhausted='gc-patch-src-evidence',fresh='gc-patch-src-fresh';
+ seed(old,RETIRED_MOBILE_MATRIX_OBJECTIVE);seed(child,'Review predecessor',old);
+ seed(exhausted,'Current source');
+ for(const key of ['a','b','c'])db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(exhausted,key.repeat(64),NOW+1);
+ // Historical evidence may predate the requeue-history table, but its immutable leases still count.
+ assert.equal(await findDueScopedRejection(f.DB,NOW+950000,NOW),null);
+ await retryScopedRejection(f.DB,NOW+950000,NOW);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
+ seed(fresh,'New explicitly scoped source');
+ assert.equal((await findDueScopedRejection(f.DB,NOW+950000,NOW)).id,fresh);
+ await retryScopedRejection(f.DB,NOW+950000,NOW);
+ assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(fresh).state,'queued');
+ for(const id of [old,child,exhausted])assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');
+});
+
 test('long gateway 429 holds survive refresh and D1 readback without storing upstream text',async()=>{
  const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);f.setFault('429-long');
  assert.equal((await f.worker.runOnce()).state,'employee_rate_limited');

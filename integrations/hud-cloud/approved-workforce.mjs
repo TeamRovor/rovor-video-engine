@@ -270,6 +270,9 @@ export async function status(db,now=Date.now(),hosted=false){
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
     lim.limit_source AS rate_limit_source,lim.retry_not_before AS rate_retry_not_before,lim.hint_kind AS rate_hint_kind,
+    (SELECT COUNT(*) FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id) AS hosted_429_receipts,
+    (SELECT COUNT(*) FROM hud_hosted_retry_history h WHERE h.job_id=j.id) AS hosted_requeues,
+    (SELECT MAX(rejected_at) FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id) AS hosted_latest_429_at,
     CASE WHEN j.state IN ('running','uncertain') AND c.authorized_at>0 AND c.expires_at<=?
      AND (j.finished_at IS NULL OR j.finished_at>=c.authorized_at) AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
      AND j.human_review='not_recorded' AND r.job_id IS NULL
