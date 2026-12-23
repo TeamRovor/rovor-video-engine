@@ -39,8 +39,10 @@ export async function findWorkspace(db,params,now=Date.now(),owner=false){
  FROM hud_concept_images WHERE state='saved' AND content IS NOT NULL AND size BETWEEN 32 AND 512000 AND length(content)=size AND (instr(lower(prompt),lower(?))>0 OR instr(lower(id),lower(?))>0)
  ORDER BY started_at DESC,id LIMIT 9`).bind(q,q).all()).results.filter(x=>UUID.test(x.id)&&valid(x.prompt,480)&&SHA.test(x.sha256));
  let models=[],model_observed_at=null;
- const hosted=await hostedUsageSnapshot(db,now);
- if(Number.isSafeInteger(hosted.observed_at)&&hosted.observed_at>0){
+ // The model catalog is an optional retained data source. A failed read
+ // must not take down independent project, document or workforce search.
+ const hosted=await hostedUsageSnapshot(db,now).catch(()=>null);
+ if(Number.isSafeInteger(hosted?.observed_at)&&hosted.observed_at>0&&hosted.model_details.length>0){
   model_observed_at=hosted.observed_at;const query=q.toLowerCase(),seen=new Set();
   for(const detail of hosted.model_details){
    if(!providers.has(detail.provider))continue;

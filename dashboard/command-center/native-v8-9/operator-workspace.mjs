@@ -2415,7 +2415,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    add('Saved images',data.images.items.map(x=>searchResult(x.prompt,x.width+' × '+x.height+' · '+time(x.finished_at),()=>{selectedConcept=x.id;navigate('creative');void showConcept(x);})),data.images.more);
    add('Hosted model records',data.models.items.map(x=>searchResult(x.model,x.provider+' · '+(x.source==='catalog'?'Saved catalog':'Recorded usage')+' · not eligibility',()=>{navigate('network');directory.open=true;atlas.select(x.provider==='cloudflare-ai'?'cloudflare':x.provider);atlas.openModels(x.model,x.source==='logged'?'logged':'catalog');void refresh();})),data.models.more);
    const total=['projects','knowledge','documents','jobs','employees','images','models'].reduce((n,k)=>n+(data[k]?.items.length??0),0);
-   findStatus.textContent=(total?total+' private matches'+(data.model_observed_at?' · catalog read '+time(data.model_observed_at):' · no hosted model catalog reading'):'No matching private records'+(data.model_observed_at===null?' · no hosted model catalog reading':'')+'.')+(data.knowledge_available===false?' · Project knowledge search unavailable':'');
+   findStatus.textContent=(total?total+' private matches'+(data.model_observed_at?' · model records read '+time(data.model_observed_at):' · no hosted model reading'):'No matching private records'+(data.model_observed_at===null?' · no hosted model reading':'')+'.')+(data.knowledge_available===false?' · Project knowledge search unavailable':'');
   }
   findRows.replaceChildren(...(sections.length?sections:[make(doc,'p','rw-muted',query?'No matching workspace or record.':'Type to find records.')]));
  }
