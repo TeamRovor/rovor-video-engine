@@ -59,11 +59,11 @@
   }
 
   // Lightweight selection heuristics, NOT measured rankings or quota claims.
-  // Choices are confined to the Mac's currently advertised free-eligible routes.
-  function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false} = {}) {
+  // Choices are confined to current advertised free-eligible routes.
+  function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false} = {}) {
     const routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
       id=>typeof id==='string'&&id!==AUTO_ROUTE&&id.length<201))].slice(0,100);
-    if(!routes.length)return {routes:[],reason:'No eligible OmniRoute routes reported',error:'No currently advertised routes. Check the Mac bridge.'};
+    if(!routes.length)return {routes:[],reason:'No eligible OmniRoute routes reported',error:hosted?'No currently selectable hosted model. Check live routes.':'No currently advertised routes. Check the Mac bridge.'};
     const text=String(prompt||'').toLowerCase();
     if(selection&&selection!==AUTO_ROUTE){
       if(!routes.includes(selection))return {routes:[],reason:'Manual route unavailable',error:'Selected model is no longer available.'};
@@ -77,9 +77,19 @@
       ['openrouter',/\bopenrouter\b|\bopen router\b/i],
       ['huggingface',/\bhugging\s*face\b|\bhuggingface\b/i]
     ];
-    const named=providerPattern.filter(([,re])=>re.test(text)).map(([p])=>p);
-    if(named.length>2||/\b(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text))
-      return {routes:[],reason:'Request exceeds per-message safeguard',error:'At most two distinct model routes per request. Please split this into smaller requests.'};
+    // In native one-model Smart mode a provider mentioned as a subject
+    // (e.g. compare Groq and Gemini) is not a request to send to that account.
+    // Honor an explicit provider direction; never silently switch it.
+    const named=providerPattern.filter(([,re])=>hosted?
+      new RegExp('\\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\\s+(?:the\\s+)?(?:'+re.source+')','i').test(text):
+      re.test(text)).map(([p])=>p);
+    if(hosted&&named.length>0){
+      for(const [provider,re] of providerPattern)
+       if(!named.includes(provider)&&new RegExp('\\b(?:and|plus)\\s+(?:the\\s+)?(?:'+re.source+')','i').test(text))named.push(provider);
+    }
+    if((hosted&&/\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text))||
+       !hosted&&(named.length>2||/\b(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text)))
+      return {routes:[],reason:'Request exceeds per-message safeguard',error:hosted?'Smart sends to one selected hosted model. Choose a single provider. Nothing was sent.':'At most two distinct model routes per request. Please split this into smaller requests.'};
     const providerOf=id=>{
       const prefix=id.split('/')[0].toLowerCase();
       if(['gemini','google'].includes(prefix))return 'gemini';
@@ -111,7 +121,7 @@
     };
     const sorted=[...routes].sort((a,b)=>score(b)-score(a)||a.localeCompare(b));
     const explicit=[];
-    for(const provider of named.slice(0,allowTeam?2:1)){
+    for(const provider of named.slice(0,!hosted&&allowTeam?2:1)){
       const route=sorted.find(id=>providerOf(id)===provider&&!explicit.includes(id));
       if(!route)return {routes:[],reason:'Explicit provider unavailable',
         error:provider+' was requested but has no advertised free-eligible route. Nothing was sent; select a different provider or check OmniRoute.'};
@@ -122,9 +132,9 @@
       || (text.length>=220&&['code','reason'].includes(category));
     // Task-aware extra inference is strictly opt-in. Two permitted requests
     // are executed sequentially, not as uncontrolled fan-out or round robin.
-    if(named.length>1&&!allowTeam)return {routes:[],reason:'Team confirmation required',
-      error:'You named multiple providers. Enable two-model review to send to both; nothing was sent.'};
-    const desired=allowTeam&&(comparison||substantial||named.length>1)?2:1;
+    if(named.length>1&&(hosted||!allowTeam))return {routes:[],reason:'Team confirmation required',
+      error:hosted?'Smart uses one hosted model. Choose a single provider; nothing was sent.':'You named multiple providers. Enable two-model review to send to both; nothing was sent.'};
+    const desired=!hosted&&allowTeam&&(comparison||substantial||named.length>1)?2:1;
     const chosen=[...explicit];
     while(chosen.length<desired){
       const distinct=sorted.find(id=>!chosen.includes(id)&&!chosen.some(existing=>providerOf(existing)===providerOf(id)));
@@ -136,7 +146,7 @@
     return {routes:chosen,mode:'smart',category,
       reason:named.length?'Named provider preference · heuristic route choice'
         :chosen.length===2?'Optional two-model review · independent requests with separate receipts'
-        :'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
+        :hosted?'Smart route hint · '+category+' · one selected model; checked again on Send':'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
   }
   window.ROVOR_ROUTE_PLANNER={plan:planRoutes};
   // Keep only completion/failure receipts on this device, never prompt text
@@ -567,7 +577,7 @@
 #rvc .rvc-team-row[hidden]{display:none!important}
 @media(max-width:760px){#rvc .rvc-team-row small{flex-basis:100%;font-size:10px}}
 `}));
-    const routingNote=el('div',{className:'rvc-routing-note',textContent:reviewHost?'Choose a hosted chat route. No request is sent until you press Send.':'Choose a model, or use Smart routing to select from Mac-advertised routes.'});
+    const routingNote=el('div',{className:'rvc-routing-note',textContent:reviewHost?'Choose an exact hosted model or Smart. One route is shown before Send.':'Choose a model, or use Smart routing to select from Mac-advertised routes.'});
     routingNote.setAttribute('role','status');
     document.head.append(el('style',{textContent:`
 #rvc .rvc-routing-note{background:#061b30;border:1px solid #204968;border-radius:9px;padding:8px 11px;color:#a9cde7;font:500 11px/1.5 system-ui;overflow-wrap:anywhere}
@@ -703,7 +713,7 @@
       const advertised=usable?Array.from(select.options).filter(o=>o.value):[];
       const providerName=o=>o.parentElement?.tagName==='OPTGROUP'?o.parentElement.label:'Other models';
       const routeSuffix=reviewHost?' · Hosted chat routes':' · Mac-advertised chat routes';
-      const groupNames=new Set(advertised.map(providerName));
+      const groupNames=new Set(advertised.filter(o=>!reviewHost||o.value!==AUTO_ROUTE).map(providerName));
       // Native selection lists only routes actually advertised by the private cloud.
       // The separate network directory owns inactive and historical connections.
       if(src==='omniroute'&&!reviewHost)for(const [,label] of PROVIDERS)groupNames.add(label+routeSuffix);
@@ -718,7 +728,7 @@
       pinnedModels.textContent='Pinned '+pinCount;
       const options=modelLibraryRows(advertised,{source:src,query,group:modelFilter.value,pinnedOnly,pins:modelPins,ready:usable});
       const actualRoutes=advertised.filter(o=>o.value!==AUTO_ROUTE&&o.value!=='gemini-auto-free').length;
-      modelCount.textContent=reviewHost?options.length+' of '+actualRoutes+' selectable models · '+pinCount+' pinned':options.length+' choices shown · '+actualRoutes+' advertised model routes · '+pinCount+' pinned available';
+      modelCount.textContent=reviewHost?options.filter(o=>o.value!==AUTO_ROUTE).length+' of '+actualRoutes+' selectable models · '+pinCount+' pinned':options.length+' choices shown · '+actualRoutes+' advertised model routes · '+pinCount+' pinned available';
       if(!usable)modelCount.textContent='No routes currently verified for selection. Refresh to recheck.';
       if(!options.length){
         modelRows.append(el('p',{className:'rvc-model-empty',textContent:pinnedOnly?'No matching pinned route is currently available.':src==='omniroute'?'No matching gateway route advertised.':'No matching current cloud route.'}));
@@ -732,7 +742,7 @@
           groups.set(group,container);modelRows.append(container);
         }
         const isSelected=option.value===select.value;
-        const button=el('button',{type:'button',className:'rvc-model-option',textContent:option.value});
+        const button=el('button',{type:'button',className:'rvc-model-option',textContent:option.value===AUTO_ROUTE?'Smart · choose one eligible model':option.value});
         button.setAttribute('aria-current',String(isSelected));
         button.append(el('small',{textContent:isSelected?'Selected route':'Select this available route'}));
         // The native catalog option already carries verified-reply/cooldown/usage evidence.
@@ -741,7 +751,7 @@
           const evidence=option.textContent.startsWith(option.value+' · ')?option.textContent.slice(option.value.length+3):option.textContent;
           button.append(el('small',{className:'rvc-route-evidence',textContent:evidence}));
         }
-        button.append(el('small',{textContent:modelEvidenceHint(option.value)}));
+        button.append(el('small',{textContent:option.value===AUTO_ROUTE&&reviewHost?'Exact route shown before Send; no automatic fan-out or fallback.':modelEvidenceHint(option.value)}));
         button.onclick=()=>{
           if(busy||!ready||readySource!==src||sourceSelect.value!==src||
              !Array.from(select.options).some(o=>o.value===option.value))return;
@@ -1171,9 +1181,9 @@
         if(((omni||requestedSource==='gemini')&&info.online!==true)||!Array.isArray(models)||!models.length)throw Error('catalog_unavailable');
         const currentModel=select.value;
         select.textContent='';
-        if(omni&&!reviewHost){
+        if(omni){
           const smart=el('optgroup',{label:'ROVOR task routing'});
-          smart.append(el('option',{value:AUTO_ROUTE,textContent:'✦ Smart routing · by task'}));
+          smart.append(el('option',{value:AUTO_ROUTE,textContent:reviewHost?'Smart · choose one eligible model':'✦ Smart routing · by task'}));
           select.append(smart);
         }
         const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free');
@@ -1201,9 +1211,9 @@
         const saved=localStorage.getItem(KEY+'_model_'+requestedSource);
         const selectedIntent=explicitHosted?workspaceRouteIntent:null;
         if(selectedIntent){select.value=models.includes(selectedIntent)?selectedIntent:'';if(select.value)workspaceRouteIntent=null;}
-        else if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE&&!reviewHost)))select.value=currentModel;
-        else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE&&!reviewHost)))select.value=preferred;
-        else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE&&!reviewHost)))select.value=saved;
+        else if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE)))select.value=currentModel;
+        else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE)))select.value=preferred;
+        else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE)))select.value=saved;
         else if(explicitHosted)select.value='';
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
@@ -1236,7 +1246,7 @@
       if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
-      return planRoutes(message,Array.from(select.options).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked});
+      return planRoutes(message,Array.from(select.options).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost});
     }
     function updatePlan(){
       const plan=currentPlan();
@@ -1390,7 +1400,7 @@
       if(platform==='omniroute'&&plan.routes.length>1)return askBoth(text,plan);
       const target=plan.routes[0],attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
-      const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=target;}
+      const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value===AUTO_ROUTE?AUTO_ROUTE:target;}
       history.push({role:'user',content:text});add('rvc-user',text);
       const active=sessions.find(s=>s.id===currentId);
       if(active?.title==='New conversation')active.title=text.replace(/\s+/g,' ').slice(0,55);

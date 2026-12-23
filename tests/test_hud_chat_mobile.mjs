@@ -255,6 +255,18 @@ test('named provider absent, all-nine fanout, or stale manual ID fails before su
   assert.equal(plan('Compare two approaches',routes).routes.length,1);
   assert.equal(plan('Compare two approaches',routes,'__rovor_smart_route__',{allowTeam:true}).routes.length,2);
 });
+test('native Smart is strictly one exact hosted route, does not mistake provider topics for fanout and honors explicit choice',()=>{
+ const plan=taskPlanner(),routes=['groq/openai/gpt-oss-20b','openrouter/qwen-coder:free','cloudflare-ai/@cf/zai-org/glm-4.7-flash'],auto='__rovor_smart_route__';
+ const smart=plan('Fix the Python code',routes,auto,{hosted:true,allowTeam:true});
+ assert.equal(smart.routes.length,1);assert(routes.includes(smart.routes[0]));
+ assert.equal(plan('Compare Groq and Gemini in my provider setup',routes,auto,{hosted:true}).routes.length,1);
+ assert.equal(plan('Use Groq to improve the HUD',routes,auto,{hosted:true}).routes[0],routes[0]);
+ assert.match(plan('Use Gemini to fix the code',routes,auto,{hosted:true}).error,/gemini.*no advertised/i);
+ assert.equal(plan('Ask Groq and OpenRouter',routes,auto,{hosted:true,allowTeam:true}).routes.length,0);
+ assert.equal(plan('Use all nine providers',routes,auto,{hosted:true}).routes.length,0);
+ assert.equal(plan('Fix the code',routes,routes[2],{hosted:true}).routes[0],routes[2]);
+ assert.match(plan('Fix the code',[],auto,{hosted:true}).error,/hosted model/);
+});
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
   assert.equal(plan('Ask Groq',[]).routes.length,0);
