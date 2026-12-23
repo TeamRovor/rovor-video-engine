@@ -65,6 +65,13 @@ async function main(){
       return respond(res,{source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:file,commit:'a'.repeat(40),text:sourceText,truncated:false,sha256:sourceDigest,bytes:Buffer.byteLength(sourceText),fetched_live:false,can_write:false,mac_required:false});
     }
     if(route==='/fixture-github/feed')return respond(res,[]);
+    if(route==='/api/hud/tools/reports'){
+      const items=[['website',websiteReceipt],['search-discovery',discoveryReceipt]].filter(x=>x[1]).map(([kind,receipt],i)=>{
+        const id=i?'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb':'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',digest='a'.repeat(64);
+        return {id,kind,actor:receipt.actor||'owner',finished_at:receipt.finished_at,bytes:JSON.stringify(receipt.result).length,sha256:digest,href:'/api/hud/tools/report/'+kind+'/'+id+'/'+digest};
+      });
+      return respond(res,{source:'private_d1_tool_reports',items,more:false,unreadable:0});
+    }
     if(route==='/api/hud/tools/search-discovery')return respond(res,{source:'rovor_search_discovery_receipts',receipt:discoveryReceipt,in_progress:false});
     if(route==='/api/hud/owner/search-discovery-audit'&&req.method==='POST'){
       discoveryAudits++;const at=Date.now();
@@ -493,6 +500,10 @@ async function main(){
 
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'website receipt overflow '+width);
+    await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Open saved website reports").click();return true');
+    await waitFor(()=>evaluate('return document.querySelectorAll("[data-tool-report=true]").length===2'),'two actual saved fixture reports linked from Files');
+    assert(await evaluate('return [...document.querySelectorAll("[data-tool-report=true]")].every(a=>a.hasAttribute("download")&&a.pathname.startsWith("/api/hud/tools/report/"))'));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'report library responsive');
     assert.equal(submits,0,'website tool must never submit inference');
     assert.equal(submits,0,'read-only activity must never dispatch');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
