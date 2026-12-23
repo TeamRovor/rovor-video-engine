@@ -20,7 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
-let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0;
+let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0,cancelFixture=null,cancelWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
@@ -109,11 +109,19 @@ async function main(){
       websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
+    if(route==='/api/hud/owner/omniroute-provider'){
+      assert.equal(req.method,'POST');let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);
+      assert.equal(b.provider,'mistral');assert.equal(b.expected_paused_at,providerPauseAt);
+      if(b.action==='pause'){assert.equal(b.confirm,'pause_one_hosted_provider');providerPauseAt=Date.now();}
+      else{assert.equal(b.action,'resume');assert.equal(b.confirm,'resume_one_hosted_provider');providerPauseAt=null;}
+      providerPauseWrites++;return respond(res,{source:'private_hosted_provider_pause',provider:b.provider,paused_at:providerPauseAt,model_call_started:false,global_stop_changed:false,connection_changed:false});
+    }
     if(route==='/api/hud/omniroute/route-admission'){
       const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>{
-        if(provider==='openrouter'||provider==='mistral')return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:0,last_output_at:null};
-        if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown',output_count_30d:1,last_output_at:at-1000};
-        return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null};
+        if(provider==='mistral'&&providerPauseAt!==null)return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'owner_paused',output_count_30d:0,last_output_at:null,owner_paused_at:providerPauseAt};
+        if(provider==='openrouter'||provider==='mistral')return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:0,last_output_at:null,owner_paused_at:null};
+        if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown',output_count_30d:1,last_output_at:at-1000,owner_paused_at:null};
+        return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null};
       });
       return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers});
     }
@@ -258,13 +266,13 @@ async function main(){
       return res.end(home.replace('</head>','<style>'+css+'</style></head>'));
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
-    if(route==='/api/hud/chat/ready'){readinessRequests++;routeCatalogStale=false;return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()}:{source:'omniroute_outbound_bridge'})});}
+    if(route==='/api/hud/chat/ready'){readinessRequests++;routeCatalogStale=false;return respond(res,{online:true,models:providerPauseAt===null?[model,otherModel]:[model],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()}:{source:'omniroute_outbound_bridge'})});}
     if(route==='/api/hud/chat/edit-options')return respond(res,{source:'rovor_hud_css_edit',configured:true,areas:[{id:'header',label:'Mobile panel headers'}],draft_only:true});
     if(route==='/api/hud/chat/edit-preview'){let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{area:'header'});return respond(res,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,snippet:editFixtureSource,start_line:1,end_line:3,github_written:false,provider_called:false});}
     if(route==='/api/hud/chat/edit-queue'){let raw='';for await(const part of req)raw+=part.toString();editPayload=JSON.parse(raw);editQueues++;return respond(res,{state:'queued',job_id:editFixtureId,snippet_sha256:editFixtureHash,github_written:false,route_policy:'hosted_verified_free'},202);}
     if(route==='/api/hud/chat/edit-history')return respond(res,{source:'rovor_hud_css_edit_history',draft_only:true,more:false,items:editQueues?[{id:editFixtureId,area:'header',label:'Mobile panel headers',authorized_at:Date.now()-1000,state:'queued',patch_state:null,cancelled:false}]:[]});
     if(route==='/api/hud/chat/edit-status/'+editFixtureId)return respond(res,{id:editFixtureId,source:'rovor_hud_css_edit',state:'queued',draft_only:true});
-    if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()-(routeCatalogStale?60000:0)}:{source:'omniroute_outbound_bridge'})});
+    if(route==='/api/hud/chat/models')return respond(res,{online:true,models:providerPauseAt===null?[model,otherModel]:[model],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()-(routeCatalogStale?60000:0)}:{source:'omniroute_outbound_bridge'})});
     if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-auto-free','gemini-fixture'],verified_model_count:geminiVerified?1:0,model_evidence:[{model:'gemini-fixture',verification:geminiVerified?'verified_recent_reply':'listed_unverified'}]});
     if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
     if(route==='/api/chat/models')return respond(res,{models:['@cf/meta/llama-3.1-8b-instruct','@cf/google/gemma-3-12b-it','@cf/mistralai/mistral-small-3.1-24b-instruct','groq/openai/gpt-oss-20b']});
@@ -618,6 +626,19 @@ async function main(){
       assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=cooldown]")].some(x=>x.textContent.includes("Groq")&&x.textContent.includes("cooldown until"))'));
       assert(await evaluate('return document.querySelector(".rw-connection-admission [data-provider-state=cooldown] .rw-provider-output").textContent.includes("1 verified $0 employee output in 30d")'));
       assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=no_current_free_policy]")].some(x=>x.textContent.includes("Gemini"))'));
+      await waitFor(()=>evaluate('return document.querySelector("[data-provider-pause=mistral]")?.textContent==="Pause"'),'owner hosted provider control ready');
+      await evaluate('document.querySelector("[data-provider-pause=mistral]").click();return true');
+      assert.equal(providerPauseWrites,0,'arming provider control never changes routes');
+      assert.equal(await evaluate('return document.querySelector("[data-provider-pause=mistral]").textContent'),"Confirm pause");
+      await evaluate('document.querySelector("[data-provider-pause=mistral]").click();return true');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-provider-state=owner_paused]")].some(x=>x.textContent.includes("Mistral"))&&document.querySelector("[data-provider-pause=mistral]")?.textContent==="Resume"&&!document.querySelector("[data-provider-pause=mistral]").disabled'),'owner pause independently read back');
+      assert.equal(providerPauseWrites,1);assert.equal(submits,0);
+      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===1'),'paused model removed from selectable catalog');
+      await evaluate('document.querySelector("[data-provider-pause=mistral]").click();document.querySelector("[data-provider-pause=mistral]").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[data-provider-pause=mistral]")?.textContent==="Pause"&&!document.querySelector("[data-provider-pause=mistral]").disabled'),'resume confirmed');
+      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'resume restores verified selectable fixture route only');
+      assert.equal(providerPauseWrites,2);assert.equal(submits,0);
+
       await evaluate('document.querySelector(".rw-connection-admission").open=false;return true');
     }
 

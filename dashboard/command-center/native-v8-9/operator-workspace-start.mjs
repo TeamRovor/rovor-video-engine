@@ -67,6 +67,11 @@ function start(){
    },
    readChatRoutes:signal=>read('/api/hud/chat/models',signal),
    readRouteAdmission:signal=>read('/api/hud/omniroute/route-admission',signal),
+   changeProviderPause:async(data,signal)=>{
+    const r=await fetch('/api/hud/owner/omniroute-provider',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    const v=await r.json();if(!r.ok)throw Error(v.error||'provider_state_unconfirmed');return v;
+   },
    requestChatRoutes:async signal=>{
     const r=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}',signal});
     if(!r.ok)throw Error('hosted_route_check_unavailable');return r.json();

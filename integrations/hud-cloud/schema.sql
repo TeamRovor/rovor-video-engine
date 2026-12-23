@@ -365,6 +365,13 @@ CREATE TABLE IF NOT EXISTS hud_omni_model_catalog_parts (
  provider TEXT NOT NULL,part INTEGER NOT NULL,observed_at INTEGER NOT NULL,report TEXT NOT NULL,PRIMARY KEY(provider,part)
 );
 
+-- Explicit owner provider-level dispatch holds, separate from global STOP,
+-- native OmniRoute connection credentials, rate-limit holds and free policies.
+CREATE TABLE IF NOT EXISTS hud_hosted_provider_pauses (
+ provider TEXT PRIMARY KEY CHECK(provider IN ('gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface')),
+ paused_at INTEGER NOT NULL CHECK(paused_at>0)
+);
+
 -- Private Railway claims use the canonical employee job ID, and never reset it.
 CREATE TABLE IF NOT EXISTS hud_hosted_workforce_claims (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),

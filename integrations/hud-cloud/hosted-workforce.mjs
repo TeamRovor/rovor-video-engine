@@ -17,6 +17,43 @@ const DAY=86400000, MAX_DAILY=24, LEASE=120000;
 // alone cannot attest a free account or production terms.
 const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
 const COOLDOWN_MS=120000;
+async function pausedProviders(db){
+ const rows=(await db.prepare('SELECT provider,paused_at FROM hud_hosted_provider_pauses').all()).results||[];
+ if(rows.length>PROVIDERS.size||rows.some(r=>!PROVIDERS.has(r.provider)||!Number.isSafeInteger(r.paused_at)||r.paused_at<1))throw Error('provider_pause_invalid');
+ return new Map(rows.map(r=>[r.provider,r.paused_at]));
+}
+// This owner action only excludes one provider from future hosted jobs.
+// An existing exact queued chat, running or uncertain claim blocks a pause.
+// The atomic claim/intake predicates ensure a simultaneous dispatch cannot
+// slip between this check and the durable hold. Resume never overrides STOP,
+// price proof, account binding, route cooldown or human authorization.
+export async function changeHostedProviderPause(env,body,now=Date.now()){
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).sort().join(',')!=='action,confirm,expected_paused_at,provider'||
+  !PROVIDERS.has(body.provider)||!Number.isSafeInteger(now)||now<1||
+  !((body.action==='pause'&&body.confirm==='pause_one_hosted_provider'&&body.expected_paused_at===null)||
+    (body.action==='resume'&&body.confirm==='resume_one_hosted_provider'&&Number.isSafeInteger(body.expected_paused_at)&&body.expected_paused_at>0)))
+  return value(400,{error:'explicit_provider_pause_required'});
+ try{
+  const db=env.DB;if(!await bootstrapMode(db))return value(404,{error:'hosted_admission_unavailable'});
+  let r;
+  if(body.action==='pause'){
+   r=await db.prepare(`INSERT INTO hud_hosted_provider_pauses(provider,paused_at)
+    SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+      WHERE c.provider=? AND j.state IN ('running','uncertain'))
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running')
+      AND (provider=? OR substr(model,1,instr(model,'/')-1)=?)) ON CONFLICT DO NOTHING`)
+    .bind(body.provider,now,body.provider,body.provider,body.provider,body.provider).run();
+  }else r=await db.prepare('DELETE FROM hud_hosted_provider_pauses WHERE provider=? AND paused_at=?')
+   .bind(body.provider,body.expected_paused_at).run();
+  if(r.meta?.changes!==1)return value(409,{error:'provider_busy_or_state_changed'});
+  const current=(await pausedProviders(db)).get(body.provider)??null;
+  if(current!==(body.action==='pause'?now:null))return value(409,{error:'provider_state_unconfirmed'});
+  return value(200,{source:'private_hosted_provider_pause',provider:body.provider,paused_at:current,
+   model_call_started:false,global_stop_changed:false,connection_changed:false});
+ }catch{return value(503,{error:'provider_state_unconfirmed'});}
+}
+
 const value=(status,body)=>({status,body});
 const n=x=>Number.isSafeInteger(x)&&x>=0;
 const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),v=>v.toString(16).padStart(2,'0')).join('');
@@ -56,7 +93,7 @@ async function effectivePolicies(env,now){
  return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...other];
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
- const eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now));
+ const paused=await pausedProviders(db),eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now)).filter(p=>!paused.has(p.provider));
  const rows=(await db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()).results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
@@ -86,13 +123,13 @@ export async function hostedDemand(db,now){
  }catch{return null;}
 }
 export async function policyResponse(env,now=Date.now()){
- const routes=await effectivePolicies(env,now);
+ const paused=await pausedProviders(env.DB),routes=(await effectivePolicies(env,now)).filter(p=>!paused.has(p.provider));
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all()).results||[]:[];
  const active=await bootstrapMode(env.DB),enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active,open=await gate(env.DB);
  const work=active&&enabled&&open?await hostedDemand(env.DB,now):null,chat=active&&enabled&&open?await hostedChatDemand(env.DB,now):false;
  return value(200,{enabled,routes,stop_open:open,
-  ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
-  ...(active&&open&&geminiConfigured(env)&&!routes.some(r=>r.route===GEMINI_ROUTE)&&(work==='pending'||chat)?{bind_gemini:true}:{}),
+  ...(active&&open&&!paused.has('groq')&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
+  ...(active&&open&&!paused.has('gemini')&&geminiConfigured(env)&&!routes.some(r=>r.route===GEMINI_ROUTE)&&(work==='pending'||chat)?{bind_gemini:true}:{}),
   ...(active&&enabled&&open?{work_demand:work,chat_demand:chat}:{chat_demand:false})});
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key
@@ -100,7 +137,7 @@ export async function policyResponse(env,now=Date.now()){
 export async function hostedRouteAdmissionSummary(env,now=Date.now()){
  try{
   if(!await bootstrapMode(env.DB))return value(404,{error:'hosted_admission_unavailable'});
-  const open=await gate(env.DB),routes=await effectivePolicies(env,now),catalog=await hostedChatCatalog(env.DB,now);
+  const open=await gate(env.DB),routes=await effectivePolicies(env,now),paused=await pausedProviders(env.DB),catalog=await hostedChatCatalog(env.DB,now);
   if(!Array.isArray(routes)||routes.length>100)return value(503,{error:'hosted_admission_unavailable'});
   const catalogAt=open&&n(catalog.last_seen_at)&&catalog.last_seen_at<=now&&now-catalog.last_seen_at<=45000?catalog.last_seen_at:null;
   const advertised=new Set(catalogAt===null?[]:catalog.models);
@@ -126,12 +163,12 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
    const matched=policies.map(p=>({route:p.route,until:rows.filter(r=>r.connection_id===p.connection_id||r.route===p.route)
     .reduce((latest,r)=>n(r.cooldown_until)?Math.max(latest,r.cooldown_until):latest,0)}));
    const held=matched.filter(p=>p.until>now),available=matched.filter(p=>p.until<=now);
-   const selectable=catalogAt===null?null:available.filter(p=>advertised.has(p.route)).length;
+   const pausedAt=paused.get(provider)??null,selectable=catalogAt===null?null:pausedAt!==null?0:available.filter(p=>advertised.has(p.route)).length;
    const retry=held.length?Math.min(...held.map(p=>p.until)):null;
-   const state=!open?'stopped':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
+   const state=!open?'stopped':pausedAt!==null?'owner_paused':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state,output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null};
+    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null};
   });
   return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}
@@ -184,10 +221,11 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE (r.cooldown_until>? OR r.job_id=?)
        AND (r.connection_id=? OR r.route=? OR (r.job_id=? AND r.provider=?)))`)
-     .bind(now,id,now,now-DAY,now-DAY,MAX_DAILY,id,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
+     .bind(now,id,now,now-DAY,now-DAY,MAX_DAILY,id,p.provider,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
@@ -220,6 +258,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL AND expires_at>?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses p WHERE p.provider=hud_hosted_workforce_claims.provider)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND (job_id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
@@ -262,9 +301,10 @@ export async function retryHosted(env,body,now=Date.now()){
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND changes()=1
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`)
-    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,MAX_DAILY,next.connection_id,now,c.job_id):null;
+    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,MAX_DAILY,next.provider,next.connection_id,now,c.job_id):null;
   const mark=next?db.prepare(`UPDATE hud_hosted_workforce_rejections SET rerouted=1 WHERE job_id=? AND route=? AND changes()=1`).bind(c.job_id,c.route):null;
   const finish=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='chat_rate_limited'
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=?)
