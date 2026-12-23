@@ -63,7 +63,7 @@ test('Archived full-popup remains explicit; home preview now reads current authe
   assert.match(popup,/function mountPreview\(container,openDetails\)/);
   assert.match(popup,/historical owner-shared report, not current activity/);
   assert.match(popup,/timeZoneName:'short'/);
-  assert.match(popup,/fetch\('\/api\/hud\/omniroute\/hosted-usage'/);
+  assert.match(popup,/fetch\('\/api\/hud\/omniroute\/hosted-usage\?view=summary'/);
   assert.match(popup,/credentials:'same-origin',cache:'no-store'/);
   assert.match(popup,/REQUEST LOG ≠ QUOTA OR VERIFIED MODEL ADMISSION/);
   assert.match(popup,/data-wl-compact-provider/);
@@ -231,7 +231,7 @@ test('private home reads cloud only, displays dated partial allowance, opens exa
   vm.runInNewContext(popup,sandbox);
   sandbox.window.ROVOR_WORKLOAD.mountPreview(host,()=>{throw Error('private provider must navigate to hosted report')});
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(requests.length,1);assert.equal(requests[0].url,'/api/hud/omniroute/hosted-usage');
+  assert.equal(requests.length,1);assert.equal(requests[0].url,'/api/hud/omniroute/hosted-usage?view=summary');
   assert.equal(requests[0].options.credentials,'same-origin');
   assert.match(host.child.innerHTML,/SAVED CLOUD READ · DATED · 1 \/ 9/);
   assert.match(host.child.innerHTML,/3 LOGGED CALLS/);

@@ -144,10 +144,10 @@ async function main(){
       return respond(res,{source:'cloudflare_site_catalog_bridge',mac_required:false,providers});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
-      const at=Date.now();
+      const at=Date.now(),summary=new URL(req.url,'http://127.0.0.1').searchParams.get('view')==='summary';
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
        connection_checks_excluded:true,observed_at:at,connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:at+3600000,currency:null}]}],
-       model_details:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
+       ...(summary?{detail_mode:'summary'}:{}),model_details:summary?[]:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
     if(route==='/api/hud/tools/concept-images')return respond(res,{source:'private_d1_concept_images',observed_at:Date.now(),items:fixtureConcepts,next:null,saved_count:fixtureConcepts.length,saved_limit:100,attempts_rolling_day:fixtureConcepts.length,attempt_limit:12,hold_until:0,stop_open:conceptEnabled});
@@ -426,6 +426,8 @@ async function main(){
     await waitFor(()=>evaluate('return document.body.classList.contains("rw-active") && document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'native workspace ledger '+width);
     await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
+    assert(await evaluate('return performance.getEntriesByType("resource").some(e=>e.name.endsWith("/api/hud/omniroute/hosted-usage?view=summary"))&&!performance.getEntriesByType("resource").some(e=>e.name.endsWith("/api/hud/omniroute/hosted-usage"))'),'overview reads summary only, no full model list');
+
     assert(await evaluate('performance.setResourceTimingBufferSize(2000);return !document.querySelector(".rw-local-video")&&!document.querySelector(".rw-audio-tool")&&!["image","audio","video"].some(m=>performance.getEntriesByType("resource").some(e=>e.name.endsWith("studio-"+m+".mjs")))'),'local media modules are absent from initial owner workspace');
 
     if(width===320){
@@ -638,6 +640,8 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state")?.textContent.includes("Dispatch enabled")'),'authorize fixture only for readonly catalogue');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
+    await waitFor(()=>evaluate('return performance.getEntriesByType("resource").some(e=>e.name.endsWith("/api/hud/omniroute/hosted-usage"))'),'Connection Center requests full model detail on demand');
+
       await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'opening Network refreshes stale catalogue once');
       assert.equal(readinessRequests,beforeStale+1,'one automatic readiness request on stale entry');
       assert.equal(submits,0,'opening Connection Center cannot invoke inference');

@@ -33,7 +33,7 @@ function start(){
  }):null;
  try{
   controller=mountOperatorWorkspace(host,{
-   readHostedUsage:signal=>read('/api/hud/omniroute/hosted-usage',signal),
+   readHostedUsage:(signal,detail=true)=>read('/api/hud/omniroute/hosted-usage'+(detail?'':'?view=summary'),signal),
    readDirectCatalog:signal=>read('/api/hud/provider-catalogs',signal),
    refreshHostedUsage:async signal=>{
     const r=await fetch('/api/hud/owner/omniroute-usage',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'manual',headers:{Accept:'application/json','Content-Type':'application/json'},body:'{}',signal});

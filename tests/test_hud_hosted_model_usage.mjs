@@ -112,6 +112,11 @@ test('only same observation and provider model details persist through the exist
  assert.equal((await send({action:'hosted-models',data:{...data,usage:{coverage:'complete',models:[]}}})).status,422);
  assert.equal((await send({action:'hosted-models',data})).status,204);
  const result=await hostedUsageSnapshot(db,NOW);assert.equal(result.model_details.length,1);assert.equal(result.model_details[0].usage.models.length,2);
+ let summaryReads=0;
+ const summary=await hostedUsageSnapshot({...db,prepare(q){summaryReads++;assert(!q.includes('hud_omni_models')&&!q.includes('hud_omni_model_catalog_parts'));return db.prepare(q);}},NOW,false);
+ assert.equal(summaryReads,1);assert.equal(summary.detail_mode,'summary');assert.deepEqual(summary.model_details,[]);
+ assert.deepEqual(summary.providers,result.providers);assert.equal(summary.observed_at,result.observed_at);
+
  assert.doesNotMatch(JSON.stringify(result),/not-for-export|internal-id/);
  const html=await (await usageScreen(db,null,NOW,'cloud')).text();
  assert.match(html,/model-a-high/);assert.match(html,/gr\/model-a/);assert.match(html,/Per-model allowance unknown/);
