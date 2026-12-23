@@ -803,6 +803,19 @@ async function main(){
     await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'digest-checked inert text preview');
     assert(await evaluate('return !document.querySelector(".rw-file-preview script")'));
+    if(width===320){
+      await waitFor(()=>evaluate('return !document.querySelector(".rw-owner-create").hidden'),'owner private document ready for result copy');
+      await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(b=>b.textContent==="Edit private copy").click();return true');
+      assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document text\']").value'),fixtureFile);
+      assert(await evaluate('return document.querySelector("[aria-label=\'New private document filename\']").value.startsWith("rovor-deliverable-")'));
+      assert.equal(fixtureOwnerDocs.size,0,'editing result does not write or send');
+      await evaluate('const t=document.querySelector("[aria-label=\'New private document text\']");t.value+="\\nMy edited copy";t.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector(".rw-owner-create form").requestSubmit();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll("[data-owner-document]").length===1'),'edited employee result saved privately');
+      assert.equal([...fixtureOwnerDocs.values()][0].original.toString('utf8'),fixtureFile+'\nMy edited copy');
+      await evaluate('document.querySelector("[data-owner-document] [data-remove-document]").click();document.querySelector("[data-owner-document] [data-remove-document]").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'fixture copy removed');
+      assert.equal(fixtureOwnerDocs.size,0);
+    }
     await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Next");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Older project 23")'),'keyset next page');

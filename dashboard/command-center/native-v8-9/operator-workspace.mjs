@@ -1491,7 +1491,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const fileNav=make(doc,'div','rw-actions'),previousFilePage=button(doc,'Previous',()=>{if(fileStack.length>1){fileStack.pop();void loadFiles();}}),nextFilePage=button(doc,'Next',()=>{if(filePage?.next){fileStack.push(filePage.next);void loadFiles();}}),refreshFiles=button(doc,'Refresh',()=>{fileStack=[null];void loadFiles();});
  fileNav.append(previousFilePage,nextFilePage,refreshFiles);previousFilePage.disabled=true;nextFilePage.disabled=true;
  const preview=group(doc,'ORIGINAL TEXT','Preview'),previewName=make(doc,'p','rw-source'),previewBody=make(doc,'pre','rw-file-preview'),previewClose=button(doc,'Close preview',()=>closePreview(true));
- previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewClose);preview.hidden=true;
+ const previewCopy=button(doc,'Edit private copy',()=>{if(!previewCopy.disabled&&ownerReady&&ownerCapacity&&preparePrivateTextFromChat(previewBody.textContent,'deliverable',previewCopy.dataset.job))ownerCreate.scrollIntoView({block:'nearest'});else previewName.textContent='Finish your current document or refresh private storage.';},'rw-button rw-primary');previewCopy.disabled=true;
+ previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewCopy,previewClose);preview.hidden=true;
  filePanel.append(fileSearch,fileMeta,fileRows,fileNav,preview);
  const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. Drive and TeraBox storage are not verified; no storage capacity is reported.');
  storage.append(button(doc,'Open saved image library',()=>navigate('creative')));files.append(filePanel,storage);
@@ -1549,16 +1550,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const docId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
  const docName=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
  const validDoc=x=>x&&docId.test(x.id)&&docName.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&/^[a-f0-9]{64}$/.test(x.sha256)&&Number.isSafeInteger(x.created_at)&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
- function preparePrivateTextFromChat(text,kind='response'){
+ function preparePrivateTextFromChat(text,kind='response',job=''){
   // User selected one completed response. Stage it in the existing private
   // document composer, but do not save or send anything automatically.
   if(typeof text!=='string'||!text.length||new TextEncoder().encode(text).length>16384||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
     ownerMutation||ownerTitle.value||ownerText.value)return false;
   const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
-  ownerTitle.value='rovor-'+(kind==='conversation'?'conversation':'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
-  ownerCreate.open=true;navigate('files');ownerFormState();
-  ownerNotice.textContent=(kind==='conversation'?'Conversation':'Response')+' ready to save. Nothing has been uploaded or shared.';
+  ownerTitle.value='rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):kind==='conversation'?'conversation':'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
+  ownerCreate.open=true;if(current!=='files')navigate('files');ownerFormState();
+  ownerNotice.textContent=(kind==='deliverable'?'Employee result':kind==='conversation'?'Conversation':'Response')+' ready to edit and save as a separate document. Original unchanged.';
   return true;
  }
  function ownerFormState(){
@@ -1666,7 +1667,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  let fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null;
  function closePreview(focus=false){
-  previewController?.abort();previewController=null;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
+  previewController?.abort();previewController=null;previewCopy.disabled=true;delete previewCopy.dataset.job;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
   if(focus&&previewTrigger?.isConnected)previewTrigger.focus({preventScroll:true});
   previewTrigger=null;
  }
@@ -1677,7 +1678,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const timer=win.setTimeout(()=>controller.abort(),10000);
   try{
    const text=await readArtifact(file.href,file.digest,controller.signal);
-   if(previewController===controller&&!destroyed){previewBody.textContent=text;previewBody.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});}
+   if(previewController===controller&&!destroyed){previewBody.textContent=text;previewCopy.dataset.job=file.id;previewCopy.disabled=new TextEncoder().encode(text).length>16384||!text.length;previewBody.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});}
   }catch{if(previewController===controller&&!destroyed)previewBody.textContent='The saved original could not be verified. Try again from the file list.';}
   finally{win.clearTimeout(timer);}
  }
