@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T07:06:45Z",
+      "updated_at": "2026-12-23T07:37:32Z",
       "next_update": "Keep immutable scoped retry ceiling, existing Mac-free host and STOP, no paid fallback. Await independent account evidence.",
-      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh, no demand or matched inference; exhausted scope must not replay. Runnable-job selector now skips only job-specific route exclusions and preserves blocked jobs without attempt consumption. Independent Cloudflare entitlement awaits owner confirmation.",
+      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh, no demand or matched inference; no replay exhausted scope. Web Studio can now inspect bounded public HTML language and mobile viewport declarations, with original saved report and project link workflow. Independent Cloudflare entitlement awaits owner confirmation.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6897,7 +6897,7 @@
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
         "product_scope_register": {
-          "revision": "2026-12-23-r10",
+          "revision": "2026-12-23-r11",
           "scope": "Owner-approved comprehensive ROVOR OS direction, including the detailed Organize AI Providers product vision. Implementation and live acceptance remain separate. One completed employee assignment is baseline functioning, not the end goal. Preserve all open features and do not replace the active task.",
           "roadmap": [
             {
@@ -6953,7 +6953,7 @@
                 [
                   "tools",
                   "Controlled tool executor independent of model provider",
-                  "partial; live deterministic public homepage inspection, reviewed versus pinned source fingerprint compare, and owner-only public robots/sitemap inspection with D1 receipt deployed. Actual external read returned 200 for both fixed documents; no model-driven tool execution yet. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified.",
+                  "partial; live deterministic public homepage inspection, reviewed versus pinned source fingerprint compare, and owner-only public robots/sitemap inspection with D1 receipt deployed. Actual external read returned 200 for both fixed documents; no model-driven tool execution yet. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified. Actual bounded static public homepage language and viewport-zoom evidence (07:34 UTC HTTP 200, declared language, no restriction observed in sampled complete head), not rendered or WCAG proof; owner-initiated original report remains available.",
                   "real tool result with permission, receipt, bounded timeout and STOP"
                 ],
                 [
@@ -6983,7 +6983,7 @@
                 [
                   "website",
                   "Actual website inspection, repository edits, previews, QA, Netlify owner-approved publishing and rollback",
-                  "partial; actual public home HTML read and search-discovery audit (robots and sitemap, one homepage location observed), private saved receipts and public source comparison. No full browser render, search indexing verification, automatic editing, publishing or rollback. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified. Owner can explicitly attach original saved website report references to projects and download exact bytes; private handoff includes those references. Production owner project not created artificially.",
+                  "partial; actual public home HTML read and search-discovery audit (robots and sitemap, one homepage location observed), private saved receipts and public source comparison. No full browser render, search indexing verification, automatic editing, publishing or rollback. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified. Owner can explicitly attach original saved website report references to projects and download exact bytes; private handoff includes those references. Production owner project not created artificially. Actual bounded static public homepage language and viewport-zoom evidence (07:34 UTC HTTP 200, declared language, no restriction observed in sampled complete head), not rendered or WCAG proof; owner-initiated original report remains available.",
                   "verified preview and approved release with rollback path"
                 ],
                 [
@@ -7359,6 +7359,23 @@
           "deploy_job": 158380057712,
           "observed_at": "2026-12-23T07:06:45Z",
           "proof": "Five exact PR workflows and protected deployment passed. Prior global policy could leave an older queued job with no eligible route blocking later independently runnable work. Server selects only jobs with at least one currently verified route not excluded by exact-job preceding rejection or global account hold, prioritizing existing review then timestamp order within runnable jobs. A blocked job stays queued with no attempt or lease. Direct Gemini selector, discovery freshness, STOP, single active job, retry and admission bounds unchanged; atomic pre-claim check remains. Uses documented D1 json_each parameterized array. 97 targeted local tests, including blocked first and runnable second, later first with independent route, and global cooldown, passed. Protected production 26 jobs, 13/24 attempts, no queue/running/review/fresh discovery; scoped three refusals/two requeues and other four recorded 429s unchanged, contact fresh, zero matched inference. No synthetic production jobs, route activation or replay."
+        },
+        "website_static_accessibility_20261223_0737": {
+          "pr": 587,
+          "merge": "2f52f9a6d9a0e65028cd2e4b3ba98c0576b42bb4",
+          "protected_run": 51277506039,
+          "deploy_job": 158397379764,
+          "observed_at": "2026-12-23T07:37:32Z",
+          "direct_cloud_probe": {
+            "observed_at": "2026-12-23T07:34:09.995Z",
+            "http_status": 200,
+            "final_url": "https://www.rovordigital.com/",
+            "sample_bytes": 524288,
+            "head_complete": true,
+            "language": "declared",
+            "viewport_zoom": "no_restriction_observed"
+          },
+          "proof": "Five exact PR workflows and protected production release success, responsive Chromium actionable warning fixture, 96 targeted local tests. Existing fixed public home inspection now observes static language declaration and viewport restriction, missing/ambiguous/incomplete explicitly distinguished, no extra external request or model, bounded HTML sample and original JSON export unchanged. Actual independent cloud probe of exact code returned evidence above; not full rendered accessibility/WCAG compliance, no owner audit fabricated. Protected actual existing original website report still downloadable and private; new fields will be saved only on subsequent real owner/authorized worker inspection. Actual D1 26 jobs, 13/24 attempts, zero queued/running/review/fresh discovery, scoped 3 refusals and 2 requeues and other four immutable refusals unchanged; contact fresh, no matched inference."
         }
       }
     }
