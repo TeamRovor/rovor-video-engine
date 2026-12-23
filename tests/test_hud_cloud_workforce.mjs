@@ -8,7 +8,7 @@ import {generateKeyPairSync} from 'node:crypto';
 import {intake,control,status,draft,review,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
 import worker,{handle} from '../integrations/hud-cloud/worker.mjs';
 import {verifyWorkforce} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
-import {planOwnerSelectedPilot,checkOperatorContext} from '../tools/cloud_gemini_workforce_control.mjs';
+import {queueHostedOnce,planOwnerSelectedPilot,checkOperatorContext} from '../tools/cloud_gemini_workforce_control.mjs';
 
 const now=Date.parse('2026-11-11T02:05:00.000Z');
 const model='gemini-3.5-flash-lite';
@@ -972,4 +972,21 @@ test('owner-private documents store exact original UTF-8 bytes, bound capacity, 
  assert.equal((await read(item.href)).status,404);assert.equal((await write(b)).status,409);
  assert.equal((await write({...b,id:crypto.randomUUID()})).status,201);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
+
+test('hosted_once submits one approved immutable assignment without touching the live schedule',async()=>{
+ const input={commit:'a'.repeat(40),taskId:'cloud-gemini-website-offer-pilot-20261110',revision:'v2',confirmed:true,
+  tasks:JSON.parse(readFileSync(new URL('../coordination/tasks.json',import.meta.url))),
+  routing:JSON.parse(readFileSync(new URL('../coordination/work-routing.json',import.meta.url))),
+  before:{source:'existing_cloudflare_hud_gemini_workforce',enabled:true,recurring_execution_authorized:true,
+   standing_plan:{active:true},hosted_presence:{contact_fresh:true},items:[],
+   start_readiness:{queue_clear:true,attempt_slot_available:true,review_slot_available:true}}};
+ const calls=[],send=async(path,{body})=>{calls.push(path);return {id:body.job.id,queued:true,duplicate:false};};
+ for(const change of [{confirmed:false},{revision:'v1'},{before:{...input.before,enabled:false}},
+  {before:{...input.before,hosted_presence:null}},{before:{...input.before,start_readiness:{queue_clear:false}}}])
+  await assert.rejects(queueHostedOnce({...input,...change},send));
+ assert.equal(calls.length,0);
+ const id=await queueHostedOnce(input,send);assert.match(id,/^gc-[a-f0-9]{48}$/);
+ input.before.items.push({id});await assert.rejects(queueHostedOnce(input,send),/existing_immutable_assignment/);
+ assert.deepEqual(calls,['/api/hud/workforce/intake']);
 });

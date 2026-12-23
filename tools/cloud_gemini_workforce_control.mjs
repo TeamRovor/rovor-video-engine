@@ -67,9 +67,27 @@ export async function checkOperatorContext(e){
   throw Error('independent_production_credential_missing');
  return true;
 }
+// A hosted assignment uses the existing ledger and private worker. This
+// operation never starts/stops a series or directly invokes any model.
+export async function queueHostedOnce({before,tasks,routing,commit,taskId,revision,confirmed},request){
+ if(confirmed!==true||!/^v(?:[2-9]|[1-9][0-9]+)$/.test(revision||''))throw Error('explicit_owner_approval_required');
+ if(before?.source!=='existing_cloudflare_hud_gemini_workforce'||before.enabled!==true||
+    before.recurring_execution_authorized!==true||before.standing_plan?.active!==true||
+    before.hosted_presence?.contact_fresh!==true)throw Error('active_hosted_worker_required');
+ const ready=before.start_readiness;
+ if(ready?.queue_clear!==true||ready.attempt_slot_available!==true||ready.review_slot_available!==true)
+  throw Error('hosted_queue_or_capacity_unavailable');
+ const job=await planOwnerSelectedPilot(tasks,routing,commit,taskId,revision);
+ if(before.items.some(row=>row.id===job.id))throw Error('existing_immutable_assignment');
+ const receipt=await request('/api/hud/workforce/intake',{method:'POST',write:true,
+  body:{approval:'trusted_canonical_owner_approval_v1',job,revision}});
+ if(receipt.id!==job.id||receipt.queued!==true||receipt.duplicate!==false)throw Error('hosted_intake_unconfirmed');
+ return job.id;
+}
+
 async function main(){
  await checkOperatorContext(process.env);
- if(!['status','pilot_once','enable_schedule','stop'].includes(operation))
+ if(!['status','pilot_once','hosted_once','enable_schedule','stop'].includes(operation))
   throw Error('unknown_owner_operation');
  if(operation==='status'){
   const data=await api('/api/hud/workforce/status');
@@ -94,6 +112,13 @@ async function main(){
  }
  const before=await api('/api/hud/workforce/status');
  if(before.source!=='existing_cloudflare_hud_gemini_workforce')throw Error('wrong_private_ledger');
+ if(operation==='hosted_once'){
+  const id=await queueHostedOnce({before,taskId,revision,confirmed:confirm,commit:sha,
+   tasks:JSON.parse(readFileSync('coordination/tasks.json','utf8')),
+   routing:JSON.parse(readFileSync('coordination/work-routing.json','utf8'))},api);
+  reporter('Queued hosted assignment '+id+'. Check the private ledger for the outcome.');
+  return;
+ }
  if(operation==='enable_schedule'){
   if(!confirm)throw Error('explicit_owner_approval_required');
   if(!before.items.some(x=>x.human_review==='passed'&&x.actual_model===MODEL))
