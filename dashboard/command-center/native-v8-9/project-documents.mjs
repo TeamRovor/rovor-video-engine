@@ -3,6 +3,12 @@ const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 const HASH=/^[a-f0-9]{64}$/;
 const valid=x=>x&&typeof x.id==='string'&&ID.test(x.id)&&typeof x.name==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i.test(x.name)&&
  typeof x.sha256==='string'&&HASH.test(x.sha256)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
+export const validOwnerDocument=x=>valid(x)&&Number.isSafeInteger(x.created_at);
+export function conversationArchiveFilename(text,stamp){
+ let title='';try{title=JSON.parse(text).title;}catch{}
+ const label=typeof title==='string'?title.replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40):'';
+ return 'rovor-conversation-'+(label?label+'-':'')+stamp+'.json';
+}
 export function mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerDocuments,canWrite}){
  const box=make(doc,'section','rw-project-assignments rw-project-documents'),rows=make(doc,'div','rw-project-rows'),notice=make(doc,'p','rw-source');notice.setAttribute('role','status');
  const select=make(doc,'select','rw-project-input');select.setAttribute('aria-label','Document to attach');select.hidden=true;

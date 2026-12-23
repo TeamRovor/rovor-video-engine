@@ -5,7 +5,7 @@ import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouter
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
-import {mountProjectDocumentLinks} from './project-documents.mjs';
+import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions} from './project-revisions.mjs';
 import {canonicalAssignmentEvidence,assignmentReadinessMessage} from './assignment-readiness.mjs';
@@ -499,11 +499,13 @@ export function workspaceSearchIssue(data,query,now=Date.now(),allowLegacy=false
    projectId(x.id)&&projectId(x.project_id)&&Object.hasOwn(KNOWLEDGE_KINDS,x.kind)&&
    projectText(x.title,100)&&x.title.trim()&&projectText(x.project_title,120)&&x.project_title.trim()&&observedTime(x.updated_at,now),
   jobs:x=>x&&typeof x.id==='string'&&activityId.test(x.id)&&projectText(x.title,180)&&x.title.trim()&&projectText(x.employee,50)&&x.employee.trim()&&['queued','running','uncertain','failed','needs_review'].includes(x.state)&&['not_recorded','passed','failed'].includes(x.human_review)&&observedTime(x.at,now)&&((x.file_sha===null&&x.file_bytes===null)||typeof x.file_sha==='string'&&activityHash.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000),
+  documents:x=>validOwnerDocument(x)&&Object.keys(x).sort().join(',')==='bytes,created_at,href,id,name,sha256'&&observedTime(x.created_at,now),
   employees:x=>projectText(x?.name,50)&&x.name.trim()&&numeric(x.recorded_jobs),
   images:x=>conceptItem(x,now)&&x.state==='saved',
   models:x=>x&&SEARCH_PROVIDERS.has(x.provider)&&typeof x.model==='string'&&/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(x.model)&&['catalog','logged'].includes(x.source)&&data.model_observed_at!==null
  };
  for(const [name,check] of Object.entries(checks)){
+  if(name==='documents'&&!Object.hasOwn(data,name))continue;
   if(name==='knowledge'&&!Object.hasOwn(data,name)){if(allowLegacy)continue;return 'knowledge_missing';}
   const group=data[name];if(!group||typeof group.more!=='boolean'||!Array.isArray(group.items)||group.items.length>8||
     (group.more&&group.items.length!==8)||group.items.some(x=>!check(x)||Object.hasOwn(x,'output')||Object.hasOwn(x,'content')||(name!=='images'&&Object.hasOwn(x,'prompt'))))return name;
@@ -1487,10 +1489,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,copyOwnerDocument,resumeOwnerChat,resumeNotice,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
  ownerForm.append(pickFile,saveOwnerFile);ownerFiles.append(ownerMeta,ownerRows,ownerPreview,ownerCreate,ownerForm,ownerRefresh,ownerNotice);files.insertBefore(ownerFiles,storage);
- let ownerCtl=null,ownerMutation=null,ownerReady=false,ownerCapacity=false,pendingOwnerFile=null,pendingOwnerText=null,removeArmed=null,ownerPreviewCtl=null,ownerPreviewTrigger=null,ownerPreviewId=null,ownerPreviewOriginal=null;
- const docId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+ let ownerCtl=null,ownerMutation=null,ownerReady=false,ownerCapacity=false,pendingOwnerFile=null,pendingOwnerText=null,removeArmed=null,ownerPreviewCtl=null,ownerPreviewTrigger=null,ownerPreviewId=null,ownerPreviewOriginal=null,ownerDocumentIntent=null;
  const docName=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
- const validDoc=x=>x&&docId.test(x.id)&&docName.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&/^[a-f0-9]{64}$/.test(x.sha256)&&Number.isSafeInteger(x.created_at)&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
+ const validDoc=validOwnerDocument;
  function preparePrivateTextFromChat(text,kind='response',job=''){
   // User selected one completed response. Stage it in the existing private
   // document composer, but do not save or send anything automatically.
@@ -1498,7 +1499,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
     ownerMutation||ownerTitle.value||ownerText.value)return false;
   const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
-  ownerTitle.value='rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):kind==='conversation'?'conversation':'response')+'-'+stamp+(kind==='conversation'?'.json':'.txt');ownerText.value=text;pendingOwnerText=null;
+  ownerTitle.value=kind==='conversation'?conversationArchiveFilename(text,stamp):'rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
   ownerCreate.open=true;if(current!=='files')navigate('files');ownerFormState();
   ownerNotice.textContent=kind==='conversation'?'Resumable chat archive ready to save. Open the saved file on another device and choose Resume in Ask AI.':(kind==='deliverable'?'Employee result':'Response')+' ready to edit and save as a separate document. Original unchanged.';
   return true;
@@ -1558,10 +1559,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  async function loadOwnerFiles(){
   if(destroyed||current!=='files'||ownerMutation)return;
   ownerCtl?.abort();ownerRows.replaceChildren();ownerReady=false;ownerFormState();ownerMeta.textContent='Reading owner documents…';
-  if(typeof readOwnerDocuments!=='function'){ownerMeta.textContent='Private document library unavailable.';return;}
+  if(typeof readOwnerDocuments!=='function'){ownerDocumentIntent=null;ownerMeta.textContent='Private document library unavailable.';return;}
   const ctl=new AbortController();ownerCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
-  try{const data=await readOwnerDocuments(ctl.signal);if(!destroyed&&ownerCtl===ctl&&current==='files')paintOwnerDocs(data);}
-  catch(err){if(!destroyed&&ownerCtl===ctl&&current==='files'){closeOwnerPreview();ownerMeta.textContent=err?.message==='owner_access_required'?'Existing owner access is required for these documents.':'Private document library unavailable.';}}
+  try{const data=await readOwnerDocuments(ctl.signal);if(!destroyed&&ownerCtl===ctl&&current==='files'){paintOwnerDocs(data);if(ownerDocumentIntent){const target=ownerDocumentIntent;ownerDocumentIntent=null;const match=data.items.find(x=>x.id===target.id&&x.sha256===target.sha256);if(match)void openOwnerPreview(match,null);else ownerNotice.textContent='This saved document is no longer available.';}}}
+  catch(err){if(!destroyed&&ownerCtl===ctl&&current==='files'){ownerDocumentIntent=null;closeOwnerPreview();ownerMeta.textContent=err?.message==='owner_access_required'?'Existing owner access is required for these documents.':'Private document library unavailable.';}}
   finally{win.clearTimeout(timer);if(ownerCtl===ctl)ownerCtl=null;}
  }
  ownerForm.addEventListener('submit',async e=>{
@@ -2373,7 +2374,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const findDialog=make(doc,'dialog','rw-spotlight');findDialog.setAttribute('aria-label','Find in ROVOR');
  const findHeader=make(doc,'div','rw-spot-head'),findInput=make(doc,'input','rw-spot-input');findInput.type='search';findInput.placeholder='Search ROVOR…';findInput.maxLength=80;findInput.setAttribute('aria-label','Search ROVOR records');
  const findClose=button(doc,'Close',()=>closeSearch(),'rw-button');findHeader.append(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'),findInput,findClose);
- const findHelp=make(doc,'p','rw-spot-help','Search project names, jobs, employee records, saved concepts and model listings. Private content is not searched.');
+ const findHelp=make(doc,'p','rw-spot-help','Find projects, notes, file names, jobs, images and models. File contents and chat history are not searched.');
  const findStatus=make(doc,'p','rw-source');findStatus.setAttribute('role','status');const findRows=make(doc,'div','rw-spot-results');
  findDialog.append(findHeader,findHelp,findStatus,findRows);root.append(findDialog);
  let findCtrl=null,findTimer=null,findReturn=null;
@@ -2404,12 +2405,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(data){
    add('Projects',data.projects.items.map(p=>searchResult(p.title,PROJECT_STAGES[p.stage]+' · '+time(p.updated_at),()=>{navigate('projects');void showProject(p.id);})),data.projects.more);
    add('Project knowledge',data.knowledge.items.map(n=>searchResult(n.title,KNOWLEDGE_KINDS[n.kind]+' · '+n.project_title+' · '+time(n.updated_at),()=>{navigate('projects');void showProject(n.project_id,false,n.id);})),data.knowledge.more);
+   if(data.documents)add('Private documents',data.documents.items.map(x=>searchResult(x.name,x.bytes.toLocaleString()+' B · '+time(x.created_at),()=>{if(ownerMutation){navigate('files');ownerNotice.textContent='Finish the current document operation first.';return;}ownerDocumentIntent=x;navigate('files');})),data.documents.more);
    add('Jobs & saved deliverables',data.jobs.items.map(j=>searchResult(j.title,j.employee+' · '+(j.state==='needs_review'?(j.human_review==='passed'?'Accepted':j.human_review==='failed'?'Rejected':'Saved draft'):j.state)+' · '+time(j.at),
      ()=>{win.location.assign('/workforce-review.html#job-'+j.id);},j.file_sha?{label:'File',action:()=>{fileSearch.value=j.id.slice(0,80);navigate('files');void openPreview({id:j.id,title:j.title,bytes:j.file_bytes,digest:j.file_sha,href:'/api/hud/workforce/artifact/'+j.id+'/'+j.file_sha},null);}}:null)),data.jobs.more);
    add('Employee records',data.employees.items.map(e=>searchResult(e.name,e.recorded_jobs+' recorded jobs · not active status',()=>{navigate('work');if(![...employeeSelect.options].some(x=>x.value===e.name)){const option=make(doc,'option','',e.name);option.value=e.name;employeeSelect.append(option);}employeeSelect.value=e.name;updateTimeline();})),data.employees.more);
    add('Saved images',data.images.items.map(x=>searchResult(x.prompt,x.width+' × '+x.height+' · '+time(x.finished_at),()=>{selectedConcept=x.id;navigate('creative');void showConcept(x);})),data.images.more);
    add('Hosted model records',data.models.items.map(x=>searchResult(x.model,x.provider+' · '+(x.source==='catalog'?'Saved catalog':'Recorded usage')+' · not eligibility',()=>{navigate('network');directory.open=true;atlas.select(x.provider==='cloudflare-ai'?'cloudflare':x.provider);atlas.openModels(x.model,x.source==='logged'?'logged':'catalog');void refresh();})),data.models.more);
-   const total=['projects','knowledge','jobs','employees','images','models'].reduce((n,k)=>n+data[k].items.length,0);
+   const total=['projects','knowledge','documents','jobs','employees','images','models'].reduce((n,k)=>n+(data[k]?.items.length??0),0);
    findStatus.textContent=(total?total+' private matches'+(data.model_observed_at?' · catalog read '+time(data.model_observed_at):' · no hosted model catalog reading'):'No matching private records'+(data.model_observed_at===null?' · no hosted model catalog reading':'')+'.')+(data.knowledge_available===false?' · Project knowledge search unavailable':'');
   }
   findRows.replaceChildren(...(sections.length?sections:[make(doc,'p','rw-muted',query?'No matching workspace or record.':'Type to find records.')]));
@@ -2450,7 +2452,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='website'&&id!=='website')websiteLink.clear();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
-  if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
+  if(current==='files'&&id!=='files'){ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];

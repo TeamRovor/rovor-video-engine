@@ -452,3 +452,12 @@ test('native workforce explains the actual rolling attempt cap rather than sugge
  const m=workforceEvidence(data,now);assert.deepEqual(m.attempts,{used:24,limit:24,nextAt:now+1});assert.equal(workforceNext(m).title,'Workforce attempt limit reached');assert.match(workforceNext(m).detail,/provider checks still apply/);
  const malformed=workforceEvidence({...data,admission:{...data.admission,earliest_rolling_slot_at:now-1}},now);assert.equal(malformed.attempts,undefined);assert.equal(workforceNext(malformed).title,'Tasks queued');
 });
+
+test('conversation archive default filename is searchable, bounded and always a valid private JSON name',async()=>{
+ const {conversationArchiveFilename,validOwnerDocument}=await import('../native-v8-9/project-documents.mjs');
+ const n=conversationArchiveFilename(JSON.stringify({title:'Website: owner plan / <script>🚀'}),'20261223221400');
+ assert.equal(n,'rovor-conversation-Website-owner-plan-script-20261223221400.json');
+ assert.match(conversationArchiveFilename(JSON.stringify({title:'x'.repeat(200)}),'20261223221400'),/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.json$/);
+ const id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',sha256='a'.repeat(64);
+ assert(validOwnerDocument({id,name:n,sha256,bytes:10,created_at:now,href:'/api/hud/owner/document/'+id+'/'+sha256}));
+});
