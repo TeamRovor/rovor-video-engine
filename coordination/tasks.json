@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T04:35:05Z",
-      "next_update": "Retain immutable retry ceiling, idle-aware demand and no paid fallback. Await independently verified entitlement.",
-      "next_action": "Establish independently verified current account-bound $0 commercial route and real hosted employee result/private chat. No queued/running/discovery demand; exhausted 429 scope must not replay. Cloudflare entitlement awaits explicit owner confirmation. Native Projects now exposes real shared task and full-file source comparison between pinned reviewed checkout and public main. Continue real scoped tool execution and workflow capability when independently possible; do not duplicate source pages or fabricate tasks.",
+      "updated_at": "2026-12-23T05:06:50Z",
+      "next_update": "Keep immutable scoped retry ceiling, existing Mac-free host and STOP, no paid fallback. Await independent account evidence.",
+      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh, no queued/running/fresh discoveries, exhausted 429 scope must not replay; Cloudflare entitlement awaits explicit owner confirmation. Web Studio now provides real deterministic owner-initiated search discovery checks of the public site with saved receipt; connect actual tool evidence to useful project/file workflow without adding external permissions or fabricating jobs.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6897,7 +6897,7 @@
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
         "product_scope_register": {
-          "revision": "2026-12-23-r5",
+          "revision": "2026-12-23-r6",
           "scope": "Owner-approved comprehensive ROVOR OS direction, including the detailed Organize AI Providers product vision. Implementation and live acceptance remain separate. One completed employee assignment is baseline functioning, not the end goal. Preserve all open features and do not replace the active task.",
           "roadmap": [
             {
@@ -6953,7 +6953,7 @@
                 [
                   "tools",
                   "Controlled tool executor independent of model provider",
-                  "partial; real read-only public website inspection and pinned reviewed checkout versus current public source SHA-256 comparison deployed with protected exact source validation. Model-driven tool execution remains unverified.",
+                  "partial; live deterministic public homepage inspection, reviewed versus pinned source fingerprint compare, and owner-only public robots/sitemap inspection with D1 receipt deployed. Actual external read returned 200 for both fixed documents; no model-driven tool execution yet.",
                   "real tool result with permission, receipt, bounded timeout and STOP"
                 ],
                 [
@@ -6983,7 +6983,7 @@
                 [
                   "website",
                   "Actual website inspection, repository edits, previews, QA, Netlify owner-approved publishing and rollback",
-                  "partial; actual private D1 inspection receipt: HTTP 200, title observed, full HTML head within bounded prefix; rendered-browser QA, preview, publishing and rollback unverified",
+                  "partial; actual public home HTML read and search-discovery audit (robots and sitemap, one homepage location observed), private saved receipts and public source comparison. No full browser render, search indexing verification, automatic editing, publishing or rollback.",
                   "verified preview and approved release with rollback path"
                 ],
                 [
@@ -7303,6 +7303,26 @@
           "deploy_job": 158300703982,
           "observed_at": "2026-12-23T04:35:05Z",
           "proof": "Four exact PR workflows and protected deployment success. Reviewed checkout snapshot now carries full-file SHA-256/byte count on fixed public tracked source; protected private exact CSS and operator-workspace fingerprints checked against deployment source, anonymous denied. Projects user-initiated compare pins current main and deployed checkout, bounded public raw file read with credentials omitted, exact digest and source links, 1800-character excerpt only. 95 local targeted tests, protected responsive Chromium fixture tested actual byte comparison with no model calls; actual pinned public CSS response hash matched Git checkout before merge. No repo writes from tool, no automatic sharing/publishing. Production actual D1 26 job records, 13/24 rolling attempts, 0 queue/running/review/fresh discovery, worker contact fresh, idle route proof not fresh, no matched native inference; three refusals/two requeues scoped job unchanged. No provider admission, paid call, owner mutation or new service."
+        },
+        "search_discovery_20261223_0506": {
+          "pr": 581,
+          "merge": "bcc807e3ddf0d4501cd88d0bbd0cc228ed3c022d",
+          "protected_run": 51252851374,
+          "deploy_job": 158316617423,
+          "observed_at": "2026-12-23T05:06:50Z",
+          "direct_cloud_probe": {
+            "observed_at": "2026-12-23T05:03:44Z",
+            "robots_http": 200,
+            "robots_bytes": 74,
+            "robots_declares_site_sitemap": true,
+            "robots_wildcard_agent": true,
+            "robots_root_disallow_directive_observed": false,
+            "sitemap_http": 200,
+            "sitemap_bytes": 172,
+            "sitemap_location_elements": 1,
+            "sitemap_homepage_listed": true
+          },
+          "proof": "Six exact PR workflows and protected deployment success. Native assets and new actual private search discovery receipt readback verified; anonymous access and reader attempt to run denied. Owner-only fixed public robots and sitemap reads, same-site same-path manual redirect, 64KiB per response, bounded timeout, atomic 15 minute lease and stored receipt. Actual direct cloud code probe returned both HTTP 200 and above observations, not a fabricated owner D1 audit. 130 local tests and protected Chromium responsive fixture. No crawling sitemap entries or search indexing submission; no full XML schema validation/robots policy evaluation, no model, external write or deployment. Production actual D1 26 jobs, 13/24 rolling attempts, no queue/running/review/fresh discovery, scoped refusals 3/requeues 2 unchanged, contact fresh, no matched native inference."
         }
       }
     }
