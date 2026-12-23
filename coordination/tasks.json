@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T00:15:38Z",
+      "updated_at": "2026-12-23T00:37:45Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
-      "next_action": "Continue verified $0 provider and actual hosted job activation, private chat provenance, and persistent project lifecycle on the authoritative native HUD. Existing protected Files index and read-only previews live; external storage full-text/asset lifecycle and provider capacity incomplete.",
+      "next_action": "Continue verified hard-free provider eligibility and actual hosted employee output; private chat provenance; native Creative Studio zero-cost concept image workflow. Projects now supports private owner plans, manual lifecycle, milestones, revision history and a verified existing deliverable link. No dispatch from plan creation.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6989,7 +6989,7 @@
                 [
                   "media",
                   "Image generation/editing (Pillow/ImageMagick), audio, video editing/FFmpeg, Remotion, Blender/3D, generation provider capability routing",
-                  "unverified",
+                  "unverified in production HUD; one anonymous $0 Classic SANA cloud integration probe decoded a watermarked 512px JPEG; no private project prompt or account, no production tool yet.",
                   "real media files and exact usage/cost, approved storage export; no device requirement"
                 ],
                 [
@@ -7036,7 +7036,7 @@
                 [
                   "projects",
                   "Business projects, milestones, priorities, deadlines, assignments and dependencies; objective feasibility, planning, execution, quality verification, owner review, delivery and knowledge retention as distinct lifecycle stages",
-                  "partial",
+                  "partial; private owner project library live with objective/next action, priority, manual stages and milestone checklist, immutable revisions and exact saved deliverable association; project assignment, dependencies, deadlines, feasibility, automated QA and delivery remain incomplete.",
                   "owner creates project and opens its delivered artifacts"
                 ],
                 [
@@ -7072,7 +7072,7 @@
                 [
                   "versioning",
                   "Project and artifact version history, revision workflow, recovery and export",
-                  "partial; saved original file retrieval checks immutable digest, real private file index; general artifact revision, restore and recovery unverified.",
+                  "partial; private D1 owner project append-only revisions and recent history, stale conflict refusal, digest-checked saved original download and file index live; general artifact revision/restore/recovery unverified.",
                   "retry/restore preserves original and passes digest"
                 ],
                 [
@@ -7198,6 +7198,20 @@
           "observed_at": "2026-12-23T00:15:38Z",
           "proof": "Protected private D1 artifact index and exact saved original byte digest verified; existing records present. Native workspace assets match checkout. Local SQLite and hosted Chromium verified literal metadata search, stable pagination past former 50-row recent snapshot, exact inert preview/download, reader auth and no content in listing, real stored byte counts. No new inference or publication. External cloud storage not connected; removed empty capacity gauges.",
           "remaining": "General cloud file upload, storage quota, file content search, version/recovery, tagging and project associations remain unverified. Existing artifacts do not establish a new hosted employee output."
+        },
+        "native_project_library_20261223_0037": {
+          "pr": 568,
+          "merge": "4db63549913b1c9b9330d88e85119304f2c9c781",
+          "protected_run": 51209790346,
+          "deploy_job": 158173770100,
+          "observed_at": "2026-12-23T00:37:45Z",
+          "proof": "Protected private project library authenticated readback, anonymous and reader mutation denied; exact native workspace assets verified. Hosted Chromium and local SQLite verified owner create/edit, append-only history, stale revision conflict, exact existing digest association, manual milestones and mobile/desktop readback. No synthetic owner project inserted in production, no model or dispatch.",
+          "remaining": "Project assignment/dependency scheduling, feasibility, automated QA, collaboration, actual delivery and general version/restore remain incomplete. Owner stage is manual, not employee proof. Existing hosted queue idle and no matched model receipts."
+        },
+        "creative_classic_candidate_20261223_0037": {
+          "source": "https://github.com/pollinations/pollinations/blob/main/gen.pollinations.ai/src/docs/quick-start.md",
+          "evidence": "Official Classic image route is unauthenticated, no account/payment, SANA, one image per 45 seconds per IP, <=768px area, watermark. One generic non-sensitive anonymous cloud integration probe returned HTTP 200 image/jpeg, x-cache MISS, x-auth-status unauthenticated, decoded 512x512 JPEG. Not production HUD, account-level allowance, employee inference or commercial release approval. Public prompts only with explicit per-request owner consent; no paid fallback.",
+          "limitations": "User-facing concept generation only, no claim of watermark-free or video/audio. Provider terms and specific output license need review before publication. Do not send confidential project data or route automatic employee prompts."
         }
       }
     }

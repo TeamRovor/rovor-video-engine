@@ -34,6 +34,12 @@ function start(){
     if(actual!==digest)throw Error('original digest mismatch');
     return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
    },
+   readProjects:(params,signal)=>read('/api/hud/projects'+(params.size?'?'+params.toString():''),signal),
+   saveProject:async(data,signal)=>{
+    const r=await fetch('/api/hud/projects',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    const value=await r.json();if(!r.ok)throw Error(value.error||'save_unconfirmed');return value;
+   },
    readWebsite:signal=>read('/api/hud/tools/website',signal),
    inspectWebsite:async signal=>{
     const r=await fetch('/api/hud/owner/website-inspect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});

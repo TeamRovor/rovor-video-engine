@@ -456,3 +456,22 @@ CREATE TABLE IF NOT EXISTS hud_hosted_runtime_sample(
  observed_at INTEGER NOT NULL,
  sample TEXT NOT NULL CHECK(json_valid(sample))
 );
+
+-- Private owner project plans, revisioned independently of execution receipts.
+CREATE TABLE IF NOT EXISTS hud_project_revisions (
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK(revision>0),
+  request_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  objective TEXT NOT NULL,
+  next_action TEXT NOT NULL,
+  priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')),
+  stage TEXT NOT NULL CHECK(stage IN ('draft','active','quality','review','closed')),
+  milestones TEXT NOT NULL,
+  artifact_id TEXT,
+  artifact_sha256 TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(id,revision),
+  UNIQUE(id,request_id),
+  CHECK((artifact_id IS NULL)=(artifact_sha256 IS NULL))
+);

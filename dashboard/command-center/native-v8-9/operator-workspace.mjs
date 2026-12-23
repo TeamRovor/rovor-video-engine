@@ -191,7 +191,24 @@ function time(value){return new Date(value).toLocaleString('en-US',{month:'short
 /** Only approved host controls can be supplied. Mount does GET readbacks on
  *  visible pages, with one bounded per-source read and no automatic gateway
  *  wake. Destroy cancels polls and pending requests. */
-export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+const PROJECT_STAGES={draft:'Draft',active:'Active',quality:'Quality check',review:'Owner review',closed:'Closed by owner'};
+const PROJECT_PRIORITIES={high:'High',normal:'Normal',low:'Low'};
+const projectId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+const projectText=(v,max)=>typeof v==='string'&&v.length<=max;
+const projectSummary=r=>r&&projectId(r.id)&&Number.isSafeInteger(r.revision)&&r.revision>0&&
+ projectText(r.title,120)&&r.title.trim()&&Object.hasOwn(PROJECT_STAGES,r.stage)&&Object.hasOwn(PROJECT_PRIORITIES,r.priority)&&Number.isSafeInteger(r.updated_at)&&r.updated_at>0&&Number.isSafeInteger(r.milestones_total)&&r.milestones_total>=0&&r.milestones_total<=8&&Number.isSafeInteger(r.milestones_done)&&r.milestones_done>=0&&r.milestones_done<=r.milestones_total;
+export function projectIndex(data,now=Date.now()){
+ if(data?.source!=='private_d1_project_library'||!observedTime(data.observed_at,now)||data.capacity!==100||
+ !Array.isArray(data.items)||data.items.length>100||data.items.some(x=>!projectSummary(x)||Object.keys(x).sort().join(',')!=='id,milestones_done,milestones_total,priority,revision,stage,title,updated_at'||x.updated_at>data.observed_at)||
+ new Set(data.items.map(x=>x.id)).size!==data.items.length)return null;
+ return data;
+}
+function projectDetails(p){
+ return projectSummary(p)&&projectText(p.objective,1200)&&p.objective.trim()&&projectText(p.next_action,400)&&
+ Array.isArray(p.milestones)&&p.milestones.length<=8&&p.milestones.every(m=>projectText(m?.title,180)&&m.title.trim()&&typeof m.done==='boolean')&&
+ (p.artifact===null||(p.artifact&&typeof p.artifact.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(p.artifact.id)&&typeof p.artifact.sha256==='string'&&/^[a-f0-9]{64}$/.test(p.artifact.sha256)));
+}
+export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,readProjects,saveProject,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readState,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -213,7 +230,7 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
  const content=make(doc,'div','rw-content');
  const titles={overview:['Command Center',''],
   ai:['AI Workspace',''],
-  projects:['Projects','Prepare a scoped assignment and follow the repository backlog.'],
+  projects:['Projects','Plan the work, track milestones and connect saved deliverables.'],
   files:['Files','Find and retrieve exact saved employee deliverables.'],
   creative:['Creative Studio','Image, audio, video and rendering tools.'],
   website:['Web Studio','Repository changes and website delivery.'],
@@ -294,9 +311,128 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
  const aiFallback=make(doc,'div','rw-ai-fallback');
  aiFallback.append(make(doc,'p','','The conversation workspace is unavailable.'),button(doc,'Open existing composer',()=>openAsk(),'rw-button rw-primary'));
  aiMount.append(aiFallback);aiShell.append(aiTop,aiMount);ai.append(aiShell);
- const projects=views.get('projects'),projectStart=group(doc,'NEW ASSIGNMENT','Create repository work','Prepare a bounded assignment using the existing worker approval process.');
+ const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Preparing a project does not dispatch an employee or publish a result. Use the approved assignment process separately.');
  projectStart.append(linked(doc,'Prepare assignment','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
- projects.append(projectStart);
+ const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Your plans are saved in the cloud, available on the phone or desktop. Status and milestones are your own decisions.');
+ const projectStatus=make(doc,'p','rw-source','Open Projects to load saved plans.');projectStatus.setAttribute('role','status');
+ const projectActions=make(doc,'div','rw-actions'),projectRows=make(doc,'div','rw-project-rows'),projectEdit=make(doc,'section','rw-project-editor');
+ const projectEditorTitle=make(doc,'h3','','Project brief'),projectForm=make(doc,'form','rw-project-form');
+ const projectNotice=make(doc,'p','rw-source');projectNotice.setAttribute('role','status');
+ const projectHistory=make(doc,'div','rw-source'),projectArtifact=make(doc,'div','rw-actions');
+ const projectFields=make(doc,'div','rw-project-fields');
+ function field(label,tag,max){
+  const wrap=make(doc,'label','rw-project-field',label),input=make(doc,tag,'rw-project-input');input.maxLength=max;input.setAttribute('aria-label',label);wrap.append(input);projectFields.append(wrap);return input;
+ }
+ const projectTitle=field('Project name','input',120);projectTitle.required=true;
+ const projectObjective=field('Objective','textarea',1200);projectObjective.required=true;projectObjective.rows=4;
+ const projectNext=field('Next action','textarea',400);projectNext.rows=2;
+ function projectSelect(label,entries){
+  const wrap=make(doc,'label','rw-project-field',label),input=make(doc,'select','rw-project-input');input.setAttribute('aria-label',label);
+  for(const [value,name] of Object.entries(entries)){const o=make(doc,'option','',name);o.value=value;input.append(o);}wrap.append(input);projectFields.append(wrap);return input;
+ }
+ const projectPriority=projectSelect('Priority',PROJECT_PRIORITIES),projectStage=projectSelect('Stage',PROJECT_STAGES);
+ const milestonesBox=make(doc,'div','rw-project-milestones'),milestonesList=make(doc,'div','rw-project-milestone-list'),milestoneAdd=button(doc,'Add milestone',()=>{addMilestone('',false);projectDirty=true;});
+ milestonesBox.append(make(doc,'h3','','Milestones'),milestonesList,milestoneAdd);
+ let projectCurrent=null,projectDirty=false,projectBusy=false,projectRead=null,projectArtifactRead=null,projectRequest=null;
+ function addMilestone(title,done){
+  if(milestonesList.children.length>=8)return;
+  const row=make(doc,'div','rw-project-milestone'),check=make(doc,'input');check.type='checkbox';check.checked=done;check.setAttribute('aria-label','Milestone done');
+  const name=make(doc,'input','rw-project-input');name.value=title;name.required=true;name.maxLength=180;name.setAttribute('aria-label','Milestone name');
+  const remove=button(doc,'Remove',()=>{row.remove();milestoneAdd.disabled=false;projectDirty=true;});
+  row.append(check,name,remove);milestonesList.append(row);milestoneAdd.disabled=milestonesList.children.length>=8;
+ }
+ const artifactLabel=make(doc,'p','rw-source','No saved deliverable linked.'),artifactPicker=make(doc,'select','rw-project-input');artifactPicker.setAttribute('aria-label','Choose saved deliverable');
+ artifactPicker.hidden=true;
+ const artifactSearch=make(doc,'input','rw-project-input');artifactSearch.type='search';artifactSearch.maxLength=80;artifactSearch.placeholder='Search saved deliverables';artifactSearch.setAttribute('aria-label','Find project deliverable');artifactSearch.hidden=true;
+ const artifactFind=button(doc,'Find deliverable',()=>{artifactSearch.hidden=false;void getProjectArtifacts();});
+ const artifactRemove=button(doc,'Unlink',()=>{projectCurrent.artifact=null;projectDirty=true;paintProjectArtifact();});
+ const artifactDownload=linked(doc,'Download linked file','#');artifactDownload.download='';
+ function paintProjectArtifact(){
+  const a=projectCurrent?.artifact;artifactLabel.textContent=a?'Linked saved output: '+a.id:'No saved deliverable linked.';
+  artifactRemove.hidden=!a;artifactDownload.hidden=!a;if(a)artifactDownload.href='/api/hud/workforce/artifact/'+a.id+'/'+a.sha256;
+ }
+ async function getProjectArtifacts(){
+  projectArtifactRead?.abort();const ctl=new AbortController();projectArtifactRead=ctl;
+  const timer=win.setTimeout(()=>ctl.abort(),10000),query=artifactSearch.value.trim();
+  try{
+   const data=artifactPage(await readFiles(new URLSearchParams(query?{q:query}:{}),ctl.signal),query,now());
+   if(projectArtifactRead!==ctl||destroyed)return;
+   if(!data)throw Error('index unavailable');
+   artifactPicker.replaceChildren();const blank=make(doc,'option','','Select a saved result');blank.value='';artifactPicker.append(blank);
+   for(const f of data.files){const o=make(doc,'option','',f.title+' · '+f.employee);o.value=f.id+'/'+f.digest;artifactPicker.append(o);}
+   artifactPicker.hidden=false;projectNotice.textContent=data.files.length?(data.next?'Showing first 24 results. Narrow your search.':'Choose a saved deliverable.'):'No matching saved deliverables.';
+  }catch{if(projectArtifactRead===ctl&&!destroyed)projectNotice.textContent='Saved deliverables are unavailable.';}
+  finally{win.clearTimeout(timer);}
+ }
+ artifactSearch.addEventListener('change',()=>void getProjectArtifacts());
+ artifactPicker.addEventListener('change',()=>{const [id,sha256]=artifactPicker.value.split('/');if(id&&sha256&&projectCurrent){projectCurrent.artifact={id,sha256};projectDirty=true;paintProjectArtifact();}});
+ projectArtifact.append(artifactFind,artifactSearch,artifactPicker,artifactRemove,artifactDownload);
+ const projectSave=make(doc,'button','rw-button rw-primary','Save project');projectSave.type='submit';
+ const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy)return;if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
+ const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
+ projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
+ projectEdit.append(projectEditorTitle,projectForm);projectEdit.hidden=true;
+ projectForm.addEventListener('input',()=>{projectDirty=true;});
+ function renderProject(p,history=[]){
+  projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;projectEdit.hidden=false;
+  projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
+  projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectStage.disabled=p.revision===0;projectPriority.value=p.priority;
+  milestonesList.replaceChildren();milestoneAdd.disabled=false;for(const m of p.milestones)addMilestone(m.title,m.done);
+  projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
+  projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
+  projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
+ }
+ function canSwitch(){if(projectBusy)return false;if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
+ function newProject(){
+  if(!canSwitch())return;projectRead?.abort();projectRead=null;
+  renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
+ }
+ async function showProject(id,force=false){
+  if(!force&&!canSwitch())return;projectRead?.abort();const ctl=new AbortController();projectRead=ctl;
+  projectStatus.textContent='Reading project…';const timer=win.setTimeout(()=>ctl.abort(),10000);
+  try{
+   const d=await readProjects(new URLSearchParams({id}),ctl.signal);
+   if(projectRead!==ctl||destroyed)return;
+   if(d?.source!=='private_d1_project_library'||!projectDetails(d.project)||d.project.id!==id||!Array.isArray(d.history)||d.history.length>12||d.history.some(x=>!Number.isSafeInteger(x.revision)||!Object.hasOwn(PROJECT_STAGES,x.stage)||!Number.isSafeInteger(x.updated_at)))throw Error('invalid project');
+   renderProject(d.project,d.history);projectStatus.textContent='Project loaded from private cloud.';projectTitle.focus({preventScroll:true});
+  }catch{if(projectRead===ctl&&!destroyed)projectStatus.textContent='Project unavailable. Try opening it again.';}
+  finally{win.clearTimeout(timer);}
+ }
+ let projectListController=null;
+ async function loadProjects(){
+  if(destroyed||typeof readProjects!=='function')return;projectListController?.abort();
+  const ctl=new AbortController();projectListController=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
+  projectStatus.textContent='Reading private project library…';
+  try{
+   const d=projectIndex(await readProjects(new URLSearchParams(),ctl.signal),now());
+   if(projectListController!==ctl||destroyed)return;if(!d)throw Error('invalid list');
+   projectStatus.textContent=d.items.length+' saved projects · '+d.capacity+' project limit';
+   projectRows.replaceChildren(...(d.items.length?d.items.map(p=>{
+    const b=button(doc,'',()=>void showProject(p.id),'rw-project-row');b.dataset.projectId=p.id;
+    const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',p.title),make(doc,'small','',PROJECT_PRIORITIES[p.priority]+' priority · '+(p.milestones_total?p.milestones_done+'/'+p.milestones_total+' milestones · ':'')+time(p.updated_at)));
+    b.append(name,make(doc,'span','rw-project-stage',PROJECT_STAGES[p.stage]),make(doc,'span','rw-project-chevron','›'));return b;
+   }):[make(doc,'p','rw-muted','No projects yet. Create one to begin.')]));
+  }catch{if(projectListController===ctl&&!destroyed){projectStatus.textContent='Private project library unavailable.';projectRows.replaceChildren();}}
+  finally{win.clearTimeout(timer);}
+ }
+ projectForm.addEventListener('submit',async event=>{
+  event.preventDefault();if(projectBusy||!projectCurrent||typeof saveProject!=='function')return;
+  const data={id:projectCurrent.id,base_revision:projectCurrent.revision,title:projectTitle.value.trim(),objective:projectObjective.value.trim(),next_action:projectNext.value.trim(),priority:projectPriority.value,stage:projectStage.value,
+   milestones:[...milestonesList.children].map(row=>({title:row.querySelector('input[type=text],input:not([type])').value.trim(),done:row.querySelector('input[type=checkbox]').checked})),artifact:projectCurrent.artifact};
+  const signature=JSON.stringify(data);
+  if(projectRequest?.signature!==signature)projectRequest={signature,id:win.crypto.randomUUID()};
+  projectBusy=true;const controls=[...projectForm.elements].map(x=>[x,x.disabled]);for(const [x] of controls)x.disabled=true;
+  projectNotice.textContent='Saving private project revision…';const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),10000);
+  try{
+   const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
+   if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1)throw Error('save_unconfirmed');
+   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}]);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
+  }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='owner_access_required'?'Sign in with your existing owner access to save projects.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
+  finally{win.clearTimeout(timer);projectBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;projectStage.disabled=projectCurrent?.revision===0;milestoneAdd.disabled=milestonesList.children.length>=8;}
+ });
+ const newProjectButton=button(doc,'New project',newProject,'rw-button rw-primary');newProjectButton.disabled=typeof saveProject!=='function';
+ projectActions.append(newProjectButton,button(doc,'Refresh',()=>void loadProjects()));
+ projectLibrary.append(projectActions,projectStatus,projectRows,projectEdit);projects.append(projectLibrary,projectStart);
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
  workCard.append(workLedger,workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
@@ -556,6 +692,7 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
    aiFallback.hidden=mounted;
   }
   if(id==='website')void loadWebsite();
+  if(id==='projects')void loadProjects();
   if(id==='files'){fileStack=[null];void loadFiles();}
  }
  function renderLedger(box,model){
@@ -630,6 +767,6 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

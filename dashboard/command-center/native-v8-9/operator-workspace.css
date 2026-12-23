@@ -349,3 +349,23 @@ body.rw-active #rvc[data-workspace=true] .rvc-provider-inspect{margin:0 10px}
 @media(max-width:480px){.rw-resource-grid{grid-template-columns:minmax(0,1fr)}.rw-resource-tile{padding:12px}}
 
 .rw-file-preview{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;padding:14px;border:1px solid var(--rw-line,#283b4c);border-radius:12px;font:13px/1.6 ui-monospace,monospace;color:inherit;background:rgba(0,0,0,.22)}
+
+/* Private project workspace: real owner plan, no simulated progress. */
+.rw-project-rows{display:grid;gap:3px}
+.rw-project-row{display:grid;grid-template-columns:minmax(0,1fr) auto 16px;gap:12px;align-items:center;text-align:left;width:100%;min-height:58px;background:#112131;border:1px solid #2d445c;border-radius:12px;padding:12px;color:inherit;cursor:pointer}
+.rw-project-row:hover,.rw-project-row:focus-visible{border-color:#85c7e9;background:#182e42}
+.rw-project-name{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.rw-project-name small,.rw-project-stage{font-size:12px;color:#a9c7dd}
+.rw-project-stage{border:1px solid #3c6176;border-radius:20px;padding:5px 9px;white-space:nowrap}
+.rw-project-chevron{color:#a3d9f1;font-size:21px}
+.rw-project-editor{border-top:1px solid #3c5268;padding-top:20px;display:grid;gap:14px;min-width:0}
+.rw-project-editor[hidden],.rw-project-form [hidden]{display:none!important}
+.rw-project-form,.rw-project-fields,.rw-project-milestones,.rw-project-milestone-list{display:grid;gap:13px;min-width:0}
+.rw-project-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+.rw-project-field{display:grid;gap:6px;font-size:13px;color:#c7dce8;min-width:0}
+.rw-project-field:nth-child(-n+3){grid-column:1/-1}
+.rw-project-input{width:100%;min-width:0;min-height:44px;font:inherit;font-size:16px;color:#f5faff;background:#0c1927;border:1px solid #45637c;border-radius:10px;padding:10px 12px;resize:vertical}
+.rw-project-input:focus-visible{outline:2px solid #a4e0ff;outline-offset:2px}
+.rw-project-milestone{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center}
+.rw-project-milestone input[type=checkbox]{width:28px;height:28px;justify-self:center;accent-color:#87d5ff}
+@media(max-width:520px){.rw-project-row{grid-template-columns:minmax(0,1fr) auto 10px;gap:7px}.rw-project-stage{font-size:10px;padding:4px 6px}.rw-project-fields{grid-template-columns:1fr}.rw-project-milestone{grid-template-columns:32px minmax(0,1fr) auto;gap:5px}.rw-project-milestone .rw-button{padding:8px}}
