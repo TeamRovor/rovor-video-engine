@@ -7691,6 +7691,14 @@
         "updated_at": "2026-12-23T09:36:20Z",
         "acceptance": "Reject redirects and use Workers-supported manual mode on the registered one-use ticket endpoint",
         "next_update": "After protected deploy and usage readback"
+      },
+      "provider_cards_claim": {
+        "participant": "Amar / Codex Connection Center",
+        "branch": "fix/connection-center-provider-cards-20261223",
+        "scope": "Provider availability section of operator-workspace.mjs and scoped CSS, provider summary tests",
+        "updated_at": "2026-12-23T23:45:05.084Z",
+        "acceptance": "Visible inventory, selectable routes, verified output and usage independently, mobile-safe controls",
+        "next_update": "After UI checks and release"
       }
     },
     {
