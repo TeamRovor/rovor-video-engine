@@ -967,9 +967,11 @@ async function main(){
   await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value="Native explicit test prompt";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   assert.equal(submits,3,'opening, selecting and typing native chat must not submit');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'native Send enabled');
+  const hotReadyRequests=readinessRequests;
   await evaluate('document.querySelector("#rvc form").requestSubmit();return true');
   await waitFor(()=>evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")||"[]")[0]?.history.some(x=>x.outcome==="pending"&&x.receipt)'),'durably remembered accepted hosted request');
   assert.equal(submits,4);
+  assert.equal(readinessRequests,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
   // Reload after the acknowledged submission. Only status GETs may recover it.
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
   await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'restored native workspace');

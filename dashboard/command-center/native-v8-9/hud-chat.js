@@ -1187,7 +1187,19 @@
         providerList.textContent='';
       }
     }
-    let loadEpoch=0,readySource=null,activeCatalogLoad=null,workspaceRouteIntent=null;
+    let loadEpoch=0,readySource=null,activeCatalogLoad=null,workspaceRouteIntent=null,lastHostedProof=null;
+    // A recent exact registered route list is only a UI shortcut. The
+    // existing enqueue endpoint still enforces STOP, admission and the
+    // current route list, and the worker still authorizes exact inference.
+    function currentHostedProof(packet,target=null,at=Date.now(),maxAge=45000){
+      const age=at-packet?.last_seen_at;
+      return packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&
+        packet.mac_required===false&&packet.stopped!==true&&packet.online===true&&
+        Number.isSafeInteger(packet.last_seen_at)&&age>=-5000&&age<=maxAge&&
+        Array.isArray(packet.models)&&packet.models.length>0&&packet.models.length<=100&&
+        packet.models.every(x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(x))&&
+        (target===null||packet.models.includes(target));
+    }
     function catalogRoutes(info,source){
       const listed=Array.isArray(info?.models)?info.models.filter(id=>typeof id==='string'&&id):[];
       if(source==='groq')return listed.filter(id=>id==='groq/openai/gpt-oss-20b');
@@ -1305,11 +1317,12 @@
           ?(reviewHost?'Hosted routes only. The server rechecks eligibility at Send; this is not a live quota reading.':'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.')
           :requestedSource==='gemini'?'Direct Google Gemini cloud API. Smart Gemini uses only models with confirmed replies in the past seven days, choosing by task. A manually selected, key-listed route can establish a new verified model. Circular meters show this HUD\'s reserved requests, NOT Google project-wide quota. Free-tier content may be used by Google to improve services.':requestedSource==='groq'?'Direct Groq cloud API; Mac not required. Requires current owner-verified free-tier approval. Quota remaining is unknown.':'Cloudflare-hosted inference is separate from OmniRoute. Its allowance is not guaranteed.';
         if(selectedIntent&&!models.includes(selectedIntent))stateLabel.textContent='Selected route is no longer available. Choose another model.';
+        lastHostedProof=reviewHost&&omni&&currentHostedProof(info)?info:null;
         ready=true;readySource=requestedSource;send.disabled=false;modelBrowse.disabled=false;
         if(selectedIntent&&select.value)select.onchange();else updatePlan();
       }catch(error){
         if(epoch!==loadEpoch||busy)return;
-        ready=false;readySource=null;send.disabled=true;
+        lastHostedProof=null;ready=false;readySource=null;send.disabled=true;
         modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:'',textContent:reviewHost?'No hosted chat model verified':'No models available'}));
         modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
@@ -1519,19 +1532,25 @@
         if(platform==='omniroute'){
           if(reviewHost){
             payload.context=false;payload.confirm_send='selected_hosted_provider_v1';
-            const start=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal});
-            if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
-            if(!start.ok)throw Error('omniroute_offline');
-            let available=await start.json().catch(()=>({}));
-            for(let i=0;i<24&&!(available.online===true&&Array.isArray(available.models)&&available.models.includes(target));i++){
+            // Hot path: a proof from the last ten seconds permits going
+            // straight to the existing guarded intake (one fewer round trip).
+            // A stale/missing proof uses the original wake/check sequence.
+            if(!currentHostedProof(lastHostedProof,target,Date.now(),10000)){
+              const start=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal});
+              if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
+              if(!start.ok)throw Error('omniroute_offline');
+              let available=await start.json().catch(()=>({}));
+              for(let i=0;i<24&&!currentHostedProof(available,target);i++){
+                if(available.stopped)throw Error('workforce_stopped');
+                renderText(bubble,'Connecting to selected hosted model. Nothing sent yet.');
+                await new Promise(done=>setTimeout(done,1500));if(signal.aborted)throw Error('stopped_waiting');
+                const q=await fetch('/api/hud/chat/models',{credentials:'same-origin',cache:'no-store',signal});
+                if(!q.ok)throw Error('omniroute_offline');available=await q.json();
+              }
               if(available.stopped)throw Error('workforce_stopped');
-              renderText(bubble,'Connecting to selected hosted model. Nothing sent yet.');
-              await new Promise(done=>setTimeout(done,1500));if(signal.aborted)throw Error('stopped_waiting');
-              const q=await fetch('/api/hud/chat/models',{credentials:'same-origin',cache:'no-store',signal});
-              if(!q.ok)throw Error('omniroute_offline');available=await q.json();
+              if(!currentHostedProof(available,target))throw Error('model_not_available');
+              lastHostedProof=available;
             }
-            if(available.stopped)throw Error('workforce_stopped');
-            if(available.transport!=='hosted_omniroute'||available.mac_required!==false||available.online!==true||!available.models?.includes(target))throw Error('model_not_available');
           }
           const posted=await fetch('/api/hud/chat/submit',{method:'POST',credentials:'same-origin',signal,
             headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -1601,6 +1620,7 @@
           (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
       }catch(e){
+        if(reviewHost)lastHostedProof=null;
         const messages={
           credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',signed_in_browser_required:'Sign in with your existing private HUD login first.',chat_session_required:'Reopen this conversation to reconnect the private browser session.',
           omniroute_offline:reviewHost?'Hosted chat unavailable. No model call was confirmed.':'The Mac bridge is offline. No model call was confirmed.',

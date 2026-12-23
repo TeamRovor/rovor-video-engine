@@ -446,3 +446,13 @@ test('live and recovered native inference accepts only exact digest, provider, p
   assert.equal(hostedJobId('051bf69b-cc2d-4453-825e-8d10f16556b3'),true);
   assert.equal(hostedJobId('../another'),false);
 });
+
+test('hot native Send shortcut requires a very recent exact registered proof, not catalog presence alone',()=>{
+ const start=src.indexOf('    function currentHostedProof('),end=src.indexOf('    function catalogRoutes(',start);
+ const check=vm.runInNewContext(src.slice(start,end)+'\ncurrentHostedProof');
+ const at=Date.now(),target='groq/model',proof={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,models:[target],last_seen_at:at-1000};
+ assert.equal(check(proof,target,at,10000),true);
+ for(const p of [{...proof,last_seen_at:at-10001},{...proof,last_seen_at:at+6000},{...proof,stopped:true},{...proof,mac_required:true},{...proof,source:'omniroute_outbound_bridge'},{...proof,models:['other/model']},{...proof,models:[target,'../bad']}])assert.equal(check(p,target,at,10000),false);
+ assert.match(src,/if\(!currentHostedProof\(lastHostedProof,target,Date.now\(\),10000\)\)/);
+ assert.match(src,/fetch\('\/api\/hud\/chat\/submit',\{method:'POST'/);
+});
