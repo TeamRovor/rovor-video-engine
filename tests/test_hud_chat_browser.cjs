@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -1026,6 +1026,14 @@ async function main(){
     assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-concept-export a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===1080&&i.naturalHeight===1920&&a.download.endsWith(".png")})()'));
     assert.equal(conceptSubmits,beforeConcept+1,'exporting a saved original never triggers generation');assert.equal(submits,0);
     await evaluate('document.querySelector(".rw-concept-export").open=false;return true');
+    if(width===390){
+      await evaluate('return (async()=>{const c=document.createElement("canvas");c.width=120;c.height=60;const ctx=c.getContext("2d");ctx.fillStyle="red";ctx.fillRect(0,0,120,60);const png=await new Promise(r=>c.toBlob(r,"image/png"));const dt=new DataTransfer();dt.items.add(new File([png],"photo.png",{type:"image/png"}));const el=document.querySelector(".rw-local-photo");el.open=true;const f=el.querySelector("input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true})()');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-photo-preview").width===120&&!document.querySelector(".rw-photo-preview").hidden'),'local photo decoded without upload');
+      await evaluate('const m=document.querySelector("[aria-label=\'Photo framing\']");m.value="crop";m.dispatchEvent(new Event("input"));const f=document.querySelector("[aria-label=\'Photo format\']");f.value="image/png";f.dispatchEvent(new Event("input"));[...document.querySelectorAll(".rw-local-photo button")].find(b=>b.textContent==="Prepare photo").click();return true');
+      await waitFor(()=>evaluate('return !document.querySelector(".rw-local-photo a").hidden'),'actual photo export');
+      assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-local-photo a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===60&&i.naturalHeight===60&&a.download.endsWith(".png")})()'));
+      assert.equal(conceptSubmits,beforeConcept+1);assert.equal(submits,0);
+    }
     if(width===390){
       await evaluate('document.querySelector(".rw-audio-tool").open=true;const b=new Uint8Array(1644),v=new DataView(b.buffer),str=(a,s)=>{for(let i=0;i<s.length;i++)b[a+i]=s.charCodeAt(i)};str(0,"RIFF");v.setUint32(4,1636,true);str(8,"WAVE");str(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,"data");v.setUint32(40,1600,true);for(let i=0;i<800;i++)v.setInt16(44+i*2,Math.round(Math.sin(i/10)*16000),true);const dt=new DataTransfer();dt.items.add(new File([b],"local-audio.wav",{type:"audio/wav"}));const f=document.querySelector(".rw-audio-tool input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-audio-tool").textContent.includes("0.100 s selected")'),'local WAV parsed and waveform displayed');
