@@ -139,21 +139,51 @@ function day(p){
 }
 
 // A read ticket can only refresh aggregates. It never grants console access.
+// Both the owner button and the pre-existing cloud scheduler use this same
+// pinned destination, one-use read-only ticket and validated D1 ingestion.
+async function refreshCounts(db,origin,now,send){
+ const ticket=key();
+ await db.prepare('DELETE FROM hud_omni_tickets WHERE expires_at<=?').bind(now).run();
+ await db.prepare('INSERT INTO hud_omni_tickets(digest,origin,expires_at) VALUES(?,?,?)').bind(await hash('usage:'+ticket),origin,now+90000).run();
+ try{
+  const r=await send(origin+'/usage-refresh',{method:'POST',headers:{'Content-Type':'text/plain'},
+    redirect:'error',body:ticket,signal:AbortSignal.timeout(55000)});
+  await r.body?.cancel();
+  if(r.status===204)return true;
+ }catch{}
+ return false;
+}
 export async function requestCounts(request,db,owner,now,send=fetch){
  const url=new URL(request.url);
  if(!owner||request.method!=='POST'||request.headers.get('origin')!==url.origin||url.search)return deny();
  const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
  if(!trusted(row?.origin))return screen(503,'<p>The gateway is unavailable.</p><a href="/usage">Saved usage</a>');
- const ticket=key();
- await db.prepare('DELETE FROM hud_omni_tickets WHERE expires_at<=?').bind(now).run();
- await db.prepare('INSERT INTO hud_omni_tickets(digest,origin,expires_at) VALUES(?,?,?)').bind(await hash('usage:'+ticket),row.origin,now+90000).run();
- try{
-  const r=await send(row.origin+'/usage-refresh',{method:'POST',headers:{'Content-Type':'text/plain'},
-    redirect:'error',body:ticket,signal:AbortSignal.timeout(55000)});
-  await r.body?.cancel();
-  if(r.status===204)return Response.redirect(url.origin+'/usage?view=cloud',303);
- }catch{}
+ if(await refreshCounts(db,row.origin,now,send))return Response.redirect(url.origin+'/usage?view=cloud',303);
  return screen(503,'<p>The cloud reading could not refresh. Your saved totals are intact.</p><a href="/usage?view=cloud">Last cloud reading</a>');
+}
+const USAGE_INTERVAL=10*60_000,USAGE_FRESH=9*60_000,USAGE_BACKOFF=20*60_000;
+// No new timer or HTTP endpoint. A single atomic lease in the existing 5-min
+// cron prevents duplicate refreshes; STOP and a healthy registered destination
+// are checked before issuing a ticket. A failed/uncertain read backs off and
+// never changes the saved observation timestamp. This sends no inference.
+export async function scheduledHostedUsage(db,now,send=fetch){
+ const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
+ if(!trusted(row?.origin))return {state:'unregistered'};
+ const claim=await db.prepare(`INSERT INTO hud_omni_usage_refresh(id,attempted_at,next_attempt_at)
+ SELECT 1,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+ AND EXISTS(SELECT 1 FROM hud_omni_console WHERE id=1 AND origin=?)
+ AND NOT EXISTS(SELECT 1 FROM hud_omni_hosted WHERE id=1 AND observed_at>=?)
+ ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at,next_attempt_at=excluded.next_attempt_at
+ WHERE hud_omni_usage_refresh.next_attempt_at<=excluded.attempted_at`)
+ .bind(now,now+USAGE_BACKOFF,row.origin,now-USAGE_FRESH).run();
+ if(claim.meta?.changes!==1)return {state:'not_due'};
+ const accepted=await refreshCounts(db,row.origin,now,send);
+ // The gateway may report success without a newly persisted reading (for
+ // example, a concurrent manual refresh). Require actual recent D1 evidence.
+ const current=await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first();
+ const verified=accepted&&Number.isSafeInteger(current?.observed_at)&&current.observed_at>=now-60000&&current.observed_at<=now+60000;
+ if(verified)await db.prepare('UPDATE hud_omni_usage_refresh SET next_attempt_at=? WHERE id=1 AND attempted_at=?').bind(now+USAGE_INTERVAL,now).run();
+ return {state:verified?'refreshed':'unconfirmed'};
 }
 const buckets={groq:{requests_per_day:'requests per day',tokens_per_minute:'tokens per minute'},
  'cloudflare-ai':{neurons:'daily neurons · estimated'},mistral:{'API Budget':'API budget'}};
@@ -324,7 +354,7 @@ export async function usageScreen(db,report,now,view){
  '<style>*{box-sizing:border-box}body{margin:auto;max-width:960px;padding:22px 16px 50px;background:#040b16;color:#edf6ff;font:16px/1.45 system-ui}nav,header,article{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,article{justify-content:space-between}nav a,header a{display:inline-block;color:#91e6ff;padding:12px 10px;border-radius:12px;text-decoration:none;font-weight:650;font-size:14px}header{border-bottom:1px solid #23354c}article,aside{padding:15px;border-radius:16px;background:#0d1c30;border:1px solid #233950}article div{font-size:14px;color:#b6cbe1}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}article{display:grid;grid-template-columns:auto auto}article>*:nth-child(even){text-align:right}a[aria-current],aside{background:#10304a}aside{margin:16px 0}small,strong{color:#7be6ff}p{color:#adc3de;font-size:14px;margin:6px 0 16px}h2{margin:5px 0}h1{margin:22px 0 6px;letter-spacing:-1px}meter{width:100%;height:12px}aside p{margin:5px 0}.allowance{grid-column:1/-1;color:#91e6ff;text-align:left}button{background:#72e4ff;color:#04121b;border:0;font:650 16px system-ui;border-radius:14px;padding:13px 20px;margin-bottom:12px}.connection-directory{margin-top:24px;border:1px solid #314a61;background:#101e31;padding:13px;border-radius:14px}.connection-directory summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}.directory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px}.directory-grid a,main a{color:#9fdef5}.verified-usage article{padding:20px;grid-template-columns:minmax(0,1fr) auto}.verified-usage article small{grid-column:1/-1;color:#a7c4da}</style>'+
  '<header><a href="/">‹ HUD</a><a href="/workforce-review.html">Review jobs</a><a href="'+entry+'">OmniRoute ↗</a></header>'+
  '<main><h1>API usage</h1><nav>'+tabs+'</nav><h2>'+title+'</h2><p>'+note+'</p>'+verified+'<h2>'+aggregate+'</h2>'+
- (cloud?'<form action="/api/hud/owner/omniroute-usage" method="post"><button>Refresh cloud usage</button></form><p>Owner only · Reads the retained cloud log and available provider limits. Allow up to a minute if the gateway is asleep. No prompts are sent.</p>':'')+
+ (cloud?'<form action="/api/hud/owner/omniroute-usage" method="post"><button>Refresh cloud usage</button></form><p>Manual refresh is owner only. Read-only automatic refresh runs when dispatch is enabled. Saved totals retain their real reading time. No prompts are sent.</p>':'')+
  '<p>'+(cloud?'Cloud only. Totals cover retained API calls on the current connections. A success is an HTTP 2xx response. This view excludes the earlier Mac history.':(!archive&&count(total('checks'))?fmt(total('checks'))+' connection checks excluded. ':'Connection checks excluded. ')+
  (archive?'One active connection per provider at capture. History includes only matching connection IDs.':'OmniRoute calls grouped by provider. Reload to refresh.'))+'</p>'+
  (cards?'<section>'+cards+'</section>':'<p>No recorded model activity to display.</p>')+directory+balance+'<p>Calls include failed attempts. Tokens are recorded input and output. Missing allowances are not displayed. Provider reset windows can differ from this log.</p></main></html>';

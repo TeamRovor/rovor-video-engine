@@ -1542,9 +1542,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    const meter=make(doc,'meter','rw-measured-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label',q.name+' '+q.label+' remaining');
    tile.append(title,value,meter,make(doc,'small','rw-source',q.used.toLocaleString('en-US',{maximumFractionDigits:2})+' used · '+(q.reset===null?'Reset not reported':'Reset '+time(q.reset))+' · Read '+time(q.observedAt)));return tile;
   }));
-  allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Open the separate private account reading or refresh cloud usage.';
+  allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Cloud refreshes automatically when dispatch is enabled.';
   networkSummary.hidden=m.attempts===null;
-  readSuccessSub.textContent=m.observedAt?'Provider calls, not employee output':'No hosted reading';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
+  readSuccessSub.textContent=m.observedAt?(m.fresh?'Provider calls, not employee output':'Saved reading · '+time(m.observedAt)):'No hosted reading';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
   status.textContent=m.observedAt?(m.fresh?'Cloud reading':'Saved cloud reading')+' · '+m.reported+'/9':'Cloud usage unknown';latestUsage=m;renderCapabilities();
  }

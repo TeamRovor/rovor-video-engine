@@ -314,6 +314,11 @@ CREATE TABLE IF NOT EXISTS hud_omni_hosted (
  id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL, report TEXT NOT NULL
 );
 
+-- Bounded internal usage refresh claim; no new scheduler or external access.
+CREATE TABLE IF NOT EXISTS hud_omni_usage_refresh (
+ id INTEGER PRIMARY KEY CHECK(id=1), attempted_at INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL
+);
+
 -- Sanitized per-provider saved catalog and reconciled retained model totals.
 CREATE TABLE IF NOT EXISTS hud_omni_models (
  provider TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, report TEXT NOT NULL
