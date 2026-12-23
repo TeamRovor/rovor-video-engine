@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA

@@ -503,6 +503,13 @@ test('native workspace asset readback tolerates only temporary valid old bytes; 
   /http_403_operator-workspace.mjs/);
 });
 
+test('new local audio module is checked as a private exact-byte workspace asset',async()=>{
+ const expected={'/studio-audio.mjs':'export const audio=1;'};
+ const read=async(path,auth)=>{assert.equal(path,'/studio-audio.mjs');return auth?new Response(expected[path],{headers:{'Content-Type':'application/javascript'}}):new Response(null,{status:401});};
+ assert.equal(await verifyPrivateWorkspaceAssets(read,expected),true);
+ await assert.rejects(()=>verifyPrivateWorkspaceAssets(async()=>new Response(expected['/studio-audio.mjs'],{headers:{'Content-Type':'application/javascript'}}),expected),/anonymous_native_workspace_asset_exposed/);
+});
+
 test('protected checkout verifies entire source file fingerprint, not just excerpt',async()=>{
  const sha='a'.repeat(40),file='dashboard/command-center/native-v8-9/hud-mobile.css',digest='b'.repeat(64);
  const expectedFingerprints={[file]:{sha256:digest,bytes:111}};

@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
-import {parsePcmWav,trimPcmWav,conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
+import {parsePcmWav,trimPcmWav} from '../native-v8-9/studio-audio.mjs';
+import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
