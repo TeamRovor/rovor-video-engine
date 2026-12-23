@@ -43,7 +43,13 @@ export async function hostedChatCatalog(db,now){
  try{
   const models=JSON.parse(row.models);
   if(!Array.isArray(models)||models.length>100||models.some(m=>!ROUTE.test(m)))return base;
-  const available=await pausedModels(db,models);return {...base,online:available.length>0,models:distinct(available),last_seen_at:row.updated_at};
+  // An already-published catalog is not permission to queue a rate-limited
+  // exact route. Hide current durable chat/employee refusals immediately,
+  // even before the Railway companion publishes its next catalog.
+  const holds=(await sql(db,`SELECT route FROM hud_hosted_chat_holds WHERE cooldown_until>?
+   UNION SELECT route FROM hud_hosted_workforce_rejections WHERE cooldown_until>?`,now,now).all()).results||[];
+  const blocked=new Set(holds.map(r=>r.route)),available=(await pausedModels(db,models)).filter(m=>!blocked.has(m));
+  return {...base,online:available.length>0,models:distinct(available),last_seen_at:row.updated_at};
  }catch{return base;}
 }
 export async function readyHostedChat(db,now){

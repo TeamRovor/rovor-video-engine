@@ -88,7 +88,7 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
  };
  const w=createWorker(cfg,{send,clock:()=>now,log:x=>logs.push(x)});
  assert.equal((await w.runOnce()).state,'stopped_or_disabled');assert.equal(billing,0);assert.equal(claims,0);
- assert.deepEqual(await w.listEligible(),[CF_ROUTE]);assert(created&&patched);assert.equal(inferences,0);assert(billing>=2);
+ assert.deepEqual(await w.listEligible(),[CF_ROUTE]);assert(created&&patched);assert.equal(inferences,0);assert.equal(billing,1,'fresh bootstrapped account proof is reused for catalog only');
  assert(!JSON.stringify(logs).includes(token));assert(!JSON.stringify(logs).includes(mask));
  const job='gc-fixture-cloudflare';
  f.sqlite.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
@@ -96,6 +96,13 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
  const before=billing;assert.equal((await w.runOnce()).state,'employee_complete');assert.equal(inferences,1);assert(billing>before);
  const receipt=f.sqlite.prepare('SELECT provider,actual_model,cost_usd,tokens_input,tokens_output FROM hud_hosted_workforce_usage WHERE job_id=?').get(job);
  assert.equal(receipt.provider,'cloudflare-ai');assert.equal(receipt.actual_model,CF_MODEL);assert.equal(receipt.cost_usd,0);assert.equal(receipt.tokens_input,7);assert.equal(receipt.tokens_output,5);
- paid=true;now+=61000;
+ paid=true;
+ const blocked='gc-fixture-cloudflare-billing-changed';
+ f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(blocked,'test-2','Hank','research','Fixture public review','Draft fixture.','a'.repeat(40),'v2',NOW);
+ const beforeChanged=billing;
+ assert.equal((await w.runOnce()).state,'employee_not_authorized','recent catalog proof never substitutes for fresh billing before inference');
+ assert(billing>beforeChanged);assert.equal(inferences,1);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(blocked).state,'failed');
+ now+=61000;
  assert.deepEqual(await w.listEligible(),[]);assert.equal(inferences,1);
 });

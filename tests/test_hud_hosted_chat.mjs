@@ -148,6 +148,15 @@ test('definitive chat rate limit durably blocks that account for employee and ch
  assert.equal((await statusHostedChat(f.DB,a.body.job_id,NOW,session)).body.error,'chat_rate_limited');
  assert.deepEqual(await verifiedHostedChatRoutes(f.env,[proof],NOW),[]);
  assert.deepEqual((await policyResponse(f.env,NOW)).body.blocked_connections,[conn]);
+ assert.deepEqual((await hostedChatCatalog(f.DB,NOW)).models,[],'durable hold immediately hides stale advertised route');
+ assert.equal((await enqueueHostedChat(f.DB,prompt,NOW,session)).status,503);
+ const other={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'fixture-groq'};
+ await publishHostedChat(f.DB,[route,other],NOW);
+ assert.deepEqual((await hostedChatCatalog(f.DB,NOW)).models,[other.route],'unaffected exact route remains visible');
+ assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id:'gc-fixture-rejection',task_id:'fixture-rejection',employee:'Hank',kind:'research',title:'Public fixture',prompt:'Public fixture review.',source_commit:'a'.repeat(40),data_class:'public_repository'}},NOW)).status,201);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_rejections(job_id,route,provider,connection_id,rejected_at,cooldown_until,rerouted) VALUES(?,?,?,?,?,?,0)').run('gc-fixture-rejection',other.route,other.provider,other.connection_id,NOW,NOW+120000);
+ assert.deepEqual((await hostedChatCatalog(f.DB,NOW)).models,[],'employee rejection also hides the exact held model');
+ assert.deepEqual((await hostedChatCatalog(f.DB,NOW+121000)).models,[],'expiry alone cannot revive a stale catalog');
  assert.equal((await claimHosted(f.env,{proofs:[proof]},NOW)).body.job,null);
  assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
 });
