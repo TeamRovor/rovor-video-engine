@@ -1,3 +1,4 @@
+import {savedResultProof} from '../native-v8-9/workforce-job-detail.mjs';
 import {assignmentReadinessMessage} from '../native-v8-9/assignment-readiness.mjs';
 import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming} from '../native-v8-9/project-milestones.mjs';
@@ -368,4 +369,16 @@ test('earlier plan snapshot binds exact current and historic revisions, never ar
  assert.equal(projectRevisionSnapshot(packet,{...p,revision:3},1),null);
  assert.equal(projectRevisionSnapshot({...packet,plan:{...plan,artifact:null}},p,1),null);
  assert.equal(projectRevisionSnapshot({...packet,plan:{...plan,milestones:[{title:'X',done:false,due_date:'2027-02-29'}]}},p,1),null);
+});
+
+test('saved result evidence links only exact applied or independently superseded source',()=>{
+ const job={id:'gc-actual',title:'Exact work',employee:'Mike',digest:'a'.repeat(64)};
+ const d={id:job.id,title:job.title,employee:job.employee,state:'needs_review',output_sha256:job.digest,finished_at:now-1000,applied_commit:'b'.repeat(40),applied_at:now-500,provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7};
+ const p=savedResultProof(d,job,now);assert.equal(p.source.href,'https://github.com/TeamRovor/rovor-video-engine/commit/'+'b'.repeat(40));assert.equal(p.usage.input,5);
+ assert.equal(savedResultProof({...d,output_sha256:'c'.repeat(64)},job,now),null);
+ assert.equal(savedResultProof({...d,applied_at:now+10000},job,now).source,null);
+ assert.equal(savedResultProof({...d,applied_commit:'https://outside.invalid'},job,now).source,null);
+ const q=savedResultProof({...d,applied_commit:null,superseded_commit:'c'.repeat(40),superseded_reason:'independent_header_repair',superseded_at:now-500},job,now);
+ assert.equal(q.source.label,'Open independent fix');assert.match(q.source.note,/not applied/);
+ assert.equal(savedResultProof({...d,tokens_output:0},job,now).usage,null);
 });

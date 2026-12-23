@@ -3,7 +3,7 @@
  *  actions and validated authenticated readbacks are injected by the host. */
 import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
-import {mountWorkforceJobInspector} from './workforce-job-detail.mjs';
+import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
 import {mountLocalMediaTools} from './studio-image.mjs';
 import {mountProjectDocumentLinks} from './project-documents.mjs';
 import {mountProjectMilestones,validMilestoneDate} from './project-milestones.mjs';
@@ -2289,11 +2289,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const resultHeader=make(doc,'header','rw-assign-head'),resultTitle=make(doc,'h2','','Employee result'),resultClose=button(doc,'Close',()=>closeNativeResult());
  resultHeader.append(resultTitle,resultClose);
  const resultMeta=make(doc,'p','rw-source'),resultBody=make(doc,'pre','rw-source-excerpt'),resultNote=make(doc,'p','rw-source');resultNote.setAttribute('role','status');
- const resultActions=make(doc,'div','rw-actions');
+ const resultActions=make(doc,'div','rw-actions'),resultSource=linked(doc,'Open applied source commit','#','rw-button'),resultUsage=make(doc,'p','rw-source');resultSource.hidden=resultUsage.hidden=true;resultSource.target='_blank';resultSource.rel='noopener noreferrer';
  const resultKeep=button(doc,'Keep work',()=>void decideNativeResult('passed'),'rw-button rw-primary'),resultReject=button(doc,'Reject work',()=>void decideNativeResult('failed'),'rw-button rw-stop-workforce'),resultCancel=button(doc,'Cancel queued task',()=>void cancelNativeQueued(),'rw-button rw-stop-workforce');
  const resultLater=button(doc,'Review later',()=>closeNativeResult()),resultDownload=linked(doc,'Download exact result','#','rw-button'),resultDesk=linked(doc,'Full review details','/workforce-review.html','rw-button');
- resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultDesk);
- resultDialog.append(resultHeader,resultMeta,resultBody,resultNote,resultActions);root.append(resultDialog);
+ resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultSource,resultDesk);
+ resultDialog.append(resultHeader,resultMeta,resultUsage,resultBody,resultNote,resultActions);root.append(resultDialog);
  let resultJob=null,resultLoaded=false,resultBusy=false,resultWriting=false,resultArmed=null,resultCtrl=null,resultReturn=null;
  const resultCanDecide=()=>resultLoaded&&!resultBusy&&controlsOwner&&typeof saveWorkforceDecision==='function'&&resultJob?.category==='review';
  const resultCanCancel=()=>resultLoaded&&!resultBusy&&controlsOwner&&typeof writeWorkforceControl==='function'&&resultJob?.queueCancellable===true;
@@ -2323,7 +2323,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  async function openNativeResult(job,trigger){
   if(resultDialog.open||!activityId.test(job.id)||(!job.saved&&!job.queueCancellable)||(job.saved&&!activityHash.test(job.digest||'')))return;
-  resultJob=job;resultReturn=trigger;resultLoaded=false;resultBusy=true;resultArmed=null;
+  resultJob=job;resultReturn=trigger;resultLoaded=false;resultBusy=true;resultArmed=null;resultSource.hidden=resultUsage.hidden=true;resultSource.href='#';resultUsage.textContent='';
   resultDialog.setAttribute('aria-label',job.saved?'Employee result':'Queued employee assignment');
   resultTitle.textContent=job.title;resultMeta.textContent=job.employee+' · '+job.label;resultBody.textContent='';resultNote.textContent=job.saved?'Reading the exact saved result…':'Checking whether this assignment is still queued…';
   resultDesk.href='/workforce-review.html#job-'+job.id;resultDownload.href=job.saved?'/api/hud/workforce/artifact/'+job.id+'/'+job.digest:'#';
@@ -2339,7 +2339,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(destroyed||resultCtrl!==ctl||!resultDialog.open)return;
     resultBody.textContent=d.output;resultLoaded=true;
     if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit)resultJob={...job,category:'result'};
-    resultNote.textContent='Exact saved AI output verified. Claims and proposed changes still require independent review.';
+    const proof=savedResultProof(d,job,now());
+    if(proof?.usage){const u=proof.usage;resultUsage.textContent=u.label+' · '+u.input.toLocaleString()+' input / '+u.output.toLocaleString()+' output tokens · recorded hosted receipt';resultUsage.hidden=false;}
+    if(proof?.source){resultSource.href=proof.source.href;resultSource.textContent=proof.source.label;resultSource.hidden=false;}
+    resultNote.textContent=proof?.source?.note||'Exact saved AI output verified. Claims and proposed changes still require independent review.';
    }
   }catch{if(!destroyed&&resultCtrl===ctl)resultNote.textContent=job.queueCancellable?'This assignment is no longer confirmed queued. Close and refresh to inspect its current state.':'The saved result could not be verified. No decision is available.';}
   finally{win.clearTimeout(timer);if(resultCtrl===ctl){resultCtrl=null;resultBusy=false;resultControls();}}
@@ -2391,7 +2394,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  function closeNativeResult(){
   if(resultWriting)return;
-  resultCtrl?.abort();resultCtrl=null;resultLoaded=resultBusy=false;resultArmed=null;resultJob=null;resultBody.textContent='';
+  resultCtrl?.abort();resultCtrl=null;resultLoaded=resultBusy=false;resultArmed=null;resultJob=null;resultBody.textContent='';resultSource.hidden=resultUsage.hidden=true;resultSource.href='#';resultUsage.textContent='';
   if(resultDialog.open)resultDialog.close();
   if(resultReturn?.isConnected)resultReturn.focus({preventScroll:true});resultReturn=null;
  }
