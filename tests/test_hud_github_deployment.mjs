@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {
   validateDeploymentSecrets, prepareConfig, assertGithubReleaseContext
 } from '../integrations/hud-cloud/prepare-github-deploy.mjs';
-import {verifyGithubHud, verifyPrivateWorkspaceAssets, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
+import {verifyGithubHud, verifyPrivateChatAsset, verifyPrivateWorkspaceAssets, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {verifyMobileHud} from '../integrations/hud-cloud/verify-mobile-hud.mjs';
 
@@ -537,4 +537,18 @@ test('mobile asset propagation is bounded and still requires the exact source by
  let stale=0;
  await assert.rejects(()=>verifyMobileHud({token,expectedCss,send:async(url,opts)=>opts.headers.Authorization?(stale++,new Response('old')):new Response('',{status:401}),wait:async()=>{}}),/deployed_mobile_css_differs_from_source/);
  assert.equal(stale,5);
+});
+
+test('private chat release waits for exact current bytes but never tolerates exposure',async()=>{
+ const expected='window.ROVOR_HUD_CHAT = {};',counts={anon:0,auth:0,pause:0};
+ assert.equal(await verifyPrivateChatAsset(async(path,authorized)=>{
+  assert.equal(path,'/hud-chat.js');
+  if(!authorized){counts.anon++;return new Response(null,{status:401});}
+  counts.auth++;return new Response(counts.auth<3?'old authenticated version':expected);
+ },expected,{attempts:3,pause:async()=>{counts.pause++}}),true);
+ assert.deepEqual(counts,{anon:3,auth:3,pause:2});
+ await assert.rejects(()=>verifyPrivateChatAsset(async(_,authorized)=>authorized?new Response('old authenticated version'):new Response(null,{status:401}),expected,{attempts:2,pause:async()=>{}}),/deployed_chat_asset_differs_from_checkout/);
+ let denied=0;
+ await assert.rejects(()=>verifyPrivateChatAsset(async(_,authorized)=>authorized?new Response('old authenticated version'):new Response(null,{status:++denied===1?401:200}),expected,{attempts:2,pause:async()=>{}}),/anonymous_chat_asset_was_not_denied/);
+ assert.equal(denied,2);
 });
