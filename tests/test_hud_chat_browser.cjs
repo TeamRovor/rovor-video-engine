@@ -500,12 +500,16 @@ async function main(){
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'website receipt loaded');
     await evaluate('const b=[...document.querySelectorAll("[data-view-section=website] button")].find(x=>x.textContent==="Inspect live website");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'),'owner actual website inspection UI');
+    await waitFor(()=>websiteInspections===beforeWebsite+1,'new website inspection request received');
     assert.equal(websiteInspections,beforeWebsite+1);
+    await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'new website inspection complete');
     const beforeAudit=discoveryAudits;
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Audit search discovery").disabled'),'search discovery readback loaded');
     await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Audit search discovery").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-discovery-results").textContent.includes("Homepage entry: observed")'),'saved discovery evidence visible');
+    await waitFor(()=>discoveryAudits===beforeAudit+1,'new discovery audit request received');
     assert.equal(discoveryAudits,beforeAudit+1);
+    await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Audit search discovery").disabled'),'new discovery audit complete');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'discovery audit fits here');
 
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'));
@@ -517,7 +521,7 @@ async function main(){
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project for report link');
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("No reports linked")'),'private project report list loaded');
+    await waitFor(()=>evaluate('const box=document.querySelector(".rw-project-reports");return !box.hidden && box.textContent.includes("No reports linked") && ![...box.querySelectorAll("button")].find(b=>b.textContent==="Find saved reports").disabled'),'private project report list loaded');
     await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Find saved reports").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose saved website report\']").options.length===3'),'actual saved reports selectable');
     await evaluate('document.querySelector("[aria-label=\'Choose saved website report\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Attach selected report").click();return true');

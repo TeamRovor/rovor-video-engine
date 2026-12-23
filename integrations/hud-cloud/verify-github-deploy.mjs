@@ -120,7 +120,7 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
  if(!/^[a-f0-9]{40}$/.test(expectedRepoCommit))throw Error('expected_repo_commit_invalid');
  if(!Number.isSafeInteger(attempts)||attempts<1||attempts>20)throw Error('invalid_repo_verification_attempts');
  const srcPath='/api/hud/github/source?path=coordination%2FTASK-INTAKE.md';
- for(let attempt=1;attempt<=attempts;attempt++){
+ sourceAttempt: for(let attempt=1;attempt<=attempts;attempt++){
   const anon=await read(srcPath,false);
   if(anon.status!==401)throw Error('anonymous_repo_source_exposed');
   const live=await read(srcPath,true);
@@ -138,8 +138,17 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
      const guest=await read(path,false);if(guest.status!==401)throw Error('anonymous_repo_fingerprint_exposed');
      const result=await read(path,true);if(result.status!==200)throw Error('private_repo_fingerprint_unavailable');
      const item=await result.json();
-     if(item.source!=='reviewed_github_checkout'||item.repo!=='TeamRovor/rovor-video-engine'||item.path!==file||item.commit!==expectedRepoCommit||
-      item.sha256!==expected.sha256||item.bytes!==expected.bytes||item.can_write!==false||item.fetched_live!==false||item.mac_required!==false)throw Error('private_repo_fingerprint_mismatch');
+     if(item.source!=='reviewed_github_checkout'||item.repo!=='TeamRovor/rovor-video-engine'||item.path!==file||
+      !/^[a-f0-9]{40}$/.test(item.commit||'')||!/^[a-f0-9]{64}$/.test(item.sha256||'')||!Number.isSafeInteger(item.bytes)||item.bytes<1||item.bytes>300000||
+      item.can_write!==false||item.fetched_live!==false||item.mac_required!==false)throw Error('private_repo_fingerprint_invalid');
+     // Independent authenticated requests can briefly resolve to different
+     // published Worker versions. Recheck the whole snapshot only when this
+     // valid response identifies a different commit; never accept a stale hash.
+     if(item.commit!==expectedRepoCommit){
+      if(attempt===attempts)throw Error('private_repo_fingerprint_commit_mismatch');
+      await pause(intervalMs);continue sourceAttempt;
+     }
+     if(item.sha256!==expected.sha256||item.bytes!==expected.bytes)throw Error('private_repo_fingerprint_mismatch');
     }
    }
    return true;

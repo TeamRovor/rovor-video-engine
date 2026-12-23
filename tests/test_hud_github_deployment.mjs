@@ -498,3 +498,18 @@ test('protected checkout verifies entire source file fingerprint, not just excer
  assert.equal(await verifyPinnedRepoSource(read(),sha,{expectedFingerprints}),true);
  await assert.rejects(()=>verifyPinnedRepoSource(read(true),sha,{expectedFingerprints}),/private_repo_fingerprint_mismatch/);
 });
+
+test('checkout fingerprint readback rechecks complete snapshot after a valid older file commit',async()=>{
+ const sha='a'.repeat(40),old='d'.repeat(40),file='dashboard/command-center/native-v8-9/operator-workspace.mjs',digest='b'.repeat(64),expectedFingerprints={[file]:{sha256:digest,bytes:111}};
+ let files=0,anonymous=0,waits=0;
+ const read=async(path,auth)=>{
+  if(!auth){anonymous++;return new Response(null,{status:401});}
+  const selected=new URL(path,'https://hud.test').searchParams.get('path');
+  const stale=selected===file&&++files===1;
+  return Response.json({source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:selected,commit:stale?old:sha,text:'safe excerpt',truncated:false,fetched_live:false,can_write:false,mac_required:false,sha256:stale?'c'.repeat(64):digest,bytes:111});
+ };
+ assert.equal(await verifyPinnedRepoSource(read,sha,{expectedFingerprints,attempts:2,pause:async()=>{waits++;}}),true);
+ assert.equal(files,2);assert.equal(anonymous,4);assert.equal(waits,1);
+ files=0;
+ await assert.rejects(()=>verifyPinnedRepoSource(read,sha,{expectedFingerprints,attempts:1,pause:async()=>{}}),/private_repo_fingerprint_commit_mismatch/);
+});

@@ -622,10 +622,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  async function loadReportLinks(){
   if(!projectCurrent?.revision||typeof readProjectReports!=='function'||reportBusy)return;
   const id=projectCurrent.id,revision=projectCurrent.revision;reportCtl?.abort();const ctl=new AbortController();reportCtl=ctl;
-  const timer=win.setTimeout(()=>ctl.abort(),10000);reportNotice.textContent='Reading linked reports…';
+  const timer=win.setTimeout(()=>ctl.abort(),10000);reportChoose.disabled=true;reportNotice.textContent='Reading linked reports…';
   try{const data=await readProjectReports(id,revision,ctl.signal);if(destroyed||reportCtl!==ctl||projectCurrent?.id!==id||projectCurrent.revision!==revision)return;paintReportLinks(data,id,revision);reportNotice.textContent='';}
   catch{if(!destroyed&&reportCtl===ctl)reportNotice.textContent='Report links unavailable. Reopen this project.';}
-  finally{win.clearTimeout(timer);}
+  finally{win.clearTimeout(timer);if(reportCtl===ctl)reportChoose.disabled=typeof readToolReports!=='function';}
  }
  async function chooseReports(){
   if(!projectCurrent?.revision||reportBusy||typeof readToolReports!=='function')return;
@@ -746,6 +746,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  }
  async function showProject(id,force=false,noteId=null){
   if(!force&&!canSwitch())return;projectRead?.abort();const ctl=new AbortController();projectRead=ctl;
+  reportCtl?.abort();reportCtl=null;reportBox.hidden=true;
   projectStatus.textContent='Reading project…';const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
    const d=await readProjects(new URLSearchParams({id}),ctl.signal);
@@ -756,7 +757,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    if(noteId){const note=notes.find(n=>n.id===noteId);if(note){editKnowledge(note);knowledgeBox.scrollIntoView({block:'start'});}
     else{knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
    else projectTitle.focus({preventScroll:true});
-  }catch{if(projectRead===ctl&&!destroyed)projectStatus.textContent='Project unavailable. Try opening it again.';}
+  }catch{if(projectRead===ctl&&!destroyed){projectStatus.textContent='Project unavailable. Try opening it again.';reportBox.hidden=!projectCurrent?.revision;if(projectCurrent?.revision)void loadReportLinks();}}
   finally{win.clearTimeout(timer);}
  }
  let projectListController=null;
