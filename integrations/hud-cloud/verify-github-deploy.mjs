@@ -180,6 +180,23 @@ export async function verifyPrivateWorkspaceAssets(read,expectedAssets,{attempts
  }
  return true;
 }
+// Cloudflare may briefly serve the previous authenticated asset from a
+// different deployed version. A protected release only passes on exact
+// checkout bytes, and every retry independently confirms anonymous denial.
+export async function verifyPrivateChatAsset(read,expectedChatAsset,{attempts=9,pause=delay,intervalMs=3000}={}){
+ if(typeof expectedChatAsset!=='string'||!expectedChatAsset.includes('window.ROVOR_HUD_CHAT'))throw Error('expected_chat_asset_invalid');
+ if(!Number.isSafeInteger(attempts)||attempts<1||attempts>20)throw Error('invalid_chat_asset_verification_attempts');
+ for(let i=0;i<attempts;i++){
+  const anonymous=await read('/hud-chat.js',false);
+  if(anonymous.status!==401)throw Error('anonymous_chat_asset_was_not_denied');
+  const chatScript=await read('/hud-chat.js',true);
+  if(chatScript.status!==200)throw Error('authenticated_chat_asset_unavailable');
+  const shippedChat=await chatScript.text();
+  if(shippedChat===expectedChatAsset)return true;
+  if(i+1<attempts)await pause(intervalMs);
+ }
+ throw Error('deployed_chat_asset_differs_from_checkout_run_deployment');
+}
 export async function verifyGithubHud({origin, readerToken, send = fetch, expectedQuotaAsset = null,
   expectedChatAsset = null, expectCloudGroq = false, expectGroqKeyCatalog = false,
   requireLiveTelemetry = true, expectedRepoCommit = null, expectedFingerprints = null, verifyHostedHome = false, expectedWorkspaceAssets = null, pause = delay}) {
@@ -287,13 +304,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
     throw Error('deployed_quota_asset_differs_from_checkout_run_deployment');
   let chatBrowserGateVerified=null,chatCatalogReadbackVerified=null;
   if (expectedChatAsset !== null) {
-    if (typeof expectedChatAsset !== 'string' || !expectedChatAsset.includes('window.ROVOR_HUD_CHAT'))
-      throw Error('expected_chat_asset_invalid');
-    const chatScript = await read('/hud-chat.js', true);
-    if (chatScript.status !== 200) throw Error('authenticated_chat_asset_unavailable');
-    const shippedChat = await chatScript.text();
-    if (shippedChat !== expectedChatAsset)
-      throw Error('deployed_chat_asset_differs_from_checkout_run_deployment');
+    await verifyPrivateChatAsset(read,expectedChatAsset,{pause});
     // This checks that the new backend is deployed, authenticated and can
     // read the private D1 chat schema. Mac offline is a valid honest state.
     const modelsResponse = await read('/api/hud/chat/models', true);
