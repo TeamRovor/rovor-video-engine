@@ -298,11 +298,15 @@ export async function hudChatEditStatus(env,id,session){
  return result(200,{source:'rovor_hud_css_edit',...row,draft_only:true,
   draft_url:Number.isSafeInteger(row.pr_number)&&row.patch_state==='opened'?'https://github.com/'+REPO+'/pull/'+row.pr_number:null});
 }
-export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null}={}){
+export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null}={}){
  if(chatArea!==null&&(!Object.hasOwn(HUD_EDIT_AREAS,chatArea)||body?.path!==areaPath(chatArea)||!DIGEST.test(session||'')))return result(400,{error:'invalid_hud_edit_area'});
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  const withProject=Object.hasOwn(body||{},'project');
  const project=withProject?body.project:null;
+ if(standingSeries!==null&&(chatArea!==null||withProject||body?.path!==MOBILE||standingSeries.active!==1||
+  !SHA.test(standingSeries.source_commit||'')||!Number.isSafeInteger(standingSeries.approved_at)||standingSeries.approved_at>now||
+  !Number.isSafeInteger(standingSeries.expires_at)||standingSeries.expires_at<=now))
+  return result(409,{error:'standing_scope_inactive'});
  if((withProject&&(!exact(project,'id,revision')||typeof project.id!=='string'||!PROJECT_UUID.test(project.id)||
     !Number.isSafeInteger(project.revision)||project.revision<1))||
     !exact(body,withProject?'base_commit,blob_sha,brief,confirm,end_line,path,project,snippet_sha256,start_line':'base_commit,blob_sha,brief,confirm,end_line,path,snippet_sha256,start_line')||
@@ -336,7 +340,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
    (chatArea===null?'':' For an automated visual draft, before must be the entire source_excerpt exactly; after must preserve the selector, closing brace and every other declaration exactly. Change only the value of one existing styling property, retaining its property name, semicolons and important flag. No URLs, scripts, imports or new selectors. ')+'\n'+JSON.stringify(packet);
   if(!safeText(prompt,4000))return result(400,{error:'patch_source_packet_too_large'});
   const job=validateJob({id,task_id:'patch-'+id.slice('gc-patch-src-'.length),employee:'Mike',kind:'code_review',
-   title:chatArea!==null?'HUD visual change: '+HUD_EDIT_AREAS[chatArea].label:body.brief.trim()===mobileLabelObjective?'Improve narrow-phone workload control readability':'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
+   title:chatArea!==null?'HUD visual change: '+HUD_EDIT_AREAS[chatArea].label:body.brief.trim()===mobileLabelObjective?'Improve narrow-phone workload control readability':body.brief.trim()===headerSafeAreaObjective?'Make mobile panel close control notch-safe':'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
    source_commit:scope.base_commit,data_class:'public_repository'});
   // Owner has explicitly classified this exact excerpt/brief as suitable
   // for public-model processing. No raw private-repository auto-disclosure.
@@ -347,6 +351,8 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
     SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
     WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND (? IS NULL OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1
+     AND source_commit=? AND approved_at=? AND expires_at=? AND expires_at>?))
     AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
       AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
@@ -354,7 +360,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits WHERE request_sha256=?))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
      AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})))`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest),
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,standingSeries?.source_commit??null,standingSeries?.source_commit??null,standingSeries?.approved_at??null,standingSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
     SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
@@ -555,15 +561,35 @@ function approvedNarrowLabel(c){
   /^#rovor-workload-popup \.wl-button\{font-size:(12|13|14)px!important\}$/.test(c.after.trim());
 }
 
+// The actual mobile overlay covers the full viewport (including landscape
+// cutouts). Its header pads only top/bottom safe areas and uses fixed
+// horizontal spacing, so the title or close control can sit under a notch.
+const headerSafeAreaObjective='Make the mobile detail panel header and Close button safe around landscape phone cutouts. Replace ONLY its padding declaration. Preserve the top calculation, 11px bottom, important flag and 16px horizontal base when no cutout. Use four values with max(16px, env(safe-area-inset-right, 0px)) and left equivalent, or calc(16px + env(safe-area-inset-right, 0px)) and left equivalent. Return only the exact declaration for before and after, no indentation or other edits.';
+const HEADER_PAD='padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;';
+function headerIssue(snippet){
+ if(typeof snippet!=='string')return false;
+ const lines=snippet.split('\n').map(x=>x.trim());
+ return lines[0]==='#screen .drawer header{'&&lines.at(-1)==='}'&&lines.filter(x=>x===HEADER_PAD).length===1;
+}
+function approvedHeaderSafeArea(c){
+ if(c.path!==MOBILE||c.before.trim()!==HEADER_PAD)return false;
+ const top='calc\\(10px\\s+\\+\\s+env\\(safe-area-inset-top,\\s*0px\\)\\)';
+ const max=side=>'max\\(16px,\\s*env\\(safe-area-inset-'+side+',\\s*0px\\)\\)';
+ const calc=side=>'calc\\(16px\\s+\\+\\s+env\\(safe-area-inset-'+side+',\\s*0px\\)\\)';
+ const samePair=kind=>new RegExp('^padding:\\s*'+top+'\\s+'+kind('right')+'\\s+11px\\s+'+kind('left')+'\\s*!important;$');
+ return samePair(max).test(c.after.trim())||samePair(calc).test(c.after.trim());
+}
+
 async function acceptedCuratedCss(env,job){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
  const proposal=parsePatch(job.output,job.source_commit,env),c=proposal.change;
+ if(looksSensitive(proposal.title)||looksSensitive(proposal.summary)||looksSensitive(c.after))return false;
  const matrix=c.path===MOBILE&&c.before.trim()==='touch-action:pan-x;'&&/^touch-action:\s*(auto|manipulation|pan-x pan-y pinch-zoom);$/.test(c.after.trim());
- const label=approvedNarrowLabel(c);
+ const label=approvedNarrowLabel(c),header=approvedHeaderSafeArea(c);
  const chat=await env.DB.prepare('SELECT area,request_sha256,authorized_at,cancelled_at FROM hud_github_patch_chat_edits WHERE job_id=?').bind(job.id).first();
  const chatAccepted=!!chat&&chat.cancelled_at===null&&Object.hasOwn(HUD_EDIT_AREAS,chat.area)&&areaPath(chat.area)===c.path&&safeChatCssChange(c)&&!looksSensitive(c.after)&&
   !looksSensitive(proposal.title)&&!looksSensitive(proposal.summary);
- if(chat?!chatAccepted:!matrix&&!label)return false;
+ if(chat?!chatAccepted:!matrix&&!label&&!header)return false;
  const row=await env.DB.prepare(`SELECT w.output,w.output_sha256,j.prompt,s.snippet FROM hud_cloud_workforce_jobs j
  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=? AND s.base_commit=j.source_commit
  JOIN hud_cloud_workforce_jobs w ON w.task_id=j.id AND w.id='wr-'||j.id AND w.revision=j.output_sha256
@@ -584,6 +610,11 @@ async function acceptedCuratedCss(env,job){
   if(packet.objective!==mobileLabelObjective||packet.source_excerpt!==row.snippet||
      !row.snippet.includes('@media (max-width:390px)')||row.snippet.split(NARROW_LABEL).length!==2)return false;
  }
+ if(header){
+  let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return false;}
+  if(packet.objective!==headerSafeAreaObjective||packet.source_excerpt!==row.snippet||!headerIssue(row.snippet)||
+     packet.path!==MOBILE||packet.base_commit!==job.source_commit||packet.blob_sha!==c.blob_sha)return false;
+ }
  return true;
 }
 export async function maintainMobileDraft(env,now=Date.now(),send=fetch){
@@ -596,11 +627,12 @@ export async function maintainMobileDraft(env,now=Date.now(),send=fetch){
  if(series?.active!==1||!SHA.test(series.source_commit||'')||!Number.isSafeInteger(series.approved_at)||series.approved_at>now||!Number.isSafeInteger(series.expires_at)||series.expires_at<=now)return;
  const lookup=brief=>db.prepare(`SELECT j.id,j.output_sha256,j.state FROM hud_cloud_workforce_jobs j
  JOIN hud_github_patch_task_sources s ON s.job_id=j.id WHERE s.path=? AND instr(j.prompt,?)>0 LIMIT 1`).bind(MOBILE,brief).first();
- const prior=await lookup(objective);
- if(prior?.state==='needs_review'&&!(await db.prepare('SELECT job_id FROM hud_github_patch_jobs WHERE job_id=?').bind(prior.id).first())){
-  const result=await queueGithubPatch(env,{job_id:prior.id,output_sha256:prior.output_sha256},now);
-  if(result.status===202)return result;
- }
+ const maybeDraft=async job=>{
+  if(job?.state!=='needs_review'||await db.prepare('SELECT job_id FROM hud_github_patch_jobs WHERE job_id=? UNION SELECT job_id FROM hud_github_patch_applied_sources WHERE job_id=?').bind(job.id,job.id).first())return null;
+  return queueGithubPatch(env,{job_id:job.id,output_sha256:job.output_sha256},now);
+ };
+ const prior=await lookup(objective),priorDraft=await maybeDraft(prior);
+ if(priorDraft?.status===202)return priorDraft;
  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','queued','uncertain') LIMIT 1").first())return;
  // The later coarse-pointer rule already permits the matrix's native
  // gestures. An old declaration is not a currently actionable defect.
@@ -612,22 +644,30 @@ export async function maintainMobileDraft(env,now=Date.now(),send=fetch){
      !/#rovor-workload-popup \.wl-matrix-scroll\s*\{\s*touch-action:\s*(?:auto|manipulation|pan-x pan-y pinch-zoom)\s*;/.test(later.snippet)){
    const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=matrix;
    return queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,
-    brief:objective,confirm:'authorize_public_safe_patch_inference'},now,send);
+    brief:objective,confirm:'authorize_public_safe_patch_inference'},now,send,{standingSeries:series});
   }
  }
- // Retain the old job permanently, even if it exhausted its retry budget.
- // Seed at most ONE distinct, actually present narrow-phone reading task.
- const earlier=await lookup(mobileLabelObjective);
- if(earlier){
-  if(earlier.state==='needs_review'&&!(await db.prepare('SELECT job_id FROM hud_github_patch_jobs WHERE job_id=?').bind(earlier.id).first()))
-   return queueGithubPatch(env,{job_id:earlier.id,output_sha256:earlier.output_sha256},now);
-  return;
+ // Retain each old job permanently, including exhausted objectives. Advance
+ // only to a different, currently observable issue in the same public CSS
+ // file and existing standing scope; never refresh an old objective.
+ const earlier=await lookup(mobileLabelObjective),earlierDraft=await maybeDraft(earlier);
+ if(earlierDraft)return earlierDraft;
+ if(!earlier){
+  const s=await readScopedSource(env,MOBILE,223,228,now,send);
+  if(s.snippet.includes('@media (max-width:390px)')&&s.snippet.split(NARROW_LABEL).length===2){
+   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=s;
+   return queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,
+    brief:mobileLabelObjective,confirm:'authorize_public_safe_patch_inference'},now,send,{standingSeries:series});
+  }
  }
- const s=await readScopedSource(env,MOBILE,223,228,now,send);
- if(!s.snippet.includes('@media (max-width:390px)')||s.snippet.split(NARROW_LABEL).length!==2)return;
+ const header=await lookup(headerSafeAreaObjective),headerDraft=await maybeDraft(header);
+ if(headerDraft)return headerDraft;
+ if(header)return;
+ const s=await readScopedSource(env,MOBILE,1,1,now,send,{anchor:HUD_EDIT_AREAS.header.anchor});
+ if(!headerIssue(s.snippet))return;
  const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=s;
  return queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,
-  brief:mobileLabelObjective,confirm:'authorize_public_safe_patch_inference'},now,send);
+  brief:headerSafeAreaObjective,confirm:'authorize_public_safe_patch_inference'},now,send,{standingSeries:series});
 }
 
 // Recover a missing second reviewer without replaying Mike or writing GitHub.
