@@ -48,6 +48,15 @@ const LOGIN = `<!doctype html><meta name="viewport" content="width=device-width"
 <p>Sign in with your private viewing key, or your separate owner key to control workforce execution.</p>
 <form id="login"><label>HUD access key <input id="key" type="password" autocomplete="current-password" required></label> <button>Sign in</button></form>
 <p id="status" role="status"></p><script>document.getElementById('login').onsubmit=async e=>{e.preventDefault();const key=document.getElementById('key');try{const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value})});key.value='';if(r.ok){const params=new URLSearchParams(location.search),next=params.get('next');location.replace(['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history'].includes(next)||next==='/api/hud/owner/omniroute'?next:params.get('next')==='/workforce-review.html'?'/workforce-review.html':'/');}else document.getElementById('status').textContent='Sign-in failed.'}catch{document.getElementById('status').textContent='Connection unavailable.'}}</script>`;
+// The private HUD's static responses are authenticated too. Never let an
+// intermediary or browser reuse an old authenticated stylesheet or script.
+function privateAsset(asset){
+ const headers=new Headers(asset.headers);
+ headers.set('Cache-Control','private, no-store');
+ headers.append('Vary','Authorization, Cookie');
+ headers.set('X-Content-Type-Options','nosniff');
+ return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers});
+}
 const CLOUD_START = `<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><script>document.getElementById('connectOmniRoute')?.remove();window.ROVOR_OMNIROUTE_REQUEST=(resource,opts)=>fetch(resource,{...opts,credentials:'same-origin'});window.ROVOR_START_OMNIROUTE?.();window.ROVOR_QUOTA_BOARD?.start?.();</script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>`;
 const response = (status, body) => Response.json(body, {status, headers: {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -918,7 +927,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     // *tracked* GitHub asset. The owner-private ChatGPT Site adapter still
     // owns this same URL separately, so neither hosting path breaks.
     if (request.method === 'GET' && url.pathname === '/hud-quota.js' && env.ASSETS) {
-      return env.ASSETS.fetch(new Request(new URL('/live-quota-board.js', url.origin), request));
+      return privateAsset(await env.ASSETS.fetch(new Request(new URL('/live-quota-board.js', url.origin), request)));
     }
     // The browser never receives gateway credentials. Writer requests require
     // a distinct token. All inference happens in the private Mac-side client.
@@ -1344,7 +1353,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         return new Response(html.replace('</body>', CLOUD_START + '</body>'), {status: asset.status,
           headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
       }
-      return asset;
+      return privateAsset(asset);
     }
     return response(404, {error: 'not_found'});
   } catch { return response(503, {error: 'telemetry_store_unavailable'}); }

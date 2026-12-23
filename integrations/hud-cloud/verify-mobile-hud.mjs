@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
-export async function verifyMobileHud({token,send=fetch,expectedCss}={}){
+export async function verifyMobileHud({token,send=fetch,expectedCss,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))
   throw Error('private_reader_missing');
  async function get(pathname,authorized){
@@ -15,9 +15,17 @@ export async function verifyMobileHud({token,send=fetch,expectedCss}={}){
  }
  const anonymous=await get('/hud-mobile.css',false);
  if(anonymous.status!==401)throw Error('anonymous_mobile_style_exposed');
- const css=await get('/hud-mobile.css',true);
- if(css.status!==200)throw Error('mobile_style_private_http_'+css.status);
- if(await css.text()!==expectedCss)throw Error('deployed_mobile_css_differs_from_source');
+ // The asset and Worker versions may reach edge locations at different
+ // times immediately after a release. Keep byte equality mandatory; only
+ // allow a short bounded read-only propagation window for mismatched bytes.
+ let matched=false;
+ for(const delay of [0,3000,6000,12000,24000]){
+  if(delay)await wait(delay);
+  const css=await get('/hud-mobile.css',true);
+  if(css.status!==200)throw Error('mobile_style_private_http_'+css.status);
+  if(await css.text()===expectedCss){matched=true;break;}
+ }
+ if(!matched)throw Error('deployed_mobile_css_differs_from_source');
  const root=await get('/',true);
  if(root.status!==200)throw Error('private_mobile_root_unavailable');
  const html=await root.text();

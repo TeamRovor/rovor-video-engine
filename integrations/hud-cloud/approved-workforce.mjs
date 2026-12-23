@@ -1,5 +1,5 @@
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
-import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
+import {prepareWalterReview,patchResolvedSql} from './github-patch-gateway.mjs';
 // Bounded, Mac-independent Gemini workforce lane in the existing Cloudflare HUD.
 // This does NOT replace the original private Site or its separate D1/reviews.
 // Only a trusted writer can submit GitHub-validated canonical public tasks.
@@ -74,7 +74,7 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null){
      AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN('queued','running','uncertain'))
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})<?
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
@@ -226,7 +226,7 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
-      AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
+      AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})<?
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
    series.approved_at,series.source_commit,now,job.task_id,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
@@ -266,7 +266,7 @@ export async function status(db,now=Date.now(),hosted=false){
   const counts=await db.prepare(`SELECT
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql} THEN 1 ELSE 0 END),0) pending_review,
+    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} THEN 1 ELSE 0 END),0) pending_review,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();
@@ -298,6 +298,7 @@ export async function status(db,now=Date.now(),hosted=false){
     w.error_code AS walter_verdict,w.state AS walter_state,w.id AS walter_id,w.output AS walter_reason,
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
+    ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
     lim.limit_source AS rate_limit_source,lim.retry_not_before AS rate_retry_not_before,lim.hint_kind AS rate_hint_kind,
     (SELECT COUNT(*) FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id) AS hosted_429_receipts,
@@ -315,13 +316,14 @@ export async function status(db,now=Date.now(),hosted=false){
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
     LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
     LEFT JOIN hud_workforce_all_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256
+    LEFT JOIN hud_github_patch_applied_sources ap ON ap.job_id=j.id AND ap.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_rate_limit_evidence lim ON lim.rowid=(SELECT e.rowid FROM hud_hosted_rate_limit_evidence e
       WHERE e.job_id=j.id AND j.error_code='chat_rate_limited' ORDER BY e.rejected_at DESC LIMIT 1)
     WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL) ORDER BY CASE
       WHEN j.state IN ('running','uncertain') THEN 0
-      WHEN j.state='needs_review' AND j.human_review='not_recorded'
+      WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
        AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
       j.created_at DESC LIMIT 50`).bind(now).all();
@@ -360,9 +362,11 @@ export async function draft(db,id){
  try{
   const row=await db.prepare(`SELECT j.id,j.employee,j.title,j.state,j.output,j.output_sha256,
     j.human_review,j.reviewed_at,j.error_code,u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
+    ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error
     FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
+    LEFT JOIN hud_github_patch_applied_sources ap ON ap.job_id=j.id AND ap.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     WHERE j.id=?`).bind(id).first();
   return row?{status:200,body:row}:{status:404,body:{error:'job_not_found'}};

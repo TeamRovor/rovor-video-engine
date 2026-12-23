@@ -503,8 +503,9 @@ async function digest(text){
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)));
  return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 }
+function sourceApplied(entry){return entry.state==='needs_review'&&/^[a-f0-9]{40}$/.test(entry.applied_commit||'')&&Number.isSafeInteger(entry.applied_at)&&entry.applied_at>0;}
 function needsOwner(entry){
- return entry.state==='needs_review'&&entry.human_review==='not_recorded'&&
+ return entry.state==='needs_review'&&!sourceApplied(entry)&&entry.human_review==='not_recorded'&&
   entry.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(entry.walter_state);
 }
 function safeJob(entry){
@@ -747,7 +748,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   // credential, output content, user-provided title or URL leaves this origin.
   download.href='/api/hud/workforce/artifact/'+entry.id+'/'+hash;
   download.download='rovor-'+entry.id+'.txt';download.rel='noreferrer';
-  const awaiting=entry.human_review==='not_recorded';
+  const awaiting=entry.human_review==='not_recorded'&&!sourceApplied(entry);
   if(awaiting){
    box.append(make('div','review-note',context.criteria+' '+context.next));
    let armedVerdict=null,submitting=false;
@@ -902,13 +903,14 @@ async function refresh(clearNotice=true){
     entry.started_at==null&&entry.actual_model==null;
    const unknownClosed=entry.error_code==='owner_closed_unknown_result'&&Number.isSafeInteger(entry.unknown_closed_at);
    const technical=entry.state==='uncertain'||entry.hosted_uncertain_closable===1;
-   const humanState=unknownClosed?'CLOSED · OUTCOME UNKNOWN':technical?'NEEDS TECHNICAL CHECK':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
+   const humanState=sourceApplied(entry)?'APPLIED ON MAIN':unknownClosed?'CLOSED · OUTCOME UNKNOWN':technical?'NEEDS TECHNICAL CHECK':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
     entry.human_review==='failed'?'REJECTED · FAIL':entry.walter_verdict==='walter_accepted'?'REVIEWED BY WALTER':
     ['queued','running'].includes(entry.walter_state)?'WALTER REVIEW PENDING':superseded?'SKIPPED · OUTDATED':
     entry.state==='running'?'IN PROGRESS':
     entry.state==='queued'?'WAITING TO START':entry.state==='uncertain'?'NEEDS TECHNICAL CHECK':'NOT COMPLETED';
-   const tag=make('span','state '+(awaiting?'wait':VERDICTS.has(entry.human_review)?'ok':''),humanState);
+   const tag=make('span','state '+(awaiting?'wait':(sourceApplied(entry)||VERDICTS.has(entry.human_review))?'ok':''),humanState);
    header.append(heading,tag);card.append(header);
+   if(sourceApplied(entry))card.append(make('p','metadata','Exact source change verified on main. This is not a human PASS or deployment receipt.'));
    if(entry.walter_id){
     card.append(make('p','metadata','Walter review receipt: '+entry.walter_id));
     if(entry.walter_model&&validTokens(entry.walter_input)&&validTokens(entry.walter_output))

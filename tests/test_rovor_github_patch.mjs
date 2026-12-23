@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange,prepareWalterReview,maintainHudChatReview} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
-import {tick,review,control} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const base='a'.repeat(40),tree='b'.repeat(40),blob='c'.repeat(40),newTree='d'.repeat(40),commit='e'.repeat(40);
 const ahead='f'.repeat(40),aheadTree='1'.repeat(40),changedBlob='2'.repeat(40),movedAgain='3'.repeat(40);
@@ -426,4 +426,63 @@ test('STOP revokes browser-driven visual edit authority even after restarting',a
  const queued=await queueHudChatEdit(s.env,{area:'header',base_commit:pre.base_commit,blob_sha:pre.blob_sha,snippet_sha256:pre.snippet_sha256,brief:'Improve header text.',confirm:'authorize_public_hud_css_draft'},NOW,send,'a'.repeat(64));assert.equal(queued.status,202);
  await control(s.env.DB,false,null,NOW+1);await control(s.env.DB,true,null,NOW+2);
  const status=await hudChatEditStatus(s.env,queued.body.job_id,'a'.repeat(64));assert.equal(status.body.cancelled_at,NOW+1);assert.equal(status.body.state,'failed');
+});
+
+test('double escaped model newlines recover exact curated source; no non-CSS or extra escape widening',async()=>{
+ const s=setup(),before='  #screen .drawer header{\n    font-size:12px!important;\n  }',after=before.replace('12px','14px');
+ const escaped={...proposal,change:{...proposal.change,before:before.replaceAll('\n','\\n'),after:after.replaceAll('\n','\\n')}};
+ const raw=JSON.stringify(escaped);
+ assert.deepEqual(parsePatch(raw,base,s.env).change,{...escaped.change,before,after});
+ assert.equal(JSON.parse(raw).change.before,escaped.change.before);
+ const bad={...escaped,change:{...escaped.change,after:escaped.change.after.replace('14px','url(https://evil.invalid)')}};
+ assert(!safeChatCssChange(parsePatch(JSON.stringify(bad),base,s.env).change));
+ const nonCss='architecture/example.md',other={...escaped,change:{...escaped.change,path:nonCss}};
+ assert.equal(parsePatch(JSON.stringify(other),base,{...s.env,ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([nonCss])}).change.before,escaped.change.before);
+ const source=before+'\n',send=upstream(s,[],{source});enable(s);
+ const pre=(await previewHudChatEdit(s.env,{area:'header'},NOW,send)).body;
+ const body={area:'header',base_commit:pre.base_commit,blob_sha:pre.blob_sha,snippet_sha256:pre.snippet_sha256,brief:'Improve header labels.',confirm:'authorize_public_hud_css_draft'};
+ const id=(await queueHudChatEdit(s.env,body,NOW,send,'a'.repeat(64))).body.job_id;
+ const hash=digest(raw);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(raw,hash,id);
+ const review=await prepareWalterReview(s.env,id,raw,hash,NOW);
+ assert.equal((await review.run()).meta.changes,1);
+ const saved=s.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id);
+ assert(saved.prompt.includes(JSON.stringify(before)));
+ assert.equal(s.sqlite.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,raw);
+});
+test('exact independently applied main source closes source backlog without a fake review or second model call',async()=>{
+ const s=setup(),before='  #screen .drawer header{\n    font-size:12px!important;\n  }',after=before.replace('12px','14px'),source=before+'\n';
+ const originalSend=upstream(s,[],{source});enable(s);
+ const preview=(await previewHudChatEdit(s.env,{area:'header'},NOW,originalSend)).body;
+ const req={area:'header',base_commit:preview.base_commit,blob_sha:preview.blob_sha,snippet_sha256:preview.snippet_sha256,brief:'Improve label readability.',confirm:'authorize_public_hud_css_draft'};
+ const id=(await queueHudChatEdit(s.env,req,NOW,originalSend,'a'.repeat(64))).body.job_id;
+ const raw=JSON.stringify({...proposal,change:{...proposal.change,before:before.replaceAll('\n','\\n'),after:after.replaceAll('\n','\\n')}});
+ const hash=digest(raw);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(raw,hash,id);
+ s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','model','model',4,5,?,?,0)").run(id,hash,NOW,'fixture-recovery');
+ let unrelated=true;const calls=[];
+ const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/git/trees/'+aheadTree+'?recursive=1')return Response.json({sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:changedBlob}]});
+  if(route==='/git/blobs/'+changedBlob){
+   const current=after+'\n'+(unrelated?'/* unrelated change */\n':'');
+   return Response.json({sha:changedBlob,encoding:'base64',size:Buffer.byteLength(current),content:Buffer.from(current).toString('base64')});
+  }
+  return upstream(s,calls,{source,rebase:true})(url,init);
+ };
+ await maintainHudChatReview(s.env,NOW,send);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_github_patch_applied_sources').get().n,0,'unrelated source changes are not proof');
+ unrelated=false;
+ await maintainHudChatReview(s.env,NOW,send);
+ await maintainHudChatReview(s.env,NOW,send);
+ const receipt=s.sqlite.prepare('SELECT * FROM hud_github_patch_applied_sources').get();
+ assert.equal(receipt.commit_sha,ahead);assert.equal(receipt.blob_sha,changedBlob);assert.equal(receipt.output_sha256,hash);
+ assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).n,0);
+ const status=await hudChatEditStatus(s.env,id,'a'.repeat(64));assert.equal(status.body.patch_state,'applied_in_main');assert.equal(status.body.applied_commit,ahead);
+ const workforce=(await workforceStatus(s.env.DB,NOW,true)).body;
+ assert.equal(workforce.admission.pending_reviews,0);
+ assert.equal(workforce.items.find(j=>j.id===id).applied_commit,ahead);
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
+ assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
