@@ -120,13 +120,16 @@ export async function authorizeHostedChat(db,b,routes,now){
   await sql(db,"UPDATE hud_hosted_chat_jobs SET state='failed',error='model_not_available',request_body=NULL,finished_at=? WHERE id=? AND lease_digest=? AND authorized_at IS NULL AND state='running'",now,j.id,j.lease_digest).run();
   return ret(200,{authorized:false});
  }
- const r=await sql(db,`UPDATE hud_hosted_chat_jobs SET authorized_at=? WHERE id=? AND lease_digest=? AND lease_expires_at>? AND authorized_at IS NULL AND state='running'
+ // The initial claim can spend time collecting exact account proof. Only
+ // the one successful authorization resets its result deadline. No renewal
+ // of an already authorized lease and no extension of a stale claim.
+ const r=await sql(db,`UPDATE hud_hosted_chat_jobs SET authorized_at=?,lease_expires_at=? WHERE id=? AND lease_digest=? AND lease_expires_at>? AND authorized_at IS NULL AND state='running'
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses p WHERE p.provider=hud_hosted_chat_jobs.provider)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
   ${geminiAuthorizeSql}`,
-  now,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now)).run();
+  now,now+LEASE,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now)).run();
  return ret(200,{authorized:r.meta?.changes===1});
 }
 export async function finishHostedChat(db,b,now){

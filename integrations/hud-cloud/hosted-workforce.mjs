@@ -268,8 +268,10 @@ export async function authorizeHosted(env,body,now=Date.now()){
      WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)`).bind(now,c.job_id,c.job_id,c.lease_digest).run();
    return value(200,{authorized:false,state:'stopped_or_admission_revoked'});
   }
-  // A second authorization of the same lease is forbidden; no replay on restart.
-  const r=await db.prepare(`UPDATE hud_hosted_workforce_claims SET authorized_at=?
+  // Account verification happens after the initial claim. Give this exact
+  // authorized attempt one full bounded result window from authorization,
+  // not from the earlier proof collection. The same lease cannot renew again.
+  const r=await db.prepare(`UPDATE hud_hosted_workforce_claims SET authorized_at=?,expires_at=?
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL AND expires_at>?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
@@ -278,7 +280,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND (job_id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
     ${geminiAuthorizeSql}`)
-    .bind(now,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,...geminiAuthorizeArgs(p,now)).run();
+    .bind(now,now+LEASE,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,...geminiAuthorizeArgs(p,now)).run();
   if(r.meta?.changes===1)return value(200,{authorized:true});
   // An expired standing window must fail an unstarted claim without making
   // it look like an uncertain provider call. Never touch a newer lease.

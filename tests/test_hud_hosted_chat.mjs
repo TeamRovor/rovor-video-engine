@@ -428,3 +428,17 @@ test('canonical assignment readiness identifies exact ledger blocker without inf
  assert.deepEqual(x,{capacity:0,blocker:'attempt_limit',retry_at:NOW+60000});
  assert.equal(projectAssignmentReadiness({...s,hosted_presence:null},NOW).blocker,'unavailable');
 });
+
+test('slow exact account binding leaves one bounded authorized chat result window',async()=>{
+ const f=await enrolled();await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,[route],NOW);
+ const queued=await enqueueHostedChat(f.DB,prompt,NOW,session),id=queued.body.job_id;
+ const j=(await claimHostedChat(f.DB,[route],NOW)).body.job,lease={job_id:id,lease_token:j.lease_token};
+ const at=NOW+60000,routes=await verifiedHostedChatRoutes(f.env,[{...proof,observed_at:at}],at);
+ assert.equal((await authorizeHostedChat(f.DB,lease,routes,at)).body.authorized,true);
+ const before=f.sqlite.prepare('SELECT lease_expires_at FROM hud_hosted_chat_jobs WHERE id=?').get(id).lease_expires_at;assert.equal(before,NOW+180000);
+ assert.equal((await authorizeHostedChat(f.DB,lease,routes,at+1000)).status,409);
+ assert.equal(f.sqlite.prepare('SELECT lease_expires_at FROM hud_hosted_chat_jobs WHERE id=?').get(id).lease_expires_at,before);
+ const done=await finishHostedChat(f.DB,{...lease,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'slow-chat-fixture',output:'Useful fixture result'},NOW+130000);
+ assert.equal(done.status,200);assert.equal(done.body.accepted,true);
+ assert.equal((await statusHostedChat(f.DB,id,NOW+130000,session)).body.state,'complete');
+});
