@@ -214,7 +214,7 @@ test('attention filter covers fresh actionable gates without treating idle or st
 
 test('home Workload preview uses authenticated same-origin nine-provider call receipts, not archived model samples',()=>{
  const js=fs.readFileSync(path.join(__dirname,'../dashboard/command-center/native-v8-9/workload-popup.js'),'utf8');
- assert.match(js,/fetch\('\/api\/hud\/omniroute\/hosted-usage'/);
+ assert.match(js,/fetch\('\/api\/hud\/omniroute\/hosted-usage\?view=summary'/);
  assert.match(js,/credentials:'same-origin',cache:'no-store'/);
  assert.match(js,/data-wl-compact-provider/);
  assert.match(js,/LOGGED SUCCESSES/);
