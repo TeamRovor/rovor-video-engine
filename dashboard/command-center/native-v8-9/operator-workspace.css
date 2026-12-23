@@ -441,3 +441,8 @@ body.rw-active #rvc[data-workspace=true] .rvc-provider-inspect{margin:0 10px}
 .rw-source-digest{font-size:11px;overflow-wrap:anywhere;color:#a8c7d9}
 .rw-source-excerpt{font:12px/1.5 ui-monospace,monospace;overflow:auto;max-height:240px;white-space:pre-wrap;overflow-wrap:anywhere;margin:0;background:#091520;padding:10px;border-radius:9px}
 @media(max-width:800px){.rw-source-compare-results{grid-template-columns:minmax(0,1fr)}}
+
+.rw-discovery-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}
+.rw-discovery-file{min-width:0;display:grid;gap:8px;padding:12px;border:1px solid #395267;border-radius:12px;overflow-wrap:anywhere}
+.rw-discovery-file strong{font-size:14px}
+@media(max-width:800px){.rw-discovery-results{grid-template-columns:minmax(0,1fr)}}

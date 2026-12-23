@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
-import worker, {handle, latest, sanitize, inspectPublicWebsite} from '../integrations/hud-cloud/worker.mjs';
+import worker, {handle, latest, sanitize, inspectPublicWebsite, inspectSearchDiscovery} from '../integrations/hud-cloud/worker.mjs';
 import {publishOnce, fitSnapshot, validateTarget, isAllowedLocalReadPath, hudWriterCredential} from '../tools/hud_telemetry_publisher.mjs';
 import {HUD_PROVIDERS, reduceCallLogs} from '../tools/hud_provider_usage.mjs';
 
@@ -581,4 +581,38 @@ test('website tool requires owner or existing gated worker access; persists and 
  const owner=await handle(new Request(origin+ownerPath,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:'{}'}),env,NOW+1000000,send);
  assert.equal(owner.status,200);assert.equal((await owner.json()).receipt.actor,'owner');assert.equal(calls,2);
  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS count FROM hud_website_tool_receipts').first()).count,2);
+});
+
+
+test('search discovery reads only two fixed files without following entries or running markup',async()=>{
+ const calls=[];
+ const robot='User-agent: *\nAllow: /\nSitemap: https://www.rovordigital.com/sitemap.xml\n# never expose me';
+ const xml='<?xml version="1.0"?><urlset><url><loc>https://www.rovordigital.com/</loc></url><url><loc>https://outside.example/private</loc></url></urlset>';
+ const send=async(url,opts)=>{calls.push(url);assert.equal(opts.redirect,'manual');assert.equal(opts.credentials,'omit');assert.equal(new Headers(opts.headers).has('Authorization'),false);return new Response(url.endsWith('robots.txt')?robot:xml,{headers:{'Content-Type':url.endsWith('robots.txt')?'text/plain':'application/xml'}});};
+ const r=await inspectSearchDiscovery(send,NOW);
+ assert.deepEqual(calls,['https://www.rovordigital.com/robots.txt','https://www.rovordigital.com/sitemap.xml']);
+ assert.equal(r.files[0].state,'observed_robots');assert.equal(r.files[0].declares_site_sitemap,true);assert.equal(r.files[0].root_disallow_directive,false);
+ assert.equal(r.files[1].state,'observed_sitemap');assert.equal(r.files[1].location_elements,2);assert.equal(r.files[1].homepage_listed,true);
+ assert.doesNotMatch(JSON.stringify(r),/outside.example|never expose me/);
+ const blocked=await inspectSearchDiscovery(async()=>new Response(null,{status:302,headers:{Location:'https://evil.example/sitemap.xml'}}),NOW);
+ assert(blocked.files.every(x=>x.state==='redirect_rejected'));
+ const html=await inspectSearchDiscovery(async()=>new Response('<html>',{headers:{'Content-Type':'text/html'}}),NOW);assert(html.files.every(x=>x.state==='unexpected_content_type'));
+ const oversize=await inspectSearchDiscovery(async(url)=>new Response('x'.repeat(65537),{headers:{'Content-Type':url.endsWith('robots.txt')?'text/plain':'application/xml'}}),NOW);assert(oversize.files.every(x=>x.state==='size_limit'));
+});
+test('search audit owner only; exact D1 result, capped duplicate, no arbitrary input',async()=>{
+ const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example',readPath='/api/hud/tools/search-discovery',runPath='/api/hud/owner/search-discovery-audit';
+ let calls=0;const send=async(url)=>{calls++;return new Response(url.endsWith('robots.txt')?'User-agent: *\nDisallow: /':'<urlset><url><loc>https://www.rovordigital.com/</loc></url></urlset>',{headers:{'Content-Type':url.endsWith('robots.txt')?'text/plain':'application/xml'}});};
+ assert.equal((await handle(request(readPath,{token:null}),env,NOW)).status,401);
+ assert.equal((await handle(request(runPath,{method:'POST',body:{}}),env,NOW,send)).status,403);
+ assert.equal((await handle(request(runPath,{token:WRITER,method:'POST',body:{}}),env,NOW,send)).status,401);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const owner=(body,at=NOW)=>handle(new Request(origin+runPath,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:JSON.stringify(body)}),env,at,send);
+ assert.equal((await owner({url:'https://evil.example/'})).status,400);assert.equal(calls,0);
+ const res=await owner({});assert.equal(res.status,200);const report=await res.json();assert.equal(calls,2);assert.equal(report.receipt.result.files[0].root_disallow_directive,true);
+ const read=await (await handle(request(readPath),env,NOW)).json();assert.deepEqual(read.receipt,report.receipt);
+ const reused=await (await owner({},NOW+100)).json();assert.equal(reused.reused,true);assert.equal(reused.receipt.id,report.receipt.id);assert.equal(calls,2);
+ const {searchDiscoveryEvidence}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert(searchDiscoveryEvidence(read,NOW+1000));
+ assert.equal(searchDiscoveryEvidence({...read,receipt:{...read.receipt,result:{...read.receipt.result,files:[{...read.receipt.result.files[0],url:'https://evil.example/robots.txt'},read.receipt.result.files[1]]}}},NOW+1000),null);
+ assert.equal((await env.DB.prepare('SELECT COUNT(*) AS count FROM hud_search_discovery_audits').first()).count,1);
 });

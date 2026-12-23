@@ -480,6 +480,83 @@ async function runWebsiteInspection(db,actor,now,send){
  return {...result,reused:false};
 }
 
+// Owner-initiated deterministic search-discovery audit. Fixed two public
+// files only; never crawl arbitrary URLs or follow sitemap entries.
+const DISCOVERY_FILES=Object.freeze([['robots','/robots.txt'],['sitemap','/sitemap.xml']]);
+const DISCOVERY_LIMIT=64*1024;
+const discoveryTarget=(u,path)=>u.protocol==='https:'&&WEBSITE_TOOL_HOSTS.has(u.hostname)&&
+ !u.port&&!u.username&&!u.password&&u.pathname===path&&!u.search&&!u.hash;
+async function readDiscoveryFile(kind,path,send){
+ let url=new URL('https://www.rovordigital.com'+path);
+ const finish=fields=>({kind,url:url.href,...fields});
+ try{
+  for(let i=0;i<2;i++){
+   const r=await send(url.href,{method:'GET',redirect:'manual',credentials:'omit',
+    headers:{Accept:kind==='robots'?'text/plain':'application/xml,text/xml'},signal:AbortSignal.timeout(7000)});
+   if(r.redirected){await r.body?.cancel().catch(()=>{});return finish({state:'redirect_rejected',http_status:r.status});}
+   if([301,302,303,307,308].includes(r.status)){
+    const location=r.headers.get('location');await r.body?.cancel().catch(()=>{});let next;
+    try{next=new URL(location||'',url);}catch{}
+    if(i===1||!next||!discoveryTarget(next,path)||next.href===url.href)return finish({state:'redirect_rejected',http_status:r.status});
+    url=next;continue;
+   }
+   if(!r.ok){await r.body?.cancel().catch(()=>{});return finish({state:'http_error',http_status:r.status});}
+   const mime=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+   if(!(kind==='robots'?mime==='text/plain':['application/xml','text/xml'].includes(mime))){
+    await r.body?.cancel().catch(()=>{});return finish({state:'unexpected_content_type',http_status:r.status});
+   }
+   const reader=r.body?.getReader();if(!reader)return finish({state:'unavailable',http_status:r.status});
+   let size=0;const chunks=[];
+   try{while(true){const {done,value}=await reader.read();if(done)break;
+    if(size+value.byteLength>DISCOVERY_LIMIT){await reader.cancel().catch(()=>{});return finish({state:'size_limit',http_status:r.status});}
+    size+=value.byteLength;chunks.push(value);
+   }}finally{reader.releaseLock();}
+   const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+   let body;try{body=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{return finish({state:'invalid_text',http_status:r.status});}
+   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+   const evidence={http_status:r.status,bytes:size,sha256};
+   if(!body.trim())return finish({state:'empty',...evidence});
+   if(kind==='robots'){
+    if(/<\s*(?:!doctype\s+html|html|script|head)\b/i.test(body))return finish({state:'unexpected_document',...evidence});
+    const directives=body.split(/\r?\n/).map(x=>x.replace(/#.*$/,'').trim()).filter(Boolean);
+    const userAgents=directives.filter(x=>/^user-agent\s*:/i.test(x));
+    const sitemap=directives.filter(x=>/^sitemap\s*:/i.test(x));
+    const declared=sitemap.some(x=>/^sitemap\s*:\s*https:\/\/(?:www\.)?rovordigital\.com\/sitemap\.xml\s*$/i.test(x));
+    if(!userAgents.length)return finish({state:'unrecognized_robots',...evidence});
+    return finish({state:'observed_robots',...evidence,wildcard_agent:userAgents.some(x=>/^user-agent\s*:\s*\*\s*$/i.test(x)),
+     root_disallow_directive:directives.some(x=>/^disallow\s*:\s*\/\s*$/i.test(x)),declares_site_sitemap:declared,sitemap_directives:sitemap.length});
+   }
+   const xml=body.replace(/<!--[\s\S]*?-->/g,'').trim().replace(/^<\?xml[^?]*\?>\s*/i,'');
+   const root=/^<(urlset|sitemapindex)(?:\s[^>]*)?>[\s\S]*<\/\1\s*>$/i.exec(xml);
+   if(!root||/<!DOCTYPE|<!ENTITY/i.test(xml))return finish({state:'unrecognized_sitemap',...evidence});
+   const locations=Array.from(xml.matchAll(/<loc(?:\s[^>]*)?>\s*([^<]{1,2048})\s*<\/loc\s*>/gi),m=>m[1].trim());
+   const home=locations.some(x=>/^https:\/\/(?:www\.)?rovordigital\.com\/$/i.test(x));
+   return finish({state:'observed_sitemap',...evidence,document_type:root[1].toLowerCase(),location_elements:locations.length,
+    homepage_listed:root[1].toLowerCase()==='urlset'?home:null});
+  }
+ }catch{return finish({state:'unavailable',http_status:null});}
+ return finish({state:'unavailable',http_status:null});
+}
+export async function inspectSearchDiscovery(send=fetch,now=Date.now()){
+ return {source:'rovor_public_search_discovery',observed_at:now,files:await Promise.all(DISCOVERY_FILES.map(([kind,path])=>readDiscoveryFile(kind,path,send)))};
+}
+async function latestDiscoveryAudit(db,now){
+ const latest=await db.prepare('SELECT id,started_at,finished_at,report FROM hud_search_discovery_audits ORDER BY started_at DESC LIMIT 1').first();
+ const busy=!!latest&&latest.finished_at==null&&latest.started_at>now-WEBSITE_TOOL_INTERVAL;
+ const saved=latest&&latest.finished_at==null?await db.prepare('SELECT id,started_at,finished_at,report FROM hud_search_discovery_audits WHERE finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1').first():latest;
+ return {source:'rovor_search_discovery_receipts',in_progress:busy,receipt:saved?{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,result:JSON.parse(saved.report)}:null};
+}
+async function runDiscoveryAudit(db,now,send){
+ const id=crypto.randomUUID(),wall=Date.now(),clock=()=>now+Math.max(0,Date.now()-wall);
+ const claim=await db.prepare('INSERT INTO hud_search_discovery_audits(id,started_at) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM hud_search_discovery_audits WHERE started_at>?)').bind(id,now,now-WEBSITE_TOOL_INTERVAL).run();
+ if(claim.meta?.changes!==1)return {...await latestDiscoveryAudit(db,now),reused:true};
+ const report=await inspectSearchDiscovery(send,clock());
+ const save=await db.prepare('UPDATE hud_search_discovery_audits SET finished_at=?,report=? WHERE id=? AND finished_at IS NULL').bind(clock(),JSON.stringify(report),id).run();
+ if(save.meta?.changes!==1)throw Error('discovery_audit_unconfirmed');
+ const result=await latestDiscoveryAudit(db,now);if(result.receipt?.id!==id)throw Error('discovery_audit_readback_unconfirmed');
+ return {...result,reused:false};
+}
+
 export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   const url = new URL(request.url);
   if (url.pathname === '/login') {
@@ -552,7 +629,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -573,6 +650,17 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   // Misconfiguration must not turn viewer credentials into writer credentials.
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
+    if(url.pathname==='/api/hud/tools/search-discovery'&&!url.search){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      return response(200,await latestDiscoveryAudit(env.DB,now));
+    }
+    if(url.pathname==='/api/hud/owner/search-discovery-audit'){
+      if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
+      if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).length!==0)return response(400,{error:'invalid_tool_request'});
+      return response(200,await runDiscoveryAudit(env.DB,now,fetcher));
+    }
     if(url.pathname==='/api/hud/tools/website'&&!url.search){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       return response(200,await latestWebsiteInspection(env.DB,now));

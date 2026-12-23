@@ -14,7 +14,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false,websiteReceipt=null,websiteInspections=0,hostedCatalogVerified=true,ideas=[];
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
@@ -65,6 +65,12 @@ async function main(){
       return respond(res,{source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:file,commit:'a'.repeat(40),text:sourceText,truncated:false,sha256:sourceDigest,bytes:Buffer.byteLength(sourceText),fetched_live:false,can_write:false,mac_required:false});
     }
     if(route==='/fixture-github/feed')return respond(res,[]);
+    if(route==='/api/hud/tools/search-discovery')return respond(res,{source:'rovor_search_discovery_receipts',receipt:discoveryReceipt,in_progress:false});
+    if(route==='/api/hud/owner/search-discovery-audit'&&req.method==='POST'){
+      discoveryAudits++;const at=Date.now();
+      discoveryReceipt={id:'fixture-discovery',started_at:at,finished_at:at,result:{source:'rovor_public_search_discovery',observed_at:at,files:[{kind:'robots',url:'https://www.rovordigital.com/robots.txt',state:'observed_robots',http_status:200,bytes:74,sha256:'a'.repeat(64),wildcard_agent:true,root_disallow_directive:false,declares_site_sitemap:true,sitemap_directives:1},{kind:'sitemap',url:'https://www.rovordigital.com/sitemap.xml',state:'observed_sitemap',http_status:200,bytes:172,sha256:'b'.repeat(64),document_type:'urlset',location_elements:1,homepage_listed:true}]}};
+      return respond(res,{source:'rovor_search_discovery_receipts',receipt:discoveryReceipt,in_progress:false,reused:false});
+    }
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
       websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
@@ -478,6 +484,13 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll("[data-view-section=website] button")].find(x=>x.textContent==="Inspect live website");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'),'owner actual website inspection UI');
     assert.equal(websiteInspections,beforeWebsite+1);
+    const beforeAudit=discoveryAudits;
+    await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Audit search discovery").disabled'),'search discovery readback loaded');
+    await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Audit search discovery").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-discovery-results").textContent.includes("Homepage entry: observed")'),'saved discovery evidence visible');
+    assert.equal(discoveryAudits,beforeAudit+1);
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'discovery audit fits here');
+
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'website receipt overflow '+width);
     assert.equal(submits,0,'website tool must never submit inference');

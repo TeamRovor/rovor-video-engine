@@ -3,6 +3,7 @@
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {searchDiscoveryEvidence} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {groqCloudReady} from './groq-cloud-chat.mjs';
@@ -441,9 +442,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           if(claimed.receipt?.id!==tool.receipt?.id)throw Error('website_tool_receipt_mismatch');
         }else if(run.status!==409)throw Error('website_tool_probe_unavailable');
       }
+      const auditPath=toolOrigin+'/api/hud/tools/search-discovery';
+      const anonymousAudit=await fetch(auditPath,{...opts,signal:AbortSignal.timeout(10000)});
+      if(anonymousAudit.status!==401)throw Error('anonymous_search_discovery_exposed');
+      const auditRead=await fetch(auditPath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
+      if(!auditRead.ok||!searchDiscoveryEvidence(await auditRead.json(),Date.now()))throw Error('search_discovery_readback_invalid');
+      const deniedAudit=await fetch(toolOrigin+'/api/hud/owner/search-discovery-audit',{...opts,method:'POST',headers:{...toolHeaders,Origin:toolOrigin,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)});
+      if(deniedAudit.status!==403)throw Error('search_discovery_reader_mutation_not_denied');
       const websiteTool=tool.receipt?.result,verifiedWebsite=!!(tool.receipt&&websiteTool?.source==='rovor_public_website_tool'&&websiteTool.tool==='website.inspect_home');
       if(tool.receipt&&!verifiedWebsite)throw Error('website_tool_receipt_invalid');
-      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,website_tool_receipt_verified:verifiedWebsite,
+      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,website_tool_receipt_verified:verifiedWebsite,search_discovery_private_readback_verified:true,
         website_tool_result:verifiedWebsite?websiteTool.state:null,website_tool_http_status:verifiedWebsite?websiteTool.http_status:null,website_tool_title_observed:verifiedWebsite&&typeof websiteTool.title==='string'&&websiteTool.title.length>0,website_tool_head_complete:verifiedWebsite&&websiteTool.head_complete===true,
         snapshot_received:history.includes('Snapshot ending'),cloud_usage_view:true,hosted_inventory_complete:hosted.includes('9 of 9 connections'),
         cloud_usage_labels:['requests per day','tokens per minute','daily neurons','API budget'].filter(label=>hosted.includes('class="allowance">'+label))}));

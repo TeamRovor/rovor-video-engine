@@ -124,6 +124,37 @@ export function sourceComparison(deployed,current,path,sha){
  if(same&&(deployed.bytes!==current.bytes||deployed.text!==current.text||deployed.truncated!==current.truncated))return null;
  return {same,path,deployed,current,source:'https://github.com/TeamRovor/rovor-video-engine/blob/'};
 }
+// Validated, bounded saved public discovery evidence, not indexing advice or a crawl.
+export function searchDiscoveryEvidence(data,now=Date.now()){
+ if(data?.source!=='rovor_search_discovery_receipts'||typeof data.in_progress!=='boolean')return null;
+ if(data.receipt===null)return {receipt:null,inProgress:data.in_progress};
+ const r=data.receipt,v=r?.result;
+ if(typeof r?.id!=='string'||!r.id||r.id.length>100||!Number.isSafeInteger(r.started_at)||!Number.isSafeInteger(r.finished_at)||
+  r.started_at>r.finished_at||r.finished_at>now+5000||v?.source!=='rovor_public_search_discovery'||
+  !Number.isSafeInteger(v.observed_at)||v.observed_at<r.started_at||v.observed_at>r.finished_at||
+  !Array.isArray(v.files)||v.files.length!==2)return null;
+ const errors=new Set(['redirect_rejected','http_error','unexpected_content_type','size_limit','unavailable','invalid_text','empty','unexpected_document','unrecognized_robots','unrecognized_sitemap']);
+ const rows=[];
+ for(const kind of ['robots','sitemap']){
+  const f=v.files.filter(x=>x?.kind===kind);if(f.length!==1)return null;const x=f[0],path=kind==='robots'?'/robots.txt':'/sitemap.xml';
+  if(!['https://rovordigital.com'+path,'https://www.rovordigital.com'+path].includes(x.url)||
+   !(x.http_status===null||Number.isInteger(x.http_status)&&x.http_status>=100&&x.http_status<=599))return null;
+  const hasDigest=Object.hasOwn(x,'sha256')||Object.hasOwn(x,'bytes');
+  if(hasDigest&&(!/^[a-f0-9]{64}$/.test(x.sha256||'')||!Number.isSafeInteger(x.bytes)||x.bytes<0||x.bytes>65536))return null;
+  const result={kind,url:x.url,state:x.state,http_status:x.http_status,...(hasDigest?{sha256:x.sha256,bytes:x.bytes}:{})};
+  if(x.state==='observed_robots'&&kind==='robots'){
+   if(!hasDigest||![x.wildcard_agent,x.root_disallow_directive,x.declares_site_sitemap].every(y=>typeof y==='boolean')||
+    !Number.isSafeInteger(x.sitemap_directives)||x.sitemap_directives<0||x.sitemap_directives>65536)return null;
+   Object.assign(result,{wildcard_agent:x.wildcard_agent,root_disallow_directive:x.root_disallow_directive,declares_site_sitemap:x.declares_site_sitemap,sitemap_directives:x.sitemap_directives});
+  }else if(x.state==='observed_sitemap'&&kind==='sitemap'){
+   if(!hasDigest||!['urlset','sitemapindex'].includes(x.document_type)||!Number.isSafeInteger(x.location_elements)||x.location_elements<0||x.location_elements>65536||
+    (x.document_type==='urlset'?typeof x.homepage_listed!=='boolean':x.homepage_listed!==null))return null;
+   Object.assign(result,{document_type:x.document_type,location_elements:x.location_elements,homepage_listed:x.homepage_listed});
+  }else if(!errors.has(x.state))return null;
+  rows.push(result);
+ }
+ return {receipt:{observedAt:v.observed_at,files:rows},inProgress:data.in_progress};
+}
 /** Availability is about the exact action, never a blanket claim that an
  * integration or an employee can execute. Missing evidence stays unknown.
  * Planned integrations have no action target until real APIs are connected.
@@ -334,7 +365,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -1089,6 +1120,37 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
  websiteTool.append(websiteButton,websiteState,websiteFacts,make(doc,'small','rw-source','Checks returned HTML metadata; it is not a visual rendering, link crawl or deployment verification.'));
  website.append(websiteTool);
+ const discoveryTool=group(doc,'SEARCH DISCOVERY','Check robots & sitemap','Read the two public discovery files, with exact response evidence. Does not submit URLs, crawl pages, or prove Google indexing.');
+ const discoveryState=make(doc,'p','rw-source','No saved audit yet.'),discoveryRows=make(doc,'div','rw-discovery-results');discoveryState.setAttribute('role','status');
+ let discoveryCtl=null;
+ function paintDiscovery(value){
+  const report=searchDiscoveryEvidence(value,now());discoveryRows.replaceChildren();
+  if(!report){discoveryState.textContent='Audit unavailable. No result is assumed.';return;}
+  if(!report.receipt){discoveryState.textContent=report.inProgress?'Audit in progress.':'No audit saved. Run a check when needed.';return;}
+  discoveryState.textContent='Observed '+time(report.receipt.observedAt)+(value.reused?' · recent receipt reused':'')+(report.inProgress?' · newer audit in progress':'');
+  const descriptions={observed_robots:'Robots directives observed',observed_sitemap:'Sitemap structure observed',redirect_rejected:'Unexpected redirect rejected',http_error:'HTTP error',unexpected_content_type:'Unexpected content type',size_limit:'File exceeded the 64 KiB limit',unavailable:'Unable to read',invalid_text:'Invalid UTF-8',empty:'Empty file',unexpected_document:'Unexpected document',unrecognized_robots:'No recognizable robots directives',unrecognized_sitemap:'Unrecognized sitemap structure'};
+  for(const f of report.receipt.files){
+   const block=make(doc,'article','rw-discovery-file'),link=linked(doc,f.kind==='robots'?'robots.txt ↗':'sitemap.xml ↗',f.url);
+   link.target='_blank';link.rel='noopener noreferrer';
+   block.append(link,make(doc,'strong','',(f.http_status===null?'No response':String(f.http_status))+' · '+descriptions[f.state]));
+   const facts=[];
+   if(f.state==='observed_robots')facts.push('Wildcard user-agent: '+(f.wildcard_agent?'observed':'not found'),'Root disallow directive: '+(f.root_disallow_directive?'observed · review rules':'not found'),'Site sitemap declaration: '+(f.declares_site_sitemap?'observed':'not found'));
+   if(f.state==='observed_sitemap')facts.push((f.document_type==='urlset'?'URL set':'Sitemap index')+' · '+f.location_elements+' location elements',...(f.homepage_listed===null?['Child sitemaps not fetched']:['Homepage entry: '+(f.homepage_listed?'observed':'not found')]));
+   if(f.sha256)facts.push(f.bytes.toLocaleString()+' bytes · SHA-256 '+f.sha256);
+   for(const fact of facts)block.append(make(doc,'p','rw-source',fact));discoveryRows.append(block);
+  }
+ }
+ async function loadDiscovery(run=false){
+  if(discoveryCtl||destroyed||typeof(run?auditDiscovery:readDiscovery)!=='function')return;
+  const ctl=new AbortController();discoveryCtl=ctl;discoveryButton.disabled=true;const timer=win.setTimeout(()=>ctl.abort(),20000);
+  if(run)discoveryState.textContent='Checking two public discovery files…';
+  try{const value=await (run?auditDiscovery:readDiscovery)(ctl.signal);if(discoveryCtl===ctl&&!destroyed)paintDiscovery(value);}
+  catch(err){if(discoveryCtl===ctl&&!destroyed)discoveryState.textContent=err?.message==='owner_access_required'?'Owner access is required to run the audit.':'Audit unavailable. No result is assumed.';}
+  finally{win.clearTimeout(timer);if(discoveryCtl===ctl){discoveryCtl=null;discoveryButton.disabled=typeof auditDiscovery!=='function';}}
+ }
+ const discoveryButton=button(doc,'Audit search discovery',()=>void loadDiscovery(true),'rw-button rw-primary');discoveryButton.disabled=typeof auditDiscovery!=='function';
+ discoveryTool.append(discoveryButton,discoveryState,discoveryRows,make(doc,'small','rw-source','Observed directives, not a full robots policy evaluator or XML schema validator. One owner-initiated audit per 15 minutes.'));
+ website.append(discoveryTool);
  webTools.append(linked(doc,'Prepare repository change','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Inspect source tasks',()=>openNative('tasks')),linked(doc,'Review pending changes','/workforce-review.html'));
  website.append(webTools,group(doc,'PUBLISH','Netlify','Preview and publish access have not been verified. No deployment action is exposed.'));
  const google=views.get('google'),googleTools=group(doc,'COMPANY ACCOUNT','Google authorization','Persistent cloud OAuth is not verified. Company tools require an authorized scoped connection.');
@@ -1204,7 +1266,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    let mounted=false;try{mounted=mountChat?.(aiMount)===true;}catch{}
    aiFallback.hidden=mounted;
   }
-  if(id==='website')void loadWebsite();
+  if(id==='website'){void loadWebsite();void loadDiscovery();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
   if(id==='files'){fileStack=[null];void loadFiles();}
@@ -1284,6 +1346,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;discoveryCtl?.abort();sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

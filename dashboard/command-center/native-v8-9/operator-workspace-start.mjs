@@ -77,6 +77,12 @@ function start(){
     if(!r.ok)throw Error('website_tool_unavailable');
     return r.json();
    },
+   readDiscovery:signal=>read('/api/hud/tools/search-discovery',signal),
+   auditDiscovery:async signal=>{
+    const r=await fetch('/api/hud/owner/search-discovery-audit',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(!r.ok)throw Error('audit_unavailable');return r.json();
+   },
    readDeployedSource:(path,signal)=>{
     if(!SOURCE_REVIEW_FILES.some(x=>x[0]===path))throw Error('source_not_permitted');
     return read('/api/hud/github/source?'+new URLSearchParams({path}),signal);
