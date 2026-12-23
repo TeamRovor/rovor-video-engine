@@ -326,7 +326,14 @@ async function main(){
       transport:{connection:'fresh'},connections:['gemini','groq','nvidia','mistral','cohere','sambanova',
         'cloudflare-ai','openrouter','huggingface'].map(provider=>({provider,name:provider,enabled_count:1,connection_count:1}))});
     if(route==='/api/hud/ideas'){
-      if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();const {text}=JSON.parse(raw);ideas.push({text,state:'pending_review',created_at:Date.now()});return respond(res,{state:'pending_review',model_call_started:false},202);}
+      if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();const {text}=JSON.parse(raw);ideas.push({id:'aaaaaaaa-aaaa-4aaa-aaaa-'+String(ideas.length+1).padStart(12,'0'),text,state:'pending_review',source:'ask_rovor',created_at:new Date().toISOString()});return respond(res,{state:'pending_review',model_call_started:false},202);}
+      const q=new URL(req.url,'http://127.0.0.1').searchParams;
+      if(q.get('view')==='saved'){
+        if(!ownerSessionValid)return respond(res,{error:'owner_access_required'},403);
+        const older={id:'aaaaaaaa-aaaa-4aaa-aaaa-000000000000',text:'A previously saved real project idea fixture',state:'pending_review',source:'ask_rovor',created_at:new Date(Date.now()-86400000).toISOString()};
+        const items=q.has('before_at')?[older]:ideas;
+        return respond(res,{source:'private_rovor_saved_ideas',execution_authorized:false,mac_required:false,items,more:!q.has('before_at')&&ideas.length>0,next:!q.has('before_at')&&ideas.length?{at:Date.parse(ideas.at(-1).created_at),id:ideas.at(-1).id}:null,unreadable:0});
+      }
       return respond(res,{source:'private_rovor_idea_inbox',items:ideas});
     }
     if(route==='/api/hud/chat/submit'){submits++;
@@ -626,7 +633,11 @@ async function main(){
       assert.equal(ideas.length,1);
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-idea-inbox").open=true;return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'saved idea readback');
-      assert.equal(submits,0,'saving idea cannot submit a model');
+      await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-pager button")].find(b=>b.textContent==="Older ideas").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("previously saved real project idea")'),'older manual saved ideas accessible');
+      await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-pager button")].find(b=>b.textContent==="Newer ideas").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'return to newer saved ideas');
+      assert.equal(submits,0,'saving or browsing ideas cannot submit a model');
       hostedCatalogVerified=true;
     }
 

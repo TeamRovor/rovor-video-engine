@@ -9,7 +9,7 @@ import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
 import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';
 import {probeGroqCatalogue} from './groq-quota-monitor.mjs';
-import {submitIdea,listIdeas} from './idea-inbox.mjs';
+import {submitIdea,listIdeas,listSavedIdeas} from './idea-inbox.mjs';
 import {submitDiscovery,discoveryStatus} from './discovery-inbox.mjs';
 import {getRepoSource} from './repo-source.mjs';
 import {listOwnerCanonicalAssignments,queueOwnerCanonicalAssignment} from './owner-canonical-assignment.mjs';
@@ -1491,6 +1491,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     // models, writes GitHub, schedules jobs or bypasses the canonical feed.
     if (url.pathname === '/api/hud/ideas') {
       if(request.method === 'GET'){
+        if(url.search){
+          if(url.searchParams.get('view')!=='saved')return response(400,{error:'invalid_idea'});
+          if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+          const result=await listSavedIdeas(env.DB,url.searchParams);return response(result.status,result.body);
+        }
         const result=await listIdeas(env.DB);
         return response(result.status,result.body);
       }

@@ -50,3 +50,23 @@ export async function listIdeas(db){
         text:row.content,state:row.state,source:row.source}))}};
   }catch{return {status:503,body:{error:'idea_inbox_unavailable'}};}
 }
+
+// Owner-only full manual idea history. The existing combined recent reader
+// inbox stays unchanged. These are saved ideas, never approved work packets.
+const IDEA_ID=/^[a-f0-9-]{36}$/i;
+export async function listSavedIdeas(db,params){
+ const keys=[...params.keys()].sort().join(','),raw=params.get('before_at'),id=params.get('before_id');
+ if(params.get('view')!=='saved'||!['view','before_at,before_id,view'].includes(keys)||
+    (keys!=='view'&&(!/^[1-9][0-9]{0,15}$/.test(raw||'')||!Number.isSafeInteger(Number(raw))||!IDEA_ID.test(id||''))))return invalid();
+ try{
+  const where=keys==='view'?'':' AND (created_at,id)<(?,?)';
+  const query=db.prepare(`SELECT id,created_at,content,state,source FROM hud_idea_inbox
+   WHERE source='ask_rovor' AND state='pending_review'${where} ORDER BY created_at DESC,id DESC LIMIT 21`);
+  const rows=(await query.bind(...(keys==='view'?[]:[Number(raw),id])).all()).results||[];
+  const page=rows.slice(0,20),last=page.at(-1),more=rows.length>20;
+  const items=page.filter(r=>IDEA_ID.test(r.id)&&Number.isSafeInteger(r.created_at)&&r.created_at>0&&typeof r.content==='string'&&r.content.length>=8&&r.content.length<=MAX_TEXT)
+   .map(r=>({id:r.id,created_at:new Date(r.created_at).toISOString(),text:r.content,state:r.state,source:r.source}));
+  const next=more&&last&&IDEA_ID.test(last.id)&&Number.isSafeInteger(last.created_at)&&last.created_at>0?{at:last.created_at,id:last.id}:null;
+  return {status:200,body:{source:'private_rovor_saved_ideas',execution_authorized:false,mac_required:false,items,more,next,unreadable:page.length-items.length}};
+ }catch{return {status:503,body:{error:'idea_inbox_unavailable'}};}
+}
