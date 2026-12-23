@@ -343,6 +343,11 @@ async function main(){
     assert(await evaluate('return !document.querySelector("#rvc .rvc-state").textContent.includes("Mac")'));
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
     assert(await evaluate('return !document.querySelector("#rvc .rvc-model-sheet").hidden'));
+    const exactProviderFilters=await evaluate('return Array.from(document.querySelector("#rvc .rvc-model-provider").options).map(x=>x.textContent)');
+    assert.deepEqual(exactProviderFilters,["All providers","OpenRouter","Mistral"],'native filter lists only actually advertised provider groups');
+    assert(await evaluate('return document.querySelector("#rvc .rvc-library-count").textContent.includes("2 selectable models")'));
+    assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("free-route check on send")'));
+
     await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("openrouter/example:free"));route.click();return true');
     assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'openrouter/example:free');
     await evaluate('document.querySelector("#rvc textarea").value="Owner draft, do not send";document.querySelector("#rvc textarea").dispatchEvent(new Event("input",{bubbles:true}));return true');

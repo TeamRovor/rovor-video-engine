@@ -704,7 +704,9 @@
       const providerName=o=>o.parentElement?.tagName==='OPTGROUP'?o.parentElement.label:'Other models';
       const routeSuffix=reviewHost?' · Hosted chat routes':' · Mac-advertised chat routes';
       const groupNames=new Set(advertised.map(providerName));
-      if(src==='omniroute')for(const [,label] of PROVIDERS)groupNames.add(label+routeSuffix);
+      // Native selection lists only routes actually advertised by the private cloud.
+      // The separate network directory owns inactive and historical connections.
+      if(src==='omniroute'&&!reviewHost)for(const [,label] of PROVIDERS)groupNames.add(label+routeSuffix);
       const previous=modelFilter.value;modelFilter.textContent='';
       modelFilter.append(el('option',{value:'',textContent:'All providers'}));
       for(const group of groupNames)modelFilter.append(el('option',{value:group,textContent:group.replace(routeSuffix,'')}));
@@ -716,7 +718,7 @@
       pinnedModels.textContent='Pinned '+pinCount;
       const options=modelLibraryRows(advertised,{source:src,query,group:modelFilter.value,pinnedOnly,pins:modelPins,ready:usable});
       const actualRoutes=advertised.filter(o=>o.value!==AUTO_ROUTE&&o.value!=='gemini-auto-free').length;
-      modelCount.textContent=options.length+' choices shown · '+actualRoutes+' advertised model routes · '+pinCount+' pinned available';
+      modelCount.textContent=reviewHost?options.length+' of '+actualRoutes+' selectable models · '+pinCount+' pinned':options.length+' choices shown · '+actualRoutes+' advertised model routes · '+pinCount+' pinned available';
       if(!usable)modelCount.textContent='No routes currently verified for selection. Refresh to recheck.';
       if(!options.length){
         modelRows.append(el('p',{className:'rvc-model-empty',textContent:pinnedOnly?'No matching pinned route is currently available.':src==='omniroute'?'No matching gateway route advertised.':'No matching current cloud route.'}));
@@ -1185,7 +1187,7 @@
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
-        stateLabel.textContent=omni?(reviewHost?models.length+' hosted chat route'+(models.length===1?'':'s')+' advertised · choose a model to send · quota not confirmed':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
+        stateLabel.textContent=omni?(reviewHost?models.length+' selectable model'+(models.length===1?'':'s')+' · free-route check on send · quota unknown':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
              ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
