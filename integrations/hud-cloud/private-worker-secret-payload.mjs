@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Only used inside the existing authenticated ROVOR HUD GitHub production job.
-// Secrets are sent on stdout exclusively to the Wrangler secret-bulk pipe.
+// Secrets go only to the protected Wrangler input (runner-private temporary
+// file or existing dedicated activation pipe); never logs, assets or artifacts.
 // The owner-authorized Gemini activation runs once on a specially marked,
 // trusted-main merge. No key is read on pull_request or another provider's job.
 import {fileURLToPath} from 'node:url';
