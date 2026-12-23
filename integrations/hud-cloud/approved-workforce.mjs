@@ -118,6 +118,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     // Leave in-flight/uncertain rows intact for manual reconciliation.
     db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',finished_at=?,
      error_code='stopped_before_github_write' WHERE state='queued'`).bind(now),
+    db.prepare(`UPDATE hud_github_patch_chat_edits SET cancelled_at=? WHERE cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=hud_github_patch_chat_edits.job_id AND p.state IN ('running','opened','uncertain'))`).bind(now),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_before_hosted_authorization'
      WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE authorized_at IS NULL)`).bind(now)
    ]);

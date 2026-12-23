@@ -575,8 +575,10 @@
 #rvc .rvc-routing-note:not([data-error=true])::before{content:'✦ ';color:#7ed2ff}
 @media(max-width:760px){#rvc .rvc-routing-note{font-size:11px;max-height:70px;overflow:auto}}
 `}));
-    const form=el('form',{},input,queueIdea,send,stop);
+    const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Edit HUD',title:'Send an actual bounded visual change to the cloud workforce',hidden:!reviewHost});
+    const form=el('form',{},input,reviewHost?editHud:queueIdea,send,stop);
     const advanced=el('details',{className:'rvc-workspace-options',hidden:true},el('summary',{textContent:'Advanced options & saved ideas'}));
+    if(reviewHost)advanced.append(queueIdea);
     const panel=el('section',{id:'rvc'},
       el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
@@ -590,6 +592,92 @@
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
     sideBackdrop.setAttribute('aria-label','Close conversation history');
     panel.append(sideBackdrop,modelSheet);
+    // Build action is separated from conversational Send. The exact private
+    // browser request goes through the existing public CSS workforce pipeline,
+    // never asks a chat model to pretend it edited the product.
+    if(reviewHost){
+      const dialog=el('dialog',{className:'rvc-edit-dialog'});dialog.setAttribute('aria-labelledby','rvc-edit-title');
+      const area=el('select',{id:'rvc-edit-area',disabled:true});area.setAttribute('aria-label','HUD area');
+      const brief=el('textarea',{id:'rvc-edit-brief',placeholder:'Describe the visual change you want…',maxLength:500});brief.setAttribute('aria-label','Requested HUD change');
+      const heading=el('h2',{id:'rvc-edit-title',textContent:'Edit HUD'}),closeEdit=el('button',{type:'button',textContent:'Close'});
+      const preview=el('button',{type:'button',textContent:'Preview source',disabled:true});
+      const code=el('pre',{className:'rvc-edit-source',hidden:true}),sourceInfo=el('small',{className:'rvc-edit-source-info',hidden:true});
+      const consent=el('input',{type:'checkbox',disabled:true,id:'rvc-edit-consent'});
+      const consentLabel=el('label',{htmlFor:'rvc-edit-consent',className:'rvc-edit-consent',hidden:true},consent,el('span',{textContent:'I approve sending this exact public-safe instruction and CSS excerpt to an eligible free model for a reviewed GitHub change.'}));
+      const startEdit=el('button',{type:'button',className:'rvc-edit-start',textContent:'Start HUD change',disabled:true});
+      const state=el('p',{className:'rvc-edit-status'});state.setAttribute('role','status');
+      const reviewLink=el('a',{href:'/workforce-review.html',textContent:'Review workforce output',hidden:true});
+      const draftLink=el('a',{href:'#',textContent:'Open actual GitHub change',hidden:true,target:'_blank',rel:'noopener'});
+      const refreshEdit=el('button',{type:'button',textContent:'Refresh result',hidden:true});
+      dialog.append(el('div',{className:'rvc-edit-heading'},heading,closeEdit),
+        el('p',{className:'rvc-edit-intro',textContent:'Direct a real cloud workforce assignment. It reads the current HUD source, creates a change and reviews it. Nothing is published automatically.'}),
+        el('label',{htmlFor:'rvc-edit-area',textContent:'Area to improve'}),area,
+        el('label',{htmlFor:'rvc-edit-brief',textContent:'What should change?'}),brief,preview,sourceInfo,code,consentLabel,
+        el('div',{className:'rvc-edit-actions'},startEdit,refreshEdit),state,reviewLink,draftLink);
+      panel.append(dialog);
+      document.head.append(el('style',{textContent:`
+#rvc .rvc-edit-hud{background:#203f4e;border-color:#6d9ca9;color:#e5faff;min-height:44px;white-space:nowrap}
+#rvc .rvc-edit-dialog{width:min(560px,calc(100vw - 24px));max-height:min(90dvh,760px);overflow:auto;margin:auto;border:1px solid #456778;border-radius:20px;padding:20px;background:#122632;color:#edf8ff;box-shadow:0 30px 90px #000b;font:14px/1.5 system-ui;box-sizing:border-box;overscroll-behavior:contain}
+#rvc .rvc-edit-dialog::backdrop{background:#020c14c9;backdrop-filter:blur(5px)}
+#rvc .rvc-edit-dialog:not([open]){display:none!important}
+#rvc .rvc-edit-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#rvc .rvc-edit-heading h2{margin:0;font-size:24px;letter-spacing:-.03em}
+#rvc .rvc-edit-intro,#rvc .rvc-edit-status{color:#c5dae7;margin:8px 0 14px;overflow-wrap:anywhere}
+#rvc .rvc-edit-dialog>label{display:block;font-weight:650;margin:10px 0 4px}
+#rvc .rvc-edit-dialog select,#rvc .rvc-edit-dialog textarea{width:100%!important;max-width:none!important;box-sizing:border-box;font-size:16px!important;background:#0b1d29!important;border:1px solid #426273!important;border-radius:11px;padding:10px;color:#edf8ff;min-height:46px}
+#rvc .rvc-edit-dialog textarea{height:92px!important;max-height:160px!important;resize:vertical}
+#rvc .rvc-edit-dialog button{min-height:44px;border-radius:10px;padding:9px 13px;margin:6px 0;background:#254455;border:1px solid #618392;color:#e7f6ff}
+#rvc .rvc-edit-dialog button:disabled{opacity:.48}
+#rvc .rvc-edit-dialog .rvc-edit-start:not(:disabled){background:#bce4f1;color:#102733;font-weight:680;border-color:#bce4f1}
+#rvc .rvc-edit-source{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto;padding:12px;background:#071721;border:1px solid #3d596a;border-radius:10px;color:#c5e7f4;font:12px/1.45 ui-monospace,monospace}
+#rvc .rvc-edit-dialog .rvc-edit-consent{display:flex;align-items:flex-start;gap:10px;font-weight:500;font-size:13px;cursor:pointer;color:#d9eaf4}
+#rvc .rvc-edit-dialog .rvc-edit-consent[hidden],#rvc .rvc-edit-dialog [hidden]{display:none!important}
+#rvc .rvc-edit-consent input{width:20px;height:20px;flex:none;margin:3px 0}
+#rvc .rvc-edit-actions{display:flex;gap:8px;flex-wrap:wrap}
+#rvc .rvc-edit-dialog a{display:block;color:#a7dafa;min-height:36px;padding:8px 0}
+@media(max-width:600px){#rvc .rvc-edit-dialog{padding:16px;width:calc(100vw - 16px);max-height:calc(100dvh - 24px);border-radius:16px}}
+`}));
+      let displayed=null,editBusy=false,editJob=null,editTimer=null;
+      const editStore='rovor-last-hud-edit-v1';
+      try{const remembered=localStorage.getItem(editStore);if(/^gc-patch-src-[a-f0-9]{40}$/.test(remembered||''))editJob=remembered;}catch{}
+      const rpc=async(path,data)=>{
+        const resp=await fetch('/api/hud/chat/'+path,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),
+          ...(data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})});
+        const payload=await resp.json().catch(()=>({}));if(!resp.ok)throw Error(payload.error||'hud_edit_unavailable');return payload;
+      };
+      function resetEditPreview(){displayed=null;code.hidden=sourceInfo.hidden=consentLabel.hidden=true;consent.checked=false;consent.disabled=true;startEdit.disabled=true;}
+      function editControls(){preview.disabled=editBusy||!area.value||!brief.value.trim()||brief.value.trim().length>500;startEdit.disabled=editBusy||!displayed||!consent.checked;}
+      area.onchange=brief.oninput=()=>{resetEditPreview();editControls();};consent.onchange=editControls;
+      async function resultCheck(){if(!editJob||editBusy||!dialog.open||displayed||brief.value.trim())return;
+        try{const r=await rpc('edit-status/'+encodeURIComponent(editJob));if(r.id!==editJob||r.draft_only!==true)throw Error('receipt_mismatch');
+          if(r.draft_url&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/pull\/[1-9][0-9]*$/.test(r.draft_url)){draftLink.href=r.draft_url;draftLink.hidden=false;}
+          const next=r.cancelled_at?'STOP cancelled automatic editing for this assignment.':r.patch_state==='opened'?'A real change was committed to GitHub and is awaiting release review.':r.patch_state==='running'?'The reviewed change is being committed.':r.patch_state==='queued'?'The reviewed change is queued for the GitHub writer.':r.patch_state==='failed'||r.patch_state==='uncertain'?'GitHub did not confirm the change. Review its recorded result.':r.state==='queued'?'Assignment queued. Waiting for free cloud execution.':r.state==='running'?'An employee is working on the change through Railway.':r.state==='needs_review'?(r.review_state==='queued'||r.review_state==='running'?'Change produced; independent review is underway.':'Change produced. Check its review and release status.'):r.state==='failed'||r.state==='uncertain'?'The assignment did not complete. No change is claimed.':'Assignment recorded.';
+          state.textContent=next;reviewLink.hidden=false;refreshEdit.hidden=false;
+        }catch{state.textContent='Could not read the latest assignment from this browser. Check workforce review.';reviewLink.hidden=false;}
+      }
+      closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
+      refreshEdit.onclick=resultCheck;
+      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;resetEditPreview();brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
+        try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
+          area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string')area.append(el('option',{value:option.id,textContent:option.label}));
+          area.disabled=false;state.textContent='Choose the affected area and describe the improvement.';
+        }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
+        if(dialog.open){if(editJob)await resultCheck();editTimer=setInterval(resultCheck,10000);}
+      };
+      preview.onclick=async()=>{if(preview.disabled)return;resetEditPreview();editBusy=true;editControls();state.textContent='Reading the current public CSS rule…';const chosen=area.value,objective=brief.value.trim();area.disabled=true;brief.disabled=true;
+        try{const p=await rpc('edit-preview',{area:chosen});if(p.area!==chosen||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false)throw Error('source_mismatch');
+          displayed={...p,objective};code.textContent=p.snippet;sourceInfo.textContent='Public CSS · '+p.start_line+'–'+p.end_line+' · '+p.base_commit.slice(0,8);code.hidden=sourceInfo.hidden=consentLabel.hidden=false;consent.disabled=false;state.textContent='Review the exact source before starting the change.';
+        }catch{state.textContent='Current source could not be confirmed. Nothing was sent.';}finally{editBusy=false;area.disabled=brief.disabled=false;editControls();}
+      };
+      startEdit.onclick=async()=>{if(startEdit.disabled||!displayed||displayed.objective!==brief.value.trim()||displayed.area!==area.value)return;editBusy=true;area.disabled=brief.disabled=consent.disabled=true;editControls();state.textContent='Sending one authorized change to the cloud workforce…';
+        try{const {area,base_commit,blob_sha,snippet_sha256,objective}=displayed;const r=await rpc('edit-queue',{area,base_commit,blob_sha,snippet_sha256,brief:objective,confirm:'authorize_public_hud_css_draft'});
+          if(r.state!=='queued'||!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')||r.snippet_sha256!==snippet_sha256||r.github_written!==false)throw Error('receipt_mismatch');
+          editJob=r.job_id;try{localStorage.setItem(editStore,editJob);}catch{}if(input.value.trim()===brief.value.trim())input.value='';resetEditPreview();brief.value='';state.textContent='Assignment queued. You can close this window while the cloud workforce runs.';reviewLink.hidden=false;refreshEdit.hidden=false;draftLink.hidden=true;
+        }catch(e){resetEditPreview();state.textContent=e.message==='workforce_stopped'?'STOP is active. No assignment was created.':e.message==='patch_task_duplicate_or_queue_busy'?'A matching assignment or another pending change already exists. Review it before continuing.':'The change request was not confirmed. Preview again before retrying.';}
+        finally{editBusy=false;area.disabled=brief.disabled=false;editControls();}
+      };
+    }
+
     sideBackdrop.onclick=()=>{panel.dataset.sideOpen='false';};
     document.body.append(fab,panel);
     bindLatestControl(log,jumpLatest);
@@ -763,7 +851,7 @@
       if(preserveScroll)paintChatLog(log,paint);else paint();
     };
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
+    const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
     };

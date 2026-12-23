@@ -40,8 +40,16 @@ test('existing reader login enables explicit native chat, not general API or own
  assert.equal((await req('ready','POST',{Cookie:login,Origin:'https://example.invalid'})).status,403);
  assert.equal((await req('ready','POST',{Cookie:login,Origin:origin,'Sec-Fetch-Site':'cross-site'})).status,403);
  assert.equal((await req('models','GET',{Cookie:login})).status,403);
+ for(const operation of ['edit-options','edit-status/gc-patch-src-'+'f'.repeat(40)]){
+  assert.equal((await req(operation,'GET',{Authorization:'Bearer '+reader})).status,403);
+  assert.equal((await req(operation,'GET',{Cookie:login})).status,403);
+ }
+ assert.equal((await req('edit-queue','POST',{Authorization:'Bearer '+reader,Origin:origin},{})).status,403);
  assert.equal(await hostedChatDemand(f.DB,NOW),false);
  const cookie=await connectBrowser(f,login),second=await connectBrowser(f,login);
+ assert.equal((await (await req('edit-options','GET',{Cookie:cookie})).json()).configured,false);
+ assert.equal((await req('edit-preview','POST',{Cookie:cookie,Origin:'https://example.invalid'},{area:'header'})).status,403);
+ assert.equal((await req('edit-queue','POST',{Cookie:cookie,Origin:origin,'Sec-Fetch-Site':'cross-site'},{})).status,403);
  assert.notEqual(cookie,second);assert(!cookie.includes('rovor_hud_owner'));
  const repeat=await req('ready','POST',{Cookie:cookie,Origin:origin});assert.equal(repeat.status,200);assert.equal(repeat.headers.getSetCookie().length,0);
  assert(await hostedChatDemand(f.DB,NOW));assert.equal((await hostedChatCatalog(f.DB,NOW)).online,false);
