@@ -4,6 +4,7 @@
 import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount} from './mission-atlas.mjs';
 import {mountLocalWavTool} from './studio-audio.mjs';
 import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
+import {mountWorkforceJobInspector} from './workforce-job-detail.mjs';
 import {mountLocalVideoTool} from './studio-video.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
@@ -1727,6 +1728,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  workerJobs.append(employeeSelect,roleAssign,workerRows);work.append(workerJobs);
  employeeSelect.addEventListener('change',()=>updateTimeline());
  
+ const jobInspector=mountWorkforceJobInspector({doc,win,root,make,button,linked,readWorkforce,now,validateTimeline:workforceTimeline,isDestroyed:()=>destroyed,openResult:openNativeResult});
  function paintJobList(target,rows,empty){
   const signature=JSON.stringify(rows??null)+empty;
   if(paintedJobLists.get(target)===signature)return;
@@ -1734,9 +1736,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const active=doc.activeElement,focusedId=target.contains(active)?active?.closest?.('[data-job-id]')?.dataset.jobId:null;
   const children=(rows||[]).map(j=>{
    const link=linked(doc,'','/workforce-review.html#job-'+j.id,'rw-job-row');link.dataset.jobId=j.id;
-   if((j.saved||j.queueCancellable)&&typeof readWorkforceDraft==='function')link.addEventListener('click',event=>{
+   link.addEventListener('click',event=>{
     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
-    event.preventDefault();void openNativeResult(j,link);
+    if((j.saved||j.queueCancellable)&&typeof readWorkforceDraft==='function'){event.preventDefault();void openNativeResult(j,link);}
+    else if(typeof readWorkforce==='function'&&jobInspector.open(j,link))event.preventDefault();
    });
    const desc=make(doc,'div','rw-job-desc'),header=make(doc,'strong','',j.title);
    desc.append(header,make(doc,'small','',j.employee+' · '+time(j.at)));
@@ -2597,6 +2600,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }

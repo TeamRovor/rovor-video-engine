@@ -1,3 +1,4 @@
+import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
 import {websiteLinkEvidence} from '../native-v8-9/studio-web-links.mjs';
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
@@ -303,4 +304,13 @@ test('website link evidence is exact observed company path, owner receipt and ho
  assert.equal(websiteLinkEvidence(value,now,'/other'),null);
  assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:r}},now),null);
  for(const bad of [{requested_url:'https://outside.example/about'},{path:'/api/private',requested_url:'https://rovordigital.com/api/private'},{state:'reachable'}])assert.equal(websiteLinkEvidence({...value,receipt:{actor:'owner',result:{...r,...bad}}},now),null);
+});
+
+test('native job detail shows precise current identity and refusal history without guessing result',()=>{
+ const selected={id:'gc-'+('1'.repeat(48)),title:'Public work',employee:'Mike'};
+ const row={...selected,state:'failed',human_review:'not_recorded',created_at:now-2000,started_at:now-1500,finished_at:now-1000,error_code:'chat_rate_limited',hosted_429_receipts:3,hosted_requeues:2,hosted_latest_429_at:now-1100,rate_retry_not_before:now+30000};
+ const doc={...snapshot,items:[row]},detail=workforceJobDetails(doc,selected,now,workforceTimeline);
+ assert.equal(detail.job.label,'Rate limited · 3 recorded refusals');assert.equal(detail.rateLimited,3);assert.equal(detail.reroutes,2);assert.equal(detail.retry,now+30000);assert.equal(detail.times.Started,now-1500);
+ assert.equal(workforceJobDetails(doc,{...selected,title:'Different task'},now,workforceTimeline),null);
+ assert.equal(workforceJobDetails(doc,selected,now+61000,workforceTimeline),null);
 });

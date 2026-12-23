@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-web-links.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -272,7 +272,7 @@ async function main(){
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
       admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:(cancelFixture?.state==='queued'?1:0)+(batchFixtureMode&&batchSubmissions?batchFixtureItems.length:0),running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:nativeReviewVerdict,created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,reviewed_at:nativeReviewVerdict==='passed'?Date.now()-500:null,output_sha256:fileDigest,actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7},
-       {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'},
+       {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,started_at:Date.now()-6000,finished_at:Date.now()-4000,error_code:'chat_rate_limited',hosted_429_receipts:3,hosted_requeues:2,hosted_latest_429_at:Date.now()-4500,rate_retry_not_before:Date.now()+60000},
        ...(cancelFixture?[cancelFixture]:[]),
        ...(batchFixtureMode&&batchSubmissions?batchFixtureItems.map(x=>({id:x.job_id,task_id:x.task_id,employee:x.employee,kind:x.kind,title:x.title,source_commit:x.source_commit,state:'queued',human_review:'not_recorded',created_at:Date.now()-100})):[])
       ]});}
@@ -775,6 +775,14 @@ async function main(){
     await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=activity] .rw-job-row").length'),1);
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Rate limited")'));
+    if(width===390){
+      await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-limited]").click();return true');
+      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Recorded rate-limit refusals")&&d.textContent.includes("Recorded reroutes")&&d.textContent.includes("Recorded retry not before")'),'exact failed assignment inspected natively');
+      assert(await evaluate('return document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
+      assert.equal(submits,0,'job inspection never starts inference');
+      await evaluate('[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Close").click();return true');
+    }
+
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'activity overflow '+width);
 
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');

@@ -562,3 +562,12 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-provider-actions{grid-column:1/-1;grid-row:auto;display:flex;gap:7px;flex-wrap:wrap}.rw-provider-control{min-height:44px;padding:7px 12px}
 
 .rw-assign-batch{border-top:1px solid var(--rw-line);padding:12px 0;display:grid;gap:10px}.rw-assign-batch-rows{display:grid;gap:6px}.rw-assign-batch-rows .rw-tool-row{border:1px solid var(--rw-line);border-radius:10px;padding:8px}.rw-assign-batch-rows .rw-button{min-height:44px}
+
+/* Exact recorded-job inspector, separate from the saved result and queue-control dialog. */
+.rw-job-inspector{width:min(720px,calc(100vw - 24px));max-width:none;max-height:min(85svh,780px);padding:18px;border:1px solid #55748e;border-radius:21px;background:#101e2c;color:#eff6fb;box-shadow:0 24px 100px #000c;overflow:auto;overscroll-behavior:contain}
+.rw-job-inspector[open]{display:flex;flex-direction:column;gap:12px}
+.rw-job-inspector::backdrop{background:#050c17b8;backdrop-filter:blur(7px)}
+.rw-job-inspector [hidden]{display:none!important}
+.rw-job-inspector .rw-actions{display:flex;flex-wrap:wrap;gap:8px}
+.rw-job-inspector .rw-button{min-height:44px}
+@media(max-width:600px){.rw-job-inspector{padding:14px}.rw-job-inspector .rw-actions>*{flex:1 1 130px}}
