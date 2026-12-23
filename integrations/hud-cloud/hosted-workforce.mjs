@@ -152,7 +152,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
   // Durable successful employee receipts stay useful even when idle
   // route proof expires. Count exact recorded outputs, not catalog entries,
   // history imported from another gateway, or human acceptance.
-  const completed=(await env.DB.prepare(`SELECT u.provider,COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at
+  const completed=(await env.DB.prepare(`SELECT u.provider,COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
     FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
       AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model
     WHERE j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
@@ -171,8 +171,9 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
    const retry=held.length?Math.min(...held.map(p=>p.until)):null;
    const state=!open?'stopped':pausedAt!==null?'owner_paused':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
+   const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
    return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null};
+    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}

@@ -253,6 +253,12 @@ test('provider admission visibility never invents quota or makes stale proof sel
  assert.equal(hostedAdmissionEvidence({...data,catalog_observed_at:at-45001},at),null);
  assert.equal(hostedAdmissionEvidence({...data,providers:providers.map(x=>x.provider==='groq'?{...x,last_output_at:null}:x)},at),null);
  assert.equal(hostedAdmissionEvidence({...data,providers:providers.map(x=>x.provider==='groq'?{...x,selectable_routes:2}:x)},at),null);
+ const measured={...data,providers:providers.map(x=>({...x,tokens_input_30d:x.provider==='groq'?30:null,tokens_output_30d:x.provider==='groq'?12:null}))};
+ assert.equal(hostedAdmissionEvidence(measured,at).rows.find(x=>x.provider==='groq').receiptInput,30);
+ assert.equal(hostedAdmissionEvidence(measured,at).rows.find(x=>x.provider==='mistral').receiptInput,undefined);
+ assert.equal(hostedAdmissionEvidence({...measured,providers:measured.providers.map(x=>x.provider==='groq'?{...x,tokens_output_30d:0}:x)},at),null);
+ assert.equal(hostedAdmissionEvidence({...measured,providers:measured.providers.map(x=>x.provider==='mistral'?{...x,tokens_input_30d:3,tokens_output_30d:4}:x)},at),null);
+
  const paused={...data,stop_open:false,catalog_observed_at:null,providers:providers.map(x=>({...x,selectable_routes:null,state:'stopped'}))};assert(hostedAdmissionEvidence(paused,at));
  const owned={...data,providers:providers.map(x=>x.provider==='groq'?{...x,selectable_routes:0,state:'owner_paused',owner_paused_at:at-100}:x)};
  assert.equal(hostedAdmissionEvidence(owned,at).rows.find(x=>x.provider==='groq').pausedAt,at-100);

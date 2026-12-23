@@ -369,8 +369,8 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  const usage=f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?, ?,?,0)');
  add.run('gc-proof','task-1','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-proof','a'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'actual-fixture');
  add.run('gc-mismatch','task-2','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-mismatch','b'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'mismatch-fixture');
- doc=await(await req(null,login,NOW+1)).json();assert.equal(by('openrouter').output_count_30d,1);assert.equal(by('openrouter').last_output_at,NOW-1000);
- assert.equal(by('mistral').output_count_30d,0);assert.equal(by('mistral').last_output_at,null);assert(!JSON.stringify(doc).includes('gc-proof'));assert(!JSON.stringify(doc).includes('Private prompt'));
+ doc=await(await req(null,login,NOW+1)).json();assert.equal(by('openrouter').output_count_30d,1);assert.equal(by('openrouter').last_output_at,NOW-1000);assert.equal(by('openrouter').tokens_input_30d,3);assert.equal(by('openrouter').tokens_output_30d,4);
+ assert.equal(by('mistral').output_count_30d,0);assert.equal(by('mistral').last_output_at,null);assert.equal(by('mistral').tokens_input_30d,null);assert.equal(by('mistral').tokens_output_30d,null);assert(!JSON.stringify(doc).includes('gc-proof'));assert(!JSON.stringify(doc).includes('Private prompt'));
 });
 
 test('public canonical preview caches only resolved matching commit for a bounded interval; writes remain uncached',async()=>{
