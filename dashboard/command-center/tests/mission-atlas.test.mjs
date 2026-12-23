@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {deriveAtlas,deriveHostedAtlas,measuredHostedLimits,edgeWidth,atlasProvider,PROVIDERS,nodePosition} from '../native-v8-9/mission-atlas.mjs';
+import {deriveAtlas,deriveHostedAtlas,groupLiveProviderRoutes,measuredHostedLimits,edgeWidth,atlasProvider,PROVIDERS,nodePosition} from '../native-v8-9/mission-atlas.mjs';
 const now=Date.parse('2026-12-22T06:00:00Z');
 function fixture(coverage='complete'){return {observed_at:now-500,coverage,providers:PROVIDERS.map((p,i)=>({id:p.id,configured:true,attempts:i,successes:Math.floor(i/2)}))}}
 test('complete log gives exact volume and valid share; zero is measured separately',()=>{const m=deriveAtlas(fixture(),now);assert.equal(m.attempts,36);assert.equal(m.active,8);assert.equal(m.rows[0].state,'zero');assert.equal(m.rows[0].share,0);assert.equal(m.rows[8].attempts,8);assert.equal(m.rows[8].share,8/36);assert.equal(m.rows[8].successes,4);assert.equal(m.fresh,true);assert(edgeWidth(m.rows[8],m)>edgeWidth(m.rows[0],m));});
@@ -60,4 +60,12 @@ test('registered connection inventory displays actual configured and enabled cou
  assert.equal(m.attempts,null);assert.equal(m.reported,0);assert.equal(m.connectionInventory.configured,2);assert.equal(m.connectionInventory.enabled,1);assert.equal(m.connectionInventory.enabledUnknown,1);
  assert.equal(atlasProvider(m,'gemini').connectionCount,2);assert.equal(atlasProvider(m,'groq').enabledCount,null);assert.equal(atlasProvider(m,'nvidia').connectionCount,0);
  const invalid=deriveHostedAtlas({...report,connection_inventory:inv.slice(1)},now);assert.equal(invalid.connectionInventory,null);
+});
+
+test('live model counts are separate from configured accounts and disappear when stale or STOPped',()=>{
+ const result={state:'selectable',models:['groq/a','cloudflare-ai/@cf/model','openrouter/model:free'],observedAt:now};
+ const g=groupLiveProviderRoutes(result,now);
+ assert.equal(g.providers,3);assert.deepEqual(g.groups.get('cloudflare'),['cloudflare-ai/@cf/model']);
+ assert.deepEqual(g.groups.get('gemini'),[]);assert.deepEqual(g.groups.get('groq'),['groq/a']);
+ for(const invalid of [{...result,state:'stopped'},{...result,observedAt:now-45001},{...result,models:['unknown/example']},{...result,models:['groq/a','groq/a']}])assert.equal(groupLiveProviderRoutes(invalid,now),null);
 });

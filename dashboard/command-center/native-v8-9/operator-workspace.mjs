@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,deriveHostedAtlas,measuredHostedLimits,showCount} from './mission-atlas.mjs';
+import {mountAtlas,deriveHostedAtlas,groupLiveProviderRoutes,measuredHostedLimits,showCount} from './mission-atlas.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -487,7 +487,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  const networkSummary=make(doc,'div','rw-net-summary'),networkCalls=metric(doc,'Logged calls'),networkSuccess=metric(doc,'Logged successes'),networkCoverage=metric(doc,'Reported providers');
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
  const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
-  onInspect(id){win.location.assign(providerLink(id));},now});
+  onInspect(id){win.location.assign(providerLink(id));},onUseModel(model){if(routeView?.state==='selectable'&&now()-routeView.observedAt<=45000&&routeView.models.includes(model))navigate('ai',model);},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);
@@ -499,13 +499,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   connectionHub.append(routeStatus,routeRows,routeCheck);
  }
  function clearLiveRoutes(){
-  routeCtl?.abort();routeCtl=null;win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);routeTimer=null;routeDeadline=null;routeView=null;routeRows.replaceChildren();routeRows.hidden=true;routeCheck.disabled=false;
+  routeCtl?.abort();routeCtl=null;win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);routeTimer=null;routeDeadline=null;routeView=null;routeRows.replaceChildren();routeRows.hidden=true;routeCheck.disabled=false;atlas.setLiveRoutes(null);
  }
  function paintLiveRoutes(result){
-  routeView=result;routeRows.replaceChildren();routeRows.hidden=true;win.clearTimeout(routeTimer);
+  routeView=result;routeRows.replaceChildren();routeRows.hidden=true;win.clearTimeout(routeTimer);atlas.setLiveRoutes(result);
   if(result?.state==='stopped'){routeStatus.textContent='STOP is active. No models can be selected.';return;}
   if(result?.state!=='selectable'){routeStatus.textContent='No current route list. Check live models to wake the cloud gateway.';return;}
-  routeStatus.textContent=result.models.length+' selectable '+(result.models.length===1?'model':'models')+' · checked '+time(result.observedAt)+' · quota not confirmed';
+  const groups=groupLiveProviderRoutes(result,now());
+  routeStatus.textContent=result.models.length+' selectable '+(result.models.length===1?'model':'models')+(groups?' across '+groups.providers+' provider'+(groups.providers===1?'':'s'):'')+' · checked '+time(result.observedAt)+' · quota not confirmed';
   routeRows.hidden=false;
   for(const model of result.models.slice(0,12))routeRows.append(button(doc,model,()=>{
    if(routeView!==result||now()-result.observedAt>45000){paintLiveRoutes(null);return;}
