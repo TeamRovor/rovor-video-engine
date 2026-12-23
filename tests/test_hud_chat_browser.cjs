@@ -739,6 +739,15 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=work]").textContent.includes("STOP active")'));
     assert(await evaluate(`return !!document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
+    if(width===320){
+      const before=canonicalSubmissions;
+      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Assign a task").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("STOP is active")'),'Workforce direct reviewed chooser with actual STOP blocker');
+      assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
+      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Queue task").disabled'));
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+    }
+
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=work] button")].find(x=>x.textContent.includes("Open task queue"));b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#screen").hidden===false && document.querySelector("#drawerTitle").textContent.includes("TASK")'),'actual legacy task drawer');
     await evaluate('document.querySelector("#screen .close").click();return true');

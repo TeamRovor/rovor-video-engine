@@ -1453,8 +1453,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
 
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
- const workReview=followInWorkspace(linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary'),followPriority);
- workCard.append(workLedger,addWorkforceControls(),workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
+ const workReview=followInWorkspace(linked(doc,'Open review desk →','/workforce-review.html','rw-button'),followPriority);
+ workCard.append(workLedger,addWorkforceControls(),button(doc,'Assign a task',()=>openAssignment(),'rw-button rw-primary'),workReview);
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  work.append(workCard,taskCard);
