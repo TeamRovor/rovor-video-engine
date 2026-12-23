@@ -557,6 +557,42 @@ async function runDiscoveryAudit(db,now,send){
  return {...result,reused:false};
 }
 
+// Completed deterministic tool results are downloadable original JSON, not
+// employee output or a newly executed tool. Listing hashes the saved bytes;
+// the exact-ID download refuses to serve any subsequent differing bytes.
+const TOOL_REPORT_ID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const TOOL_REPORT_MAX=8192;
+async function toolReportRecord(row){
+ if(!row||!TOOL_REPORT_ID.test(row.id)||!Number.isSafeInteger(row.finished_at)||
+    !Number.isSafeInteger(row.started_at)||row.finished_at<row.started_at||
+    typeof row.report!=='string'||!['owner','worker'].includes(row.actor))return null;
+ const bytes=new TextEncoder().encode(row.report);
+ if(!bytes.length||bytes.length>TOOL_REPORT_MAX)return null;
+ let data;try{data=JSON.parse(row.report);}catch{return null;}
+ if(row.kind==='website'?(data?.source!=='rovor_public_website_tool'||data.tool!=='website.inspect_home'):
+    row.kind!=='search-discovery'||data?.source!=='rovor_public_search_discovery')return null;
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ return {id:row.id,kind:row.kind,actor:row.actor,started_at:row.started_at,finished_at:row.finished_at,
+  bytes:bytes.length,sha256:digest,href:'/api/hud/tools/report/'+row.kind+'/'+row.id+'/'+digest};
+}
+async function toolReportIndex(db){
+ const {results}=await db.prepare(`SELECT * FROM (
+  SELECT 'website' AS kind,id,actor,started_at,finished_at,report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL
+  UNION ALL SELECT 'search-discovery' AS kind,id,'owner' AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE finished_at IS NOT NULL
+ ) ORDER BY finished_at DESC,id DESC LIMIT 21`).all();
+ const items=(await Promise.all(results.slice(0,20).map(toolReportRecord))).filter(Boolean);
+ return {source:'private_d1_tool_reports',items,more:results.length>20,unreadable:results.slice(0,20).length-items.length};
+}
+async function toolReportDownload(db,kind,id,digest){
+ const row=kind==='website'?await db.prepare("SELECT 'website' AS kind,id,actor,started_at,finished_at,report FROM hud_website_tool_receipts WHERE id=? AND finished_at IS NOT NULL").bind(id).first():
+  await db.prepare("SELECT 'search-discovery' AS kind,id,'owner' AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE id=? AND finished_at IS NOT NULL").bind(id).first();
+ const item=await toolReportRecord(row);
+ if(!item||item.sha256!==digest)return response(404,{error:'report_unavailable_or_changed'});
+ return new Response(row.report,{headers:{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="rovor-'+kind+'-'+id+'.json"',
+  'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-ROVOR-Output-SHA256':digest}});
+}
+
+
 export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   const url = new URL(request.url);
   if (url.pathname === '/login') {
@@ -650,6 +686,15 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   // Misconfiguration must not turn viewer credentials into writer credentials.
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
+    if(url.pathname==='/api/hud/tools/reports'&&!url.search){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      return response(200,await toolReportIndex(env.DB));
+    }
+    const toolReportMatch=/^\/api\/hud\/tools\/report\/(website|search-discovery)\/([a-f0-9-]{36})\/([a-f0-9]{64})$/.exec(url.pathname);
+    if(toolReportMatch&&!url.search&&TOOL_REPORT_ID.test(toolReportMatch[2])){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      return await toolReportDownload(env.DB,...toolReportMatch.slice(1));
+    }
     if(url.pathname==='/api/hud/tools/search-discovery'&&!url.search){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       return response(200,await latestDiscoveryAudit(env.DB,now));

@@ -447,11 +447,29 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if(anonymousAudit.status!==401)throw Error('anonymous_search_discovery_exposed');
       const auditRead=await fetch(auditPath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
       if(!auditRead.ok||!searchDiscoveryEvidence(await auditRead.json(),Date.now()))throw Error('search_discovery_readback_invalid');
+      const reportsPath=toolOrigin+'/api/hud/tools/reports';
+      if((await fetch(reportsPath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_report_index_exposed');
+      const reportsRead=await fetch(reportsPath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
+      if(!reportsRead.ok)throw Error('tool_report_index_unavailable');
+      const reports=await reportsRead.json();
+      if(reports.source!=='private_d1_tool_reports'||!Array.isArray(reports.items)||reports.items.length>20)throw Error('tool_report_index_invalid');
+      const savedReport=reports.items.find(x=>x.kind==='website'&&x.id===tool.receipt?.id);
+      if(tool.receipt&&!savedReport&&!reports.more)throw Error('saved_website_report_missing');
+      if(savedReport){
+       if(!/^\/api\/hud\/tools\/report\/website\/[a-f0-9-]{36}\/[a-f0-9]{64}$/.test(savedReport.href)||!savedReport.href.endsWith('/'+savedReport.sha256))throw Error('tool_report_link_invalid');
+       const filePath=toolOrigin+savedReport.href;
+       if((await fetch(filePath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_report_exposed');
+       const file=await fetch(filePath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
+       const bytes=new Uint8Array(await file.arrayBuffer());
+       const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+       if(!file.ok||file.headers.get('X-ROVOR-Output-SHA256')!==hash||hash!==savedReport.sha256||bytes.length!==savedReport.bytes||
+          JSON.stringify(JSON.parse(new TextDecoder().decode(bytes)))!==JSON.stringify(tool.receipt.result))throw Error('tool_report_original_mismatch');
+      }
       const deniedAudit=await fetch(toolOrigin+'/api/hud/owner/search-discovery-audit',{...opts,method:'POST',headers:{...toolHeaders,Origin:toolOrigin,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)});
       if(deniedAudit.status!==403)throw Error('search_discovery_reader_mutation_not_denied');
       const websiteTool=tool.receipt?.result,verifiedWebsite=!!(tool.receipt&&websiteTool?.source==='rovor_public_website_tool'&&websiteTool.tool==='website.inspect_home');
       if(tool.receipt&&!verifiedWebsite)throw Error('website_tool_receipt_invalid');
-      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,website_tool_receipt_verified:verifiedWebsite,search_discovery_private_readback_verified:true,
+      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,website_tool_receipt_verified:verifiedWebsite,search_discovery_private_readback_verified:true,tool_report_index_verified:true,tool_report_original_verified:!!savedReport,
         website_tool_result:verifiedWebsite?websiteTool.state:null,website_tool_http_status:verifiedWebsite?websiteTool.http_status:null,website_tool_title_observed:verifiedWebsite&&typeof websiteTool.title==='string'&&websiteTool.title.length>0,website_tool_head_complete:verifiedWebsite&&websiteTool.head_complete===true,
         snapshot_received:history.includes('Snapshot ending'),cloud_usage_view:true,hosted_inventory_complete:hosted.includes('9 of 9 connections'),
         cloud_usage_labels:['requests per day','tokens per minute','daily neurons','API budget'].filter(label=>hosted.includes('class="allowance">'+label))}));

@@ -365,7 +365,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -846,6 +846,38 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  filePanel.append(fileSearch,fileMeta,fileRows,fileNav,preview);
  const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. Drive and TeraBox storage are not verified; no storage capacity is reported.');
  storage.append(button(doc,'Open saved image library',()=>navigate('creative')));files.append(filePanel,storage);
+ const toolFiles=group(doc,'CLOUD TOOL OUTPUTS','Website reports','Download the original saved public website inspections and search discovery audits. No new scan or model request.');
+ const toolFilesMeta=make(doc,'p','rw-source'),toolFilesRows=make(doc,'div','rw-file-list');
+ toolFilesMeta.setAttribute('role','status');let toolFilesCtl=null;
+ const reportRefresh=button(doc,'Refresh reports',()=>void loadToolReports());
+ toolFiles.append(toolFilesMeta,toolFilesRows,reportRefresh,button(doc,'Open Web Studio',()=>navigate('website')));
+ files.insertBefore(toolFiles,storage);
+ async function loadToolReports(){
+  toolFilesCtl?.abort();toolFilesRows.replaceChildren();toolFilesMeta.textContent='Reading saved reports…';
+  if(typeof readToolReports!=='function'){toolFilesMeta.textContent='Report library unavailable.';return;}
+  const ctl=new AbortController();toolFilesCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
+  try{
+   const data=await readToolReports(ctl.signal);
+   if(destroyed||toolFilesCtl!==ctl||current!=='files')return;
+   if(data?.source!=='private_d1_tool_reports'||!Array.isArray(data.items)||data.items.length>20||
+      typeof data.more!=='boolean'||!Number.isSafeInteger(data.unreadable)||data.unreadable<0||data.unreadable>20)throw Error('invalid');
+   const entries=data.items.map(f=>{
+    if(!['website','search-discovery'].includes(f.kind)||!['owner','worker'].includes(f.actor)||
+       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(f.id)||!/^[a-f0-9]{64}$/.test(f.sha256)||
+       !Number.isSafeInteger(f.bytes)||f.bytes<1||f.bytes>8192||!Number.isSafeInteger(f.finished_at)||
+       f.href!=='/api/hud/tools/report/'+f.kind+'/'+f.id+'/'+f.sha256)throw Error('invalid');
+    const row=make(doc,'article','rw-file-row'),mark=make(doc,'span','rw-file-icon'),label=make(doc,'div','rw-file-name');
+    mark.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
+    label.append(make(doc,'strong','',f.kind==='website'?'Public website inspection':'Search discovery audit'),
+      make(doc,'small','',time(f.finished_at)+' · '+f.actor+' · '+f.bytes+' B'));
+    const actions=make(doc,'div','rw-file-actions'),download=linked(doc,'Download JSON',f.href,'rw-button rw-primary');
+    download.download='';download.dataset.toolReport='true';actions.append(download);row.append(mark,label,actions);return row;
+   });
+   toolFilesRows.replaceChildren(...entries);toolFilesMeta.textContent=entries.length?entries.length+' recent saved reports'+(data.more?' · latest 20 only':'')+(data.unreadable?' · '+data.unreadable+' unreadable records':''):
+      data.unreadable?'No readable saved reports.':'No saved reports yet. Run a check in Web Studio.';
+  }catch{if(!destroyed&&toolFilesCtl===ctl)toolFilesMeta.textContent='Report library unavailable. No results assumed.';}
+  finally{win.clearTimeout(timer);if(toolFilesCtl===ctl)toolFilesCtl=null;}
+ }
  let fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null;
  function closePreview(focus=false){
   previewController?.abort();previewController=null;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
@@ -1151,6 +1183,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const discoveryButton=button(doc,'Audit search discovery',()=>void loadDiscovery(true),'rw-button rw-primary');discoveryButton.disabled=typeof auditDiscovery!=='function';
  discoveryTool.append(discoveryButton,discoveryState,discoveryRows,make(doc,'small','rw-source','Observed directives, not a full robots policy evaluator or XML schema validator. One owner-initiated audit per 15 minutes.'));
  website.append(discoveryTool);
+ website.append(button(doc,'Open saved website reports',()=>navigate('files')));
  webTools.append(linked(doc,'Prepare repository change','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Inspect source tasks',()=>openNative('tasks')),linked(doc,'Review pending changes','/workforce-review.html'));
  website.append(webTools,group(doc,'PUBLISH','Netlify','Preview and publish access have not been verified. No deployment action is exposed.'));
  const google=views.get('google'),googleTools=group(doc,'COMPANY ACCOUNT','Google authorization','Persistent cloud OAuth is not verified. Company tools require an authorized scoped connection.');
@@ -1257,7 +1290,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   if(current==='ai'&&id!=='ai')unmountChat?.();
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
-  if(current==='files'&&id!=='files'){fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
+  if(current==='files'&&id!=='files'){toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
@@ -1269,7 +1302,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   if(id==='website'){void loadWebsite();void loadDiscovery();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
-  if(id==='files'){fileStack=[null];void loadFiles();}
+  if(id==='files'){fileStack=[null];void loadFiles();void loadToolReports();}
  }
  function renderLedger(box,model){
   box.replaceChildren();
@@ -1346,6 +1379,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;discoveryCtl?.abort();sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

@@ -616,3 +616,26 @@ test('search audit owner only; exact D1 result, capped duplicate, no arbitrary i
  assert.equal(searchDiscoveryEvidence({...read,receipt:{...read.receipt,result:{...read.receipt.result,files:[{...read.receipt.result.files[0],url:'https://evil.example/robots.txt'},read.receipt.result.files[1]]}}},NOW+1000),null);
  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS count FROM hud_search_discovery_audits').first()).count,1);
 });
+
+test('saved website reports list and download exact original bytes with reader boundary',async()=>{
+ const env=environment(),path='/api/hud/tools/reports',id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',other='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+ const raw='{"source":"rovor_public_website_tool","tool":"website.inspect_home","state":"inspected","title":"Exact report"}';
+ const discovery='{"source":"rovor_public_search_discovery","files":[]}';
+ await env.DB.prepare('INSERT INTO hud_website_tool_receipts(id,actor,started_at,finished_at,report) VALUES(?,?,?,?,?)').bind(id,'worker',NOW-100,NOW-50,raw).run();
+ await env.DB.prepare('INSERT INTO hud_search_discovery_audits(id,started_at,finished_at,report) VALUES(?,?,?,?)').bind(other,NOW-90,NOW-40,discovery).run();
+ await env.DB.prepare('INSERT INTO hud_website_tool_receipts(id,actor,started_at) VALUES(?,?,?)').bind('cccccccc-cccc-4ccc-cccc-cccccccccccc','owner',NOW).run();
+ assert.equal((await handle(request(path,{token:null}),env,NOW)).status,401);
+ assert.equal((await handle(request(path,{token:WRITER}),env,NOW)).status,401);
+ const index=await (await handle(request(path),env,NOW)).json();
+ assert.equal(index.source,'private_d1_tool_reports');assert.equal(index.items.length,2);assert.equal(index.items[0].id,other);assert.equal(index.items[1].actor,'worker');
+ const item=index.items[1];assert.equal(item.bytes,Buffer.byteLength(raw));assert.equal(item.sha256,Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),x=>x.toString(16).padStart(2,'0')).join(''));
+ assert.equal((await handle(request(item.href,{token:null}),env,NOW)).status,401);
+ assert.equal((await handle(request(item.href,{token:WRITER}),env,NOW)).status,401);
+ const download=await handle(request(item.href),env,NOW);assert.equal(download.status,200);assert.equal(download.headers.get('X-ROVOR-Output-SHA256'),item.sha256);assert.match(download.headers.get('Content-Disposition'),/^attachment;/);assert.equal(await download.text(),raw);
+ const audit=await handle(request(index.items[0].href),env,NOW);assert.equal(await audit.text(),discovery);
+ await env.DB.prepare('UPDATE hud_website_tool_receipts SET report=? WHERE id=?').bind(raw+' ',id).run();
+ assert.equal((await handle(request(item.href),env,NOW)).status,404);
+ assert.equal((await handle(request(item.href.replace('/website/','/search-discovery/')),env,NOW)).status,404);
+ for(let n=0;n<21;n++)await env.DB.prepare('INSERT INTO hud_search_discovery_audits(id,started_at,finished_at,report) VALUES(?,?,?,?)').bind(crypto.randomUUID(),NOW+n,NOW+n,discovery).run();
+ const capped=await (await handle(request(path),env,NOW)).json();assert.equal(capped.items.length,20);assert.equal(capped.more,true);
+});
