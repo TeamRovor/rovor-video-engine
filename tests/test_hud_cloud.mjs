@@ -394,10 +394,12 @@ test('hosted OmniRoute requires the owner, explicit launch, pinned destination a
  const ticket=await handoff();
  assert.equal((await use(ticket,'https://elsewhere.test')).status,403);
  const response=await use(ticket);assert.equal(response.status,303);
+ assert.equal(response.headers.get('Location'),'/dashboard/providers');
  const session=response.headers.getSetCookie()[0].split(';')[0];
  assert.equal((await use(ticket)).status,403);
  const visit=(path,c='')=>gate.fetch(new Request(door+path,{headers:{Cookie:c}}));
  assert.equal((await visit('/home')).status,403);
+ assert.equal((await visit('/dashboard/providers')).status,403);
  assert.equal((await visit('/home',session)).status,200);
  assert.equal((await visit('/v1/models',session)).status,403);
  assert.equal((await visit('/api/v1/chat/completions',session)).status,403);
@@ -583,8 +585,15 @@ test('hosted usage preserves readable rows when other providers or limits fail',
  assert.deepEqual(result.rows[1].limits.map(q=>q.key),['tokens_per_minute']);
  assert.deepEqual(hostedReport(result,NOW),result);
  assert.ok(seen.every(p=>p==='/api/providers'||p.startsWith('/api/usage/')));
- await assert.rejects(hostedCounts(async path=>{
+ const inventoryOnly=await hostedCounts(async path=>{
   if(path==='/api/providers')return {connections:[{provider:'groq',id:'groq'}]};
+  throw Error('unavailable');
+ },()=>NOW);
+ assert.deepEqual(inventoryOnly.rows,[]);
+ assert.deepEqual(inventoryOnly.inventory.find(r=>r.provider==='groq'),{provider:'groq',connection_count:1,enabled_count:null});
+ assert.deepEqual(hostedReport(inventoryOnly,NOW),inventoryOnly);
+ await assert.rejects(hostedCounts(async path=>{
+  if(path==='/api/providers')return {connections:[{provider:'groq',id:'../unsafe'}]};
   throw Error('unavailable');
  },()=>NOW),/usage unavailable/);
 });

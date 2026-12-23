@@ -489,6 +489,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
+ const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);
  const routeStatus=make(doc,'p','rw-source','Open Ask ROVOR to check currently selectable models.');
  routeStatus.setAttribute('role','status');
@@ -1620,6 +1621,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  }
  function updateUsage(report){
   atlas.update(report);const m=deriveHostedAtlas(report,now());
+  const inventory=m.connectionInventory;
+  connectionMeta.hidden=!inventory;
+  connectionMeta.textContent=inventory?inventory.configured+'/9 providers configured · '+inventory.enabled+' with enabled connections'+
+    (inventory.enabledUnknown?' · '+inventory.enabledUnknown+' enabled states unknown':'')+' · Last checked '+time(inventory.observedAt)+' · Separate from live model eligibility.':'';
+  directorySummary.textContent=inventory?'Connections & model catalog · '+inventory.configured+'/9 configured':'Connections & model catalog · 9 planned';
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
   coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
   const measured=measuredHostedLimits(m,now());

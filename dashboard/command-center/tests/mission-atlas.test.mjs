@@ -52,3 +52,12 @@ test('exact allowances exclude stale, expired, inconsistent and estimated balanc
  const expired={...report,providers:[{...report.providers[0],limits:[{...q,reset:now}]}]};
  assert.equal(measuredHostedLimits(deriveHostedAtlas(expired,now),now).length,0);
 });
+
+test('registered connection inventory displays actual configured and enabled counts independently of usage',()=>{
+ const inv=PROVIDERS.map((p,i)=>({provider:p.id==='cloudflare'?'cloudflare-ai':p.id,connection_count:i===0?2:i===1?1:0,enabled_count:i===0?1:i===1?null:0}));
+ const report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now-600000,providers:[],connection_inventory:inv};
+ const m=deriveHostedAtlas(report,now);
+ assert.equal(m.attempts,null);assert.equal(m.reported,0);assert.equal(m.connectionInventory.configured,2);assert.equal(m.connectionInventory.enabled,1);assert.equal(m.connectionInventory.enabledUnknown,1);
+ assert.equal(atlasProvider(m,'gemini').connectionCount,2);assert.equal(atlasProvider(m,'groq').enabledCount,null);assert.equal(atlasProvider(m,'nvidia').connectionCount,0);
+ const invalid=deriveHostedAtlas({...report,connection_inventory:inv.slice(1)},now);assert.equal(invalid.connectionInventory,null);
+});

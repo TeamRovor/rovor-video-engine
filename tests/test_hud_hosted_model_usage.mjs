@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {exactModelUsage,hostedCatalog,fitModelDetail,catalogChunks,hostedCounts} from '../integrations/hud-cloud/omniroute-door.mjs';
+import {exactModelUsage,hostedCatalog,fitModelDetail,catalogChunks,hostedCounts,connectionInventory} from '../integrations/hud-cloud/omniroute-door.mjs';
 import {modelDetail,assembleCatalog,hostedUsageSnapshot,usageScreen,exactHostedLimits} from '../integrations/hud-cloud/omniroute-access.mjs';
 const NOW=Date.parse('2026-12-22T07:00:00Z');
 const row=(id,model,status,input,output)=>({id,model,status,provider:'groq',connectionId:'internal-id',path:'/v1/chat/completions',tokens:{in:input,out:output},requestedModel:'not-the-actual-model',apiKeyId:'not-for-export',account:'do-not-export'});
@@ -51,10 +51,51 @@ test('hosted gateway uses one bounded exact row query and separately reads confi
  assert(paths.some(p=>p.includes('excludeTests=1&limit=250'))&&paths.every(p=>/^\/api\/(?:providers|usage\/|models\/catalog)/.test(p)));
  assert.doesNotMatch(JSON.stringify(report),/internal-id|not-for-export|do-not-export/);
 });
+test('real connection inventory is independent from call history and strips all account metadata',async()=>{
+ const input=[{provider:'groq',id:'private-1',isActive:true,apiKey:'secret'},{provider:'groq',id:'private-2',isActive:false,email:'hidden'},{provider:'gemini',id:'private-3',isActive:true},{provider:'mistral',id:'private-4'}];
+ const inventory=connectionInventory(input);
+ assert.equal(inventory.length,9);assert.deepEqual(inventory.find(x=>x.provider==='groq'),{provider:'groq',connection_count:2,enabled_count:1});
+ assert.deepEqual(inventory.find(x=>x.provider==='mistral'),{provider:'mistral',connection_count:1,enabled_count:null});
+ assert.deepEqual(inventory.find(x=>x.provider==='nvidia'),{provider:'nvidia',connection_count:0,enabled_count:0});
+ assert.doesNotMatch(JSON.stringify(inventory),/private-|secret|hidden/);
+ assert.equal(connectionInventory([...input,input[0]]),null);
+ const report=await hostedCounts(async p=>{if(p==='/api/providers')return {connections:input};throw Error('usage unavailable');},()=>NOW);
+ assert.deepEqual(report.rows,[]);assert.deepEqual(report.inventory,inventory);
+});
+test('multiple active accounts contribute exact provider call totals, never combined quotas or partial totals',async()=>{
+ const ids=['private-1','private-2'];let fail=false,askedQuota=false;
+ const read=async p=>{
+  if(p==='/api/providers')return {connections:ids.map(id=>({provider:'groq',id,isActive:true}))};
+  if(p.startsWith('/api/usage/')&&!p.includes('call-logs')){askedQuota=true;return {quotas:{}};}
+  const id=ids.find(x=>p.includes('connectionId='+x));
+  if(!id||fail&&id===ids[1])throw Error('not available');
+  const rows=[{...row(id,'same-model',200,3,4),connectionId:id}];
+  return {rows,totals:{count:1,inputTokens:3,outputTokens:4}};
+ };
+ const report=await hostedCounts(read,()=>NOW,{includeModels:true});
+ assert.deepEqual(report.rows,[{provider:'groq',calls:2,ok:2,tokens:14,limits:[]}]);
+ assert.deepEqual(report.details[0].usage,{coverage:'complete',models:[{id:'same-model',calls:2,ok:2,input_tokens:6,output_tokens:8}]});
+ assert.equal(askedQuota,false);assert.equal(report.inventory.find(x=>x.provider==='groq').enabled_count,2);
+ fail=true;const partial=await hostedCounts(read,()=>NOW,{includeModels:true});
+ assert.deepEqual(partial.rows,[]);assert.equal(partial.inventory.find(x=>x.provider==='groq').connection_count,2);
+});
 function dbFixture(){
  const sql=new DatabaseSync(':memory:');sql.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  return {prepare(query){const stmt=sql.prepare(query);let args=[];const api={bind(...a){args=a;return api},async first(){return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}}}};return api;}};
 }
+test('inventory-only readback proves configured counts without false zero usage or leaked account details',async()=>{
+ const db=dbFixture(),inventory=connectionInventory([{id:'private',provider:'groq',isActive:true}]).map(x=>({...x,secret:'not-for-export'}));
+ const {hostedReport}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ const clean=hostedReport({at:NOW,rows:[],inventory},NOW);
+ assert(clean);assert.doesNotMatch(JSON.stringify(clean),/private|not-for-export/);
+ assert.equal(hostedReport({at:NOW,rows:[],inventory:[...inventory.slice(0,8),inventory[0]]},NOW),null);
+ db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?)').bind(NOW,JSON.stringify(clean)).run();
+ const readback=await hostedUsageSnapshot(db,NOW);
+ assert.equal(readback.observed_at,NOW);assert.deepEqual(readback.providers,[]);
+ assert.equal(readback.connection_inventory.find(x=>x.provider==='groq').enabled_count,1);
+ const page=await (await usageScreen(db,null,NOW,'cloud')).text();
+ assert.match(page,/1 of 9 configured providers/);assert.match(page,/No hosted call log available/);assert.doesNotMatch(page,/0 model calls · 0 tokens across reported connections/);
+});
 test('only same observation and provider model details persist through the existing private gateway channel',async()=>{
  const db=dbFixture(),credential='c'.repeat(64),pin=createHash('sha256').update(credential).digest('hex'),origin='https://test-models.up.railway.app';
  const code=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8').replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");

@@ -26,7 +26,7 @@ export async function launch(request,db,owner,now){
  if(!trusted(row?.origin))return screen(503,'<p>The private gateway has not connected yet. No model request was sent.</p>');
  if(request.method==='GET')return screen(200,'<p>Open the hosted dashboard to manage providers and models. Your Mac can stay off.</p>'+
    '<p>This opens a 15-minute owner session. The workforce stays under the HUD’s separate STOP control.</p>'+
-   '<form method="post" action="'+entry+'"><button>Open hosted OmniRoute</button></form>');
+   '<form method="post" action="'+entry+'"><button>Manage provider connections</button></form>');
  const ticket=key(),handle=await hash(ticket);
  await db.prepare('DELETE FROM hud_omni_tickets WHERE expires_at<=?').bind(now).run();
  await db.prepare('INSERT INTO hud_omni_tickets(digest,origin,expires_at) VALUES(?,?,?)').bind(handle,row.origin,now+90000).run();
@@ -213,7 +213,20 @@ export async function scheduledHostedUsage(db,now,send=fetch){
 const buckets={groq:{requests_per_day:'requests per day',tokens_per_minute:'tokens per minute'},
  'cloudflare-ai':{neurons:'daily neurons · estimated'},mistral:{'API Budget':'API budget'}};
 export function hostedReport(data,now){
- if(!count(data?.at)||data.at>now+60000||data.at<1e12||!Array.isArray(data.rows)||!data.rows.length||data.rows.length>9)return null;
+ if(!count(data?.at)||data.at>now+60000||data.at<1e12||!Array.isArray(data.rows)||data.rows.length>9)return null;
+ let inventory=null;
+ if(Object.hasOwn(data,'inventory')){
+  if(!Array.isArray(data.inventory)||data.inventory.length!==Object.keys(names).length)return null;
+  const seen=new Set();inventory=[];
+  for(const row of data.inventory){
+   const {provider,connection_count,enabled_count}=row||{};
+   if(!Object.hasOwn(names,provider)||seen.has(provider)||!count(connection_count)||connection_count>1000||
+    (enabled_count!==null&&(!count(enabled_count)||enabled_count>connection_count))||(connection_count===0&&enabled_count!==0))return null;
+   seen.add(provider);inventory.push({provider,connection_count,enabled_count});
+  }
+  if(inventory.reduce((n,r)=>n+r.connection_count,0)>1000)return null;
+ }
+ if(!data.rows.length&&!inventory)return null;
  const rows=[];
  for(const r of data.rows){
   if(typeof r?.provider!=='string'||!Object.hasOwn(names,r.provider)||rows.some(x=>x.provider===r.provider))return null;
@@ -230,7 +243,7 @@ export function hostedReport(data,now){
   }
   rows.push({provider,calls,ok,tokens,limits});
  }
- return {at:data.at,rows};
+ return {at:data.at,rows,...(inventory?{inventory}:{})};
 }
 const exactModelId=v=>typeof v==='string'&&v!=='-'&&/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(v);
 export function modelDetail(data,parent,at){
@@ -311,7 +324,7 @@ export async function hostedUsageSnapshot(db,now){
  }
  return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
   connection_checks_excluded:true,observed_at:hosted?.at??null,
-  providers:hosted?.rows??[],model_details};
+  providers:hosted?.rows??[],model_details,...(hosted?.inventory?{connection_inventory:hosted.inventory}:{})};
 }
 // Display only recent provider-reported balances with consistent arithmetic.
 // Cloudflare estimated neurons, missing data, and elapsed reset windows are
@@ -354,13 +367,15 @@ export async function usageScreen(db,report,now,view){
  const archive=view==='history'||view==='24h';
  const mode=cloud?'cloud':archive?view:'day';
  const title=cloud?'Hosted OmniRoute':mode==='history'?'Saved connection history':mode==='24h'?'Saved 24-hour window':fresh?'Today · Pacific time':'Last recorded Pacific day';
- const note=cloud?(hosted?hosted.rows.length+' of 9 connections · Last read '+stamp(hosted.at):'No reading yet. Sign in as owner to refresh.'):archive?(saved?'Snapshot ending '+stamp(saved.at):'Snapshot not yet received'):
+ const inventory=cloud?snapshot?.connection_inventory:null;
+ const inventorySummary=inventory?inventory.filter(x=>x.connection_count>0).length+' of 9 configured providers · '+inventory.filter(x=>x.enabled_count>0).length+' with enabled connections'+(inventory.some(x=>x.enabled_count===null)?' · some enabled states unreported':'')+' · ':'';
+ const note=cloud?(hosted?inventorySummary+hosted.rows.length+' of 9 usage reports · Last read '+stamp(hosted.at):'No reading yet. Sign in as owner to refresh.'):archive?(saved?'Snapshot ending '+stamp(saved.at):'Snapshot not yet received'):
     current?'As of '+stamp(seen)+(u.coverage==='partial'?' · Partial log':''):'Waiting for the first usage report';
  const rows=Object.keys(names).map(id=>{
   const r=saved?.rows.find(x=>x.provider===id);
   const d=current?day(u.providers.find(x=>x.provider===(id==='cloudflare-ai'?'cloudflare':id))):null;
   const v=cloud?hosted?.rows.find(x=>x.provider===id):!archive?d:!r?null:mode==='history'?{calls:r.calls,ok:r.ok,tokens:r.ti+r.too}:{calls:r.daily,ok:r.completed,tokens:r.dt};
-  return {id,...v,detail:cloud?snapshot?.model_details.find(d=>d.provider===id):null};
+  return {id,...v,connection:inventory?.find(c=>c.provider===id)??null,detail:cloud?snapshot?.model_details.find(d=>d.provider===id):null};
  }).sort((a,b)=>(b.calls||0)-(a.calls||0));
  const total=k=>rows.every(r=>count(r[k]))?rows.reduce((n,r)=>n+r[k],0):null;
  const meter=cloud?null:saved?.meter;
@@ -370,8 +385,8 @@ export async function usageScreen(db,report,now,view){
    (measured.length?'<section class="verified-usage">'+measured.map(q=>'<article><b>'+names[q.id]+'</b><strong>'+buckets[q.id][q.key]+'</strong>'+allowance({id:q.id,limits:[q]})+'<small>Read '+stamp(q.at)+'</small></article>').join('')+'</section>':
     '<p>No current exact hosted allowance reported.</p>')+
    '<p><a href="https://rovor-private-hud.mm98z652cq.chatgpt.site" rel="noreferrer">OpenRouter account report</a> · Separate private account source; check its current reading.</p>':'';
- const directory=cloud?'<details class="connection-directory"><summary>Provider connections &amp; model catalog</summary><div class="directory-grid">'+rows.map(r=>'<article id="provider-'+r.id+'"><b>'+names[r.id]+'</b><a href="'+entry+'">Manage connection</a>'+(r.detail?modelReport(r.detail):'')+'</article>').join('')+'</div></details>':'';
- const aggregate=cloud?(hosted?fmt(hosted.rows.reduce((sum,r)=>sum+r.calls,0))+' model calls · '+fmt(hosted.rows.reduce((sum,r)=>sum+r.tokens,0))+' tokens across reported connections':'No hosted call log available'):
+ const directory=cloud?'<details class="connection-directory"><summary>Provider connections &amp; model catalog</summary><div class="directory-grid">'+rows.map(r=>'<article id="provider-'+r.id+'"><b>'+names[r.id]+'</b><a href="'+entry+'">Manage connection</a>'+(r.connection?'<div>'+(r.connection.connection_count===0?'No configured connection':fmt(r.connection.connection_count)+' configured · '+(r.connection.enabled_count===null?'enabled state unreported':fmt(r.connection.enabled_count)+' enabled'))+'</div>':'')+(r.detail?modelReport(r.detail):'')+'</article>').join('')+'</div></details>':'';
+ const aggregate=cloud?(hosted?.rows.length?fmt(hosted.rows.reduce((sum,r)=>sum+r.calls,0))+' model calls · '+fmt(hosted.rows.reduce((sum,r)=>sum+r.tokens,0))+' tokens across reported connections':'No hosted call log available'):
   ([total('calls')===null?null:fmt(total('calls'))+' model calls',total('tokens')===null?null:fmt(total('tokens'))+' tokens'].filter(Boolean).join(' · ')||'No complete recorded totals');
  const tabs=[['day','Daily log'],['cloud','Cloud'],['24h','Saved 24h'],['history','History']].map(([key,label])=>'<a href="/usage?view='+key+'"'+(key===mode?' aria-current="page"':'')+'>'+label+'</a>').join('');
  const balance=meter?'<aside><small>OPENROUTER · ACCOUNT READING</small><h2>'+fmt(meter.remaining)+' of '+fmt(meter.limit)+' left</h2><meter min="0" max="'+meter.limit+'" value="'+meter.remaining+'"></meter><p>'+fmt(meter.used)+' used · '+stamp(meter.observed_at)+' · Saved daily balance. Reset time unavailable.</p></aside>':'';

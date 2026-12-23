@@ -12,8 +12,8 @@ export const PROVIDERS = Object.freeze([
 const MAX_AGE_MS=90000;
 const validCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
 const byId=new Map(PROVIDERS.map(p=>[p.id,p]));
-const unknown=()=>({fresh:false,coverage:'unknown',source:null,observedAt:null,attempts:null,successes:null,active:null,reported:0,
-  rows:PROVIDERS.map(p=>({...p,configured:null,attempts:null,successes:null,tokens:null,limits:[],modelUsage:null,catalog:null,share:null,state:'unknown'}))});
+const unknown=()=>({fresh:false,coverage:'unknown',source:null,observedAt:null,attempts:null,successes:null,active:null,reported:0,connectionInventory:null,
+  rows:PROVIDERS.map(p=>({...p,configured:null,connectionCount:null,enabledCount:null,attempts:null,successes:null,tokens:null,limits:[],modelUsage:null,catalog:null,share:null,state:'unknown'}))});
 
 /** Input shape matches readHomeUsage()'s output after its source validation. */
 export function deriveAtlas(report,now=Date.now()){
@@ -67,11 +67,30 @@ function validateHostedModelDetail(detail,parent,at){
  }
  return {usage,catalog};
 }
+// Provider connection inventory and activity are distinct observations.
+// Only the complete exact registered provider inventory can establish zero.
+function validatedConnectionInventory(report){
+ const raw=report?.connection_inventory;
+ if(!Array.isArray(raw)||raw.length!==PROVIDERS.length)return null;
+ const map=new Map();
+ for(const item of raw){
+  const id=item?.provider==='cloudflare-ai'?'cloudflare':item?.provider;
+  if(!byId.has(id)||map.has(id)||!validCount(item.connection_count)||item.connection_count>1000||
+   (item.enabled_count!==null&&(!validCount(item.enabled_count)||item.enabled_count>item.connection_count))||(item.connection_count===0&&item.enabled_count!==0))return null;
+  map.set(id,{connectionCount:item.connection_count,enabledCount:item.enabled_count});
+ }
+ if([...map.values()].reduce((n,r)=>n+r.connectionCount,0)>1000)return null;
+ const configured=[...map.values()].filter(x=>x.connectionCount>0).length;
+ const enabled=[...map.values()].filter(x=>x.enabledCount>0).length;
+ return {map,configured,enabled,enabledUnknown:[...map.values()].filter(x=>x.enabledCount===null).length,observedAt:report.observed_at};
+}
 export function deriveHostedAtlas(report,now=Date.now()){
   if(report?.source!=='hosted_omniroute_saved_usage'||report.window!=='retained_current_connections'||
      report.connection_checks_excluded!==true||!Number.isSafeInteger(report.observed_at)||
      report.observed_at<1e12||report.observed_at>now+60000||
-     !Array.isArray(report.providers)||report.providers.length<1||report.providers.length>9)return unknown();
+     !Array.isArray(report.providers)||report.providers.length>9)return unknown();
+  const connectionInventory=validatedConnectionInventory(report);
+  if(!report.providers.length&&!connectionInventory)return unknown();
   const seen=new Map();
   for(const p of report.providers){
     const id=p?.provider==='cloudflare-ai'?'cloudflare':p?.provider;
@@ -89,7 +108,7 @@ export function deriveHostedAtlas(report,now=Date.now()){
     seen.set(id,{attempts:p.calls,successes:p.ok,tokens:p.tokens,limits});
   }
   const sum=key=>[...seen.values()].reduce((n,p)=>n+p[key],0);
-  const attempts=sum('attempts'),successes=sum('successes'),reported=seen.size;
+  const reported=seen.size,attempts=reported?sum('attempts'):null,successes=reported?sum('successes'):null;
   const detailed=new Map();
   if(Array.isArray(report.model_details)&&report.model_details.length<=9)for(const d of report.model_details){
     const id=d?.provider==='cloudflare-ai'?'cloudflare':d?.provider;
@@ -97,10 +116,10 @@ export function deriveHostedAtlas(report,now=Date.now()){
   }
   const fresh=now-report.observed_at<=900000;
   return {fresh,coverage:reported===9?'complete':'partial',source:report.source,observedAt:report.observed_at,
-    attempts,successes,active:[...seen.values()].filter(p=>p.attempts>0).length,reported,
+    attempts,successes,active:reported?[...seen.values()].filter(p=>p.attempts>0).length:null,reported,connectionInventory,
     rows:PROVIDERS.map(p=>{
-      const item=seen.get(p.id);
-      return {...p,configured:null,attempts:item?.attempts??null,successes:item?.successes??null,
+      const item=seen.get(p.id),connection=connectionInventory?.map.get(p.id);
+      return {...p,configured:connection?connection.connectionCount>0:null,connectionCount:connection?.connectionCount??null,enabledCount:connection?.enabledCount??null,attempts:item?.attempts??null,successes:item?.successes??null,
         tokens:item?.tokens??null,limits:item?.limits??[],modelUsage:detailed.get(p.id)?.usage??null,catalog:detailed.get(p.id)?.catalog??null,share:reported===9&&attempts>0?item.attempts/attempts:null,
         state:!item?'unknown':item.attempts===0?'zero':'recorded'};
     })};
@@ -129,7 +148,11 @@ export function edgeWidth(row,model){
   return 1+Math.min(5,Math.log2(1+row.attempts)/1.7);
 }
 export const showCount=value=>value===null?'—':value.toLocaleString('en-US');
-const stateText=row=>row.state==='unknown'?'No reported evidence':row.state==='zero'?'0 logged calls':'Logged activity';
+const connectionText=row=>row.connectionCount==null?'':row.connectionCount===0?'No configured connection':row.connectionCount+' connection'+(row.connectionCount===1?'':'s')+(row.enabledCount===null?' · enabled state unreported':' · '+row.enabledCount+' enabled');
+const stateText=row=>{
+ const connection=connectionText(row),usage=row.state==='unknown'?'':row.state==='zero'?'0 logged calls':'Logged activity';
+ return [connection,usage].filter(Boolean).join(' · ')||'No reported evidence';
+};
 const areaNames=['gemini','groq','nvidia','mistral','cloudflare','openrouter','cohere','sambanova','huggingface'];
 export function nodePosition(index){
   const angle=(-90+index*360/areaNames.length)*Math.PI/180;
@@ -243,7 +266,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     for(const row of current.rows){
       const node=nodes.get(row.id),entry=listNodes.get(row.id),edge=lines.get(row.id),isSelected=row.id===selected;
       for(const b of [node.button,entry.row]){b.dataset.state=row.state;b.setAttribute('aria-pressed',String(isSelected));
-        b.setAttribute('aria-label',row.label+', '+(row.attempts===null?'unknown logged calls':showCount(row.attempts)+' logged calls')+', show details');}
+        b.setAttribute('aria-label',row.label+', '+(connectionText(row)?connectionText(row)+', ':'')+(row.attempts===null?'unknown logged calls':showCount(row.attempts)+' logged calls')+', show details');}
       node.count.textContent=row.attempts===null?'':showCount(row.attempts);entry.amount.textContent=node.count.textContent;node.count.hidden=entry.amount.hidden=row.attempts===null;entry.status.textContent=stateText(row);
       const measured=measuredHostedLimits(current,now()).filter(q=>q.provider===row.id);
       entry.allowance.hidden=!measured.length;entry.allowance.textContent=measured.map(q=>q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+' '+q.label+(q.currency?' '+q.currency:'')+' left').join(' · ');
@@ -253,7 +276,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     if(details){
       const row=atlasProvider(current,selected);
       details.provider.textContent=row.label;
-      details.state.textContent=stateText(row)+(row.configured===null?'':row.configured?' · configured in snapshot':' · unconfigured in snapshot');
+      details.state.textContent=stateText(row)+(row.connectionCount==null&&row.configured!==null?(row.configured?' · configured in snapshot':' · unconfigured in snapshot'):'');
       details.attempts.textContent=showCount(row.attempts);details.successes.textContent=showCount(row.successes);details.tokens.textContent=showCount(row.tokens);
       details.rate.textContent=row.attempts>0?(row.successes/row.attempts*100).toFixed(1)+'%':'—';
       details.share.textContent=row.share===null?'—':(row.share*100).toFixed(1)+'%';

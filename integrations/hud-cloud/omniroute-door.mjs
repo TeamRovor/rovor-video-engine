@@ -84,28 +84,60 @@ export function catalogChunks(at,provider,catalog){
  return pieces.map((models,index)=>({at,provider,index,parts:pieces.length,reported:catalog.reported,
    complete:catalog.complete,models}));
 }
+// Inventory comes from the same authenticated complete provider list, not
+// from call history. Never export connection IDs, names or key material.
+export function connectionInventory(connections){
+ if(!Array.isArray(connections)||connections.length>1000||connections.some(c=>!c||typeof c.provider!=='string'||!c.provider))return null;
+ const ids=new Set();
+ for(const c of connections.filter(c=>tracked.includes(c.provider))){
+  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(c.id||'')||ids.has(c.id))return null;
+  ids.add(c.id);
+ }
+ return tracked.map(provider=>{
+  const items=connections.filter(c=>c.provider===provider);
+  return {provider,connection_count:items.length,enabled_count:items.every(c=>typeof c.isActive==='boolean')?items.filter(c=>c.isActive).length:null};
+ });
+}
+function combineModelUsage(parts){
+ if(parts.some(p=>!p||p.coverage!=='complete'))return null;
+ const models=new Map();
+ for(const p of parts)for(const m of p.models){
+  const sum=models.get(m.id)||{id:m.id,calls:0,ok:0,input_tokens:0,output_tokens:0};
+  for(const k of ['calls','ok','input_tokens','output_tokens']){sum[k]+=m[k];if(!natural(sum[k]))return null;}
+  models.set(m.id,sum);
+ }
+ if(models.size>MAX_MODEL_SCAN)return null;
+ return {coverage:'complete',models:[...models.values()].sort((a,b)=>b.calls-a.calls||a.id.localeCompare(b.id))};
+}
 export async function hostedCounts(read,clock=Date.now,{includeModels=false}={}){
  const {connections}=await read('/api/providers');
  if(!Array.isArray(connections))throw Error('inventory');
+ const inventory=connectionInventory(connections);
  const rows=[],detailByProvider=new Map();
  // Bound concurrent private reads; a single unavailable provider must not
  // hide the other eight. Never fabricate zero usage for an unreadable row.
  async function readProvider(provider){
-  const items=connections.filter(c=>c.provider===provider&&c.isActive!==false);
-  if(items.length!==1||!/^[a-zA-Z0-9_-]{1,128}$/.test(items[0]?.id||''))return null;
-  const id=items[0].id;
-  const path='/api/usage/call-logs?excludeTests=1&limit='+(includeModels?MAX_MODEL_SCAN:1)+'&includeTotals=1&connectionId='+id;
+  const items=connections.filter(c=>c?.provider===provider&&c.isActive!==false);
+  if(!items.length||items.length>8||items.some(c=>!/^[a-zA-Z0-9_-]{1,128}$/.test(c.id||''))||new Set(items.map(c=>c.id)).size!==items.length)return null;
+  const limits=[],parts=[];let calls=0,ok=0,tokens=0;
   try{
-   const sample=await read(path),totals=sample.totals;
-   if(![totals?.count,totals?.inputTokens,totals?.outputTokens].every(natural))return null;
-   const tokens=totals.inputTokens+totals.outputTokens;
-   if(!natural(tokens))return null;
-   const ok=totals.count?(await read(path.replace(/limit=\d+/,'limit=1')+'&status=ok')).totals.count:0;
-   if(!natural(ok)||ok>totals.count)return null;
-   const limits=[];
-   if(Object.hasOwn(tracks,provider)){
+   // Multiple currently enabled accounts may belong to one provider. Sum
+   // exactly observed call/token logs only when every account read succeeds.
+   for(const item of items){
+    const id=item.id,path='/api/usage/call-logs?excludeTests=1&limit='+(includeModels?MAX_MODEL_SCAN:1)+'&includeTotals=1&connectionId='+id;
+    const sample=await read(path),totals=sample.totals;
+    if(![totals?.count,totals?.inputTokens,totals?.outputTokens].every(natural))return null;
+    const successes=totals.count?(await read(path.replace(/limit=\d+/,'limit=1')+'&status=ok')).totals.count:0;
+    if(!natural(successes)||successes>totals.count)return null;
+    calls+=totals.count;ok+=successes;tokens+=totals.inputTokens+totals.outputTokens;
+    if(![calls,ok,tokens].every(natural))return null;
+    if(includeModels)parts.push(exactModelUsage(sample.rows,totals,successes,provider,id));
+   }
+   // Quotas belong to individual accounts. Never add separate/shared limits
+   // or label one account's allowance as a whole multi-account provider.
+   if(items.length===1&&Object.hasOwn(tracks,provider)){
     try{
-     const {quotas}=await read('/api/usage/'+id);
+     const {quotas}=await read('/api/usage/'+items[0].id);
      for(const key of tracks[provider]){
        const q=quotas?.[key];
        if(!q||q.unlimited||![q.total,q.used,q.remaining].every(n=>Number.isFinite(n)&&n>=0&&n<1e15)||q.total===0||q.remaining>q.total)continue;
@@ -116,19 +148,19 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false}={})
      }
     }catch{} // Missing usage permissions are not an inference failure.
    }
-   if(includeModels)detailByProvider.set(provider,exactModelUsage(sample.rows,totals,ok,provider,id));
-   return {provider,calls:totals.count,ok,tokens,limits};
+   if(includeModels)detailByProvider.set(provider,combineModelUsage(parts));
+   return {provider,calls,ok,tokens,limits};
   }catch{return null;}
  }
  for(let i=0;i<tracked.length;i+=3){
   const batch=await Promise.all(tracked.slice(i,i+3).map(readProvider));
   rows.push(...batch.filter(Boolean));
  }
- if(!rows.length)throw Error('usage unavailable');
+ if(!rows.length&&!inventory)throw Error('usage unavailable');
  let catalog=null;
- if(includeModels){try{catalog=await read('/api/models/catalog?configuredOnly=1');}catch{}}
+ if(includeModels&&rows.length){try{catalog=await read('/api/models/catalog?configuredOnly=1');}catch{}}
  const at=clock();
- if(!includeModels)return {at,rows};
+ if(!includeModels)return {at,rows,...(inventory?{inventory}:{})};
  const details=[],catalogParts=[];
  for(const row of rows){
    const full=hostedCatalog(catalog,row.provider);
@@ -138,7 +170,7 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false}={})
    if(full&&detail.catalog.models.length<full.models.length)
      catalogParts.push(...catalogChunks(at,row.provider,full));
  }
- return {at,rows,details,catalogParts};
+ return {at,rows,details,catalogParts,...(inventory?{inventory}:{})};
 }
 
 export function consoleServer(env,send=fetch,clock=Date.now){
@@ -189,7 +221,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
     return r.json();
   };
   const data=await hostedCounts(read,clock,{includeModels:true});
-  const result=await contact({action:'hosted',data:{at:data.at,rows:data.rows}});
+  const result=await contact({action:'hosted',data:{at:data.at,rows:data.rows,...(data.inventory?{inventory:data.inventory}:{})}});
   let details=0;
   if(result===204){
    // Publish one small sanitized provider detail per existing registered
@@ -233,7 +265,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
   if(!await awake())return plain(503,'The gateway is still starting. Reopen OmniRoute from the HUD.');
   const session=random();
   sessions.set(session,clock()+900000);
-  const h=new Headers({Location:'/home','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  const h=new Headers({Location:'/dashboard/providers','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
   h.append('Set-Cookie','__Host-rovor_console='+session+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=900');
   // Native OmniRoute still validates its own password. Never send it to a browser.
   // Changed passwords or MFA leave the user at the normal protected login.
