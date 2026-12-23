@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange,prepareWalterReview,maintainHudChatReview} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
-import {tick,review,control} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
 const base='a'.repeat(40),tree='b'.repeat(40),blob='c'.repeat(40),newTree='d'.repeat(40),commit='e'.repeat(40);
 const ahead='f'.repeat(40),aheadTree='1'.repeat(40),changedBlob='2'.repeat(40),movedAgain='3'.repeat(40);
@@ -480,6 +480,9 @@ test('exact independently applied main source closes source backlog without a fa
  assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
  assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).n,0);
  const status=await hudChatEditStatus(s.env,id,'a'.repeat(64));assert.equal(status.body.patch_state,'applied_in_main');assert.equal(status.body.applied_commit,ahead);
+ const workforce=(await workforceStatus(s.env.DB,NOW,true)).body;
+ assert.equal(workforce.admission.pending_reviews,0);
+ assert.equal(workforce.items.find(j=>j.id===id).applied_commit,ahead);
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });

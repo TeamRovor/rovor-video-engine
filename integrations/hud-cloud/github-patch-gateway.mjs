@@ -449,8 +449,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   await event(db,job.id,'branch',claim.branch,Date.now());
   await check();
   const pr=await api('/pulls','POST',{title:'ROVOR: '+p.title,head:claim.branch,base:'main',draft:true,
-   body:(job.human_review==='passed'?'Owner':'Walter')+'-reviewed ROVOR patch. Source job '+job.id+'; output SHA-256 '+job.output_sha256+
-    '.\nApproved source commit: '+claim.base_commit+'\nPatch parent: '+targetCommit+
+   body:(job.human_review==='passed'?'Owner':'Walter')+'-reviewed ROVOR patch.\nApproved source commit: '+claim.base_commit+'\nPatch parent: '+targetCommit+
     '.\n\n'+p.summary+'\n\nDraft only. Independent CI and human release approval required.'});
   if(!Number.isSafeInteger(pr.number)||pr.number<1||pr.draft!==true||pr.head?.sha!==commitSha||
      pr.head?.ref!==claim.branch||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO)
