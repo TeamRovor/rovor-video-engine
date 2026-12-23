@@ -213,7 +213,7 @@ async function main(){
         assert(canonicalEnabled,'native canonical task cannot queue while STOP is active');
         if(batchFixtureMode){
           assert.deepEqual(value,{confirm:'queue_selected_public_canonical_batch',source_commit:canonicalItem.source_commit,items:batchFixtureItems.map(x=>({task_id:x.task_id,revision:x.revision,packet_sha256:x.packet_sha256}))});
-          batchSubmissions++;return respond(res,{ids:batchFixtureItems.map(x=>x.job_id),queued:true,mac_required:false,execution_started:false,owner_review_required:true},201);
+          batchSubmissions++;return respond(res,{error:'fixture_response_lost_after_durable_intake'},502);
         }
 
         const candidate=projectTaskMode?projectCanonicalItem:canonicalItem;
@@ -260,10 +260,11 @@ async function main(){
       start_readiness:{source:'read_only_private_D1',observed_at:observed,prior_owner_pass:true,stopped:!canonicalEnabled,standing_inactive:!canonicalEnabled,queue_clear:true,review_slot_available:controlReady||canonicalEnabled,attempt_slot_available:true},
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
-      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:cancelFixture?.state==='queued'?1:0,running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
+      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:(cancelFixture?.state==='queued'?1:0)+(batchFixtureMode&&batchSubmissions?batchFixtureItems.length:0),running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:nativeReviewVerdict,created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,reviewed_at:nativeReviewVerdict==='passed'?Date.now()-500:null,output_sha256:fileDigest,actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7},
        {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'},
-       ...(cancelFixture?[cancelFixture]:[])
+       ...(cancelFixture?[cancelFixture]:[]),
+       ...(batchFixtureMode&&batchSubmissions?batchFixtureItems.map(x=>({id:x.job_id,task_id:x.task_id,employee:x.employee,kind:x.kind,title:x.title,source_commit:x.source_commit,state:'queued',human_review:'not_recorded',created_at:Date.now()-100})):[])
       ]});}
     if(route==='/home-layout'){
       const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
@@ -471,7 +472,7 @@ async function main(){
       assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-batch-rows .rw-tool-row").length'),2);
       assert(await evaluate('return document.querySelector(".rw-assign-batch button.rw-primary").disabled'));
       await evaluate('document.querySelector(".rw-assign-batch input").click();document.querySelector(".rw-assign-batch button.rw-primary").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("2 public tasks queued")'),'explicit exact batch queued');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("2 exact recorded assignments found in the durable ledger")'),'lost batch response recovered from exact durable records');
       assert.equal(batchSubmissions,1);assert.equal(submits,0);
       await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
       batchFixtureMode=false;

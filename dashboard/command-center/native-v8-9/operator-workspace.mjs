@@ -538,6 +538,25 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items,batchLimit};
 }
 
+// A lost queue acknowledgement is not permission to send the request again.
+// Only a fresh durable ledger with the exact immutable assignment identity can
+// confirm an existing record. A limited recent list cannot prove absence.
+export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.now()){
+ const timeline=workforceTimeline(doc,now);
+ if(!timeline||!Number.isSafeInteger(submittedAt)||timeline.observedAt<submittedAt-5000||
+    now-timeline.observedAt>60000||!Array.isArray(selected)||selected.length<1||selected.length>3||
+    new Set(selected.map(x=>x?.job_id)).size!==selected.length)return null;
+ const matches=[];
+ for(const item of selected){
+  if(!item||!/^gc-[a-f0-9]{48}$/.test(item.job_id||'')||!/^[a-f0-9]{40}$/.test(item.source_commit||'')||
+     !/^[a-f0-9]{64}$/.test(item.packet_sha256||''))return null;
+  const row=doc.items.find(x=>x.id===item.job_id&&x.task_id===item.task_id&&x.employee===item.employee&&
+    x.kind===item.kind&&x.title===item.title&&x.source_commit===item.source_commit);
+  if(row)matches.push({id:row.id,state:row.state});
+ }
+ return matches;
+}
+
 export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
@@ -2080,9 +2099,29 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
  }
+ async function recoverAssignmentReceipt(selected,project,submittedAt,originalCtrl){
+  const readCtrl=new AbortController(),readTimer=win.setTimeout(()=>readCtrl.abort(),9000);
+  let matches=null,projectLinked=false;
+  assignStatus.textContent='Queue response interrupted. Checking the durable ledger; no retry is being sent…';
+  try{
+   matches=recoveredCanonicalAssignments(await readWorkforce(readCtrl.signal),selected,submittedAt,now());
+   if(matches?.length===selected.length&&project){
+    const d=await readProjects(new URLSearchParams({id:project.id}),readCtrl.signal),rows=projectAssignments(d?.assignments,now());
+    projectLinked=!!(d?.source==='private_d1_project_library'&&d.project?.id===project.id&&d.project.revision===project.revision&&
+     rows&&selected.every(x=>rows.some(j=>j.id===x.job_id)));
+    if(projectLinked&&!destroyed&&assignCtrl===originalCtrl&&projectCurrent?.id===project.id&&projectCurrent.revision===project.revision){paintAssignments(rows);assignmentNotice.textContent='Existing recorded assignments and project links confirmed. No retry sent.';}
+   }
+  }catch{}finally{win.clearTimeout(readTimer);}
+  if(destroyed||assignCtrl!==originalCtrl)return;
+  const count=matches?.length??0,all=count===selected.length;
+  if(all)assignStatus.textContent=count+' exact recorded assignment'+(count===1?'':'s')+' found in the durable ledger. No retry sent.'+(project?(projectLinked?' Project link confirmed.':' Project link not confirmed; check the project.'):'');
+  else assignStatus.textContent=count?'Only '+count+' of '+selected.length+' exact assignments were visible. Check the durable queue before retrying.':'Queue intake remains unconfirmed. Check the durable queue before retrying.';
+  assignReview.href=selected.length===1&&all?'/workforce-review.html#job-'+selected[0].job_id:'/workforce-review.html';assignReview.hidden=false;
+  void refresh();
+ }
  async function submitAssignment(){
   if(assignSubmit.disabled||!assignSelected)return;
-  const item=assignSelected,project=assignProject,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),15000);
+  const item=assignSelected,project=assignProject,submittedAt=now(),ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),15000);
   assignBusy=true;assignSubmitting=true;assignmentControls();assignStatus.textContent='Queueing the exact selected assignment…';
   try{
    const value=await queueCanonicalAssignment({confirm:'queue_one_public_canonical_assignment',task_id:item.task_id,revision:item.revision,source_commit:item.source_commit,packet_sha256:item.packet_sha256,...(project?{project:{id:project.id,revision:project.revision}}:{})},ctl.signal);
@@ -2105,12 +2144,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     }catch{if(!destroyed&&assignCtrl===ctl)assignStatus.textContent='Task queued; project link readback unavailable. Check the project before retrying.';}
    }
    void refresh();
-  }catch{if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent='Assignment not confirmed. Check the task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
+  }catch(err){if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);if(err?.message==='canonical_assignment_source_changed'||err?.message==='canonical_assignment_candidate_changed'){assignStatus.textContent='The task source changed. Reload the tasks and review the current instructions before starting.';}else await recoverAssignmentReceipt([item],project,submittedAt,ctl);}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
  async function submitAssignmentBatch(){
   if(assignBatchSubmit.disabled||!assignModel)return;
-  const selected=[...reviewedBatch.values()],project=assignProject,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),20000);
+  const selected=[...reviewedBatch.values()],project=assignProject,submittedAt=now(),ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),20000);
   assignBusy=true;assignSubmitting=true;assignmentControls();assignStatus.textContent='Queueing '+selected.length+' exact reviewed public assignments…';
   try{
    const value=await queueCanonicalAssignment({confirm:'queue_selected_public_canonical_batch',source_commit:assignModel.sourceCommit,
@@ -2132,8 +2171,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     }catch{if(!destroyed&&assignCtrl===ctl)assignStatus.textContent='Batch queued; project links could not be verified. Check the project before retrying.';}
    }
    void refresh();
-  }catch{if(!destroyed&&assignCtrl===ctl){reviewedBatch.clear();assignBatchConsent.checked=false;assignModel=null;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);
-    assignStatus.textContent='Batch not confirmed. Check the durable task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
+  }catch(err){if(!destroyed&&assignCtrl===ctl){reviewedBatch.clear();assignBatchConsent.checked=false;assignModel=null;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);
+    if(err?.message==='canonical_assignment_source_changed'||err?.message==='canonical_assignment_candidate_changed')assignStatus.textContent='The task source changed. Reload and review each current task before starting.';else await recoverAssignmentReceipt(selected,project,submittedAt,ctl);}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
  function openAssignment(role='',project=null){
