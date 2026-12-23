@@ -248,9 +248,10 @@ export function conceptPage(d,now=Date.now()){
  return d;
 }
 const SEARCH_PROVIDERS=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface']);
-export function workspaceSearch(data,query,now=Date.now()){
- if(data?.source!=='private_d1_workspace_search'||data.query!==query||!observedTime(data.observed_at,now)||now-data.observed_at>120000||
- ![null].includes(data.model_observed_at)&&!observedTime(data.model_observed_at,now))return null;
+export function workspaceSearchIssue(data,query,now=Date.now(),allowLegacy=false){
+ if(data?.source!=='private_d1_workspace_search'||data.query!==query)return 'envelope';
+ if(!observedTime(data.observed_at,now)||now-data.observed_at>120000)return 'observed_time';
+ if(data.model_observed_at!==null&&!observedTime(data.model_observed_at,now))return 'model_time';
  const checks={
   projects:x=>projectId(x?.id)&&projectText(x.title,120)&&x.title.trim()&&Object.hasOwn(PROJECT_STAGES,x.stage)&&observedTime(x.updated_at,now),
   knowledge:x=>x&&Object.keys(x).sort().join(',')==='id,kind,project_id,project_title,title,updated_at'&&
@@ -262,11 +263,18 @@ export function workspaceSearch(data,query,now=Date.now()){
   models:x=>x&&SEARCH_PROVIDERS.has(x.provider)&&typeof x.model==='string'&&/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(x.model)&&['catalog','logged'].includes(x.source)&&data.model_observed_at!==null
  };
  for(const [name,check] of Object.entries(checks)){
+  if(name==='knowledge'&&!Object.hasOwn(data,name)){if(allowLegacy)continue;return 'knowledge_missing';}
   const group=data[name];if(!group||typeof group.more!=='boolean'||!Array.isArray(group.items)||group.items.length>8||
-    (group.more&&group.items.length!==8)||group.items.some(x=>!check(x)||Object.hasOwn(x,'output')||Object.hasOwn(x,'content')||(name!=='images'&&Object.hasOwn(x,'prompt'))))return null;
+    (group.more&&group.items.length!==8)||group.items.some(x=>!check(x)||Object.hasOwn(x,'output')||Object.hasOwn(x,'content')||(name!=='images'&&Object.hasOwn(x,'prompt'))))return name;
  }
- return data;
+ return null;
 }
+export function workspaceSearch(data,query,now=Date.now()){
+ if(workspaceSearchIssue(data,query,now,true)!==null)return null;
+ if(!Object.hasOwn(data,'knowledge'))return {...data,knowledge:{items:[],more:false},knowledge_available:false};
+ return {...data,knowledge_available:true};
+}
+
 export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
@@ -1015,7 +1023,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    add('Saved images',data.images.items.map(x=>searchResult(x.prompt,x.width+' × '+x.height+' · '+time(x.finished_at),()=>{selectedConcept=x.id;navigate('creative');void showConcept(x);})),data.images.more);
    add('Hosted model records',data.models.items.map(x=>searchResult(x.model,x.provider+' · '+(x.source==='catalog'?'Saved catalog':'Recorded usage')+' · not eligibility',()=>{navigate('network');directory.open=true;atlas.select(x.provider==='cloudflare-ai'?'cloudflare':x.provider);atlas.openModels(x.model,x.source==='logged'?'logged':'catalog');void refresh();})),data.models.more);
    const total=['projects','knowledge','jobs','employees','images','models'].reduce((n,k)=>n+data[k].items.length,0);
-   findStatus.textContent=total?total+' private matches'+(data.model_observed_at?' · catalog read '+time(data.model_observed_at):' · no hosted model catalog reading'):'No matching private records'+(data.model_observed_at===null?' · no hosted model catalog reading':'')+'.';
+   findStatus.textContent=(total?total+' private matches'+(data.model_observed_at?' · catalog read '+time(data.model_observed_at):' · no hosted model catalog reading'):'No matching private records'+(data.model_observed_at===null?' · no hosted model catalog reading':'')+'.')+(data.knowledge_available===false?' · Project knowledge search unavailable':'');
   }
   findRows.replaceChildren(...(sections.length?sections:[make(doc,'p','rw-muted',query?'No matching workspace or record.':'Type to find records.')]));
  }
