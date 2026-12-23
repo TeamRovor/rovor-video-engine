@@ -1,3 +1,4 @@
+import {readProjects,saveProject} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
@@ -549,7 +550,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -727,6 +728,16 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
       const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB));return response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/projects'){
+      if(request.method==='GET'){
+        const result=await readProjects(env.DB,url.searchParams,now);return response(result.status,result.body);
+      }
+      if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))
+        return response(403,{error:'owner_access_required'});
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project'});}
+      const result=await saveProject(env.DB,body,now);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/workforce/artifacts'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});

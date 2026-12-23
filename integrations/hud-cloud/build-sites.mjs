@@ -42,6 +42,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const bootstrapImport="import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';";
   if(core.split(bootstrapImport).length!==2)throw Error('Unexpected bootstrap import');
   const bootstrapUnavailable='const prepareBootstrap=__cloudflareOnlyWorkforce,activateBootstrap=__cloudflareOnlyWorkforce,bootstrapMode=()=>false,recordHostedContact=()=>false;\n';
+  const projectImport="import {readProjects,saveProject} from './project-library.mjs';";
+  if(core.split(projectImport).length!==2)throw Error('Unexpected project library import');
+  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce;\n';
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';
@@ -121,9 +124,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    workforceUnavailable + bootstrapUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    workforceUnavailable + bootstrapUnavailable + projectUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(bootstrapImport, '').replace(runtimeImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(bootstrapImport, '').replace(runtimeImport, '').replace(projectImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +

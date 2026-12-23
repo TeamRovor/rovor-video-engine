@@ -3,10 +3,10 @@
 // No model calls, task submissions, STOP changes or review decisions.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {workforceTimeline,artifactPage} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {workforceTimeline,artifactPage,projectIndex} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
-export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false}={}){
+export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false}={}){
  const startedWall=Date.now();
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))
   throw Error('private_reader_secret_missing');
@@ -150,12 +150,27 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
    artifactVerified=true;
   }
  }
+ let projectLibraryVerified=false,projectCount=null;
+ if(verifyProjects){
+  const anonProjects=await request('/api/hud/projects',false);
+  if(anonProjects.status!==401)throw Error('anonymous_project_library_exposed');
+  await anonProjects.body?.cancel().catch(()=>{});
+  const readerWrite=await request('/api/hud/projects',true,'POST');
+  if(readerWrite.status!==403)throw Error('reader_project_write_not_denied');
+  await readerWrite.body?.cancel().catch(()=>{});
+  const privateProjects=await request('/api/hud/projects',true);
+  if(privateProjects.status!==200)throw Error('private_project_library_unavailable');
+  const raw=await privateProjects.text();if(raw.length>128000)throw Error('project_library_too_large');
+  const data=projectIndex(JSON.parse(raw),now+Math.max(0,Date.now()-startedWall));
+  if(!data)throw Error('private_project_library_invalid');
+  projectLibraryVerified=true;projectCount=data.items.length;
+ }
  const exact=exactItems.length;
  // Independently exercise the actual user-facing reducer on authenticated D1.
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,private_project_library_verified:projectLibraryVerified,private_project_count:projectCount,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
@@ -182,7 +197,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   inference_proven_by_this_read:false,site_review_ledger_synced:false};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true}).then(r=>{
+ verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true,verifyProjects:true}).then(r=>{
   console.log(JSON.stringify(r));
   if(process.env.GITHUB_STEP_SUMMARY){
    import('node:fs').then(({appendFileSync})=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,
