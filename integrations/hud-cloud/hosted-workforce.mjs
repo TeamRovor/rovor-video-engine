@@ -138,7 +138,7 @@ export async function policyResponse(env,now=Date.now()){
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key
 // marker, raw policy or account credential; no model/API/refresh request.
-export async function hostedRouteAdmissionSummary(env,now=Date.now()){
+export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelUsage=false){
  try{
   if(!await bootstrapMode(env.DB))return value(404,{error:'hosted_admission_unavailable'});
   const open=await gate(env.DB),routes=await effectivePolicies(env,now),paused=await pausedProviders(env.DB),catalog=await hostedChatCatalog(env.DB,now);
@@ -152,7 +152,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
   // Durable successful employee receipts stay useful even when idle
   // route proof expires. Count exact recorded outputs, not catalog entries,
   // history imported from another gateway, or human acceptance.
-  const completed=(await env.DB.prepare(`SELECT u.provider,COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
+  const completed=(await env.DB.prepare(`SELECT u.provider,${ownerModelUsage?"u.actual_model,":""}COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
     FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
       AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model
     WHERE j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
@@ -160,9 +160,12 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
       AND j.created_at>0 AND j.started_at>=j.created_at AND j.finished_at>=j.started_at
       AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
-    GROUP BY u.provider`).bind(now-30*86400000,now).all()).results||[];
+    GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all()).results||[];
   const providers=[...PROVIDERS].map(provider=>{
-   const history=completed.find(x=>x.provider===provider);
+   const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
+    outputs:(a?.outputs??0)+r.outputs,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
+    input_tokens:(a?.input_tokens??0)+r.input_tokens,output_tokens:(a?.output_tokens??0)+r.output_tokens
+   }),null);
    const policies=routes.filter(p=>p.provider===provider);
    const matched=policies.map(p=>({route:p.route,until:rows.filter(r=>r.connection_id===p.connection_id||r.route===p.route)
     .reduce((latest,r)=>n(r.cooldown_until)?Math.max(latest,r.cooldown_until):latest,0)}));
@@ -175,7 +178,14 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
    return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
     cooldown_retry_at:retry,state,owner_paused_at:pausedAt,output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
-  return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false});
+  // Model rows are available only to the existing owner session and only
+  // when the exact same receipt query produced a bounded valid breakdown.
+  const modelReceipts=ownerModelUsage&&completed.length<=100&&completed.every(r=>
+   PROVIDERS.has(r.provider)&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')&&
+   [r.outputs,r.input_tokens,r.output_tokens].every(x=>n(x)&&x>0&&x<=1e9)&&n(r.last_output_at)&&r.last_output_at>=now-30*86400000&&r.last_output_at<=now)
+   ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
+  return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false,
+   ...(modelReceipts!==null?{model_receipts_30d:modelReceipts}:{})});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
