@@ -1310,7 +1310,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(url.pathname==='/api/hud/projects'){
       if(request.method==='GET'){
-        const result=await readProjects(env.DB,url.searchParams,now);return response(result.status,result.body);
+        const result=await readProjects(env.DB,url.searchParams,now,!url.search&&await ownerSession(request,env,now));return response(result.status,result.body);
       }
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
       if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))

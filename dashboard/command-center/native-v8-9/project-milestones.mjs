@@ -33,3 +33,37 @@ export function mountProjectMilestones({doc,make,button,now,dirty}){
  });}
  return {box,list,add,load,read};
 }
+
+// No inferred dates: validate the exact latest revision identities from the
+// owner's list before showing the next eight open saved milestones.
+export function projectAgenda(data){
+ const a=data?.deadline_agenda,projects=data?.items;
+ if(!Array.isArray(projects)||!a||!Number.isSafeInteger(a.total)||a.total<0||a.total>800||a.total>projects.reduce((n,p)=>n+(p.stage==='closed'?0:p.milestones_total-p.milestones_done),0)||
+    !Array.isArray(a.items)||a.items.length!==Math.min(8,a.total))return null;
+ const byId=new Map(projects.map(p=>[p.id,p])),seen=new Set();let prev=null;
+ for(const r of a.items){
+  const p=byId.get(r?.project_id),key=r?.project_id+':'+r?.index;
+  if(!p||p.stage==='closed'||r.revision!==p.revision||!Number.isSafeInteger(r.index)||r.index<0||r.index>=p.milestones_total||
+     !validMilestoneDate(r.due_date)||typeof r.title!=='string'||!r.title.trim()||r.title.length>180||seen.has(key)||
+     Object.keys(r).sort().join(',')!=='due_date,index,project_id,revision,title'||
+     (prev&&(prev.due_date>r.due_date||(prev.due_date===r.due_date&&(prev.project_id>r.project_id||(prev.project_id===r.project_id&&prev.index>=r.index))))))return null;
+  seen.add(key);prev=r;
+ }
+ return {total:a.total,items:a.items.map(r=>({...r,project:byId.get(r.project_id).title}))};
+}
+export function mountProjectAgenda({doc,make,button,now,openProject}){
+ const box=make(doc,'section','rw-project-agenda'),heading=make(doc,'h3','','Upcoming deadlines'),rows=make(doc,'div','rw-project-agenda-list'),summary=make(doc,'p','rw-source');
+ rows.style.cssText='display:grid;gap:8px';box.append(heading,summary,rows);box.hidden=true;
+ function clear(){box.hidden=true;rows.replaceChildren();summary.textContent='';}
+ function load(data){
+  clear();const agenda=projectAgenda(data);if(!agenda?.items.length)return;
+  summary.textContent=(agenda.total>agenda.items.length?'Next '+agenda.items.length+' of ':'')+agenda.total+' open dated milestones · saved projects only';
+  for(const r of agenda.items){
+   const b=button(doc,'',()=>openProject(r.project_id),'rw-button rw-project-agenda-row'),label=make(doc,'span','rw-project-name');
+   label.append(make(doc,'strong','',r.title),make(doc,'small','',r.project+' · '+r.due_date+' · '+milestoneTiming(r.due_date,false,now())));
+   b.style.cssText='display:flex;justify-content:space-between;text-align:left;min-width:0';b.append(label,make(doc,'span','rw-project-chevron','›'));rows.append(b);
+  }
+  box.hidden=false;
+ }
+ return {box,load,clear};
+}

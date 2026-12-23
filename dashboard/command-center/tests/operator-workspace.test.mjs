@@ -1,7 +1,7 @@
 import {savedResultProof} from '../native-v8-9/workforce-job-detail.mjs';
 import {assignmentReadinessMessage} from '../native-v8-9/assignment-readiness.mjs';
 import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
-import {validMilestoneDate,milestoneTiming} from '../native-v8-9/project-milestones.mjs';
+import {validMilestoneDate,milestoneTiming,projectAgenda} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
 import {websiteLinkEvidence,websitePageEvidence} from '../native-v8-9/studio-web-links.mjs';
@@ -381,4 +381,17 @@ test('saved result evidence links only exact applied or independently superseded
  const q=savedResultProof({...d,applied_commit:null,superseded_commit:'c'.repeat(40),superseded_reason:'independent_header_repair',superseded_at:now-500},job,now);
  assert.equal(q.source.label,'Open independent fix');assert.match(q.source.note,/not applied/);
  assert.equal(savedResultProof({...d,tokens_output:0},job,now).usage,null);
+});
+
+test('deadline agenda is limited to exact open current project revisions, ordered by due date',()=>{
+ const p={id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',revision:3,title:'Private project',stage:'active',milestones_total:3,milestones_done:1};
+ const row={project_id:p.id,revision:3,index:0,title:'Saved milestone',due_date:'2026-12-23'};
+ const d={items:[p],deadline_agenda:{total:1,items:[row]}};
+ assert.deepEqual(projectAgenda(d),{total:1,items:[{...row,project:p.title}]});
+ assert.equal(projectAgenda({items:[p]}),null);
+ for(const bad of [{...row,revision:2},{...row,index:3},{...row,due_date:'2026-02-30'},{...row,extra:true}])
+  assert.equal(projectAgenda({...d,deadline_agenda:{total:1,items:[bad]}}),null);
+ assert.equal(projectAgenda({...d,items:[{...p,stage:'closed'}]}),null);
+ assert.equal(projectAgenda({...d,deadline_agenda:{total:2,items:[row,row]}}),null);
+ assert.equal(projectAgenda({...d,deadline_agenda:{total:2,items:[{...row,due_date:'2026-12-24'}, {...row,index:1}]}}),null);
 });
