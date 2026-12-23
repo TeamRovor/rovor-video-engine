@@ -411,7 +411,16 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
       AND (r.connection_id=json_extract(candidate_route.value,'$.connection_id')
         OR r.route=json_extract(candidate_route.value,'$.route')
         OR (r.job_id=j.id AND r.provider=json_extract(candidate_route.value,'$.provider')))))`;
- const ordered=" ORDER BY CASE WHEN j.id LIKE 'wr-%' THEN 0 ELSE 1 END,j.created_at,j.id LIMIT 1";
+ // The hosted workforce should spend its bounded free attempts on actual
+ // requested deliverables before metadata-only discovery plans. Walter still
+ // goes first to unblock already-produced work. The route filter above
+ // remains ahead of ranking, so a blocked priority job cannot starve others.
+ const ordered=routeJSON===null?" ORDER BY CASE WHEN j.id LIKE 'wr-%' THEN 0 ELSE 1 END,j.created_at,j.id LIMIT 1":
+  ` ORDER BY CASE WHEN j.id LIKE 'wr-%' THEN 0
+   WHEN EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id)
+     OR EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.cancelled_at IS NULL) THEN 1
+   WHEN j.id LIKE 'gc-patch-src-%' THEN 2
+   WHEN j.id LIKE 'gc-rec-%' THEN 4 ELSE 3 END,j.created_at,j.id LIMIT 1`;
  const args=[now-DAY,now-DAY,daily];
  let next=null,staleDiscarded=0,lastStaleId=null;
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){

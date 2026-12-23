@@ -633,7 +633,12 @@ export async function maintainMobileDraft(env,now=Date.now(),send=fetch){
  };
  const prior=await lookup(objective),priorDraft=await maybeDraft(prior);
  if(priorDraft?.status===202)return priorDraft;
- if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','queued','uncertain') LIMIT 1").first())return;
+ // A single queued metadata-only discovery report must not prevent an
+ // actual approved source-patch assignment. Keep all other active/explicit
+ // jobs and the one-outstanding-source lease as the original boundary.
+ if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') OR (state='queued' AND id NOT LIKE 'gc-rec-%') LIMIT 1").first())return;
+ const reportCount=await db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued' AND id LIKE 'gc-rec-%'").first();
+ if(!Number.isSafeInteger(reportCount?.n)||reportCount.n>1)return;
  // The later coarse-pointer rule already permits the matrix's native
  // gestures. An old declaration is not a currently actionable defect.
  if(!prior){
