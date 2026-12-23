@@ -2268,7 +2268,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const resultActions=make(doc,'div','rw-actions'),resultSource=linked(doc,'Open applied source commit','#','rw-button'),resultUsage=make(doc,'p','rw-source');resultSource.hidden=resultUsage.hidden=true;resultSource.target='_blank';resultSource.rel='noopener noreferrer';
  const resultKeep=button(doc,'Keep work',()=>void decideNativeResult('passed'),'rw-button rw-primary'),resultReject=button(doc,'Reject work',()=>void decideNativeResult('failed'),'rw-button rw-stop-workforce'),resultCancel=button(doc,'Cancel queued task',()=>void cancelNativeQueued(),'rw-button rw-stop-workforce');
  const resultLater=button(doc,'Review later',()=>closeNativeResult()),resultDownload=linked(doc,'Download exact result','#','rw-button'),resultDesk=linked(doc,'Full review details','/workforce-review.html','rw-button');
- resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultSource,resultDesk);
+ const resultEdit=button(doc,'Edit private copy',()=>{
+  if(resultEdit.disabled||!resultJob?.saved)return;
+  if(!preparePrivateTextFromChat(resultBody.textContent,'deliverable',resultJob.id)){
+   resultNote.textContent='Finish or clear your existing document draft, or download this result if it exceeds the private text limit.';return;
+  }
+  closeNativeResult();
+ },'rw-button');
+ resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultEdit,resultSource,resultDesk);
  resultDialog.append(resultHeader,resultMeta,resultUsage,resultBody,resultNote,resultActions);root.append(resultDialog);
  let resultJob=null,resultLoaded=false,resultBusy=false,resultWriting=false,resultArmed=null,resultCtrl=null,resultReturn=null;
  const resultCanDecide=()=>resultLoaded&&!resultBusy&&controlsOwner&&typeof saveWorkforceDecision==='function'&&resultJob?.category==='review';
@@ -2281,7 +2288,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   resultReject.textContent=resultArmed==='failed'?'Confirm reject':'Reject work';
   resultCancel.hidden=resultJob?.queueCancellable!==true;resultCancel.disabled=!resultCanCancel();
   resultCancel.textContent=resultArmed==='cancel'?'Confirm cancellation':'Cancel queued task';
-  resultBody.hidden=!resultJob?.saved;resultDownload.hidden=!resultLoaded||!resultJob?.saved;resultLater.hidden=!resultJob?.saved;resultClose.disabled=resultLater.disabled=resultWriting;
+  resultBody.hidden=!resultJob?.saved;resultEdit.hidden=!resultLoaded||!resultJob?.saved||!controlsOwner;resultEdit.disabled=resultEdit.hidden||resultBusy;resultDownload.hidden=!resultLoaded||!resultJob?.saved;resultLater.hidden=!resultJob?.saved;resultClose.disabled=resultLater.disabled=resultWriting;
  }
  async function verifiedResult(job,signal){
   const d=await readWorkforceDraft(job.id,signal);
