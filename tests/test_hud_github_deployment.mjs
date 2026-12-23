@@ -508,9 +508,9 @@ test('native workspace asset readback tolerates only temporary valid old bytes; 
   /http_403_operator-workspace.mjs/);
 });
 
-test('new local audio module is checked as a private exact-byte workspace asset',async()=>{
- const expected={'/studio-audio.mjs':'export const audio=1;'};
- const read=async(path,auth)=>{assert.equal(path,'/studio-audio.mjs');return auth?new Response(expected[path],{headers:{'Content-Type':'application/javascript'}}):new Response(null,{status:401});};
+test('local media modules are checked as private exact-byte workspace assets',async()=>{
+ const expected={'/studio-audio.mjs':'export const audio=1;','/studio-video.mjs':'export const video=1;'};
+ const read=async(path,auth)=>{assert(Object.hasOwn(expected,path));return auth?new Response(expected[path],{headers:{'Content-Type':'application/javascript'}}):new Response(null,{status:401});};
  assert.equal(await verifyPrivateWorkspaceAssets(read,expected),true);
  await assert.rejects(()=>verifyPrivateWorkspaceAssets(async()=>new Response(expected['/studio-audio.mjs'],{headers:{'Content-Type':'application/javascript'}}),expected),/anonymous_native_workspace_asset_exposed/);
 });
