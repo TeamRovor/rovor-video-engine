@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
-import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
+import {createWorker,readConfig,completionReceipt,completionReceiptProblem} from '../integrations/hud-cloud/railway-worker.mjs';
 import {readHostedRateLimit,normalizeHostedRateLimit} from '../integrations/hud-cloud/hosted-rate-limit.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
 const NOW=Date.parse('2026-12-22T07:55:00Z');
@@ -402,4 +402,18 @@ test('a still-active account cooldown blocks every queued job regardless of orde
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,2);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
  assert.deepEqual(f.posts,[]);
+});
+
+// Pinned upstream getProviderAlias() and exact requested-model echo, no
+// generalized alias matching or relaxation of model, usage or zero-cost checks.
+test('receipt accepts canonical Cloudflare alias and exact requested-model echo only',()=>{
+ const header={'X-OmniRoute-Provider':'cf','X-OmniRoute-Model':rule2.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-cf'};
+ const doc={model:rule2.route,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'A bounded answer.'}}]};
+ assert.equal(completionReceipt(doc,new Headers(header),rule2).state,'complete');
+ assert.equal(completionReceipt(doc,new Headers({...header,'X-OmniRoute-Provider':'cf-other'}),rule2).state,'failed');
+ assert.equal(completionReceipt({...doc,model:'other'},new Headers(header),rule2).state,'failed');
+ assert.equal(completionReceiptProblem(doc,new Headers({...header,'X-OmniRoute-Response-Cost':'0.0000000001'}),rule2),'zero_cost_not_attested');
+ assert.equal(completionReceiptProblem({...doc,usage:{prompt_tokens:8,completion_tokens:5}},new Headers(header),rule2),'usage_token_mismatch');
+ assert.equal(completionReceiptProblem(doc,new Headers({...header,'X-OmniRoute-Fallback-Attempts':'1'}),rule2),'fallback_detected');
+ assert.equal(completionReceiptProblem(doc,new Headers({...header,'X-OmniRoute-Cache-Hit':'true'}),rule2),'cached_result');
 });

@@ -82,7 +82,7 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
   if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:[{id:CF_ROUTE,owned_by:'cloudflare-ai',type:'chat'}]});
   if(url.endsWith('/v1/chat/completions')){
    inferences++;assert.equal(paid,false);assert.equal(o.headers['x-omniroute-connection'],cid);assert.equal(JSON.parse(o.body).model,CF_ROUTE);
-   return Response.json({model:CF_MODEL,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Bounded fixture review'}}]},{headers:{'X-OmniRoute-Provider':'cloudflare-ai','X-OmniRoute-Model':CF_MODEL,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-cloudflare-receipt'}});
+   return Response.json({model:CF_MODEL,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Bounded fixture review'}}]},{headers:{'X-OmniRoute-Provider':'cf','X-OmniRoute-Model':CF_MODEL,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-cloudflare-receipt'}});
   }
   throw Error('unknown native path');
  };
