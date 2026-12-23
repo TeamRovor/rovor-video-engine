@@ -1970,12 +1970,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const website=views.get('website'),webTools=group(doc,'SOURCE & REVIEW','Website changes','Prepare scoped changes for review; production publishing remains unverified.');
  const websiteTool=group(doc,'CLOUD WEB TOOL','Inspect public website','Read the ROVOR Digital home page from the cloud. No model call, no publishing, no Mac required.');
  const websiteState=make(doc,'p','rw-source','No saved inspection loaded.'),websiteFacts=make(doc,'div','rw-tool-list');
+ const websiteNavigation=make(doc,'details','rw-website-navigation');websiteNavigation.hidden=true;
  websiteState.setAttribute('role','status');
  let websitePrompt=null,discoveryPrompt=null;
  const askWebsite=button(doc,'Ask AI about this inspection',()=>openPublicContext(websitePrompt,'website'),'rw-button');
  const askDiscovery=button(doc,'Ask AI about these results',()=>openPublicContext(discoveryPrompt,'search-discovery'),'rw-button');
  askWebsite.hidden=askDiscovery.hidden=true;
  function renderWebsiteReceipt(doc){
+  websiteNavigation.hidden=true;websiteNavigation.replaceChildren();
   websitePrompt=publicWebsitePrompt('website',doc,now());askWebsite.hidden=!websitePrompt||typeof stageChatContext!=='function';
   const receipt=doc?.source==='rovor_website_receipts'?doc.receipt:null;
   const r=receipt?.result;
@@ -2001,6 +2003,18 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(partial&&Number.isSafeInteger(r.sample_bytes))rows.push(['HTML sampled',r.sample_bytes.toLocaleString()+' bytes · not whole page']);
     if(partial&&typeof r.sample_sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sample_sha256))rows.push(['Sample fingerprint',r.sample_sha256]);
     if(!partial&&Number.isSafeInteger(r.anchor_elements))rows.push(['Link elements',String(r.anchor_elements)+' · not link validation']);
+    const nav=r.navigation;
+    const safePath=p=>typeof p==='string'&&p.length<=120&&/^\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?)?$/i.test(p)&&
+      !p.split('/').some(x=>/^(?:api|admin|auth|oauth|account|login|logout|signin|signout|checkout|cart|reset|private|dashboard|billing|token|secret|password)$/i.test(x.replace(/\.html$/i,'')));
+    if(nav?.source==='sampled_html_navigation'&&nav.coverage===(partial?'prefix':'complete')&&Array.isArray(nav.paths)&&nav.paths.length<=12&&
+       nav.paths.every(safePath)&&new Set(nav.paths).size===nav.paths.length&&typeof nav.more==='boolean'&&typeof nav.relative_suppressed==='boolean'&&numeric(nav.fragment_refs)){
+      const summary=make(docNode,'summary','','Observed site navigation · '+nav.paths.length+(nav.more?'+':'')+' paths');
+      websiteNavigation.hidden=false;websiteNavigation.append(summary,make(docNode,'p','rw-muted',(partial?'Sampled HTML prefix':'Complete HTML response')+' · observed page paths only, not a link-health check. '+nav.fragment_refs+' page anchor reference'+(nav.fragment_refs===1?'':'s')+' observed.'+(nav.relative_suppressed?' Relative links omitted because a base tag was present.':'')));
+      const links=make(docNode,'div','rw-actions');
+      for(const path of nav.paths){const a=linked(docNode,path,'https://rovordigital.com'+path);a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
+      if(nav.paths.length)websiteNavigation.append(links);else websiteNavigation.append(make(docNode,'p','rw-source','No simple public page paths observed in this reading.'));
+    }
+
     if(!partial&&Number.isSafeInteger(r.bytes))rows.push(['HTML bytes',r.bytes.toLocaleString()]);
     if(!partial&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256))rows.push(['Content fingerprint',r.sha256]);
   }
@@ -2020,7 +2034,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);websitePending=false;websiteController=null;websiteButton.disabled=typeof inspectWebsite!=='function';}
  }
  const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
- websiteTool.append(websiteButton,websiteState,websiteFacts,askWebsite,make(doc,'small','rw-source','Checks sampled HTML, including language and zoom declarations. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
+ websiteTool.append(websiteButton,websiteState,websiteFacts,websiteNavigation,askWebsite,make(doc,'small','rw-source','Checks sampled HTML, including language, zoom declarations and simple same-site navigation paths. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
  website.append(websiteTool);
  const discoveryTool=group(doc,'SEARCH DISCOVERY','Check robots & sitemap','Read the two public discovery files, with exact response evidence. Does not submit URLs, crawl pages, or prove Google indexing.');
  const discoveryState=make(doc,'p','rw-source','No saved audit yet.'),discoveryRows=make(doc,'div','rw-discovery-results');discoveryState.setAttribute('role','status');

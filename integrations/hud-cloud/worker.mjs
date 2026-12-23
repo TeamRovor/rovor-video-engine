@@ -524,6 +524,41 @@ export function staticWebsiteAccessibility(markup){
    viewports[0]==='restriction_declared'?'restriction_declared':!closed?'unobserved':viewports[0]||'missing';
  return {language,viewport_zoom};
 }
+// Navigation inventory from the same sampled HTML, never a crawl or HTTP
+// validation. Persist only uncomplicated company page paths; never raw hrefs,
+// query strings, external destinations, credential/account paths or page text.
+export function staticWebsiteNavigation(markup,url,complete){
+ const tags=/<\/?([a-z][a-z0-9:-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+ let depth=0,baseSeen=false,fragmentRefs=0;
+ const paths=new Set(),relativePaths=new Set();
+ const safePath=path=>path.length<=120&&/^\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?)?$/i.test(path)&&
+  !path.split('/').some(p=>/^(?:api|admin|auth|oauth|account|login|logout|signin|signout|checkout|cart|reset|private|dashboard|billing|token|secret|password)$/i.test(p.replace(/\.html$/i,'')));
+ for(let tag;(tag=tags.exec(markup));){
+  const name=tag[1].toLowerCase(),closing=tag[0].startsWith('</');
+  if(name==='template'){depth=closing?Math.max(0,depth-1):depth+1;continue;}
+  if(!closing&&['title','textarea','noscript','iframe','xmp','script','style','noembed','noframes'].includes(name)){
+   const end=new RegExp('</'+name+'\\s*>','ig');end.lastIndex=tags.lastIndex;const match=end.exec(markup);
+   if(!match)break;tags.lastIndex=end.lastIndex;continue;
+  }
+  if(depth||closing)continue;
+  if(name==='base'){baseSeen=true;continue;}
+  if(name!=='a')continue;
+  const href=webAttributes(tag[0],tag[1])?.get('href')?.trim();
+  if(!href)continue;
+  if(/^#[a-z0-9_-]{1,80}$/i.test(href)){fragmentRefs++;continue;}
+  if(/[?#%&\\\s]/.test(href)||href.startsWith('//')||href.length>180)continue;
+  const absolute=/^https:\/\//i.test(href);
+  if(!absolute&&!/^\/?[a-z0-9/_\-.]+$/i.test(href))continue;
+  if(href.split('/').some(p=>p==='.'||p==='..'))continue;
+  let next;try{next=new URL(href,url);}catch{continue;}
+  if(next.protocol!=='https:'||!WEBSITE_TOOL_HOSTS.has(next.hostname)||next.port||next.username||next.password||!safePath(next.pathname))continue;
+  const target=absolute?paths:relativePaths;
+  if(target.size<13)target.add(next.pathname);
+ }
+ const combined=[...new Set([...paths,...(baseSeen?[]:relativePaths)])];
+ return {source:'sampled_html_navigation',coverage:complete?'complete':'prefix',paths:combined.slice(0,12),more:combined.length>12,fragment_refs:fragmentRefs,relative_suppressed:baseSeen};
+}
+
 /** Read the fixed public home, without transmitting company secrets or running HTML.
  *  Metadata is observable HTML evidence only, not a rendered-browser QA verdict. */
 export async function inspectPublicWebsite(send=fetch,now=Date.now()){
@@ -573,7 +608,8 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
    const meta=(name)=>observed(new RegExp('<meta\\b[^>]*\\bname\\s*=\\s*["\']?'+name+'(?:["\'\\s/>])','i').test(metaSource));
    const metadata={title:title||null,head_complete:headComplete,description_tag:meta('description'),viewport_tag:meta('viewport'),
     canonical_tag:observed(/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(metaSource)),
-    static_accessibility:kind==='text/html'?staticWebsiteAccessibility(html):{language:'unobserved',viewport_zoom:'unobserved'}};
+    static_accessibility:kind==='text/html'?staticWebsiteAccessibility(html):{language:'unobserved',viewport_zoom:'unobserved'},
+    ...(kind==='text/html'?{navigation:staticWebsiteNavigation(html,url.href,complete)}:{})};
    if(!complete)return finish({state:'inspected_prefix',http_status:r.status,sample_bytes:size,sample_sha256:digest,...metadata});
    return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,...metadata,
     anchor_elements:(html.match(/<a(?:\s|>)/gi)||[]).length});
