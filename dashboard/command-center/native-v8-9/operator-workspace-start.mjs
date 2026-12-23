@@ -49,8 +49,9 @@ function start(){
     if(r.status===401||r.status===403)throw Error('owner_access_required');
     if(!r.ok)throw Error('control_unconfirmed');return r.json();
    },
-   readCanonicalAssignments:async signal=>{
-    const r=await fetch('/api/hud/owner/canonical-assignments',{credentials:'same-origin',cache:'no-store',signal});
+   readCanonicalAssignments:async(signal,employee='')=>{
+    const path='/api/hud/owner/canonical-assignments'+(employee?'?'+new URLSearchParams({employee}):'');
+    const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
     if(r.status===401||r.status===403)throw Error('owner_access_required');
     if(!r.ok)throw Error('assignment_options_unavailable');return r.json();
    },

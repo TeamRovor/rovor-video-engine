@@ -997,12 +997,16 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       return response(result.status, result.status === 200 ? result : {error:result.error});
     }
     if(url.pathname==='/api/hud/owner/canonical-assignments'){
-      if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||url.search)
+      if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')
         return response(404,{error:'native_owner_assignment_only'});
       if(!await ownerSession(request,env,now))return response(403,{error:'owner_session_required'});
       let selected;
-      if(request.method==='GET')selected=await listOwnerCanonicalAssignments(env,request,now,fetcher);
-      else if(request.method==='POST'){
+      if(request.method==='GET'){
+        const keys=[...url.searchParams.keys()];
+        if(keys.length>1||keys.some(k=>k!=='employee'))return response(400,{error:'invalid_employee_filter'});
+        selected=await listOwnerCanonicalAssignments(env,request,now,fetcher,url.searchParams.get('employee'));
+      }else if(request.method==='POST'){
+        if(url.search)return response(400,{error:'invalid_owner_operation'});
         if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
         let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_operation'});}
         selected=await queueOwnerCanonicalAssignment(env,request,body,now,fetcher);

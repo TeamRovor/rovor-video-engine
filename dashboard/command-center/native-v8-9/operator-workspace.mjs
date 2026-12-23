@@ -1410,7 +1410,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    employeeSelect.value=employees.includes(currentEmployee)?currentEmployee:'';
   }
   for(const [name,{b,state}] of rosterButtons){b.setAttribute('aria-pressed',String(employeeSelect.value===name));state.textContent=roleWorkSummary(model,name);}
-  roleAssign.hidden=!employeeSelect.value;roleAssign.textContent=employeeSelect.value?'Assign '+employeeSelect.value:'Assign selected role';
+  roleAssign.hidden=!workforceRoles.some(x=>x.name===employeeSelect.value);roleAssign.textContent=employeeSelect.value?'Assign '+employeeSelect.value:'Assign selected role';
   paintJobList(workerRows,rows.filter(r=>!employeeSelect.value||r.employee===employeeSelect.value),employeeSelect.value&&model?'No recent assignments match this role.':empty);
  }
  filter.addEventListener('change',()=>updateTimeline());
@@ -1711,7 +1711,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   assignBusy=true;assignModel=null;assignList.replaceChildren();selectAssignment(null);assignReview.hidden=true;assignmentControls();
   assignStatus.textContent='Reading current reviewed public assignments…';
   try{
-   const value=await readCanonicalAssignments(ctl.signal);
+   const value=await readCanonicalAssignments(ctl.signal,assignRole);
+   if(assignRole&&value?.employee_filter!==assignRole)throw Error('assignment_role_unconfirmed');
    const checked=await canonicalAssignmentEvidence(value,async text=>Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join(''));
    if(destroyed||assignCtrl!==ctl||!assignDialog.open)return;
    if(!checked)throw Error('assignment_packet_unconfirmed');
