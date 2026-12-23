@@ -1,3 +1,4 @@
+import {geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 // Explicit private-browser-submitted conversations only. Never imports historical Mac
 // queued requests, files, telemetry, private projects, or employee prompts.
 // Registered Railway worker receives one selected-model job under an expiring
@@ -115,8 +116,9 @@ export async function authorizeHostedChat(db,b,routes,now){
  const r=await sql(db,`UPDATE hud_hosted_chat_jobs SET authorized_at=? WHERE id=? AND lease_digest=? AND lease_expires_at>? AND authorized_at IS NULL AND state='running'
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
-  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)`,
-  now,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now).run();
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
+  ${geminiAuthorizeSql}`,
+  now,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now)).run();
  return ret(200,{authorized:r.meta?.changes===1});
 }
 export async function finishHostedChat(db,b,now){

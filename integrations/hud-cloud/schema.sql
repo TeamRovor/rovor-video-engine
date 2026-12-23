@@ -409,6 +409,14 @@ CREATE TABLE IF NOT EXISTS hud_hosted_rate_limit_evidence(
 );
 
 -- Private first-route activation, independent of STOP and job authorization.
+-- Private proof of a no-billing Gemini project and exact hosted key marker.
+CREATE TABLE IF NOT EXISTS hud_hosted_gemini_binding (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ project_sha256 TEXT NOT NULL CHECK(length(project_sha256)=64),
+ verified_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_groq_binding (
  id INTEGER PRIMARY KEY CHECK(id=1),
  connection_id TEXT NOT NULL,

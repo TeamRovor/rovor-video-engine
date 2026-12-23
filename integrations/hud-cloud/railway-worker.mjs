@@ -1,3 +1,4 @@
+import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof} from './hosted-cloudflare-proof.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
@@ -112,7 +113,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const hud=(path,body)=>{
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
-  return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
+  return send(config.hud+target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(target.endsWith('/bootstrap')&&body?.route===GEMINI_ROUTE?35000:15000),headers:{Authorization:'Bearer '+config.writer,'Content-Type':'application/json',Accept:'application/json',...(config.bootstrap?{'X-ROVOR-Console-Origin':config.consoleOrigin}:{})},body:JSON.stringify(body)});
  };
  async function rpc(path,body){const r=await hud(path,body);if(!r.ok){const op=path.split('/').at(-1);if(config.bootstrap&&op==='bootstrap'){let code;try{code=(await json(r,4096))?.error;}catch{};if(['bootstrap_price_transport_unavailable','bootstrap_store_unavailable','private_worker_unavailable','exact_public_free_price_unavailable','bootstrap_connection_changed','bootstrap_candidate_invalid'].includes(code))throw Error(code);}else await r.body?.cancel();throw Error('hud_'+(['bootstrap','activate','policy','claim','authorize','retry','result','bridge'].includes(op)?op:'request')+'_'+r.status);}return json(r,512*1024);}
  const native=(path,body,extra={},timeout=10000)=>send(OMNI+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(timeout),headers:{Authorization:'Bearer '+config.key,Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -156,7 +157,54 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    return {...p,observed_at:r.verified_at};
   }catch{return null;}
  }
+ async function nativeGeminiCandidate(connectionId=null){
+  const rows=(await management('/api/providers')).connections;
+  if(!Array.isArray(rows))return null;
+  const matches=rows.filter(c=>c?.provider==='gemini'&&c.isActive===true);
+  if(matches.length!==1)return null;
+  const c=matches[0],p=c.providerSpecificData||{},empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0)||(typeof v==='object'&&Object.keys(v).length===0);
+  if(!CONNECTION.test(c.id||'')||(connectionId!==null&&connectionId!==c.id)||c.authType!=='apikey'||typeof p!=='object'||Array.isArray(p)||
+     !/^AIza[A-Za-z0-9_-]{4}\*{4}[A-Za-z0-9_-]{4}$/.test(c.apiKey||'')||c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
+     [c.baseUrl,c.proxyUrl,c.customHeaders,c.extraApiKeys,p.baseUrl,p.proxyUrl,p.customHeaders,p.extraApiKeys].some(x=>!empty(x)))return null;
+  const proxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(c.id));
+  if(proxy?.level!=='direct'||proxy.proxy!==null||proxy.levelId!==null)return null;
+  return {connection_id:c.id,connection_key_marker_sha256:await sha(c.apiKey)};
+ }
+ async function freshGemini(connectionId=null){
+  if(!config.bootstrap)return null;
+  try{
+   const first=await nativeGeminiCandidate(connectionId);
+   if(!first)return null;
+   const models=(await management('/api/models/catalog?configuredOnly=1&prefix=canonical'))?.catalog?.gemini?.models;
+   if(!Array.isArray(models)||models.filter(m=>m?.id===GEMINI_ROUTE&&m.type==='chat').length!==1)return null;
+   const result=await rpc(PRIVATE+'bootstrap',{route:GEMINI_ROUTE,...first,catalog_listed:true}),r=result?.route;
+   if(r?.route!==GEMINI_ROUTE||r.provider!=='gemini'||r.actual_model!==GEMINI_MODEL||r.connection_id!==first.connection_id||
+      r.connection_key_marker_sha256!==first.connection_key_marker_sha256||!TOKEN.test(r.project_sha256||'')||
+      r.evidence!==GEMINI_EVIDENCE||!count(r.verified_at)||r.verified_at>clock()+5000||clock()-r.verified_at>60000)return null;
+   const final=await nativeGeminiCandidate(first.connection_id);
+   if(!final||final.connection_key_marker_sha256!==first.connection_key_marker_sha256)return null;
+   return r;
+  }catch{return null;}
+ }
+ let nextGeminiBind=0;
+ async function bindGemini(){
+  if(!config.usePolicy&&!config.routes.has(GEMINI_ROUTE))return;
+  nextGeminiBind=clock()+60000;
+  const proof=await freshGemini();
+  if(!proof){safeLog('gemini_free_binding_unconfirmed');return;}
+  bootstrapAt=0;lastBootstrapAttempt=0;lastRefresh=0;safeLog('gemini_free_binding_confirmed');
+ }
  async function connectionProof(route,connections=null){
+  if(route.route===GEMINI_ROUTE&&config.bootstrap){
+   // Catalog publication may use a still-fresh policy proof. Immediately
+   // before authorizing an actual call (no cached connection argument),
+   // re-read Google billing, key/project identity and native gateway binding.
+   if(connections&&route.evidence===GEMINI_EVIDENCE&&count(route.verified_at)&&clock()-route.verified_at<=60000&&route.verified_at<=clock()&&
+      await boundConnection(route,connections))return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:route.verified_at,project_sha256:route.project_sha256,evidence:GEMINI_EVIDENCE};
+   const p=await freshGemini(route.connection_id);
+   if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256||p.project_sha256!==route.project_sha256)return null;
+   return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:p.connection_key_marker_sha256,observed_at:p.verified_at,project_sha256:p.project_sha256,evidence:GEMINI_EVIDENCE};
+  }
   if(route.route===CF_ROUTE&&config.bootstrap){
    const p=await freshCloudflare(route.connection_id);
    if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256)return null;
@@ -440,6 +488,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     stopIdle=false;
     chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;
     if(policy.bind_groq===true&&clock()>=nextGroqBind)await bindGroq();
+    if(policy.bind_gemini===true&&clock()>=nextGeminiBind)await bindGemini();
     // Idle means Cloudflare has no presently claimable work, not that the
     // gateway or any provider is healthy. Continue contact/resource polling.
     // Missing or unknown hints retain the existing conservative refresh path.

@@ -24,7 +24,8 @@ const encode64=text=>{
  for(const byte of bytes)value+=String.fromCharCode(byte);
  return btoa(value).replace(/\+/g,'-').replace(/\//g,'_').replace(/=/g,'');
 };
-export async function googleServiceToken(env,fetcher=fetch,now=Date.now()){
+export async function googleServiceToken(env,fetcher=fetch,now=Date.now(),scope='https://www.googleapis.com/auth/monitoring.read'){
+ if(!['https://www.googleapis.com/auth/monitoring.read','https://www.googleapis.com/auth/cloud-platform.read-only','https://www.googleapis.com/auth/cloud-billing.readonly'].includes(scope))throw Error('not_configured');
  const email=env.GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL,key=env.GEMINI_MONITOR_SERVICE_ACCOUNT_KEY;
  if(typeof email!=='string'||!email.endsWith('.gserviceaccount.com')||
     typeof key!=='string'||!key.includes('BEGIN PRIVATE KEY'))throw Error('not_configured');
@@ -33,7 +34,7 @@ export async function googleServiceToken(env,fetcher=fetch,now=Date.now()){
  const privateKey=await crypto.subtle.importKey('pkcs8',bytes,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
  const issued=Math.floor(now/1000);
  const header=encode64(JSON.stringify({alg:'RS256',typ:'JWT'}));
- const claims=encode64(JSON.stringify({iss:email,scope:'https://www.googleapis.com/auth/monitoring.read',
+ const claims=encode64(JSON.stringify({iss:email,scope,
   aud:'https://oauth2.googleapis.com/token',iat:issued,exp:issued+1800}));
  const signing=header+'.'+claims;
  const sig=new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',privateKey,new TextEncoder().encode(signing)));

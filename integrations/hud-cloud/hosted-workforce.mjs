@@ -1,3 +1,4 @@
+import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from './approved-workforce.mjs';
@@ -37,6 +38,7 @@ export function routePolicies(env){
 function proofRoute(p,proof,now){
  return p&&proof&&proof.route===p.route&&proof.connection_id===p.connection_id&&proof.connection_key_marker_sha256===p.connection_key_marker_sha256&&
   n(proof.observed_at)&&proof.observed_at<=now+5000&&now-proof.observed_at<=90000&&
+  (p.route!==GEMINI_ROUTE||!p.project_sha256||(proof.evidence===GEMINI_EVIDENCE&&proof.project_sha256===p.project_sha256&&proof.observed_at===p.verified_at))&&
   (p.route!==CF_ROUTE||!p.account_sha256||(proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at));
 }
 export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
@@ -47,9 +49,10 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 // accounts, never letting a static row override its exact live price proof.
 async function effectivePolicies(env,now){
  const dynamic=await bootstrapPolicy(env.DB,now),active=await bootstrapMode(env.DB);
- const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE))&&!dynamic.some(x=>x.route===r.route));
+ const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
  const groq=active&&!other.some(r=>r.provider==='groq')?await groqBinding(env):null;
- return [...(groq?[groq]:[]),...dynamic,...other];
+ const gemini=active?await geminiBinding(env,now):null;
+ return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...other];
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  const eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now));
@@ -85,9 +88,11 @@ export async function policyResponse(env,now=Date.now()){
  const routes=await effectivePolicies(env,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all()).results||[]:[];
  const active=await bootstrapMode(env.DB),enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active,open=await gate(env.DB);
+ const work=active&&enabled&&open?await hostedDemand(env.DB,now):null,chat=active&&enabled&&open?await hostedChatDemand(env.DB,now):false;
  return value(200,{enabled,routes,stop_open:open,
   ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
-  ...(active&&enabled&&open?{work_demand:await hostedDemand(env.DB,now),chat_demand:await hostedChatDemand(env.DB,now)}:{chat_demand:false})});
+  ...(active&&open&&geminiConfigured(env)&&!routes.some(r=>r.route===GEMINI_ROUTE)&&(work==='pending'||chat)?{bind_gemini:true}:{}),
+  ...(active&&enabled&&open?{work_demand:work,chat_demand:chat}:{chat_demand:false})});
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
 export async function claimHosted(env,body,now=Date.now(),send=fetch){
@@ -175,8 +180,9 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
-    AND (job_id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))`)
-    .bind(now,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now).run();
+    AND (job_id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
+    ${geminiAuthorizeSql}`)
+    .bind(now,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,...geminiAuthorizeArgs(p,now)).run();
   if(r.meta?.changes===1)return value(200,{authorized:true});
   // An expired standing window must fail an unstarted claim without making
   // it look like an uncertain provider call. Never touch a newer lease.
