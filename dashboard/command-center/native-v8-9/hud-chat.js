@@ -720,7 +720,11 @@
         const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
         const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':'CLOUDFLARE AI';
         const route=typeof meta.model==='string'?meta.model.slice(0,80):'Unknown route';
-        receipt.textContent=state+' · '+provider+' · '+route;
+        const verified=meta.hosted_receipt;
+        if(meta.outcome==='complete'&&verified&&verified.provider+'/'+verified.actual_model===meta.model&&
+           Number.isSafeInteger(verified.tokens_input)&&verified.tokens_input>0&&Number.isSafeInteger(verified.tokens_output)&&verified.tokens_output>0&&verified.cost_usd===0){
+          receipt.textContent=state+' · '+route+' · '+(verified.tokens_input+verified.tokens_output).toLocaleString()+' tokens · $0';
+        }else receipt.textContent=state+' · '+provider+' · '+route;
         if(meta.outcome==='complete'&&meta.repo_file&&meta.platform==='omniroute')
           receipt.textContent+=' · READ-ONLY GIT SNAPSHOT '+String(meta.repo_file).slice(0,100);
         if(meta.receipt&&/^[a-f0-9-]{36}$/i.test(meta.receipt))receipt.title='Private job receipt '+meta.receipt+' (this is a local copy of its last known result)';
@@ -1267,7 +1271,7 @@
       const bubble=add('rvc-bot','Preparing request · no model call confirmed');
       const painter=createStreamPainter(log,bubble,renderText);
       const singleStarted=Date.now();
-      let reply='',sourceCommit=null;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
+      let reply='',sourceCommit=null,hostedReceipt=null;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
         const payload={model:target,context:false,messages:history.filter(m=>m.role==='user'||(m.role==='assistant'&&m.outcome==='complete')).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
@@ -1334,6 +1338,7 @@
               if(reviewHost&&(result.model_attribution!=='exact_hosted_receipt'||result.provider+'/'+result.actual_model!==target||
                 !Number.isSafeInteger(result.tokens_input)||result.tokens_input<1||!Number.isSafeInteger(result.tokens_output)||result.tokens_output<1||
                 result.cost_usd!==0||!(/^[a-f0-9]{64}$/.test(result.output_sha256||''))))throw Error('invalid_receipt');
+              if(reviewHost)hostedReceipt={provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:result.cost_usd};
               recordReceipt(target,'complete',Date.now()-singleStarted);
               reply=result.output;break;
             }
@@ -1370,10 +1375,10 @@
           if(!completed)throw Error('incomplete_stream');
         }
         painter.finish(reply);
-        history.push({role:'assistant',content:reply,platform,model:resolvedModel,repo_file:attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,outcome:'complete',recordedAt:Date.now()});save();
+        history.push({role:'assistant',content:reply,platform,model:resolvedModel,repo_file:attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()});save();
         redraw(true);
         stateLabel.textContent=platform==='omniroute'?
-          'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested':
+          (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
       }catch(e){
         const messages={
