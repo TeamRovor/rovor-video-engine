@@ -315,7 +315,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-sidebar").inert'),true);
     assert(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").contains(document.querySelector("#rvc .rvc-provider-inspect")) && document.querySelector("#rvc .rvc-workspace-options").contains(document.querySelector("#rvc .rvc-routing-note")) && document.querySelector("#rvc .rvc-workspace-options").contains(document.querySelector("#rvc-source"))'));
-    assert(await evaluate('return document.querySelector("#rvc .rvc-sidebar").contains(document.querySelector("#rvc button[title=\"Clear this conversation\"]"))'));
+    assert(await evaluate(`return document.querySelector("#rvc .rvc-sidebar").contains(document.querySelector('#rvc button[title="Clear this conversation"]'))`));
     assert(await evaluate('return !document.querySelector(".rw-ask").getClientRects().length && !!document.querySelector(".rw-review-mini").getClientRects().length'));
     await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="true" && !document.querySelector("#rvc .rvc-sidebar").inert'),'open conversation history '+width);
@@ -344,7 +344,7 @@ async function main(){
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'ai-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
     assert.equal(await evaluate('return document.querySelector("#rvc").dataset.open'),'false');
-    assert(await evaluate('return !document.querySelector("#rvc").classList.contains("rw-chat-focused") && document.querySelector("#rvc header").contains(document.querySelector("#rvc-source")) && document.querySelector("#rvc header").contains(document.querySelector("#rvc button[title=\"Clear this conversation\"]"))'));
+    assert(await evaluate(`return !document.querySelector("#rvc").classList.contains("rw-chat-focused") && document.querySelector("#rvc header").contains(document.querySelector("#rvc-source")) && document.querySelector("#rvc header").contains(document.querySelector('#rvc button[title="Clear this conversation"]'))`));
     assert.equal(await evaluate('return document.querySelectorAll("#rvc .rw-chat-history-head").length'),0,'native host restores the original chat DOM when leaving');
 
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
