@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,deriveHostedAtlas,groupLiveProviderRoutes,measuredHostedLimits,showCount} from './mission-atlas.mjs';
+import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,showCount} from './mission-atlas.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -571,12 +571,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const network=views.get('network'),allowancePanel=group(doc,'ACCOUNT CAPACITY','Verified usage','Only recent and consistent provider-reported allowances. No estimates or blank gauges.'),
  allowanceRows=make(doc,'div','rw-measured-list'),allowanceMeta=make(doc,'p','rw-source','No current hosted allowance.'),
  accountSource=linked(doc,'OpenRouter account reading','https://rovor-private-hud.mm98z652cq.chatgpt.site','rw-button');
+ let measuredSignature=null;
  accountSource.rel='noreferrer';allowancePanel.append(allowanceRows,allowanceMeta,accountSource,make(doc,'small','rw-source','The separate private account report is not proof of hosted route access.'));
  network.append(allowancePanel);
  const atlasLayout=make(doc,'div','rw-atlas-layout'),atlasRoot=make(doc,'section','rw-card rw-atlas'),inspector=make(doc,'aside','rw-card rw-inspector');
  const networkSummary=make(doc,'div','rw-net-summary'),networkCalls=metric(doc,'Logged calls'),networkSuccess=metric(doc,'Logged successes'),networkCoverage=metric(doc,'Reported providers');
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
- const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
+ const atlas=mountAtlas(atlasRoot,{inspector,hostedOnly:true,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},onUseModel(model){if(routeView?.state==='selectable'&&now()-routeView.observedAt<=45000&&routeView.models.includes(model))navigate('ai',model);},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
@@ -1904,7 +1905,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   for(const [key,m] of engMetrics)m.value.textContent=showCount(e?.counts[key]??null);latestEngineering=e;renderCapabilities();
  }
  function updateUsage(report){
-  atlas.update(report);const m=deriveHostedAtlas(report,now());
+  const m=atlas.update(report);
   const inventory=m.connectionInventory;
   connectionMeta.hidden=!inventory;
   connectionMeta.textContent=inventory?inventory.configured+'/9 providers configured · '+inventory.enabled+' with enabled connections'+
@@ -1915,12 +1916,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const measured=measuredHostedLimits(m,now());
   readAI.value.textContent=measured.length?String(measured.length):'None';
   readAISub.textContent=measured.length?'Current account readings':'No exact hosted reading';
-  allowanceRows.replaceChildren(...measured.map(q=>{
+  const signature=JSON.stringify(measured);
+  if(measuredSignature!==signature){measuredSignature=signature;allowanceRows.replaceChildren(...measured.map(q=>{
    const tile=make(doc,'article','rw-measured'),title=make(doc,'h3','',q.name+' · '+q.label);
    const value=make(doc,'strong','rw-measured-value',q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+(q.currency?' '+q.currency:'')+' left');
    const meter=make(doc,'meter','rw-measured-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label',q.name+' '+q.label+' remaining');
    tile.append(title,value,meter,make(doc,'small','rw-source',q.used.toLocaleString('en-US',{maximumFractionDigits:2})+' used · '+(q.reset===null?'Reset not reported':'Reset '+time(q.reset))+' · Read '+time(q.observedAt)));return tile;
-  }));
+  }));}
   allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Cloud refreshes automatically when dispatch is enabled.';
   networkSummary.hidden=m.attempts===null;
   networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;

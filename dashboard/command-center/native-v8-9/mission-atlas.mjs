@@ -182,7 +182,7 @@ export function groupLiveProviderRoutes(result,now=Date.now()){
  return {groups,providers:[...groups.values()].filter(rows=>rows.length).length,observedAt:result.observedAt};
 }
 /** Stable button nodes; update text/line properties only, preserving focus. */
-export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{},onUseModel=()=>{},now=()=>Date.now()}={}){
+export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{},onUseModel=()=>{},hostedOnly=false,now=()=>Date.now()}={}){
   if(!root?.ownerDocument)throw Error('atlas root required');
   const doc=root.ownerDocument;
   root.replaceChildren();
@@ -247,8 +247,9 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     catalog.addEventListener('click',()=>{modelTab='catalog';modelLimit=30;renderModels();});
     input.addEventListener('input',()=>{modelLimit=30;renderModels();});
     more.addEventListener('click',()=>{modelLimit+=30;renderModels();});
+    modelDetails.addEventListener('toggle',renderModels);
   }
-  let modelTab='catalog',modelLimit=30,modelSelected=null;
+  let modelTab='catalog',modelLimit=30,modelSelected=null,modelSignature=null,liveSignature=null,allowanceSignature=null;
   function renderModels(){
     if(!details)return;
     const row=atlasProvider(current,selected);
@@ -257,15 +258,23 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     details.catalog.setAttribute('aria-pressed',String(modelTab==='catalog'));
     const c=row.catalog,u=row.modelUsage;
     details.modelSummary.textContent='Models · '+(c?c.reported+' listed':'catalog unknown')+' · '+(u?u.length+' with calls':'usage unknown');
+    // The detailed catalog can hold thousands of IDs. Do not construct
+    // hidden rows, and retain identical visible nodes during passive polls.
+    if(!details.modelSummary.parentElement.open){
+      if(modelSignature!==null){details.modelList.replaceChildren();modelSignature=null;}
+      return;
+    }
     const data=modelTab==='logged'?u:c?.models??null;
     const query=details.input.value.trim().toLowerCase();
-    const found=data?.filter(m=>m.id.toLowerCase().includes(query))??[];
-    details.modelList.replaceChildren();
-    details.modelMeta.textContent=modelTab==='logged'?
+    const found=data?.filter(m=>m.id.toLowerCase().includes(query))??[],visible=found.slice(0,modelLimit);
+    const meta=modelTab==='logged'?
       (u===null?'Exact model usage unavailable.':u.length?'Recorded models · per-model allowance unknown.':'No retained model calls at this reading.'):
       (c===null?'Hosted catalog unavailable.':c.models.length+' of '+c.reported+' listed routes'+(c.complete?'':' · partial')+' · listed routes do not establish model allowance or entitlement.');
+    const signature=JSON.stringify([selected,modelTab,query,modelLimit,meta,found.length,visible]);
+    if(modelSignature===signature)return;
+    modelSignature=signature;details.modelList.replaceChildren();details.modelMeta.textContent=meta;
     if(found.length===0&&query)details.modelList.append(element(doc,'p','ma-model-note','No matching model in this reading.'));
-    for(const m of found.slice(0,modelLimit)){
+    for(const m of visible){
       const item=element(doc,'div','ma-model-item'),id=element(doc,'strong','',m.id);
       const desc=modelTab==='logged'?showCount(m.calls)+' calls · '+showCount(m.ok)+' 2xx · '+showCount(m.input_tokens)+' in / '+showCount(m.output_tokens)+' out':
         (m.free_tag?'Free-tagged · unverified':'Listed · unverified');
@@ -275,7 +284,8 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     if(query&&data)details.modelMeta.textContent+=' '+found.length+' matches.';
   }
   function paint(){
-    const live=groupLiveProviderRoutes(liveResult,now());
+    const checkedAt=now(),live=groupLiveProviderRoutes(liveResult,checkedAt),measuredByProvider=new Map(PROVIDERS.map(p=>[p.id,[]]));
+    for(const limit of measuredHostedLimits(current,checkedAt))measuredByProvider.get(limit.provider).push(limit);
     freshness.textContent=current.observedAt?(current.fresh?'Recorded log':'Saved log · dated')+' · '+current.reported+'/9 reported':'No reported evidence';
     freshness.dataset.state=current.fresh?'fresh':current.observedAt?'dated':'unknown';
     hub.querySelector('.ma-hub-value').textContent=current.active===null?'—':current.active+'/9';
@@ -284,7 +294,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       for(const b of [node.button,entry.row]){b.dataset.state=row.state;b.setAttribute('aria-pressed',String(isSelected));
         b.setAttribute('aria-label',row.label+', '+(connectionText(row)?connectionText(row)+', ':'')+(row.attempts===null?'unknown logged calls':showCount(row.attempts)+' logged calls')+', show details');}
       node.count.textContent=row.attempts===null?'':showCount(row.attempts);entry.amount.textContent=node.count.textContent;node.count.hidden=entry.amount.hidden=row.attempts===null;entry.status.textContent=stateText(row)+(live?' · '+live.groups.get(row.id).length+' selectable now':'');
-      const measured=measuredHostedLimits(current,now()).filter(q=>q.provider===row.id);
+      const measured=measuredByProvider.get(row.id);
       entry.allowance.hidden=!measured.length;entry.allowance.textContent=measured.map(q=>q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+' '+q.label+(q.currency?' '+q.currency:'')+' left').join(' · ');
       edge.dataset.state=row.state;edge.dataset.selected=String(isSelected);edge.setAttribute('stroke-width',edgeWidth(row,current));
       edge.setAttribute('stroke-dasharray',row.state==='unknown'?'4 7':row.state==='zero'?'2 9':'none');
@@ -293,25 +303,28 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       const row=atlasProvider(current,selected);
       details.provider.textContent=row.label;
       details.state.textContent=stateText(row)+(row.connectionCount==null&&row.configured!==null?(row.configured?' · configured in snapshot':' · unconfigured in snapshot'):'');
-      details.liveModels.replaceChildren();details.liveModels.hidden=!live;
-      if(live){
-       const routes=live.groups.get(row.id);
-       details.liveModels.append(element(doc,'h3','',routes.length?routes.length+' selectable hosted model'+(routes.length===1?'':'s'):'No selectable model in this live check'));
-       for(const model of routes.slice(0,12)){
-        const b=element(doc,'button','ma-model-more',model);b.type='button';
-        b.setAttribute('aria-label','Open '+model+' in Ask AI');
-        b.onclick=()=>{const fresh=groupLiveProviderRoutes(liveResult,now());if(fresh?.groups.get(row.id).includes(model))onUseModel(model);};
-        details.liveModels.append(b);
+      const routes=live?.groups.get(row.id)??null,signature=JSON.stringify([row.id,routes]);
+      if(liveSignature!==signature){
+       liveSignature=signature;details.liveModels.replaceChildren();details.liveModels.hidden=!live;
+       if(routes){
+        details.liveModels.append(element(doc,'h3','',routes.length?routes.length+' selectable hosted model'+(routes.length===1?'':'s'):'No selectable model in this live check'));
+        for(const model of routes.slice(0,12)){
+         const b=element(doc,'button','ma-model-more',model);b.type='button';
+         b.setAttribute('aria-label','Open '+model+' in Ask AI');
+         b.onclick=()=>{const fresh=groupLiveProviderRoutes(liveResult,now());if(fresh?.groups.get(row.id).includes(model))onUseModel(model);};
+         details.liveModels.append(b);
+        }
+        if(routes.length>12)details.liveModels.append(element(doc,'small','','Open Ask AI for the remaining models.'));
        }
-       if(routes.length>12)details.liveModels.append(element(doc,'small','','Open Ask AI for the remaining models.'));
       }
 
       details.attempts.textContent=showCount(row.attempts);details.successes.textContent=showCount(row.successes);details.tokens.textContent=showCount(row.tokens);
       details.rate.textContent=row.attempts>0?(row.successes/row.attempts*100).toFixed(1)+'%':'—';
       details.share.textContent=row.share===null?'—':(row.share*100).toFixed(1)+'%';
       for(const [stat,value] of [[details.attempts,row.attempts],[details.successes,row.successes],[details.tokens,row.tokens],[details.rate,row.attempts>0?row.successes:null],[details.share,row.share]])stat.parentElement.hidden=value===null;
-      details.allowances.replaceChildren();
-      const measured=measuredHostedLimits(current,now()).filter(q=>q.provider===row.id);details.allowances.hidden=!measured.length;
+      const measured=measuredByProvider.get(row.id),limitSignature=JSON.stringify([row.id,measured,current.fresh]);
+      details.allowances.hidden=!measured.length;
+      if(allowanceSignature!==limitSignature){allowanceSignature=limitSignature;details.allowances.replaceChildren();
       for(const q of measured){
         const wrap=element(doc,'div','ma-limit'),title=element(doc,'span','ma-limit-label',q.label);
         const num=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
@@ -321,7 +334,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
         const when=element(doc,'small','ma-limit-reset',(!current.fresh||q.expired?'Dated reading · ':'')+
           (q.reset===null?'Reset unknown':q.expired?'Reset passed':new Date(q.reset).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})));
         wrap.append(title,value,meter,when);details.allowances.append(wrap);
-      }
+      }}
       renderModels();
       details.source.textContent=current.observedAt?(current.source==='hosted_omniroute_saved_usage'?'Hosted OmniRoute retained connection log':'Recorded OmniRoute log')+
         ' · '+new Date(current.observedAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})+
@@ -329,7 +342,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     }
   }
   function select(id){if(!byId.has(id))return;selected=id;paint();onSelect(id);}
-  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report){current=report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();},select,
+  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();return current;},select,
     openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};
 }

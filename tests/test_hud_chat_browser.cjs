@@ -530,6 +530,8 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".ma-inspector-body").textContent.includes("No selectable model in this live check")'),'configured provider with no selectable route shown separately');
     await evaluate('const b=[...document.querySelectorAll(".ma-row")].find(x=>x.textContent.includes("Mistral"));b.click();return true');
     assert(await evaluate('return [...document.querySelectorAll(".ma-inspector-body button")].some(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI")'));
+    if(width===320)assert(await evaluate('const b=document.querySelector("[aria-label=\'Open mistral/owner-approved-test-route in Ask AI\']");return fetch("/api/hud/omniroute/hosted-usage").then(r=>r.json()).then(value=>{window.ROVOR_OPERATOR_WORKSPACE.updateUsage(value);return b===document.querySelector("[aria-label=\'Open mistral/owner-approved-test-route in Ask AI\']")})'),'passive usage update preserves live model button identity');
+
     await evaluate('const b=[...document.querySelectorAll(".ma-inspector-body button")].find(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc-model").value==="mistral/owner-approved-test-route"'),'provider-specific model launcher selects exact route');
     assert.equal(submits,0,'provider-specific launcher does not send inference');
@@ -542,10 +544,14 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".ma-model-details").open'),true);
     await evaluate('const field=document.querySelector(".ma-model-search");field.value="high";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("gr/model-a-high")&&document.querySelectorAll(".ma-model-item").length===1'));
+    if(width===320)assert(await evaluate('const row=document.querySelector(".ma-model-item"),field=document.querySelector(".ma-model-search");field.focus();return fetch("/api/hud/omniroute/hosted-usage").then(r=>r.json()).then(value=>{window.ROVOR_OPERATOR_WORKSPACE.updateUsage(value);return row===document.querySelector(".ma-model-item")&&field===document.activeElement&&field.value==="high"})'),'same model rows and search focus survive passive refresh');
+
     assert(await evaluate('return document.querySelector(".ma-model-meta").textContent.includes("do not establish model allowance")'));
     await evaluate('const tab=[...document.querySelectorAll(".ma-model-tab")].find(b=>b.textContent==="Logged usage");tab.click();return true');
     assert(await evaluate('return document.querySelector(".ma-model-list").textContent.includes("3 in / 6 out")'));
     await evaluate('document.querySelector(".ma-model-details").open=false;return true');
+    if(width===320)await waitFor(()=>evaluate('return document.querySelectorAll(".ma-model-item").length===0'),'closed model list releases its rows');
+
     await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="List");b.click();return true');
     assert(await evaluate('return [...document.querySelectorAll(".ma-row-allowance")].some(x=>!x.hidden&&x.textContent.includes("16 / 20"))'));
     if(width>350)await evaluate('const b=[...document.querySelectorAll(".rw-mode")].find(x=>x.textContent==="Network");b.click();return true');
