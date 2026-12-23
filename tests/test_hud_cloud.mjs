@@ -847,3 +847,40 @@ test('owner HTML inspection is limited to one fresh observed public page, shares
  assert.equal((await(await handle(request('/api/hud/tools/website'),env,NOW+100)).json()).receipt.id,h.receipt.id);
  const reports=await(await handle(request('/api/hud/tools/reports'),env,NOW+100)).json();assert.equal(reports.items.length,5);assert.equal(reports.unreadable,0);
 });
+
+test('existing cron can produce real bounded company website receipts only under active standing approval and STOP',async()=>{
+ const {scheduledWebsiteInspection}=await import('../integrations/hud-cloud/worker.mjs');
+ const env=environment();let calls=0;
+ const send=async(url,opts)=>{calls++;assert.equal(url,'https://rovordigital.com/');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert.equal(new Headers(opts.headers).has('Authorization'),false);return new Response('<html lang="en"><head><title>Actual fixture home</title></head><body>Home</body></html>',{headers:{'Content-Type':'text/html'}});};
+ assert.equal((await scheduledWebsiteInspection(env,NOW,send)).state,'not_authorized');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ assert.equal((await scheduledWebsiteInspection(env,NOW,send)).state,'not_authorized');assert.equal(calls,0);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').bind('a'.repeat(40),NOW-1000,NOW+24*3600000+1000).run();
+ const a=await scheduledWebsiteInspection(env,NOW,send);assert.equal(a.state,'recorded');assert.equal(a.receipt.actor,'worker');assert.equal(a.receipt.result.state,'inspected');assert.equal(calls,1);
+ const saved=await(await handle(request('/api/hud/tools/website'),env,NOW+1000)).json();assert.equal(saved.receipt.id,a.receipt.id);
+ assert.equal((await scheduledWebsiteInspection(env,NOW+5*60000,send)).state,'not_due');assert.equal(calls,1);
+ const results=await Promise.all([scheduledWebsiteInspection(env,NOW+12*3600000,send),scheduledWebsiteInspection(env,NOW+12*3600000,send)]);
+ assert.equal(calls,2);assert.equal(results.filter(r=>r.state==='recorded').length,1);
+ const latest=await(await handle(request('/api/hud/tools/website'),env,NOW+12*3600000+1)).json();assert.equal(latest.comparison.content,'same_full');assert.equal(latest.comparison.previous_observed_at,a.receipt.result.observed_at);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await scheduledWebsiteInspection(env,NOW+24*3600000,send)).state,'not_authorized');assert.equal(calls,2);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ assert.equal((await scheduledWebsiteInspection(env,NOW+24*3600000+1001,send)).state,'not_authorized');assert.equal(calls,2);
+ assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_website_tool_receipts').first()).n,2);
+ assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').first()).n,0,'tool observations are not model employee completions');
+});
+
+test('website history comparison never treats equal sample prefixes as full-site equality',async()=>{
+ const {compareWebsiteObservations}=await import('../integrations/hud-cloud/worker.mjs');
+ const previous={source:'rovor_public_website_tool',tool:'website.inspect_home',observed_at:NOW-1000,final_url:'https://rovordigital.com/',state:'inspected',http_status:200,sha256:'a'.repeat(64)};
+ const current={...previous,observed_at:NOW};
+ assert.equal(compareWebsiteObservations(current,previous).content,'same_full');
+ assert.equal(compareWebsiteObservations({...current,sha256:'b'.repeat(64)},previous).content,'changed_full');
+ const partial={...previous,state:'inspected_prefix',sample_bytes:524288,sample_sha256:'a'.repeat(64)};
+ assert.equal(compareWebsiteObservations({...partial,observed_at:NOW},partial).content,'same_prefix');
+ assert.equal(compareWebsiteObservations({...partial,observed_at:NOW,sample_sha256:'b'.repeat(64)},partial).content,'changed_prefix');
+ assert.equal(compareWebsiteObservations({...partial,observed_at:NOW,sample_bytes:10},partial).content,'uncomparable');
+ assert.equal(compareWebsiteObservations({...current,state:'http_error',http_status:503},previous).content,'uncomparable');
+ assert.equal(compareWebsiteObservations({...current,final_url:'https://www.rovordigital.com/'},previous).content,'uncomparable');
+ assert.equal(compareWebsiteObservations(current,{...previous,observed_at:NOW}),null);
+});

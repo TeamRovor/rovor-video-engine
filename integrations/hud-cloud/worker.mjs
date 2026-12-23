@@ -459,7 +459,7 @@ async function chat(request, env, now, fetcher = fetch) {
 // The first approved website is the user's existing public company home.
 const WEBSITE_TOOL_URL='https://rovordigital.com/';
 const WEBSITE_TOOL_HOSTS=new Set(['rovordigital.com','www.rovordigital.com']);
-const WEBSITE_TOOL_INTERVAL=15*60000,WEBSITE_TOOL_MAX_BYTES=512*1024;
+const WEBSITE_TOOL_INTERVAL=15*60000,WEBSITE_MAINTENANCE_INTERVAL=12*3600000,WEBSITE_TOOL_MAX_BYTES=512*1024;
 const websiteTarget=u=>u.protocol==='https:'&&WEBSITE_TOOL_HOSTS.has(u.hostname)&&!u.port&&
  !u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash;
 const textOne=(v,max=180)=>String(v||'').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
@@ -624,6 +624,20 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null){
 const HOME_RECEIPT_FILTER="(report IS NULL OR CASE WHEN json_valid(report) THEN json_extract(report,'$.tool')='website.inspect_home' ELSE 0 END)";
 const LINK_RECEIPT_FILTER="(CASE WHEN json_valid(report) THEN json_extract(report,'$.tool') IN ('website.check_link','website.inspect_page') ELSE 0 END)";
 const LINK_CHECK_INTERVAL=15*60000,LINK_CHECK_LIMIT=4,LINK_HOME_FRESH=24*60*60000;
+// Compare only consecutive immutable observations of the same company home.
+ // A sampled prefix can never establish that the full site stayed unchanged.
+export function compareWebsiteObservations(current,previous){
+ const valid=r=>r?.source==='rovor_public_website_tool'&&r.tool==='website.inspect_home'&&Number.isSafeInteger(r.observed_at)&&r.observed_at>0;
+ if(!valid(current)||!valid(previous)||previous.observed_at>=current.observed_at)return null;
+ const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ let content='uncomparable';
+ if(current.final_url===previous.final_url&&['https://rovordigital.com/','https://www.rovordigital.com/'].includes(current.final_url)){
+  if(current.state==='inspected'&&previous.state==='inspected'&&hash(current.sha256)&&hash(previous.sha256))content=current.sha256===previous.sha256?'same_full':'changed_full';
+  else if(current.state==='inspected_prefix'&&previous.state==='inspected_prefix'&&Number.isSafeInteger(current.sample_bytes)&&current.sample_bytes>0&&current.sample_bytes===previous.sample_bytes&&hash(current.sample_sha256)&&hash(previous.sample_sha256))content=current.sample_sha256===previous.sample_sha256?'same_prefix':'changed_prefix';
+ }
+ const http=Number.isInteger(previous.http_status)&&previous.http_status>=100&&previous.http_status<=599?previous.http_status:null;
+ return {source:'private_saved_website_comparison',previous_observed_at:previous.observed_at,previous_http_status:http,content};
+}
 async function latestWebsiteInspection(db,now){
  const row=await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
  if(!row)return {source:'rovor_website_receipts',receipt:null,in_progress:false};
@@ -631,20 +645,22 @@ async function latestWebsiteInspection(db,now){
  const saved=row.finished_at==null?await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL AND ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first():row;
  if(!saved)return {source:'rovor_website_receipts',receipt:null,in_progress:busy};
  const result=JSON.parse(saved.report);
- return {source:'rovor_website_receipts',in_progress:busy,receipt:{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,actor:saved.actor,result}};
+ const prior=await db.prepare(`SELECT report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL AND started_at<? AND ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).bind(saved.started_at).first();
+ let comparison=null;try{if(prior)comparison=compareWebsiteObservations(result,JSON.parse(prior.report));}catch{}
+ return {source:'rovor_website_receipts',in_progress:busy,receipt:{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,actor:saved.actor,result},...(comparison?{comparison}:{})};
 }
 async function websiteWorkerAllowed(db,now){
  const enabled=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
  const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  return enabled?.enabled===1&&plan?.active===1&&Number.isSafeInteger(plan.expires_at)&&plan.expires_at>now;
 }
-async function runWebsiteInspection(db,actor,now,send){
+async function runWebsiteInspection(db,actor,now,send,interval=WEBSITE_TOOL_INTERVAL){
  const id=crypto.randomUUID(),wallStarted=Date.now(),clock=()=>now+Math.max(0,Date.now()-wallStarted);
  // Atomic lease. Repeated button clicks, retries, parallel requests and
  // redeploy verification reuse the last observation, even on HTTP failure.
  const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor)
   SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE started_at>? AND ${HOME_RECEIPT_FILTER})`)
-  .bind(id,now,actor,now-WEBSITE_TOOL_INTERVAL).run();
+  .bind(id,now,actor,now-interval).run();
  if(claim.meta?.changes!==1)return {...await latestWebsiteInspection(db,now),reused:true};
  const report=actor==='worker'&&!await websiteWorkerAllowed(db,clock())?
   {source:'rovor_public_website_tool',tool:'website.inspect_home',requested_url:WEBSITE_TOOL_URL,final_url:WEBSITE_TOOL_URL,observed_at:clock(),state:'stopped_before_fetch',http_status:null}:
@@ -655,6 +671,17 @@ async function runWebsiteInspection(db,actor,now,send){
  const result=await latestWebsiteInspection(db,now);
  if(result.receipt?.id!==id)throw Error('website_tool_readback_unconfirmed');
  return {...result,reused:false};
+}
+
+// Use the existing five-minute cron and the existing public company-home
+// tool grant. At most one automatic observation per 12h while the standing
+// plan is active and STOP open. Owner-requested inspection remains separate.
+export async function scheduledWebsiteInspection(env,now=Date.now(),send=fetch){
+ if(!env.DB||!Number.isSafeInteger(now)||now<1||!await websiteWorkerAllowed(env.DB,now))return {state:'not_authorized'};
+ const latest=await env.DB.prepare(`SELECT started_at FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
+ if(latest&&latest.started_at>now-WEBSITE_MAINTENANCE_INTERVAL)return {state:'not_due'};
+ const result=await runWebsiteInspection(env.DB,'worker',now,send,WEBSITE_MAINTENANCE_INTERVAL);
+ return {state:result.reused?'reused':'recorded',receipt:result.receipt??null};
 }
 
 // Explicit owner-only reachability check for one path already observed in
@@ -1551,7 +1578,7 @@ export default {
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now())]);
+        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now())]);
       },
       patch:()=>githubPatchTick(env,Date.now())
     });
