@@ -1,3 +1,5 @@
+import {mountLocalWavTool} from './studio-audio.mjs';
+import {mountLocalVideoTool} from './studio-video.mjs';
 // Local user-selected photo conversion. No upload, model, remote fetch, or source write.
 const MAX_BYTES=24*1024*1024;
 const PRESETS={square:[1080,1080],story:[1080,1920],wide:[1920,1080]};
@@ -108,4 +110,9 @@ export function mountLocalPhotoTool({doc,win,creative,group,make,button,linked,i
   },type,Number(quality.value)/100);}catch{busy=false;prepare.disabled=false;status.textContent='Image export unavailable.';}
  }
  return {clear};
+}
+
+export function mountLocalMediaTools(options){
+ const audio=mountLocalWavTool(options),photo=mountLocalPhotoTool(options),video=mountLocalVideoTool(options);
+ return {clear(){audio.clear();photo.clear();video.clear();}};
 }

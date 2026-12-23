@@ -257,7 +257,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   if(privateReportLinks.status!==(project?200:409))throw Error('private_project_reports_unavailable');
   const linked=await privateReportLinks.json();
   if(project?(linked.source!=='private_d1_project_reports'||linked.project_id!==project.id||linked.project_revision!==project.revision||!Array.isArray(linked.links)||linked.links.length>12):linked.error!=='project_revision_conflict')throw Error('private_project_reports_invalid');
-  const privateDocumentPaths=['/api/hud/owner/documents','/api/hud/owner/document/00000000-0000-4000-8000-000000000000/'+'0'.repeat(64)];
+  const privateDocumentPaths=['/api/hud/owner/documents','/api/hud/owner/document/00000000-0000-4000-8000-000000000000/'+'0'.repeat(64),'/api/hud/projects/documents?id=00000000-0000-4000-8000-000000000000&revision=1'];
   for(const route of privateDocumentPaths){
    const guest=await request(route,false);if(guest.status!==401)throw Error('anonymous_owner_document_exposed');
    await guest.body?.cancel().catch(()=>{});
@@ -267,6 +267,9 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   const viewerDocWrite=await request(privateDocumentPaths[0],true,'POST');
   if(viewerDocWrite.status!==403)throw Error('reader_owner_document_mutation_exposed');
   await viewerDocWrite.body?.cancel().catch(()=>{});
+  const docLinkWrite=await request('/api/hud/projects/documents',true,'POST');
+  if(docLinkWrite.status!==403)throw Error('reader_project_document_mutation_exposed');
+  await docLinkWrite.body?.cancel().catch(()=>{});
   const canonical='/api/hud/owner/canonical-assignments';
   for(const method of ['GET','POST']){
    const guest=await request(canonical,false,method);

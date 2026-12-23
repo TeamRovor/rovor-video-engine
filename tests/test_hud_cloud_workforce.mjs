@@ -990,3 +990,46 @@ test('hosted_once submits one approved immutable assignment without touching the
  input.before.items.push({id});await assert.rejects(queueHostedOnce(input,send),/existing_immutable_assignment/);
  assert.deepEqual(calls,['/api/hud/workforce/intake']);
 });
+
+test('project document references require owner, exact revision and immutable private digest; deletion hides links',async()=>{
+ const s=setup(),owner='o'.repeat(40),base='/api/hud/projects',route=base+'/documents',docs='/api/hud/owner/documents';s.env.HUD_OWNER_TOKEN=owner;
+ const noSend=()=>{throw Error('no external or model call')};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,noSend);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const write=(path,b,requestOrigin=origin)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:requestOrigin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(b)}),s.env,now,noSend);
+ const read=path=>handle(new Request(origin+path,{headers:{Cookie:cookie}}),s.env,now,noSend);
+ const project_id=crypto.randomUUID(),plan={id:project_id,request_id:crypto.randomUUID(),base_revision:0,title:'Owner project',objective:'Private',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
+ assert.equal((await write(base,plan)).status,201);
+ const raw=Buffer.from('Private document content, never included in link metadata.','utf8'),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join(''),id=crypto.randomUUID();
+ assert.equal((await write(docs,{action:'save',id,name:'Private.txt',content_b64:raw.toString('base64'),sha256})).status,201);
+ const b={action:'link',project_id,project_revision:1,document_id:id,sha256},path=route+'?id='+project_id+'&revision=1';
+ assert.equal((await handle(jsonRequest(path,null),s.env,now,noSend)).status,401);
+ assert.equal((await handle(jsonRequest(path,reader),s.env,now,noSend)).status,403);
+ assert.equal((await handle(jsonRequest(route,reader,'POST',b),s.env,now,noSend)).status,403);
+ assert.equal((await write(route,b,'https://evil.invalid')).status,403);
+ assert.equal((await write(route,{...b,project_revision:2})).status,409);
+ assert.equal((await write(route,{...b,sha256:'a'.repeat(64)})).status,409);
+ assert.equal((await write(route,b)).status,200);assert.equal((await write(route,b)).status,200);
+ const data=await(await read(path)).json();assert.equal(data.items.length,1);assert.equal(data.items[0].id,id);assert.equal(data.items[0].sha256,sha256);
+ assert(!JSON.stringify(data).includes(raw.toString()));
+ const handoff=await(await handle(jsonRequest(base+'/handoff?id='+project_id,reader),s.env,now,noSend)).json();assert(!JSON.stringify(handoff).includes('Private.txt'));assert(!JSON.stringify(handoff).includes(id));
+ assert.equal((await write(route,{...b,action:'unlink',sha256:'f'.repeat(64)})).status,409);
+ assert.equal((await write(route,{...b,action:'unlink'})).status,200);
+ assert.equal((await read(data.items[0].href)).status,200);
+ assert.equal((await write(route,b)).status,200);
+ assert.equal((await write(docs,{action:'remove',id,sha256})).status,200);
+ assert.equal((await(await read(path)).json()).items.length,0);
+ assert.equal((await read(data.items[0].href)).status,404);
+ assert.equal((await write(route,b)).status,409);
+ const additions=[];
+ for(let i=0;i<13;i++){
+  const document_id=crypto.randomUUID();additions.push(document_id);
+  assert.equal((await write(docs,{action:'save',id:document_id,name:'Attachment-'+i+'.txt',content_b64:raw.toString('base64'),sha256})).status,201);
+  assert.equal((await write(route,{...b,document_id})).status,i===12?409:200);
+ }
+ assert.equal((await(await read(path)).json()).items.length,12);
+ assert.equal((await write(docs,{action:'remove',id:additions[0],sha256})).status,200);
+ assert.equal((await write(route,{...b,document_id:additions[12]})).status,200);
+ assert.equal((await(await read(path)).json()).items.length,12);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
