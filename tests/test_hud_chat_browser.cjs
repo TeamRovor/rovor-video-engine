@@ -20,6 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
+let routeCatalogStale=false;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0,cancelFixture=null,cancelWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
@@ -253,13 +254,13 @@ async function main(){
       return res.end(home.replace('</head>','<style>'+css+'</style></head>'));
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
-    if(route==='/api/hud/chat/ready'){readinessRequests++;return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()}:{source:'omniroute_outbound_bridge'})});}
+    if(route==='/api/hud/chat/ready'){readinessRequests++;routeCatalogStale=false;return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()}:{source:'omniroute_outbound_bridge'})});}
     if(route==='/api/hud/chat/edit-options')return respond(res,{source:'rovor_hud_css_edit',configured:true,areas:[{id:'header',label:'Mobile panel headers'}],draft_only:true});
     if(route==='/api/hud/chat/edit-preview'){let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{area:'header'});return respond(res,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,snippet:editFixtureSource,start_line:1,end_line:3,github_written:false,provider_called:false});}
     if(route==='/api/hud/chat/edit-queue'){let raw='';for await(const part of req)raw+=part.toString();editPayload=JSON.parse(raw);editQueues++;return respond(res,{state:'queued',job_id:editFixtureId,snippet_sha256:editFixtureHash,github_written:false,route_policy:'hosted_verified_free'},202);}
     if(route==='/api/hud/chat/edit-history')return respond(res,{source:'rovor_hud_css_edit_history',draft_only:true,more:false,items:editQueues?[{id:editFixtureId,area:'header',label:'Mobile panel headers',authorized_at:Date.now()-1000,state:'queued',patch_state:null,cancelled:false}]:[]});
     if(route==='/api/hud/chat/edit-status/'+editFixtureId)return respond(res,{id:editFixtureId,source:'rovor_hud_css_edit',state:'queued',draft_only:true});
-    if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()}:{source:'omniroute_outbound_bridge'})});
+    if(route==='/api/hud/chat/models')return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()-(routeCatalogStale?60000:0)}:{source:'omniroute_outbound_bridge'})});
     if(route==='/api/hud/gemini/models')return respond(res,{online:true,models:['gemini-auto-free','gemini-fixture'],verified_model_count:geminiVerified?1:0,model_evidence:[{model:'gemini-fixture',verification:geminiVerified?'verified_recent_reply':'listed_unverified'}]});
     if(route==='/api/hud/gemini/usage')return respond(res,{source:'cloud_gemini_direct',models:[{model:'gemini-fixture',completed:3}]});
     if(route==='/api/chat/models')return respond(res,{models:['@cf/meta/llama-3.1-8b-instruct','@cf/google/gemma-3-12b-it','@cf/mistralai/mistral-small-3.1-24b-instruct','groq/openai/gpt-oss-20b']});
@@ -536,6 +537,25 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'explicit readiness check '+width);
     assert.equal(readinessRequests,readinessBeforeNetwork+1,'explicit check uses one existing readiness request');
     assert.equal(submits,0,'checking routes never invokes inference');
+    if(width===320){
+      const beforeStale=readinessRequests;
+      routeCatalogStale=true;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
+      await waitFor(()=>evaluate('return document.querySelector("[data-view-section=network] .rw-connection-admission")&&!([...document.querySelectorAll("[data-view-section=network] button")].find(b=>b.textContent==="Check live models").disabled)'),'STOP-guarded passive stale catalogue');
+      assert.equal(readinessRequests,beforeStale,'STOP never automatically wakes an expired catalogue');
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-live-route").length'),0);
+      canonicalEnabled=true;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state")?.textContent.includes("Dispatch enabled")'),'authorize fixture only for readonly catalogue');
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'opening Network refreshes stale catalogue once');
+      assert.equal(readinessRequests,beforeStale+1,'one automatic readiness request on stale entry');
+      assert.equal(submits,0,'opening Connection Center cannot invoke inference');
+      canonicalEnabled=false;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore STOP fixture');
+    }
+
 
     assert.equal(await evaluate('return [...document.querySelectorAll(".rw-live-route")].every(b=>b.getBoundingClientRect().height>=44 && b.getBoundingClientRect().right<=innerWidth+1)'),true);
     await evaluate('[...document.querySelectorAll(".rw-live-route")].find(b=>b.textContent==="mistral/owner-approved-test-route").click();return true');
