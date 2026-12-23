@@ -36,3 +36,56 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items,batchLimit,...(hasBlocker?{blocker:data.blocker,retryAt:data.retry_at}:{})};
 }
 
+
+// A preview can open the same exact packet, never carry approval or select an
+// updated packet silently. The chooser independently reads the current source.
+export function matchingAssignmentPreview(items,expected){
+ if(!Array.isArray(items)||!expected||!/^gc-[a-f0-9]{48}$/.test(expected.job_id||'')||!/^[a-f0-9]{64}$/.test(expected.packet_sha256||''))return null;
+ return items.find(x=>['job_id','task_id','revision','source_commit','packet_sha256'].every(k=>x[k]===expected[k]))||null;
+}
+export function assignmentPreviewReadinessKey(ledger){
+ if(!ledger)return 'unknown';
+ return JSON.stringify([ledger.enabled,ledger.recurring,ledger.contact,ledger.queued,ledger.running,ledger.reviews,ledger.reviewLimit,
+  ledger.attempts?.used,ledger.attempts?.limit,ledger.attempts?.nextAt,ledger.readiness?.queue_clear,ledger.readiness?.attempt_slot_available,ledger.readiness?.review_slot_available]);
+}
+export function mountAssignmentPreview({doc,win,make,button,group,read,digest,open,now,isActive,isDestroyed}){
+ const root=group(doc,'OWNER DECISION','Assignments awaiting approval','Reviewed public tasks available to inspect. Nothing is queued until you approve the exact instructions.');
+ root.classList.add('rw-assignment-preview');root.hidden=typeof read!=='function';
+ const status=make(doc,'p','rw-source'),list=make(doc,'div','rw-tool-list');
+ status.setAttribute('role','status');
+ const reload=button(doc,'Refresh choices',()=>void load(),'rw-button'),
+ all=button(doc,'Review all tasks',()=>open(null),'rw-button rw-primary');all.hidden=true;
+ const actions=make(doc,'div','rw-actions');actions.append(reload,all);root.append(status,list,actions);
+ let ctl=null;
+ function clear(){
+  ctl?.abort();ctl=null;reload.disabled=false;list.replaceChildren();all.hidden=true;
+  status.textContent='Open Workforce to read current task choices.';
+ }
+ function paint(value){
+  list.replaceChildren();all.hidden=!value||value.items.length<=3;
+  if(!value){status.textContent='Current reviewed assignments could not be verified. No tasks were queued.';return;}
+  const n=value.items.length,checked=new Date(now()).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  status.textContent=(n?n+' reviewed public task'+(n===1?'':'s'):'No new reviewed public tasks')+' · Read '+checked+' · '+
+    (value.ready?'Can queue up to '+value.batchLimit+' · free routes checked before execution':assignmentReadinessMessage(value));
+  for(const item of value.items.slice(0,3)){
+   const row=button(doc,'',()=>open(item),'rw-project-row');row.dataset.assignmentPreview='true';
+   const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',item.title),make(doc,'small','',item.employee+' · '+item.kind));
+   row.append(name,make(doc,'span','rw-project-stage','Review'),make(doc,'span','rw-project-chevron','›'));list.append(row);
+  }
+ }
+ async function load(){
+  if(typeof read!=='function'||!isActive()||isDestroyed()||ctl)return;
+  const control=new AbortController();ctl=control;reload.disabled=true;list.replaceChildren();all.hidden=true;
+  status.textContent='Reading current reviewed assignments…';
+  const timeout=win.setTimeout(()=>control.abort(),12000);
+  try{
+   const verified=await canonicalAssignmentEvidence(await read(control.signal),digest);
+   if(ctl===control&&!isDestroyed()&&isActive())paint(verified);
+  }catch(err){
+   if(ctl===control&&!isDestroyed()&&isActive()){
+    paint(null);if(err?.message==='owner_access_required')status.textContent='Existing owner access is required to read reviewed assignments.';
+   }
+  }finally{win.clearTimeout(timeout);if(ctl===control){ctl=null;reload.disabled=false;}}
+ }
+ clear();return {root,load,clear};
+}

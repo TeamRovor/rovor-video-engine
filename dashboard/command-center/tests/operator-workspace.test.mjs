@@ -1,6 +1,6 @@
 import {mountLazyMedia} from '../native-v8-9/studio-media-loader.mjs';
 import {savedResultProof} from '../native-v8-9/workforce-job-detail.mjs';
-import {assignmentReadinessMessage} from '../native-v8-9/assignment-readiness.mjs';
+import {assignmentReadinessMessage,matchingAssignmentPreview,assignmentPreviewReadinessKey} from '../native-v8-9/assignment-readiness.mjs';
 import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming,projectAgenda} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
@@ -512,4 +512,22 @@ test('project reload makes the stale editor inert and cannot lose a new assignme
  reads[1]({source:'private_d1_project_library',project:{id:'p2',revision:2},history:[]});await second;
  assert.equal(context.projectCurrent.id,'p2');assert.equal(context.projectRead,null);assert.equal(ed.inert,false);assert(!attrs.has('aria-busy'));
  assert.equal(context.projectStatus.textContent,'Project loaded from private cloud.');
+});
+
+
+test('Workforce task preview selects only independently refreshed exact identity, not stale source, prompt digest or revision',()=>{
+ const item={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-preview',revision:'v2',source_commit:'c'.repeat(40),packet_sha256:'d'.repeat(64),title:'Review public source'};
+ assert.equal(matchingAssignmentPreview([item],{...item}),item);
+ for(const patch of [{source_commit:'e'.repeat(40)},{packet_sha256:'e'.repeat(64)},{revision:'v3'},{task_id:'different-task'},{job_id:'gc-'+'e'.repeat(48)}])
+  assert.equal(matchingAssignmentPreview([{...item,...patch}],item),null);
+ assert.equal(matchingAssignmentPreview([],item),null);
+ assert.equal(matchingAssignmentPreview([{}],{}),null);
+});
+
+
+test('assignment preview refreshes on real STOP and capacity transitions, not timestamp-only reports',()=>{
+ const x={enabled:true,recurring:true,contact:'fresh',queued:0,running:0,reviews:0,reviewLimit:6,attempts:{used:15,limit:24,nextAt:null},readiness:{queue_clear:true,attempt_slot_available:true,review_slot_available:true},observedAt:now};
+ assert.equal(assignmentPreviewReadinessKey(x),assignmentPreviewReadinessKey({...x,observedAt:now+15000,contactAt:now+10000}));
+ for(const change of [{enabled:false},{recurring:false},{contact:'stale'},{queued:1},{reviews:1},{attempts:{...x.attempts,used:24,nextAt:now+5000}},{readiness:{...x.readiness,queue_clear:false}}])
+  assert.notEqual(assignmentPreviewReadinessKey(x),assignmentPreviewReadinessKey({...x,...change}));
 });

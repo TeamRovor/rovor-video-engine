@@ -823,6 +823,12 @@ async function main(){
     assert(await evaluate(`return !!document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
     if(width===320){
       const before=canonicalSubmissions;
+      await waitFor(()=>evaluate('return document.querySelector("[data-assignment-preview]")?.textContent.includes("Review public HUD source")&&document.querySelector(".rw-assignment-preview [role=status]").textContent.includes("STOP is active")'),'actual reviewed task preview with STOP blocker');
+      await evaluate('document.querySelector("[data-assignment-preview]").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&!document.querySelector(".rw-assign-detail").hidden&&document.querySelector(".rw-assign-detail pre").textContent.includes("Review only the supplied public source")'),'task preview opens independently refreshed exact packet');
+      assert(await evaluate('return !document.querySelector(".rw-assign-consent input").checked&&[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Queue task").disabled'));
+      assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
       await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Assign a task").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("STOP is active")'),'Workforce direct reviewed chooser with actual STOP blocker');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);

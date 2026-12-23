@@ -8,7 +8,7 @@ import {mountLazyMedia} from './studio-media-loader.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions,ideaProjectFields} from './project-revisions.mjs';
-import {canonicalAssignmentEvidence,assignmentReadinessMessage} from './assignment-readiness.mjs';
+import {canonicalAssignmentEvidence,assignmentReadinessMessage,mountAssignmentPreview,matchingAssignmentPreview,assignmentPreviewReadinessKey} from './assignment-readiness.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export {workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl};
@@ -1383,7 +1383,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  workCard.append(workLedger,addWorkforceControls(),button(doc,'Assign a task',()=>openAssignment(),'rw-button rw-primary'),workReview);
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
- work.append(workCard,taskCard);
+ const assignmentDigest=async text=>Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
+ const assignmentPreview=mountAssignmentPreview({doc,win,make,button,group,read:readCanonicalAssignments,digest:assignmentDigest,
+  open:item=>openAssignment('',null,item),now,isActive:()=>current==='work',isDestroyed:()=>destroyed});
+ work.append(workCard,assignmentPreview.root,taskCard);
  const activity=views.get('activity'),activityCard=group(doc,'SOURCE EVIDENCE','Engineering activity','View the existing GitHub-backed revision history and task updates.');
  const recent=group(doc,'ACTIVITY','Latest workforce activity'),recentRows=make(doc,'div','rw-job-list');
  const recentMeta=make(doc,'p','rw-source');recent.append(recentMeta,recentRows,button(doc,'See all workforce activity',()=>navigate('activity')));
@@ -2053,7 +2056,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit,assignAddBatch);
  const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
  assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignBatch,assignReload,assignReview);root.append(assignDialog);
- let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='',assignProject=null;const reviewedBatch=new Map();
+ let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='',assignProject=null,assignPreferred=null;const reviewedBatch=new Map();
  function assignmentControls(){
   const projectValid=!assignProject||projectCurrent?.id===assignProject.id&&projectCurrent?.revision===assignProject.revision&&projectCurrent.stage!=='closed'&&!projectDirty&&!knowledgeDirty;
   const ready=!assignBusy&&assignModel?.ready===true&&latestLedger?.enabled===true&&projectValid;
@@ -2090,7 +2093,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   try{
    const value=await readCanonicalAssignments(ctl.signal,assignRole);
    if(assignRole&&value?.employee_filter!==assignRole)throw Error('assignment_role_unconfirmed');
-   const checked=await canonicalAssignmentEvidence(value,async text=>Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join(''));
+   const checked=await canonicalAssignmentEvidence(value,assignmentDigest);
    if(destroyed||assignCtrl!==ctl||!assignDialog.open)return;
    if(!checked)throw Error('assignment_packet_unconfirmed');
    assignModel=checked;
@@ -2102,6 +2105,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    }
    assignStatus.textContent=!eligibleItems.length?(assignRole?'No reviewed public assignments are currently available for '+assignRole+'.':'No new reviewed canonical tasks are available.'):
     checked.ready?(checked.batchLimit>=2?'Choose a task, or review up to '+checked.batchLimit+' tasks for a single approved batch.':'Choose an assignment to see its exact instructions.'):assignmentReadinessMessage(checked);
+   if(assignPreferred){
+    const selected=matchingAssignmentPreview(eligibleItems,assignPreferred);assignPreferred=null;
+    if(selected)selectAssignment(selected);
+    else assignStatus.textContent='That task changed or is no longer available. Review the current choices; no approval was carried over.';
+   }
   }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
  }
@@ -2181,9 +2189,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(err?.message==='canonical_assignment_source_changed'||err?.message==='canonical_assignment_candidate_changed')assignStatus.textContent='The task source changed. Reload and review each current task before starting.';else await recoverAssignmentReceipt(selected,project,submittedAt,ctl);}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
- function openAssignment(role='',project=null){
+ function openAssignment(role='',project=null,preferred=null){
   if(typeof readCanonicalAssignments!=='function'||typeof queueCanonicalAssignment!=='function'){win.location.assign('/workforce-review.html#canonical-assignment');return;}
-  if(assignDialog.open)return;assignRole=typeof role==='string'&&role.length<=50?role:'';
+  if(assignDialog.open)return;assignPreferred=preferred;assignRole=typeof role==='string'&&role.length<=50?role:'';
   assignProject=project&&projectId(project.id)&&Number.isSafeInteger(project.revision)&&project.revision>0&&typeof project.title==='string'?{...project}:null;
   assignTitle.textContent=assignProject?'Assign to project':assignRole?'Assign '+assignRole:'Assign a task';
   assignProjectNote.hidden=!assignProject;assignProjectNote.textContent=assignProject?'Project: '+assignProject.title+' · The link stays private; no project notes or context are sent to the model.':'';
@@ -2193,7 +2201,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  function closeAssignment(){
   if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;reviewedBatch.clear();assignBatchConsent.checked=false;paintReviewedBatch();selectAssignment(null);
-  if(assignDialog.open)assignDialog.close();assignProject=null;
+  if(assignDialog.open)assignDialog.close();assignProject=null;assignPreferred=null;
+  if(current==='work')void assignmentPreview.load();
   if(assignReturn?.isConnected)assignReturn.focus({preventScroll:true});assignReturn=null;
  }
  assignDialog.addEventListener('cancel',event=>{event.preventDefault();closeAssignment();});
@@ -2398,6 +2407,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='website'&&id!=='website')websiteLink.clear();
+  if(current==='work'&&id!=='work')assignmentPreview.clear();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
   if(current==='files'&&id!=='files'){ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
@@ -2409,6 +2419,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
   if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
+  if(id==='work')void assignmentPreview.load();
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){mediaTools.load();conceptStack=[null];void loadConcepts();}
@@ -2434,6 +2445,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+' · *includes uncertain jobs.':'No inferred job counts.'));
  }
  function updateLedger(ledger){
+  const recheckAssignments=current==='work'&&assignmentPreviewReadinessKey(latestLedger)!==assignmentPreviewReadinessKey(ledger);
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
@@ -2444,6 +2456,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
   reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;assignmentControls();paintControls();renderCapabilities();
+  if(recheckAssignments){assignmentPreview.clear();void assignmentPreview.load();}
  }
  function renderEngineering(){
   let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}
@@ -2508,6 +2521,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }
