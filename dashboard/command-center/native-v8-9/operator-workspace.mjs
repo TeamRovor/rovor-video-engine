@@ -37,8 +37,7 @@ export function runtimeEvidence(doc,now=Date.now()){
  return {observedAt:r.observed_at,uptime:r.uptime_seconds,rss:r.rss_bytes,heap:r.heap_used_bytes,cpu:r.cpu_millicores,
   interval:r.cpu_interval_ms,container:r.cgroup_memory_bytes,containerLimit:r.cgroup_limit_bytes};
 }
-/** A next action derived from authoritative evidence, not a dispatch toggle.
- *  The review desk remains the only owner control entry point. */
+/** A next action derived from authoritative evidence, not a dispatch toggle. */
 export function workforceNext(model){
  if(!model)return {title:'Check workforce',detail:'Private job state is unavailable. No activity is assumed.',action:'Open review desk'};
  if(model.running>0)return {title:'Work in flight',detail:'Check the active or uncertain job before making changes.',action:'Inspect job status'};
@@ -48,7 +47,7 @@ export function workforceNext(model){
   title:'Review queue full',detail:'Review a result to free capacity. No new recurring jobs can be claimed.',action:reviewAction};
  if(!model.enabled){
   if(model.readiness&&['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>model.readiness[k]))
-   return {title:'Ready for owner START',detail:'The owner can authorize recurring work in the review desk. Provider checks still apply.',action:'Open START / STOP'};
+   return {title:'Ready for owner START',detail:'Authorize bounded recurring work here or in the review desk. Provider checks still apply.',action:'Open START / STOP'};
   return {title:'Workforce paused',detail:'STOP is active. Open the review desk to check the remaining start requirements.',action:model.reviews>0?reviewAction:'Open START / STOP'};
  }
  if(model.recurring!==true)return {title:'Recurring work not confirmed',detail:'STOP is off, but a current recurring authorization is not confirmed.',action:'Open START / STOP'};
@@ -57,6 +56,14 @@ export function workforceNext(model){
  if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
  if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
  return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Create a task; free-route checks apply.',action:'Assign task',href:'/workforce-review.html#canonical-assignment'};
+}
+/** Match the authoritative owner endpoint and independent D1 readback. */
+export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
+ if(!workforceEvidence(check,now))return false;
+ if(action==='stop')return saved?.enabled===false&&check.enabled===false&&check.recurring_execution_authorized===false;
+ return action==='start'&&saved?.enabled===true&&saved.recurring_authorized===true&&check.enabled===true&&
+  check.recurring_execution_authorized===true&&Number.isSafeInteger(saved.expires_at)&&saved.expires_at>now&&
+  check.standing_plan?.expires_at===saved.expires_at;
 }
 // The same signed-in browser route catalog as Ask ROVOR. A model can be
 // selected, not presumed to have remaining quota or a successful inference.
@@ -418,7 +425,7 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -459,6 +466,56 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   const view=make(doc,'section','rw-view');view.dataset.viewSection=id;view.hidden=id!=='overview';views.set(id,view);content.append(view);
  }
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);
+ let controlsOwner=false,controlBusy=false,controlArmed=false,controlNote='',controlConfirmed=null,controlEpoch=0,controlCtl=null;
+ const controlSurfaces=[];
+ function addWorkforceControls(){
+  const box=make(doc,'div','rw-workforce-controls'),row=make(doc,'div','rw-workforce-action-row');
+  const start=button(doc,'Start workforce',()=>void changeWorkforce('start'),'rw-button rw-start-workforce');
+  const stop=button(doc,'STOP workforce',()=>void changeWorkforce('stop'),'rw-button rw-stop-workforce');
+  const cancel=button(doc,'Cancel',()=>{controlArmed=false;controlNote='';paintControls();});
+  const note=make(doc,'small','rw-control-note');note.setAttribute('role','status');
+  start.disabled=true;stop.disabled=true;cancel.hidden=true;row.append(start,stop,cancel);box.append(row,note);
+  box.hidden=typeof writeWorkforceControl!=='function'||typeof readWorkforceOwner!=='function';
+  controlSurfaces.push({box,start,stop,cancel,note});return box;
+ }
+ function canStartWorkforce(){
+  return controlsOwner&&latestLedger?.enabled===false&&Math.abs(now()-latestLedger.observedAt)<=300000&&latestLedger.readiness&&
+   ['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>latestLedger.readiness[k]===true);
+ }
+ function paintControls(){
+  const canStart=canStartWorkforce();
+  if(!canStart&&controlArmed){controlArmed=false;controlNote='';}
+  for(const {start,stop,cancel,note} of controlSurfaces){
+   start.hidden=latestLedger?.enabled===true;start.disabled=controlBusy||!canStart;
+   stop.hidden=latestLedger?.enabled===false;stop.disabled=controlBusy||!controlsOwner||latestLedger?.enabled!==true;
+   start.textContent=controlArmed?'Confirm seven-day authorization':'Start workforce';cancel.hidden=!controlArmed;cancel.disabled=controlBusy;
+   note.textContent=controlNote||(controlsOwner?
+    latestLedger?.enabled===true?'STOP prevents new claims; requests already submitted may finish.':
+    canStart?'Ready to authorize a seven-day bounded work window.':
+    'Start requires verified readiness. Open the review desk for details.':
+    'Existing owner access is required to change dispatch.');
+  }
+ }
+ async function changeWorkforce(action){
+  if(controlBusy||!controlsOwner||typeof writeWorkforceControl!=='function')return;
+  if(action==='start'){
+   if(!canStartWorkforce())return;
+   if(!controlArmed){controlArmed=true;controlNote='Authorize bounded public-source work for seven days? Free-route checks still apply.';paintControls();return;}
+  }else if(action!=='stop'||latestLedger?.enabled!==true)return;
+  controlBusy=true;controlArmed=false;controlConfirmed=null;controlEpoch++;controlNote='Saving private control…';paintControls();
+  controlCtl=new AbortController();const signal=controlCtl.signal,timer=win.setTimeout(()=>controlCtl?.abort(),12000);
+  try{
+   const saved=await writeWorkforceControl(action==='start'?{action,confirm:'authorize_7_day_discovery'}:{action},signal);
+   const check=await readWorkforce(signal);
+   if(destroyed)return;
+   if(!confirmedWorkforceControl(action,saved,check,now()))throw Error('readback_mismatch');
+   controlConfirmed=action==='start';controlNote=action==='stop'?'STOP confirmed · no new job claims.':'Authorized through '+time(saved.expires_at)+' · route and task checks apply.';
+   updateLedger(workforceEvidence(check,now()));renderRuntime(runtimeEvidence(check,now()));updateTimeline(workforceTimeline(check,now()));
+  }catch(error){
+   if(!destroyed){if(error?.message==='owner_access_required')controlsOwner=false;
+    controlNote='Control not confirmed. Refresh current state before trying again.';updateLedger(null);}
+  }finally{win.clearTimeout(timer);controlCtl=null;controlBusy=false;if(!destroyed){paintControls();void refresh();}}
+ }
  const overview=views.get('overview');
  const command=group(doc,'QUICK ACTIONS','Run your business','');
  command.classList.add('rw-command');const askMain=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary');
@@ -478,7 +535,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  const actionPanel=make(doc,'div','rw-priority'),head=make(doc,'div','rw-priority-copy');
  const statusPill=make(doc,'span','rw-priority-status','Checking status');statusPill.setAttribute('role','status');
  head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr','rw-button rw-alternative'));
- actionPanel.append(head,overviewLedger);attention.append(actionPanel);
+ head.append(addWorkforceControls());actionPanel.append(head,overviewLedger);attention.append(actionPanel);
  const mission=make(doc,'div','rw-mission');mission.append(attention,command);overview.append(mission);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
  const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Account limits verified'),readSuccess=metric(doc,'Hosted employee outputs');
@@ -1048,7 +1105,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
 
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
- workCard.append(workLedger,workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
+ workCard.append(workLedger,addWorkforceControls(),workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  work.append(workCard,taskCard);
@@ -1695,6 +1752,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+' · *includes uncertain jobs.':'No inferred job counts.'));
  }
  function updateLedger(ledger){
+  if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
   overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
@@ -1703,7 +1761,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   readContact.value.textContent=ledger?.contact==='fresh'?'Connected':ledger?.contact==='stale'?'Stale':ledger?.transport==='direct_gemini'?'Cloud':'Unknown';
   readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
-  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;assignmentControls();renderCapabilities();
+  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;assignmentControls();paintControls();renderCapabilities();
  }
  function renderEngineering(){
   let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}
@@ -1736,14 +1794,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  }
  async function refresh(){
   if(destroyed||pending||doc.hidden)return;
-  pending=new AbortController();const signal=pending.signal;
+  pending=new AbortController();const signal=pending.signal,epoch=controlEpoch;
   const timer=win.setTimeout(()=>pending?.abort(),10000);
   try{
    // Workforce controls must not wait for a slower usage catalog.
    await Promise.allSettled([
     Promise.resolve().then(()=>readWorkforce(signal)).then(
-     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));renderRuntime(runtimeEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
-     ()=>{if(!destroyed){updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
+     value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(workforceEvidence(value,now()));renderRuntime(runtimeEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
+     ()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
+    typeof readWorkforceOwner==='function'?Promise.resolve().then(()=>readWorkforceOwner(signal)).then(value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=value?.owner_authenticated===true;paintControls();}},()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=false;paintControls();}}):Promise.resolve(),
     Promise.resolve().then(()=>readHostedUsage(signal)).then(
      value=>{if(!destroyed)updateUsage(value);},
      ()=>{if(!destroyed)updateUsage(null);})
@@ -1756,6 +1815,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

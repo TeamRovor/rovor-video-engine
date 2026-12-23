@@ -495,3 +495,13 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-assign-consent input{width:20px;height:20px;flex:none;accent-color:#8bdcff}
 .rw-assign-dialog .rw-source{padding:0}.rw-assign-dialog .rw-source-excerpt{max-height:230px}
 @media(max-width:600px){.rw-assign-dialog{padding:14px}.rw-assign-list{grid-template-columns:minmax(0,1fr)}}
+
+/* Compact direct owner controls; independent of the review route. */
+.rw .rw-workforce-controls{width:100%;min-width:0;margin:8px 0;display:grid;gap:8px}
+.rw .rw-workforce-controls[hidden],.rw .rw-workforce-controls [hidden]{display:none!important}
+.rw .rw-workforce-action-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rw .rw-workforce-action-row .rw-button{min-height:44px;margin:0;padding:10px 15px;white-space:normal;text-align:center}
+.rw .rw-workforce-action-row .rw-stop-workforce{color:#ffb3b9;background:#391e27;border-color:#99515e;font-weight:650}
+.rw .rw-workforce-action-row .rw-start-workforce{color:#bcebdc;background:#17382f;border-color:#4d866f;font-weight:650}
+.rw .rw-workforce-action-row .rw-button:disabled{opacity:.55;cursor:not-allowed}
+.rw .rw-control-note{color:#9bb1c2;font-size:12px;line-height:1.55;max-width:44ch}
