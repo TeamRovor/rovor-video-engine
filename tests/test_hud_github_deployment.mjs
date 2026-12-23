@@ -283,6 +283,11 @@ test('Approved HUD main pushes auto-deploy only after safety checks, without exp
   assert.match(workflow, /github.event_name == 'push'/);
   assert.match(workflow, /github.event_name == 'workflow_dispatch'/);
   assert.match(workflow, /push:\s*\n\s*branches: \[main\]/);
+  for(const section of [workflow.split('  push:')[0],workflow.split('  push:')[1].split('  workflow_dispatch:')[0]]){
+    assert.match(section,/^      - 'coordination\/tasks\.json'$/m);
+    assert.match(section,/^      - 'coordination\/work-routing\.json'$/m);
+  }
+
   assert.match(workflow, /needs: safety-tests/);
   assert.match(workflow, /environment: rovor-hud-production/);
   assert.match(workflow, /concurrency:/);
