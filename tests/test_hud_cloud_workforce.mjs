@@ -874,6 +874,10 @@ test('Spotlight searches actual historical metadata beyond recent activity, late
  assert.equal(response.knowledge.items[0].project_id,id);assert.equal(response.knowledge.items[0].project_title,'Renamed');
  assert(!JSON.stringify(response).includes('SECRET KNOWLEDGE'));assert(!JSON.stringify(response).includes('Spotlight fixture removed'));
  assert.equal(workspaceSearch({...response,knowledge:{items:[{...response.knowledge.items[0],body:'PRIVATE'}],more:false}},probe,stamp),null);
+ const {knowledge:_,...legacy}=response;const legacyResult=workspaceSearch(legacy,probe,stamp);
+ assert.equal(legacyResult.knowledge_available,false);assert.deepEqual(legacyResult.knowledge.items,[]);assert.equal(legacyResult.jobs.items[0].id,'gc-spot-000');
+ assert.equal(workspaceSearch({...response,knowledge:null},probe,stamp),null);
+
  assert(!JSON.stringify(response).includes('SECRET PRIVATE PROMPT'));assert(!JSON.stringify(response).includes('PRIVATE PROJECT BODY'));assert(!JSON.stringify(response).includes('Private deliverable content'));
  const models=await(await read('?q=spotlight-fixture')).json();assert.equal(models.models.items[0].model,'gr/spotlight-fixture');assert.equal(models.models.items[0].source,'catalog');assert.equal(models.model_observed_at,stamp);
  const employee=await(await read('?q=Mike')).json();assert.equal(employee.jobs.items.length,8);assert.equal(employee.jobs.more,true);assert.equal(employee.employees.items[0].recorded_jobs,62);

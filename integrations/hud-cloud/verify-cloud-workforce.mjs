@@ -3,7 +3,7 @@
 // No model calls, task submissions, STOP changes or review decisions.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {workforceTimeline,artifactPage,projectIndex,conceptPage,workspaceSearch} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {workforceTimeline,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
 export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false}={}){
@@ -196,9 +196,19 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  if(verifySearch){
   const q=searchKnownId||'ROVOR',resource='/api/hud/search?'+new URLSearchParams({q});
   const anon=await request(resource,false);if(anon.status!==401)throw Error('anonymous_workspace_search_exposed');await anon.body?.cancel().catch(()=>{});
-  const privateSearch=await request(resource,true);if(privateSearch.status!==200)throw Error('private_workspace_search_unavailable');
-  const raw=await privateSearch.text();if(raw.length>50000)throw Error('workspace_search_too_large');
-  const verified=workspaceSearch(JSON.parse(raw),q,now+Math.max(0,Date.now()-startedWall));if(!verified)throw Error('private_workspace_search_invalid');
+  let verified=null,issue='envelope';
+  for(let attempt=0;attempt<3;attempt++){
+   const privateSearch=await request(resource,true);if(privateSearch.status!==200)throw Error('private_workspace_search_unavailable');
+   const raw=await privateSearch.text();if(raw.length>50000)throw Error('workspace_search_too_large');
+   const parsed=JSON.parse(raw),at=now+Math.max(0,Date.now()-startedWall);
+   issue=workspaceSearchIssue(parsed,q,at);
+   if(issue===null){verified=workspaceSearch(parsed,q,at);break;}
+   // During an atomic release, edge propagation may briefly serve the previous
+   // search envelope. Retry only this explicit, non-mutating compatibility case.
+   if(issue!=='knowledge_missing'||attempt===2)break;
+   await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));
+  }
+  if(!verified)throw Error('private_workspace_search_invalid_'+issue);
   workspaceSearchVerified=true;workspaceSearchKnownJob=searchKnownId===null?null:verified.jobs.items.some(x=>x.id===searchKnownId);
   if(workspaceSearchKnownJob===false)throw Error('known_saved_job_not_found');
  }
