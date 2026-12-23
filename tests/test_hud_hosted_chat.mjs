@@ -220,7 +220,7 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  // Filter the reviewed roster before the global cap; a busy earlier role
  // must not starve another role's valid task from its native task picker.
  const filtered=await req('GET',{Cookie:cookie},{},'?employee=Gus');assert.equal(filtered.status,200);
- const gus=await filtered.json();assert.equal(gus.employee_filter,'Gus');assert.deepEqual(gus.candidates.map(x=>x.task_id),['new-gus-check']);
+ const gus=await filtered.json();assert.equal(gus.employee_filter,'Gus');assert.deepEqual(gus.candidates.map(x=>x.task_id),['new-gus-check']);assert.equal(reads,2,'same reviewed commit preview avoids repeat public source requests');
  for(const query of ['?employee=Unknown','?employee=Gus&employee=Hank','?employee=Gus&prompt=private'])assert.equal((await req('GET',{Cookie:cookie},{},query)).status,400);
  assert.equal((await req('GET',{Authorization:'Bearer '+reader},{},'?employee=Gus')).status,403);
  const body=x=>({confirm:'queue_one_public_canonical_assignment',task_id:x.task_id,revision:x.revision,source_commit:x.source_commit,packet_sha256:x.packet_sha256});
@@ -228,7 +228,7 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},a,'?employee=Hank')).status,400);
  for(const x of [{...a,confirm:undefined},{...a,prompt:'secret'},{...a,revision:'v1'}])assert.equal((await req('POST',{Cookie:cookie,Origin:origin},x)).status,400);
  assert.equal((await req('POST',{Cookie:cookie,Origin:'https://untrusted.invalid'},a)).status,403);
- assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,source_commit:'c'.repeat(40)})).status,409);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,source_commit:'c'.repeat(40)})).status,409);assert.equal(reads,4,'write path rereads exact public source rather than preview cache');
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,packet_sha256:'f'.repeat(64)})).status,409);
  // The optional private project is only a D1 link. Its title, objective,
  // notes and identifier must not enter the actual public model packet.
@@ -371,4 +371,15 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  add.run('gc-mismatch','task-2','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-mismatch','b'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'mismatch-fixture');
  doc=await(await req(null,login,NOW+1)).json();assert.equal(by('openrouter').output_count_30d,1);assert.equal(by('openrouter').last_output_at,NOW-1000);
  assert.equal(by('mistral').output_count_30d,0);assert.equal(by('mistral').last_output_at,null);assert(!JSON.stringify(doc).includes('gc-proof'));assert(!JSON.stringify(doc).includes('Private prompt'));
+});
+
+test('public canonical preview caches only resolved matching commit for a bounded interval; writes remain uncached',async()=>{
+ const {readCanonicalPreviewSource}=await import('../integrations/hud-cloud/owner-canonical-assignment.mjs');
+ let clock=1,reads=0,fail=false;const A='d'.repeat(40),B='e'.repeat(40);
+ const send=async(url,init)=>{reads++;assert.equal(init.redirect,'manual');if(fail)return new Response(null,{status:503});return Response.json(url.endsWith('tasks.json')?{tasks:[{id:'public'}]}:{tasks:{public:{requires:[]}}});};
+ const first=await readCanonicalPreviewSource(A,send,()=>clock);first.tasks.tasks[0].id='changed';
+ assert.equal((await readCanonicalPreviewSource(A,send,()=>clock)).tasks.tasks[0].id,'public');assert.equal(reads,2);
+ clock+=45000;fail=true;await assert.rejects(()=>readCanonicalPreviewSource(A,send,()=>clock),/source_unavailable/);
+ fail=false;await readCanonicalPreviewSource(B,send,()=>clock);assert.equal(reads,6);
+ await readCanonicalPreviewSource(A,send,()=>clock);assert.equal(reads,8,'different commit cannot reuse earlier source');
 });

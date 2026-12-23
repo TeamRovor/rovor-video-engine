@@ -9,12 +9,25 @@ const SHA=/^[a-f0-9]{40}$/,HASH=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/
 const ret=(status,body)=>({status,body});
 const EMPLOYEES=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 const digest=async job=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit])))),v=>v.toString(16).padStart(2,'0')).join('');
-async function pinnedQueue(env,request,send){
+// Cache resolved public immutable source for preview only. Never retain a
+// cross-request fetch promise, owner readiness, selection or write authority.
+let previewSource=null;
+export async function readCanonicalPreviewSource(commit,send=fetch,clock=Date.now){
+ const at=clock();
+ if(previewSource?.commit===commit&&previewSource.send===send&&at>=previewSource.at&&at-previewSource.at<45000)
+  return structuredClone(previewSource.documents);
+ const documents=await fetchCanonicalQueue(commit,send);
+ if(!Array.isArray(documents.tasks?.tasks)||!documents.routing?.tasks||typeof documents.routing.tasks!=='object'||Array.isArray(documents.routing.tasks))
+  throw Error('canonical_queue_invalid');
+ previewSource={commit,send,at:clock(),documents:structuredClone(documents)};
+ return documents;
+}
+async function pinnedQueue(env,request,send,previewOnly=false){
  const source=await getRepoSource(env,request,'coordination/TASK-INTAKE.md');
  const commit=source.body?.commit;
  if(source.status!==200||source.body?.source!=='reviewed_github_checkout'||!SHA.test(commit||''))
   throw Error('reviewed_source_unavailable');
- const docs=await fetchCanonicalQueue(commit,send);
+ const docs=await (previewOnly?readCanonicalPreviewSource(commit,send):fetchCanonicalQueue(commit,send));
  return {...docs,commit};
 }
 async function capacity(env,now){
@@ -35,17 +48,25 @@ export async function listOwnerCanonicalAssignments(env,request,now,send=fetch,e
  if(employee!==null&&!EMPLOYEES.has(employee))return ret(400,{error:'invalid_employee_filter'});
  const started=Date.now();
  try{
-  const {tasks,routing,commit}=await pinnedQueue(env,request,send);
+  const {tasks,routing,commit}=await pinnedQueue(env,request,send,true);
   if(!Array.isArray(tasks?.tasks))throw Error('canonical_queue_invalid');
-  const candidates=[];
+  const candidates=[],planned=[];
   // Expose only reviewed public, currently unapproved v2+ packets compatible
   // with the exact existing cloud planner, never a raw task list or private data.
   for(const t of tasks.tasks.filter(t=>t?.status==='active'&&t.cloud_inference?.approved_for_cloud===false&&
     t.cloud_inference.data_class==='public_repository'&&REV.test(t.cloud_inference.revision||'')&&
     (employee===null||t.cloud_inference.employee===employee)).slice(0,20)){
    let job;try{job=await planOwnerSelectedJob(tasks,routing,commit,t.id,t.cloud_inference.revision);}catch{continue;}
-   if(await env.DB.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first())continue;
-   candidates.push(await preview(job,t.cloud_inference.revision));if(candidates.length>=8)break;
+   planned.push({job,revision:t.cloud_inference.revision});
+  }
+  // One bounded fresh D1 lookup instead of a network round-trip per candidate.
+  // The preview source may be cached, but existing job identity never is.
+  const ids=planned.map(x=>x.job.id);
+  if(ids.length){
+   const {results}=await env.DB.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id IN ('+ids.map(()=>'?').join(',')+')').bind(...ids).all();
+   if(!Array.isArray(results)||results.some(r=>!ids.includes(r?.id)))throw Error('assignment_job_readback_invalid');
+   const existing=new Set(results.map(r=>r.id));
+   for(const {job,revision} of planned){if(existing.has(job.id))continue;candidates.push(await preview(job,revision));if(candidates.length>=8)break;}
   }
   const available=await capacity(env,now+Math.max(0,Date.now()-started));
   return ret(200,{source:'pinned_public_owner_assignments',source_commit:commit,ready:available>0,batch_limit:available,
