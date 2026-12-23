@@ -1,3 +1,4 @@
+import {walterVerdict} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
@@ -257,7 +258,7 @@ export async function finishHosted(env,body,now=Date.now()){
     body.cost_usd!==0||typeof body.request_id!=='string'||! /^[a-zA-Z0-9._:-]{1,160}$/.test(body.request_id)||
     typeof body.output!=='string'||!body.output.trim()||body.output.length>12000)return value(400,{error:'invalid_exact_receipt'});
   const digest=await hash(body.output);
-  const error=c.job_id.startsWith('wr-')?(/^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(body.output.trim())?'walter_accepted':'walter_escalated'):null;
+  const error=c.job_id.startsWith('wr-')?walterVerdict(body.output):null;
   // The lease may rotate while the output is being hashed or reviewed.
   // Tie the actual state change and receipt to the exact authorized attempt,
   // not merely to a still-running job with the same ID.

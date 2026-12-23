@@ -1,3 +1,4 @@
+import {walterVerdict} from './walter-review-format.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
 // can be queued. Native cron never merges, deploys, executes code, or retries.
@@ -173,9 +174,11 @@ export async function githubPatchStatus(env){
   verifiedAt!==null?'write_scope_verified_at_deployment':
   'configuration_complete_write_scope_unverified';
  try{
-  const rows=await env.DB.prepare(`SELECT job_id,output_sha256,base_commit,path,branch,authorized_at,
-   expires_at,started_at,finished_at,state,error_code,commit_sha,pr_number
-   FROM hud_github_patch_jobs ORDER BY authorized_at DESC LIMIT 30`).bind().all();
+  const rows=await env.DB.prepare(`SELECT p.job_id,p.output_sha256,p.base_commit,p.path,p.branch,p.authorized_at,
+   p.expires_at,p.started_at,p.finished_at,p.state,p.error_code,p.commit_sha,p.pr_number,
+   r.commit_sha AS applied_commit,r.observed_at AS applied_at
+   FROM hud_github_patch_jobs p LEFT JOIN hud_github_patch_applied_sources r ON r.job_id=p.job_id AND r.output_sha256=p.output_sha256
+   ORDER BY p.authorized_at DESC LIMIT 30`).bind().all();
   return {source:'rovor_independent_github_patch',configured:cfg.configured,readiness,
    write_scope_verified_at:verifiedAt,
    allowed_paths:cfg.configured?pathPolicy(env):[],items:rows.results||[],
@@ -294,7 +297,7 @@ export async function queueHudChatEdit(env,body,now,send,session){
 export async function hudChatEditStatus(env,id,session){
  if(!ID.test(id||'')||!DIGEST.test(session||''))return result(400,{error:'invalid_hud_edit_reference'});
  const row=await env.DB.prepare(`SELECT j.id,j.state,j.error_code,j.human_review,j.actual_model,j.finished_at,a.cancelled_at,
-  COALESCE(p.state,CASE WHEN r.job_id IS NOT NULL THEN 'applied_in_main' END) AS patch_state,r.commit_sha AS applied_commit,p.pr_number,p.error_code AS patch_error,w.state AS review_state,w.error_code AS review_result
+  CASE WHEN r.job_id IS NOT NULL THEN 'applied_in_main' ELSE p.state END AS patch_state,r.commit_sha AS applied_commit,p.pr_number,p.error_code AS patch_error,w.state AS review_state,w.error_code AS review_result
   FROM hud_github_patch_chat_edits a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   LEFT JOIN hud_github_patch_applied_sources r ON r.job_id=j.id AND r.output_sha256=j.output_sha256
   LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id
@@ -715,7 +718,7 @@ async function acceptedCuratedCss(env,job){
  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
  WHERE j.id=? AND j.output_sha256=? AND j.employee='Mike' AND w.employee='Walter'
  AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'`).bind(c.path,job.id,job.output_sha256).first();
- if(!row||!row.output.startsWith('ACCEPT')||await digest(row.output)!==row.output_sha256)return false;
+ if(!row||walterVerdict(row.output)!=='walter_accepted'||await digest(row.output)!==row.output_sha256)return false;
  // The additional safe CSS replacement can auto-queue a draft only when
  // this precise objective was actually authorized with the exact source.
  if(chatAccepted){
@@ -891,6 +894,27 @@ export async function maintainStandingHeaderApplied(env,now,send=fetch){
   .bind(scope.base_commit,scope.blob_sha,now,row.id,row.output_sha256).run();
 }
 
+// Read-only GitHub PR proof: the existing application-created commit must
+// be the PR head or its ancestor, and the recorded merge commit must be on
+// current main. A trusted engineer can add QA commits without erasing the
+// model commit's provenance. Exact full-file replacement is verified separately.
+async function mergedScopedPatch(env,row,scope,now,send){
+ if(!Number.isSafeInteger(row.pr_number)||row.pr_number<1||!SHA.test(row.patch_commit||'')||
+  typeof row.patch_branch!=='string'||!/^rovor\/patch-[a-f0-9]{24}$/.test(row.patch_branch))return false;
+ const token=await mintGithubReadToken(env,now,send),api=client(token,send);
+ const pr=await api('/pulls/'+row.pr_number);
+ if(pr.number!==row.pr_number||pr.merged!==true||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO||
+  pr.head?.ref!==row.patch_branch||pr.head?.repo?.full_name!==REPO||!SHA.test(pr.head?.sha||'')||!SHA.test(pr.merge_commit_sha||''))return false;
+ const ancestor=async(from,to)=>{
+  if(from===to)return true;
+  const compare=await api('/compare/'+from+'...'+to+'?per_page=1');
+  return compare.status==='ahead'&&compare.base_commit?.sha===from&&compare.merge_base_commit?.sha===from;
+ };
+ if(!await ancestor(row.patch_commit,pr.head.sha)||!await ancestor(pr.merge_commit_sha,scope.base_commit))return false;
+ const ref=await api('/git/ref/heads/main');
+ return ref.object?.sha===scope.base_commit;
+}
+
 // Independent engineering can release an exact validated public CSS change
 // even when a model reviewer escalated it. Observe the exact source already
 // on main, preserving Walter's original escalation and human_review. This
@@ -904,16 +928,17 @@ export async function maintainStandingFootnoteApplied(env,now,send=fetch){
 async function maintainStandingScopedApplied(env,now,send,{objective,issue,approved}){
  const db=env.DB;
  if(!ready(env)||!pathPolicy(env).includes(MOBILE)||!await gate(db))return;
- const row=await db.prepare(`SELECT j.id,j.source_commit,j.output,j.output_sha256,j.prompt,s.path,s.blob_sha,s.snippet,s.snippet_sha256,s.start_line,s.end_line
+ const row=await db.prepare(`SELECT j.id,j.source_commit,j.output,j.output_sha256,j.prompt,s.path,s.blob_sha,s.snippet,s.snippet_sha256,s.start_line,s.end_line,w.error_code AS recorded_walter,p.pr_number,p.branch AS patch_branch,p.commit_sha AS patch_commit
   FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
   JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
   JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.employee='Walter'
   JOIN hud_hosted_workforce_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256 AND wu.cost_usd=0
+  LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
   WHERE j.employee='Mike' AND j.kind='code_review' AND j.state='needs_review' AND j.human_review='not_recorded'
   AND s.path=? AND instr(j.prompt,?)>0 AND u.tokens_input>0 AND u.tokens_output>0
-  AND w.state='needs_review' AND w.error_code='walter_escalated' AND wu.tokens_input>0 AND wu.tokens_output>0
+  AND w.state='needs_review' AND w.error_code IN ('walter_escalated','walter_accepted') AND wu.tokens_input>0 AND wu.tokens_output>0
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id)
-  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND (p.job_id IS NULL OR (p.state='opened' AND w.error_code='walter_accepted' AND p.pr_number>0))
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources r WHERE r.job_id=j.id)
   ORDER BY s.authorized_at LIMIT 1`).bind(MOBILE,objective).first();
@@ -925,18 +950,21 @@ async function maintainStandingScopedApplied(env,now,send,{objective,issue,appro
  if(row.snippet.split(before).length!==2)return;
  const scope=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true});
  if(scope.blob_sha===row.blob_sha||scope.snippet!==row.snippet.replace(before,after)||!await exactAppliedReplacement(env,row,scope,before,after,now,send))return;
+ if(row.pr_number!==null&&!await mergedScopedPatch(env,row,scope,now,send))return;
  await db.prepare(`INSERT OR IGNORE INTO hud_github_patch_applied_sources(job_id,output_sha256,commit_sha,blob_sha,observed_at)
   SELECT j.id,j.output_sha256,?,?,? FROM hud_cloud_workforce_jobs j
   JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
   JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.employee='Walter'
   JOIN hud_hosted_workforce_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256 AND wu.cost_usd=0
   WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review='not_recorded'
-  AND w.state='needs_review' AND w.error_code='walter_escalated' AND wu.tokens_input>0 AND wu.tokens_output>0
+  AND w.state='needs_review' AND w.error_code=? AND wu.tokens_input>0 AND wu.tokens_output>0
   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id)
-  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND ((? IS NULL AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)) OR
+   EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id AND p.output_sha256=j.output_sha256 AND p.state='opened'
+    AND p.pr_number=? AND p.branch=? AND p.commit_sha=?))
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources r WHERE r.job_id=j.id)`)
-  .bind(scope.base_commit,scope.blob_sha,now,row.id,row.output_sha256).run();
+  .bind(scope.base_commit,scope.blob_sha,now,row.id,row.output_sha256,row.recorded_walter,row.pr_number,row.pr_number,row.patch_branch,row.patch_commit).run();
 }
 
 // Recover a missing second reviewer without replaying Mike or writing GitHub.
