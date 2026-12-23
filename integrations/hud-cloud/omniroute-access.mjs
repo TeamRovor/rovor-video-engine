@@ -164,7 +164,23 @@ export async function requestCounts(request,db,owner,now,send=fetch){
  if(await refreshCounts(db,row.origin,now,send))return Response.redirect(url.origin+'/usage?view=cloud',303);
  return screen(503,'<p>The cloud reading could not refresh. Your saved totals are intact.</p><a href="/usage?view=cloud">Last cloud reading</a>');
 }
-const USAGE_INTERVAL=10*60_000,USAGE_FRESH=9*60_000,USAGE_BACKOFF=20*60_000;
+const USAGE_ACTIVE_INTERVAL=10*60_000,USAGE_ACTIVE_FRESH=9*60_000,
+ USAGE_IDLE_INTERVAL=30*60_000,USAGE_IDLE_FRESH=29*60_000,USAGE_BACKOFF=20*60_000;
+// Only actual completed hosted inference after the last saved reading can
+// accelerate the idle cadence. A model catalog, heartbeat, failed request or
+// permanently queued job is not activity and cannot keep the gateway awake.
+async function hasNewHostedUsage(db,now){
+ const row=await db.prepare(`SELECT
+  EXISTS(SELECT 1 FROM hud_hosted_workforce_usage
+   WHERE recorded_at>COALESCE((SELECT observed_at FROM hud_omni_hosted WHERE id=1),0)
+   AND recorded_at<=?) OR
+  EXISTS(SELECT 1 FROM hud_hosted_chat_jobs
+   WHERE state='complete' AND cost_usd=0 AND tokens_input>0 AND tokens_output>0
+   AND provider IS NOT NULL AND actual_model IS NOT NULL AND output_sha256 IS NOT NULL AND request_id IS NOT NULL
+   AND finished_at>COALESCE((SELECT observed_at FROM hud_omni_hosted WHERE id=1),0)
+   AND finished_at<=?) AS pending_usage`).bind(now,now).first();
+ return row?.pending_usage===1;
+}
 // No new timer or HTTP endpoint. A single atomic lease in the existing 5-min
 // cron prevents duplicate refreshes; STOP and a healthy registered destination
 // are checked before issuing a ticket. A failed/uncertain read backs off and
@@ -172,20 +188,26 @@ const USAGE_INTERVAL=10*60_000,USAGE_FRESH=9*60_000,USAGE_BACKOFF=20*60_000;
 export async function scheduledHostedUsage(db,now,send=fetch){
  const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
  if(!trusted(row?.origin))return {state:'unregistered'};
+ const newUsage=await hasNewHostedUsage(db,now);
  const claim=await db.prepare(`INSERT INTO hud_omni_usage_refresh(id,attempted_at,next_attempt_at)
  SELECT 1,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
  AND EXISTS(SELECT 1 FROM hud_omni_console WHERE id=1 AND origin=?)
  AND NOT EXISTS(SELECT 1 FROM hud_omni_hosted WHERE id=1 AND observed_at>=?)
  ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at,next_attempt_at=excluded.next_attempt_at
- WHERE hud_omni_usage_refresh.next_attempt_at<=excluded.attempted_at`)
- .bind(now,now+USAGE_BACKOFF,row.origin,now-USAGE_FRESH).run();
+ WHERE hud_omni_usage_refresh.next_attempt_at<=excluded.attempted_at
+ OR (?=1 AND hud_omni_usage_refresh.next_attempt_at=hud_omni_usage_refresh.attempted_at+?
+    AND hud_omni_usage_refresh.attempted_at<=excluded.attempted_at-?)`)
+ .bind(now,now+USAGE_BACKOFF,row.origin,now-(newUsage?USAGE_ACTIVE_FRESH:USAGE_IDLE_FRESH),
+    Number(newUsage),USAGE_IDLE_INTERVAL,USAGE_ACTIVE_INTERVAL).run();
  if(claim.meta?.changes!==1)return {state:'not_due'};
  const accepted=await refreshCounts(db,row.origin,now,send);
  // The gateway may report success without a newly persisted reading (for
  // example, a concurrent manual refresh). Require actual recent D1 evidence.
  const current=await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first();
  const verified=accepted&&Number.isSafeInteger(current?.observed_at)&&current.observed_at>=now-60000&&current.observed_at<=now+60000;
- if(verified)await db.prepare('UPDATE hud_omni_usage_refresh SET next_attempt_at=? WHERE id=1 AND attempted_at=?').bind(now+USAGE_INTERVAL,now).run();
+ // A verified success grants the longer idle window. Only a new completed
+ // receipt can shorten it; the distinct 20-minute failure lease never can.
+ if(verified)await db.prepare('UPDATE hud_omni_usage_refresh SET next_attempt_at=? WHERE id=1 AND attempted_at=?').bind(now+USAGE_IDLE_INTERVAL,now).run();
  return {state:verified?'refreshed':'unconfirmed'};
 }
 const buckets={groq:{requests_per_day:'requests per day',tokens_per_minute:'tokens per minute'},
