@@ -76,3 +76,32 @@ export function discoverCandidates({runs=[],successes=[],issues=[],pulls=[]},now
    if(!old||item.priority>old.priority)dedup.set(item.key,item);}
  return [...dedup.values()].sort((a,b)=>b.priority-a.priority||a.key.localeCompare(b.key));
 }
+
+// The repository-wide success page can omit the latest run of a quiet
+// workflow. Verify the specific failure before spending a shared D1 slot.
+// Check at most three distinct push workflows. Manual dispatches have
+// independent inputs and must not be deduplicated across runs.
+export async function currentDiscoveryCandidates(data,now,seen,check){
+ const choices=discoverCandidates(data,now),out=[],checked=new Set();
+ const runs=new Map(data.runs.slice(0,50).map(r=>[String(r?.id),r]));
+ for(const item of choices){
+  if(seen.has(item.key))continue;
+  if(item.key.startsWith('run-')){
+   const run=runs.get(item.key.slice(4));
+   if(run?.event==='push'){
+    const workflow=run.workflow_id;
+    if(!safeInteger(workflow)||checked.has(workflow)||checked.size>=3)continue;
+    // Never fall back to an older failed push when the newest was seen.
+    if(data.runs.slice(0,50).some(r=>r?.event==='push'&&r.head_branch==='main'&&
+       r.workflow_id===workflow&&r.conclusion==='failure'&&
+       (Date.parse(r.created_at)>Date.parse(run.created_at)||
+        (r.created_at===run.created_at&&r.id>run.id))))continue;
+    checked.add(workflow);
+    try{if((await check(item.key))?.state!=='check_failed')continue;}
+    catch{continue;}
+   }
+  }
+  out.push(item);
+ }
+ return out;
+}

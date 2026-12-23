@@ -1,7 +1,7 @@
 // Existing native Cloudflare clock -> private D1 inbox. No Actions runner,
 // ChatGPT task, local Mac, model call, or new cron is needed for discovery.
-import {githubAppConfigured,mintGithubReadToken,readGithubDiscovery} from './github-app.mjs';
-import {discoverCandidates} from './discovery-candidates.mjs';
+import {githubAppConfigured,mintGithubReadToken,readGithubDiscovery,readGithubReviewEvidence} from './github-app.mjs';
+import {currentDiscoveryCandidates} from './discovery-candidates.mjs';
 import {recordRepoCatchup} from './repo-catchup.mjs';
 import {submitDiscovery,discoveryStatus,DAILY_AUTOMATED_LIMIT} from './discovery-inbox.mjs';
 const HOUR=3600000;
@@ -40,7 +40,10 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
    // The read-only catch-up is metadata-only and never blocks discovery.
    if(!await stopped(db,Math.max(now,Date.now())))await recordRepoCatchup(db,token,data,now,send);
    const seen=new Set(record.body.recent_keys);
-   const picks=draftBudgetReached?[]:discoverCandidates(data,now).filter(x=>!seen.has(x.key)).slice(0,6);
+   const picks=draftBudgetReached?[]:(await currentDiscoveryCandidates(data,now,seen,async key=>{
+    if(await stopped(db,Math.max(now,Date.now())))return null;
+    return readGithubReviewEvidence(token,key,send,now);
+   })).slice(0,6);
    state=draftBudgetReached?'daily_draft_budget_reached':'no_new_evidence_backed_work';
    for(const pick of picks){
     if(await stopped(db,Math.max(now,Date.now()))){state='stopped';break;}

@@ -5,7 +5,7 @@ import {discoverCandidates,runDiscovery,MAX_AUTOMATED_DRAFTS_PER_UTC_DAY,MAX_DUP
 const NOW=Date.parse('2026-11-09T12:00:00Z'),HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const env={GITHUB_TOKEN:'ghs_'+ 'a'.repeat(40),ROVOR_HUD_WRITER_TOKEN:'w'.repeat(48),ROVOR_HUD_DEPLOY_ORIGIN:HUD};
 const recent=new Date(NOW-3600000).toISOString(),old=new Date(NOW-40*86400000).toISOString();
-const runs=[{id:987654,head_branch:'main',event:'push',conclusion:'failure',created_at:recent,name:'Private HUD CI'}];
+const runs=[{id:987654,workflow_id:77,status:'completed',head_branch:'main',event:'push',conclusion:'failure',created_at:recent,name:'Private HUD CI'}];
 const issues=[{number:42,state:'open',labels:[{name:'security'}],updated_at:recent,assignees:[]},{number:43,state:'open',labels:[{name:'bug'}],updated_at:recent,assignees:[]}];
 const pulls=[{number:123,draft:false,state:'open',assignees:[],updated_at:old}];
 function fake({keys=[],today=0,runSet=runs,issueSet=issues,pullSet=pulls,duplicateFirst=false,duplicateAll=false}={}){
@@ -15,6 +15,8 @@ function fake({keys=[],today=0,runSet=runs,issueSet=issues,pullSet=pulls,duplica
    if(url.startsWith('https://api.github.com')){
      assert.equal(options.headers.Authorization,'Bearer '+env.GITHUB_TOKEN);
      assert.equal(options.method,'GET');
+     if(url.endsWith('/actions/runs/987654'))return Response.json(runs[0]);
+     if(url.includes('/actions/workflows/77/'))return Response.json({workflow_runs:runs});
      if(url.includes('/actions/runs'))return Response.json({workflow_runs:url.includes('status=success')?[]:runSet});
      if(url.includes('/issues'))return Response.json(issueSet);
      if(url.includes('/pulls'))return Response.json(pullSet);
@@ -79,7 +81,7 @@ test('read-only GitHub evidence saves one owner-review-only D1 draft, not infere
  assert.deepEqual(r,{state:'owner_review_draft_queued',queued:true,kind:'run',priority:95,
    model_call_started:false,execution_authorized:false,mac_required:false});
  assert.equal(f.posts.length,1);assert.equal(f.posts[0].key,'run-987654');
- assert.equal(f.calls.filter(x=>x.url.startsWith('https://api.github.com')).length,4);
+ assert.equal(f.calls.filter(x=>x.url.startsWith('https://api.github.com')).length,6);
  assert.equal(f.calls.filter(x=>x.options.method==='POST').length,1);
  assert(f.calls.every(x=>!x.url.includes('/chat')&&!x.url.includes('/models')));
 });
@@ -134,6 +136,7 @@ test('GitHub list requests remain below parser capacity even when real 40/50-ite
  const f=fake();
  const send=async(url,options)=>{
    if(url.startsWith('https://api.github.com')){
+     if(url.endsWith('/actions/runs/987654'))return f.send(url,options);
      const parsed=new URL(url);
      const requested=Number(parsed.searchParams.get('per_page'));
      assert.equal(requested,DISCOVERY_PER_PAGE);
@@ -146,7 +149,7 @@ test('GitHub list requests remain below parser capacity even when real 40/50-ite
  const result=await runDiscovery({env,send,now:NOW});
  assert.equal(result.state,'owner_review_draft_queued');
  assert.equal(result.queued,true);
- assert.equal(f.calls.filter(v=>v.url.startsWith('https://api.github.com')).length,4);
+ assert.equal(f.calls.filter(v=>v.url.startsWith('https://api.github.com')).length,6);
  assert.equal(f.posts.length,1);
 });
 
@@ -173,4 +176,21 @@ test('only later automatic success on the same workflow suppresses old failure w
  assert.equal(discoverCandidates({runs:[failed],successes:[{...later,workflow_id:124}]},NOW).length,1);
  assert.equal(discoverCandidates({runs:[{...failed,event:'workflow_dispatch'}],successes:[later]},NOW).length,1);
  assert.equal(discoverCandidates({runs:[failed],successes:[{...later,created_at:old}]},NOW).length,1);
+});
+
+test('a superseded push outside the global success page leaves the slot for an actual issue',async()=>{
+ for(const mode of ['success','failure','unavailable']){
+  const f=fake();
+  const send=(url,opts)=>url.includes('/actions/workflows/77/')?
+   mode==='unavailable'?Response.json({},{status:503}):Response.json({workflow_runs:[
+    {...runs[0],id:987655,created_at:new Date(NOW-1000).toISOString(),conclusion:mode}]}):f.send(url,opts);
+  await runDiscovery({env,send,now:NOW});
+  assert.deepEqual(f.posts.map(p=>p.key),['issue-42']);
+ }
+});
+test('manual failures retain independent inputs and a seen latest push does not reopen old failures',async()=>{
+ const f=fake({keys:['run-987654'],runSet:[runs[0],{...runs[0],id:123,created_at:new Date(NOW-7200000).toISOString()},
+  {...runs[0],event:'workflow_dispatch',id:222}]});
+ await runDiscovery({env,send:f.send,now:NOW});
+ assert.deepEqual(f.posts.map(p=>p.key),['run-222']);
 });

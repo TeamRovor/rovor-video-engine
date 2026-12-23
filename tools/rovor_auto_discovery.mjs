@@ -4,7 +4,8 @@
 // worker's task, push code, review its own output or merge into main.
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
-import {discoverCandidates} from '../integrations/hud-cloud/discovery-candidates.mjs';
+import {readGithubReviewEvidence} from '../integrations/hud-cloud/github-app.mjs';
+import {discoverCandidates,currentDiscoveryCandidates} from '../integrations/hud-cloud/discovery-candidates.mjs';
 export {discoverCandidates};
 
 const REPO='TeamRovor/rovor-video-engine';
@@ -57,12 +58,12 @@ export async function runDiscovery({env=process.env,send=fetch,now=Date.now()}={
  if(record.submitted_today>=MAX_AUTOMATED_DRAFTS_PER_UTC_DAY)
    return {state:'daily_draft_budget_reached',queued:false,inspected:true};
  const seen=new Set(record.recent_keys);
- const choices=discoverCandidates({runs:runData.workflow_runs,successes:successData.workflow_runs,issues:issueData,pulls:pullData},now);
+ const choices=await currentDiscoveryCandidates({runs:runData.workflow_runs,successes:successData.workflow_runs,issues:issueData,pulls:pullData},now,seen,
+   key=>readGithubReviewEvidence(env.GITHUB_TOKEN,key,send,now));
  // D1 still rejects duplicates if an old key fell out of the bounded
  // readback. Bound retries so stale PRs cannot flood the private Worker.
  let probeCount=0;
  for(const pick of choices){
-   if(seen.has(pick.key))continue;
    if(probeCount>=MAX_DUPLICATE_PROBES_PER_RUN)
      return {state:'duplicate_probe_budget_reached',queued:false,inspected:true};
    probeCount++;

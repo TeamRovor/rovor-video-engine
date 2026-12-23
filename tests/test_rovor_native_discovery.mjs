@@ -33,7 +33,9 @@ function upstream(calls,extra={}){
  }
  assert.equal(init.headers.Authorization,'Bearer mock-installation-token-123456');
  assert.equal(init.method,'GET');assert(url.startsWith('https://api.github.com/repos/TeamRovor/rovor-video-engine/'));
- if(url.includes('/actions/runs'))return Response.json({workflow_runs:[{id:123456,head_branch:'main',conclusion:'failure',event:'push',created_at:new Date(NOW-5000).toISOString(),name:'CI'}]});
+ if(url.endsWith('/actions/runs/123456'))return Response.json({id:123456,workflow_id:77,status:'completed',head_branch:'main',conclusion:'failure',event:'push',created_at:new Date(NOW-5000).toISOString(),name:'CI'});
+ if(url.includes('/actions/workflows/77/'))return Response.json({workflow_runs:[]});
+ if(url.includes('/actions/runs'))return Response.json({workflow_runs:[{id:123456,workflow_id:77,head_branch:'main',conclusion:'failure',event:'push',created_at:new Date(NOW-5000).toISOString(),name:'CI'}]});
  if(url.endsWith('/commits?sha=main&per_page=4'))return Response.json([{sha:'a'.repeat(40)},{sha:'b'.repeat(40)}]);
  if(url.endsWith('/commits/'+'a'.repeat(40)+'?per_page=30'))return Response.json({sha:'a'.repeat(40),files:[{filename:'architecture/ROVOR-AUTONOMOUS-DISCOVERY.md'},{filename:'integrations/hud-cloud/worker.mjs'}]});
  if(url.endsWith('/commits/'+'b'.repeat(40)+'?per_page=30'))return Response.json({sha:'b'.repeat(40),files:[{filename:'design/pipeline.md'},{filename:'integrations/hud-cloud/worker.mjs'}]});
@@ -48,11 +50,11 @@ test('native clock discovers one real evidence key with scoped GitHub App token 
  arm(sqlite);
  const results=await Promise.all([nativeDiscoveryTick(env,NOW,send),nativeDiscoveryTick(env,NOW,send)]);
  assert.equal(results.filter(x=>x.state==='owner_review_draft_queued').length,1);
- assert.equal(calls.length,8);
+ assert.equal(calls.length,10);
  assert.equal(sqlite.prepare('SELECT discovery_key FROM hud_auto_discovery_inbox').get().discovery_key,'run-123456');
  assert.equal((await nativeDiscoveryStatus(env)).last_check.result_state,'owner_review_draft_queued');
  assert.equal((await nativeDiscoveryTick(env,NOW+1000,send)).state,'interval_not_due');
- assert.equal(calls.length,8);
+ assert.equal(calls.length,10);
  assert.equal(sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
 test('credential scope escalation and redirect fail closed without repository access',async()=>{
@@ -168,4 +170,15 @@ test('writer catch-up refresh accepts truly empty POST streams but rejects paylo
  assert.equal(denied.status,400);
  assert.equal((await denied.json()).error,'body_not_allowed');
  assert.equal(calls.length,8);
+});
+
+test('native intake skips a resolved push before it can consume any D1 draft capacity',async()=>{
+ const {env,sqlite}=setup();arm(sqlite);
+ const base=upstream([]);
+ const send=(url,init)=>url.includes('/actions/workflows/77/')?Response.json({workflow_runs:[
+  {id:123457,workflow_id:77,status:'completed',head_branch:'main',event:'push',conclusion:'success',created_at:new Date(NOW-1000).toISOString()}
+ ]}):base(url,init);
+ const result=await nativeDiscoveryTick(env,NOW,send);
+ assert.equal(result.state,'no_new_evidence_backed_work');
+ assert.equal(sqlite.prepare('SELECT COUNT(*) n FROM hud_auto_discovery_inbox').get().n,0);
 });
