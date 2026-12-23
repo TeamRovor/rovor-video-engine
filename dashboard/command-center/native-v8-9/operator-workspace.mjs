@@ -208,7 +208,25 @@ function projectDetails(p){
  Array.isArray(p.milestones)&&p.milestones.length<=8&&p.milestones.every(m=>projectText(m?.title,180)&&m.title.trim()&&typeof m.done==='boolean')&&
  (p.artifact===null||(p.artifact&&typeof p.artifact.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(p.artifact.id)&&typeof p.artifact.sha256==='string'&&/^[a-f0-9]{64}$/.test(p.artifact.sha256)));
 }
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+const CONCEPT_STATUS={running:'In progress',saved:'Saved',failed:'Failed',uncertain:'Unconfirmed'};
+const CONCEPT_ASPECT={square:'Square',landscape:'Landscape',portrait:'Portrait'};
+function conceptItem(x,now){
+ if(!x||!projectId(x.id)||typeof x.prompt!=='string'||x.prompt.length<8||x.prompt.length>480||
+  !Object.hasOwn(CONCEPT_ASPECT,x.aspect)||!Object.hasOwn(CONCEPT_STATUS,x.state)||!observedTime(x.started_at,now)||
+  (x.finished_at!==null&&(!observedTime(x.finished_at,now)||x.finished_at<x.started_at)))return false;
+ if(x.state==='saved')return x.finished_at!==null&&['MISS','HIT'].includes(x.cache)&&Number.isSafeInteger(x.width)&&x.width>=32&&x.width<=768&&Number.isSafeInteger(x.height)&&x.height>=32&&x.height<=768&&Number.isSafeInteger(x.bytes)&&x.bytes>=32&&x.bytes<=512000&&typeof x.sha256==='string'&&/^[a-f0-9]{64}$/.test(x.sha256);
+ return (x.reason===null||typeof x.reason==='string')&&x.sha256===null&&x.bytes===null;
+}
+export function conceptPage(d,now=Date.now()){
+ if(d?.source!=='private_d1_concept_images'||!observedTime(d.observed_at,now)||!Array.isArray(d.items)||d.items.length>24||d.items.some(x=>!conceptItem(x,now))||
+  new Set(d.items.map(x=>x.id)).size!==d.items.length||d.saved_limit!==100||d.attempt_limit!==12||
+  !Number.isSafeInteger(d.saved_count)||d.saved_count<0||d.saved_count>100||!Number.isSafeInteger(d.attempts_rolling_day)||d.attempts_rolling_day<0||d.attempts_rolling_day>12||
+  !Number.isSafeInteger(d.hold_until)||d.hold_until<0||typeof d.stop_open!=='boolean')return null;
+ const last=d.items.at(-1);
+ if(d.next!==null&&(!last||d.items.length!==24||d.next?.before_at!==last.started_at||d.next?.before_id!==last.id))return null;
+ return d;
+}
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,readConcepts,generateConcept,readConceptImage,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -459,7 +477,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewClose);preview.hidden=true;
  filePanel.append(fileSearch,fileMeta,fileRows,fileNav,preview);
  const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. Drive and TeraBox storage are not verified; no storage capacity is reported.');
- files.append(filePanel,storage);
+ storage.append(button(doc,'Open saved image library',()=>navigate('creative')));files.append(filePanel,storage);
  let fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null;
  function closePreview(focus=false){
   previewController?.abort();previewController=null;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
@@ -594,12 +612,102 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   const item=button(doc,label,()=>navigate(id),'rw-launch');item.prepend(icon(doc,path));item.append(make(doc,'small','',category));launchList.append(item);
  }
  launch.append(launchList);
- const creative=views.get('creative'),creativeTools=group(doc,'MEDIA PRODUCTION','Creative tools','Cloud generation and editing are not connected or verified. No generation buttons are offered until an actual tool is available.');
+ const creative=views.get('creative');
+ const concept=group(doc,'CONCEPT STUDIO','Generate a visual concept','Free Pollinations Classic / SANA · no API key, account or paid fallback. Draft imagery only; includes the provider watermark.');
+ const conceptLayout=make(doc,'div','rw-concept-layout'),conceptForm=make(doc,'form','rw-concept-form'),conceptPreview=make(doc,'div','rw-concept-preview');
+ const promptLabel=make(doc,'label','rw-project-field','Public image prompt'),conceptPrompt=make(doc,'textarea','rw-project-input');conceptPrompt.rows=5;conceptPrompt.required=true;conceptPrompt.minLength=8;conceptPrompt.maxLength=480;conceptPrompt.placeholder='Describe the subject, lighting, composition and style…';conceptPrompt.setAttribute('aria-label','Public image prompt');promptLabel.append(conceptPrompt);
+ const aspectRow=make(doc,'fieldset','rw-concept-aspects'),legend=make(doc,'legend','','Canvas');aspectRow.append(legend);
+ for(const [id,label,detail] of [['square','Square','512 × 512'],['landscape','Landscape','768 × 432'],['portrait','Portrait','432 × 768']]){
+  const l=make(doc,'label','rw-concept-aspect'),radio=make(doc,'input');radio.type='radio';radio.name='concept-aspect';radio.value=id;radio.checked=id==='square';
+  l.append(radio,make(doc,'span','',label),make(doc,'small','',detail));aspectRow.append(l);
+ }
+ const consent=make(doc,'label','rw-concept-consent'),consentCheck=make(doc,'input');consentCheck.type='checkbox';consentCheck.required=true;
+ consent.append(consentCheck,make(doc,'span','','I approve sending this public prompt to Pollinations. It may be cached or logged. No confidential business, client or personal information.'));
+ const conceptSend=make(doc,'button','rw-button rw-primary','Generate concept');conceptSend.type='submit';conceptSend.disabled=true;
+ const conceptAvailability=make(doc,'p','rw-source','Reading private availability…'),conceptNotice=make(doc,'p','rw-source');conceptNotice.setAttribute('role','status');
+ const conceptTitle=make(doc,'strong','','Saved preview'),conceptImage=make(doc,'img','rw-concept-image');conceptImage.alt='Generated concept';conceptImage.hidden=true;
+ const conceptEmpty=make(doc,'p','rw-muted','Select a saved image or create a new concept.'),conceptInfo=make(doc,'p','rw-source');
+ const conceptDownload=linked(doc,'Download original','#','rw-button rw-primary');conceptDownload.download='';conceptDownload.hidden=true;
+ conceptForm.append(promptLabel,aspectRow,consent,conceptAvailability,conceptSend,conceptNotice);
+ conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptDownload);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
+ const conceptGallery=group(doc,'PRIVATE IMAGE LIBRARY','Saved concepts & attempts','Preview and download stored originals. A cached image is not a new generation; failures are not saved as artwork.');
+ const conceptRows=make(doc,'div','rw-project-rows'),conceptMeta=make(doc,'p','rw-source');conceptMeta.setAttribute('role','status');
+ const conceptNav=make(doc,'div','rw-actions'),conceptPrev=button(doc,'Previous',()=>{if(conceptStack.length>1){conceptStack.pop();void loadConcepts();}}),conceptNext=button(doc,'Next',()=>{if(conceptDoc?.next){conceptStack.push(conceptDoc.next);void loadConcepts();}}),conceptRefresh=button(doc,'Refresh',()=>{conceptStack=[null];void loadConcepts();});
+ conceptNav.append(conceptPrev,conceptNext,conceptRefresh);conceptGallery.append(conceptMeta,conceptRows,conceptNav);creative.append(concept,conceptGallery);
+ let conceptDoc=null,conceptBusy=false,conceptCtl=null,conceptImageCtl=null,conceptObjectUrl=null,conceptTimer=null,conceptStack=[null],conceptRequest=null,selectedConcept=null;
+ const conceptPath=x=>'/api/hud/tools/concept-image/'+x.id+'/'+x.sha256;
+ function clearConceptPreview(){
+  conceptImageCtl?.abort();conceptImageCtl=null;
+  if(conceptObjectUrl){win.URL.revokeObjectURL(conceptObjectUrl);conceptObjectUrl=null;}
+  conceptImage.hidden=true;conceptImage.removeAttribute('src');conceptDownload.hidden=true;conceptInfo.textContent='';conceptEmpty.hidden=false;
+ }
+ async function showConcept(item){
+  clearConceptPreview();selectedConcept=item.id;conceptTitle.textContent='Saved image';conceptEmpty.textContent='Verifying original…';
+  const ctl=new AbortController();conceptImageCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),12000);
+  try{
+   const blob=await readConceptImage(conceptPath(item),item.sha256,ctl.signal);
+   if(conceptImageCtl!==ctl||destroyed)return;
+   conceptObjectUrl=win.URL.createObjectURL(blob);conceptImage.src=conceptObjectUrl;await conceptImage.decode();
+   if(conceptImageCtl!==ctl||destroyed)return;
+   if(conceptImage.naturalWidth!==item.width||conceptImage.naturalHeight!==item.height)throw Error('image size mismatch');
+   conceptImage.hidden=false;conceptEmpty.hidden=true;conceptImage.alt=item.prompt;
+   conceptInfo.textContent=item.width+' × '+item.height+' · '+item.bytes.toLocaleString()+' bytes · '+(item.cache==='MISS'?'Provider recorded fresh generation':'Retrieved from provider cache')+' · watermark retained';
+   conceptDownload.href=conceptPath(item);conceptDownload.hidden=false;
+  }catch{if(conceptImageCtl===ctl&&!destroyed){clearConceptPreview();conceptEmpty.textContent='The image could not be verified. Try reopening it.';}}
+  finally{win.clearTimeout(timer);}
+ }
+ function conceptControl(){
+  win.clearTimeout(conceptTimer);
+  const d=conceptDoc,remaining=d?Math.max(0,d.hold_until-now()):0;
+  const blocked=!d||!d.stop_open||d.saved_count>=d.saved_limit||d.attempts_rolling_day>=d.attempt_limit||remaining>0;
+  conceptSend.disabled=conceptBusy||blocked||typeof generateConcept!=='function';
+  conceptAvailability.textContent=!d?'Private availability unknown. Refresh the library.':!d.stop_open?'STOP is active. No image request will be sent.':d.saved_count>=d.saved_limit?'Saved image library is at its safety limit.':d.attempts_rolling_day>=d.attempt_limit?'ROVOR daily concept attempt limit reached.':remaining>0?'Please wait '+Math.ceil(remaining/1000)+'s before a new request.':'Ready for an explicitly approved public prompt. · '+d.attempts_rolling_day+'/'+d.attempt_limit+' ROVOR attempts in 24h';
+  if(remaining>0&&remaining<=86400000&&current==='creative')conceptTimer=win.setTimeout(()=>void loadConcepts(),Math.min(remaining+100,2147483647));
+ }
+ const conceptReasons={provider_rate_limit:'Provider limit reached',classic_route_unavailable:'Classic route unavailable',unverified_provider_response:'Unverified provider response',invalid_or_oversized_image:'Invalid or oversized image',provider_result_unknown:'Provider result unconfirmed',provider_unavailable:'Provider unavailable',stopped_before_fetch:'STOP blocked request'};
+ function paintConcepts(d){
+  conceptDoc=d;conceptMeta.textContent=d?d.saved_count+' saved images · page '+conceptStack.length:'Private image library unavailable.';conceptControl();
+  conceptPrev.disabled=conceptStack.length<=1;conceptNext.disabled=!d?.next;
+  const items=d?.items||[];
+  conceptRows.replaceChildren(...(items.length?items.map(x=>{
+   const row=button(doc,'',()=>{if(x.state==='saved')void showConcept(x);},'rw-project-row');row.dataset.conceptId=x.id;row.disabled=x.state!=='saved';
+   const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',x.prompt),make(doc,'small','',time(x.started_at)+' · '+CONCEPT_ASPECT[x.aspect]+(x.state==='saved'?' · '+x.width+' × '+x.height+' · '+(x.cache==='MISS'?'fresh':'cached'):x.reason?' · '+(conceptReasons[x.reason]||'No confirmed image'):'')));
+   row.append(name,make(doc,'span','rw-project-stage',CONCEPT_STATUS[x.state]),make(doc,'span','rw-project-chevron',x.state==='saved'?'›':''));return row;
+  }):[make(doc,'p','rw-muted',d?'No saved concept attempts yet.':'Try refreshing this private library.')]));
+  if(d&&!selectedConcept){const saved=items.find(x=>x.state==='saved');if(saved)void showConcept(saved);}
+ }
+ async function loadConcepts(){
+  if(destroyed||current!=='creative'||typeof readConcepts!=='function')return;
+  conceptCtl?.abort();const ctl=new AbortController();conceptCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),12000);
+  conceptMeta.textContent='Reading private image library…';
+  const params=new URLSearchParams(),cursor=conceptStack.at(-1);if(cursor){params.set('before_at',String(cursor.before_at));params.set('before_id',cursor.before_id);}
+  try{const d=conceptPage(await readConcepts(params,ctl.signal),now());if(conceptCtl===ctl&&!destroyed&&current==='creative')paintConcepts(d);}
+  catch{if(conceptCtl===ctl&&!destroyed&&current==='creative')paintConcepts(null);}
+  finally{win.clearTimeout(timer);}
+ }
+ conceptForm.addEventListener('submit',async event=>{
+  event.preventDefault();if(conceptBusy||conceptSend.disabled||!consentCheck.checked)return;
+  const prompt=conceptPrompt.value.trim(),aspect=aspectRow.querySelector('input:checked')?.value,signature=prompt+'/'+aspect;
+  if(conceptRequest?.signature!==signature)conceptRequest={signature,id:win.crypto.randomUUID()};
+  const request={id:conceptRequest.id,prompt,aspect,confirm_public_prompt:'pollinations_classic_public_v1'};
+  conceptBusy=true;conceptControl();consentCheck.checked=false;const controls=[...conceptForm.elements].map(x=>[x,x.disabled]);for(const [x] of controls)x.disabled=true;
+  conceptNotice.textContent='Sending approved public prompt to the free route…';const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),65000);
+  try{
+   const value=await generateConcept(request,ctl.signal);
+   if(value?.source!=='private_d1_concept_images'||!conceptItem(value.item,now())||value.item.id!==request.id)throw Error('unconfirmed');
+   const x=value.item;conceptRequest=x.state==='running'||x.state==='uncertain'?conceptRequest:null;
+   conceptNotice.textContent=x.state==='saved'?(x.cache==='MISS'?'New image saved privately.':'Cached image saved privately.'):x.state==='running'?'This request is still in progress. Refresh the private library.':conceptReasons[x.reason]||'No confirmed saved image.';
+   if(!destroyed&&current==='creative'&&x.state==='saved')void showConcept(x);
+  }catch(err){if(!destroyed)conceptNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed to generate.':err?.message==='concept_hold_or_limit'?'A local safety limit or wait period is active.':err?.message==='stopped'?'STOP blocked this request.':err?.message==='invalid_or_sensitive_public_prompt'?'Use a public description with no credentials or personal details.':'Request outcome unconfirmed. No automatic retry; refresh the library.';}
+  finally{win.clearTimeout(timer);conceptBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;conceptDoc=null;conceptControl();conceptStack=[null];void loadConcepts();}
+ });
+ const creativeTools=group(doc,'OTHER MEDIA','Video, audio and rendering','These still require verified cloud tools. No paid providers or simulated generation.');
  const toolRows=make(doc,'div','rw-tool-list');
- for(const [label,detail] of [['Image Studio','Image generation and editing'],['Video Studio','Generation, FFmpeg editing and exports'],['Audio Studio','Voice and audio production'],['3D & Render','Cloud Blender and render jobs']]){
+ for(const [label,detail] of [['Video Studio','Generation, FFmpeg editing and exports'],['Audio Studio','Voice and audio production'],['3D & Render','Cloud Blender and render jobs']]){
   const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'span','',detail),make(doc,'small','','Not connected'));toolRows.append(row);
  }
- creativeTools.append(toolRows);creative.append(creativeTools,group(doc,'PROVIDERS','Multimedia providers','Veoaifree-web and Pollinations are candidates, not verified free production routes.'));
+ creativeTools.append(toolRows);creative.append(creativeTools);
+
  const website=views.get('website'),webTools=group(doc,'SOURCE & REVIEW','Website changes','Prepare scoped changes for review; production publishing remains unverified.');
  const websiteTool=group(doc,'CLOUD WEB TOOL','Inspect public website','Read the ROVOR Digital home page from the cloud. No model call, no publishing, no Mac required.');
  const websiteState=make(doc,'p','rw-source','No saved inspection loaded.'),websiteFacts=make(doc,'div','rw-tool-list');
@@ -682,6 +790,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  function navigate(id){
   if(!views.has(id))return;
   if(current==='ai'&&id!=='ai')unmountChat?.();
+  if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
   if(current==='files'&&id!=='files'){fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
@@ -693,6 +802,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   }
   if(id==='website')void loadWebsite();
   if(id==='projects')void loadProjects();
+  if(id==='creative'){conceptStack=[null];void loadConcepts();}
   if(id==='files'){fileStack=[null];void loadFiles();}
  }
  function renderLedger(box,model){
@@ -769,6 +879,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

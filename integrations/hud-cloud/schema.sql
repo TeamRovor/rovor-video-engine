@@ -451,3 +451,24 @@ CREATE TABLE IF NOT EXISTS hud_project_revisions (
   UNIQUE(id,request_id),
   CHECK((artifact_id IS NULL)=(artifact_sha256 IS NULL))
 );
+
+-- Owner-approved, public-prompt-only concept images. No workforce dispatch
+-- or paid account. Bounded binary originals remain private under exact SHA.
+CREATE TABLE IF NOT EXISTS hud_concept_images (
+ id TEXT PRIMARY KEY,
+ prompt TEXT NOT NULL,
+ aspect TEXT NOT NULL CHECK(aspect IN ('square','landscape','portrait')),
+ started_at INTEGER NOT NULL,
+ finished_at INTEGER,
+ state TEXT NOT NULL CHECK(state IN ('running','saved','failed','uncertain')),
+ reason TEXT,
+ cooldown_until INTEGER NOT NULL,
+ cache TEXT CHECK(cache IN ('MISS','HIT')),
+ width INTEGER,
+ height INTEGER,
+ size INTEGER,
+ sha256 TEXT,
+ content BLOB
+);
+CREATE INDEX IF NOT EXISTS hud_concept_image_time ON hud_concept_images(started_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS hud_concept_image_hold ON hud_concept_images(cooldown_until);

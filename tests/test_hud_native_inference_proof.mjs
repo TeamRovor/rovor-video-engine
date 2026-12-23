@@ -128,3 +128,19 @@ test('protected project index exposes no private plan and rejects reader mutatio
  await assert.rejects(()=>reply({write:true}),/reader_project_write_not_denied/);
  await assert.rejects(()=>reply({content:true}),/private_project_library_invalid/);
 });
+
+test('protected concept library verifies anonymous and reader generation denial without an inference',async()=>{
+ const answer=({anon=false,write=false,invalid=false}={})=>verifyWorkforce({now,token,verifyConcepts:true,send:async(url,init)=>{
+   if(url.endsWith('/api/hud/tools/concept-images')){
+    if(!init.headers.Authorization)return new Response(null,{status:anon?200:401});
+    return Response.json({source:'private_d1_concept_images',observed_at:now,items:[],next:null,saved_count:0,saved_limit:100,attempts_rolling_day:0,attempt_limit:12,hold_until:0,stop_open:true,...(invalid?{saved_count:101}:{})});
+   }
+   if(url.endsWith('/api/hud/owner/concept-image'))return new Response(null,{status:write?200:403});
+   if(init.method==='POST'||!init.headers.Authorization)return new Response(null,{status:401});
+   return Response.json(base);
+ }});
+ const value=await answer();assert.equal(value.private_concept_library_verified,true);assert.equal(value.private_concept_saved_count,0);
+ await assert.rejects(()=>answer({anon:true}),/anonymous_concept_library_exposed/);
+ await assert.rejects(()=>answer({write:true}),/reader_concept_generation_not_denied/);
+ await assert.rejects(()=>answer({invalid:true}),/private_concept_library_invalid/);
+});
