@@ -57,6 +57,11 @@ async function main(){
       websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
+    if(route==='/api/hud/state'){
+      const fixture=path=>fetch('http://127.0.0.1:'+server.address().port+path).then(r=>r.ok?r.json():null);
+      const [hosted,workforce,providerCatalog]=await Promise.all(['/api/hud/omniroute/hosted-usage','/api/hud/workforce/status','/api/hud/provider-catalogs'].map(fixture));
+      return respond(res,{hosted,workforce,providerCatalog,periods:{},limits:[]});
+    }
     if(route==='/api/hud/omniroute/hosted-usage'){
       const at=Date.now();
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',

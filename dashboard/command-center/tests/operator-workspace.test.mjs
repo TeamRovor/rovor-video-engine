@@ -52,7 +52,7 @@ test('workspace capabilities separate supported actions from unverified integrat
  assert.equal(rows.length,12);assert.equal(new Set(rows.map(r=>r.id)).size,12);
  assert.ok(rows.every(r=>r.state==='unverified'));
  for(const id of ['drive','google','creative']){
-  const r=rows.find(r=>r.id===id);assert.equal(r.action,null);assert.equal(r.group,'management');
+  const r=rows.find(r=>r.id===id);assert.equal(r.disabled,true);assert.equal(r.action,undefined);assert.equal(r.group,'management');
  }
  assert.equal(rows.find(r=>r.id==='website').action,'website');assert.match(rows.find(r=>r.id==='website').detail,/publishing is not verified/);
  assert.equal(rows.find(r=>r.id==='assign').action,'assign');

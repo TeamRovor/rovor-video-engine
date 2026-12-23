@@ -15,21 +15,16 @@ test('chat requires reader auth and same origin', async () => {
   assert.equal((await handle(post(body, {Origin: 'https://evil.test'}), env())).status, 403);
 });
 
-test('chat only allows listed models', async () => {
-  const res = await handle(post({model: 'other', messages: [{role: 'user', content: 'hi'}]}), env());
-  assert.equal(res.status, 400);
+test('retired direct route cannot run models even when AI is bound',async()=>{
+ let runs=0;
+ const e=env({run:()=>{runs++;}});
+ for(const model of ['other','@cf/meta/llama-3.1-8b-instruct']){
+  const res=await handle(post({model,messages:[{role:'user',content:'hi'}]}),e);
+  assert.equal(res.status,410);assert.equal((await res.json()).error,'use_hosted_chat_submit');
+ }
+ assert.equal(runs,0);
 });
-
-test('chat streams OpenAI-style deltas the HUD client understands', async () => {
-  const res = await handle(post({model: '@cf/meta/llama-3.1-8b-instruct', context: true, messages: [{role: 'user', content: 'hi'}]}), env());
-  assert.equal(res.status, 200);
-  const text = await res.text();
-  assert.match(text, /"content":"Hel"/);
-  assert.match(text, /"content":"lo"/);
-});
-
-test('model list is served to the reader', async () => {
-  const res = await handle(new Request('https://hud.test/api/chat/models', {headers: {Cookie: 'rovor_hud_reader=' + READER}}), env());
-  assert.equal(res.status, 200);
-  assert.ok((await res.json()).models.length >= 3);
+test('no published Railway catalog means no available chat models',async()=>{
+ const res=await handle(new Request('https://hud.test/api/chat/models',{headers:{Cookie:'rovor_hud_reader='+READER}}),env());
+ assert.equal(res.status,200);assert.deepEqual((await res.json()).models,[]);
 });

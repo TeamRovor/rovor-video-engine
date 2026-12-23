@@ -168,7 +168,7 @@ export async function infer(provider,cfg,env,prompt,fetcher=(...args)=>globalThi
    const raw=response.headers.get('Retry-After'); const n=Number(raw);
    const delay=raw && Number.isFinite(n) && n>=0 ? n*1000 : Date.parse(raw || '')-now;
    await response.body?.cancel();
-   return {status:'failed',error_code:response.status===429?'rate_limited':response.status===401||response.status===403?'auth_rejected':'upstream_http',retry_after:response.status===429?now+Math.max(60000,Number.isFinite(delay)?Math.min(delay,DAY):60000):null,...(quota_observation?{quota_observation}:{})};
+   return {status:'failed',error_code:response.status===429?'rate_limited':response.status===401||response.status===403?'auth_rejected':'upstream_http',retry_after:response.status===429?now+Math.max(60000,Number.isFinite(delay)?Math.min(delay,3600000):60000):null,...(quota_observation?{quota_observation}:{})};
   }
   const data=await boundedJson(response), choice=data.choices?.[0], text=choice?.message?.content;
   const usage=data.usage || {}, count=n=>Number.isSafeInteger(n)&&n>=0?n:null;

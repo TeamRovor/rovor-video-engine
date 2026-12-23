@@ -1161,7 +1161,7 @@
           jobId=ack.job_id;
           const pending={id:jobId,model,phase:'queued'};
           multiPending.push(pending);
-          outcomes.set(model,firstResult?.state==='complete'?'Review queued; Mac claim not yet confirmed':'Queued; Mac claim not yet confirmed');show();
+          outcomes.set(model,firstResult?.state==='complete'?'Review queued; worker claim not yet confirmed':'Queued; worker claim not yet confirmed');show();
           stop.textContent='Cancel queued requests / stop waiting';
           for(let i=0;i<105;i++){
             if(signal.aborted)throw Error('stopped_waiting');
@@ -1174,7 +1174,7 @@
             if(item.state==='queued'){pending.phase='queued';continue;}
             if(item.state==='running'){
               pending.phase='running';
-              outcomes.set(model,'Claimed by Mac; awaiting reply');
+              outcomes.set(model,'Claimed by worker; awaiting reply');
               show();continue;
             }
             if(item.state==='complete'&&typeof item.output==='string'&&item.output.trim()){
@@ -1601,6 +1601,3 @@
   window.ROVOR_HUD_CHAT={start:()=>{if(!document.getElementById('rvc'))build();}};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.ROVOR_HUD_CHAT.start());else window.ROVOR_HUD_CHAT.start();
 })();
-
-
-

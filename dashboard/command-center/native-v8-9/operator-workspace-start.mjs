@@ -21,8 +21,7 @@ function start(){
  }):null;
  try{
   controller=mountOperatorWorkspace(host,{
-   readHostedUsage:signal=>read('/api/hud/omniroute/hosted-usage',signal),
-   readWorkforce:signal=>read('/api/hud/workforce/status',signal),
+   readState:signal=>read('/api/hud/state',signal),
    readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),
    readArtifact:async(path,digest,signal)=>{
     if(!/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid file reference');

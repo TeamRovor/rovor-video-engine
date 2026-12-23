@@ -81,7 +81,7 @@ export async function cancel(db, id, now) {
 }
 export async function claim(db, now) {
   await expire(db, now);
-  const found = await query(db, "UPDATE hud_chat_jobs SET state='running',started_at=? WHERE id=(SELECT id FROM hud_chat_jobs WHERE state='queued' AND created_at >= ? ORDER BY created_at LIMIT 1) AND state='queued' RETURNING id,model,request_body",
+  const found = await query(db, "UPDATE hud_chat_jobs SET state='running',started_at=? WHERE id=(SELECT id FROM hud_chat_jobs WHERE state='queued' AND created_at >= ? ORDER BY created_at LIMIT 1) AND state='queued' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1) RETURNING id,model,request_body",
     now, now-RELAY.queuedMs);
   if (!found) return {job:null};
   const request=JSON.parse(found.request_body);

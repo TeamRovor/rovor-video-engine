@@ -7161,6 +7161,26 @@
           "proof": "Protected release verified native workspace assets; aligned existing Railway worker deployment on exact merge succeeded; registered worker reported real numeric runtime sample and D1 equality readback confirmed. Process RSS/heap and uptime, measured interval CPU only when available, visible own-root cgroup memory current/cap only if both available. No blank gauges or invented billing. One minute bounded private write, no new service or permission, no AI execution.",
           "acceptance_remaining": "Full service CPU/storage/bandwidth/cost/billing monitor, verified cost controls and automated recovery across all integrations are unfinished. This is the workforce process only, not OmniRoute or provider quota."
         },
+        "cloud_recovery_review": {
+          "owner": "Amar / Codex cloud recovery",
+          "branch": "rovor/unblock-24-7-workforce",
+          "updated_at": "2026-12-22T21:31:13.894Z",
+          "scope": "Isolated draft only, D1 recovery, static routing, checkpoints, employee tools and measured HUD state. Preserve active dispatch ownership and outstanding job.",
+          "acceptance": "SQLite and worker checks, no paid fallback or duplicate effects",
+          "next_update": "Draft review open pending hosted credentials, DNS, sandbox and release CI. No production replay.",
+          "evidence": "Node 24 hosted D1, lease, STOP, state and draft gateway tests on macOS. No production inference or deployment."
+        },
+        "draft562_review_claim": {
+          "owner": "ROVOR / Dot hosted worker integration 20261222",
+          "branch": "rovor/unblock-24-7-workforce",
+          "observed_at": "2026-12-22T22:06:00Z",
+          "scope": "After Astra completed draft #562, review exact private gateway address and genuine safe multi-member production lane rotation. Keep draft unmerged; no account/secret or production mutation. Preserve existing claim.",
+          "acceptance": "Actual service endpoint pin, static key/approved route membership, exact per-job connection dispatch and independently approved rotation after 429, tests without artificial combo switching.",
+          "next": "Test targeted worker, policy, and D1 receipt paths; record exact head and remaining activation requirements.",
+          "state": "tested_draft_not_live",
+          "verified": "86 targeted code tests + 106 broader tests passed. Independent public pricing metadata helper returned true for exact Google Gemma 31B and Prime Intellect models. Current hosted worker uses a scoped bootstrap and receives eligible route contact; absence of static vars is intentional in current release. Corrected existing service-specific private host, rotated exact leased models in a stable multi-member lane, rejected mixed/duplicate/nested/other-account members and stale policy; explicit privacy verification required for manual chat. No inference, production deploy, or credential changes. Scoped static employee auth uses registered companion secret instead of generic writer; no arbitrary chat or STOP/control. 88 targeted and 106 broader checks after follow-up. Durable provider cooldown and sanitized 429 evidence incorporated from #563; 92 targeted integration checks passed after local reconciliation. Production-compatible #563 is live, but static draft itself has not deployed. Resource monitor live main change incorporated into gated static draft; scoped policy heartbeat only, no new credentials, 73 combined tests passed locally. Static draft itself remains undeployed. Shared idle demand check reconciled for static scoped employee-only transport; checkpoint resume still uses existing employee path, no inference. 82 combined local tests passed; static draft remains undeployed. Private Files index reconciled with canonical static-draft state adapter, 137 local broad tests passed. No cutover or scope change.",
+          "remaining": "Static restricted inference key/ID and production reviewed policy still need secure provisioning and actual $0 receipt. Existing scoped credential avoids general writer export. No premature cutover. The native AI page now requires explicit hosted-only transport provenance. Static direct-mode manual chat still needs a dedicated authenticated hosted catalog/claim path, exact private-chat model permission and real $0 response before calling it operational; never equate the generic legacy relay with Railway."
+        },
         "worker_idle_20261223_0007": {
           "pr": 566,
           "merge": "0844e5634c530b67caee4dba53683cd7bed101b8",

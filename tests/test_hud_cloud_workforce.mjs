@@ -1,3 +1,4 @@
+import {hostedAttempt} from './hosted-fixture.mjs';
 import './test_hud_hosted_bootstrap.mjs';
 import './test_hud_hosted_workforce.mjs'; // Protected release suite: private Railway claim/result and permanent allowlist.
 import test from 'node:test';
@@ -42,20 +43,12 @@ function approved(s){
  s.db.prepare('INSERT INTO hud_gemini_model_health(model,last_success_at,success_count) VALUES(?,?,1)')
   .run(model,now-1000);
 }
-function google(sendCalls,upstream=200){
+function inference(sendCalls,upstream=200){
  return async (url,options)=>{
   sendCalls.push({url,method:options.method});
-  assert.match(url,/^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/models/);
-  if(options.method==='GET')return Response.json({models:[
-   {name:'models/'+model,supportedGenerationMethods:['generateContent']}
-  ]});
-  assert.equal(options.method,'POST');
-  assert.match(url,new RegExp(model.replaceAll('.','\\.')+':generateContent$'));
-  assert.equal(options.headers['x-goog-api-key'],'g'.repeat(38));
-  if(upstream!==200)return new Response('',{status:upstream});
-  return Response.json({candidates:[{finishReason:'STOP',content:{parts:[
-   {text:'A concrete proposed website brief for owner review.'}]}}],
-   usageMetadata:{promptTokenCount:18,candidatesTokenCount:12}});
+  assert.equal(url,'http://omniroute.railway.internal:20128/v1/chat/completions');
+  assert.equal(JSON.parse(options.body).model,'groq/test-only');
+  return upstream===200?Response.json({text:'A concrete proposed website brief for owner review.',input:18,output:12}):new Response('',{status:upstream});
  };
 }
 const jsonRequest=(path,token,method='GET',body=null)=>new Request(origin+path,{
@@ -85,11 +78,11 @@ test('STOP starts disabled, immutable canonical intake deduplicates, and public 
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
 });
 
-test('one real Gemini-model mock reply advances D1 and leaves exact private owner-review draft',async()=>{
+test('one hosted fixture reply advances D1 and leaves exact private owner-review draft',async()=>{
  const s=setup();approved(s);
  await intake(s.DB,packet,now);await control(s.DB,true);
  const calls=[];
- const result=await tick(s.env,now,google(calls));
+ const result=await hostedAttempt(s.env,now,inference(calls));
  assert.equal(result.status,200);
  assert.deepEqual({state:result.body.state,dispatched:result.body.dispatched,
   inference_completed:result.body.inference_completed},
@@ -99,22 +92,20 @@ test('one real Gemini-model mock reply advances D1 and leaves exact private owne
  assert.match(row.output,/concrete proposed website brief/);
  assert.match(row.output_sha256,/^[a-f0-9]{64}$/);
  assert.equal(row.human_review,'not_recorded');
- const usage=s.db.prepare('SELECT attempts,completed,input_tokens,output_tokens FROM hud_gemini_chat_model_usage WHERE model=?').get(model);
- assert.equal(usage.completed,1);
- assert.equal(usage.input_tokens,18);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_gemini_chat_model_usage').get().n,0);
  assert.equal(result.body.tokens_input,18);
  assert.equal(result.body.tokens_output,12);
  const exact=(await status(s.DB)).body.items.find(x=>x.id===job.id);
- assert.equal(exact.provider,'google-gemini-cloud');
- assert.equal(exact.requested_model,model);
+ assert.equal(exact.provider,'groq');
+ assert.equal(exact.requested_model,'groq/test-only');
  assert.equal(exact.tokens_input,18);
  assert.equal(exact.tokens_output,12);
  assert.equal(row.tokens_input,18);
  assert.equal(row.tokens_output,12);
- const exactRow=s.db.prepare('SELECT * FROM hud_cloud_workforce_usage WHERE job_id=?').get(job.id);
+ const exactRow=s.db.prepare('SELECT * FROM hud_hosted_workforce_usage WHERE job_id=?').get(job.id);
  assert.equal(exactRow.output_sha256,row.output_sha256);
- assert.equal(exactRow.actual_model,model);
- assert.equal((await tick(s.env,now+1000,google(calls))).body.dispatched,0);
+ assert.equal(exactRow.actual_model,'test-only');
+ assert.equal((await hostedAttempt(s.env,now+1000,inference(calls))).body.dispatched,0);
  assert.equal(calls.filter(c=>c.method==='POST').length,1,'no completed-job replay');
  assert.equal((await review(s.DB,{job_id:job.id,verdict:'passed',output_sha256:'0'.repeat(64)},now+2400)).status,409);
  const first=await review(s.DB,{job_id:job.id,verdict:'passed',output_sha256:row.output_sha256},now+2500);
@@ -128,10 +119,10 @@ test('unknown entitlement, missing canary and STOP cannot claim or spend',async(
  const s=setup();await intake(s.DB,packet,now);
  await control(s.DB,true);
  const never=()=>{throw Error('no provider call allowed');};
- assert.equal((await tick(s.env,now,never)).body.state,'model_reply_evidence_missing');
+ assert.equal((await tick(s.env,now,never)).body.state,'hosted_disabled');
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs').get().state,'queued');
  approved(s);s.env.ROVOR_GEMINI_FREE_TIER_VERIFIED='unverified';
- assert.equal((await tick(s.env,now,never)).body.state,'free_tier_not_attested');
+ assert.equal((await tick(s.env,now,never)).body.state,'hosted_disabled');
  await control(s.DB,false);
  assert.equal((await tick(s.env,now,never)).body.state,'stopped');
 });
@@ -139,12 +130,12 @@ test('unknown entitlement, missing canary and STOP cannot claim or spend',async(
 test('upstream 429 becomes a nonreplayed failed attempt; no invented completed draft',async()=>{
  const s=setup();approved(s);await intake(s.DB,packet,now);await control(s.DB,true);
  const calls=[];
- const result=await tick(s.env,now,google(calls,429));
+ const result=await hostedAttempt(s.env,now,inference(calls,429));
  assert.equal(result.body.dispatched,1);
  assert.equal(result.body.state,'failed');
  assert.equal((await draft(s.DB,job.id)).body.output,null);
  assert.equal((await review(s.DB,{job_id:job.id,verdict:'passed',output_sha256:'0'.repeat(64)},now+10)).status,409);
- assert.equal((await tick(s.env,now+5000,google(calls))).body.dispatched,0);
+ assert.equal((await hostedAttempt(s.env,now+5000,inference(calls))).body.dispatched,0);
  assert.equal(calls.filter(c=>c.method==='POST').length,1);
 });
 
@@ -165,10 +156,10 @@ test('new workforce endpoints distinguish writer, reader and owner same-origin r
   {enabled:true}),s.env,now)).status,200);
 });
 
-test('existing native Cloudflare cron honors STOP and runs at most one approved Gemini job',async t=>{
+test('existing native Cloudflare cron honors STOP and never bypasses the hosted queue',async t=>{
  const s=setup();
  const calls=[];
- t.mock.method(globalThis,'fetch',google(calls));
+ t.mock.method(globalThis,'fetch',inference(calls));
  await intake(s.DB,packet,Date.now()-2000);
  // Cron is a no-op while STOP is closed, even with a queued job.
  const scheduledAt=Date.now()-1000;
@@ -185,21 +176,14 @@ test('existing native Cloudflare cron honors STOP and runs at most one approved 
  await control(s.DB,true);
  await worker.scheduled({scheduledTime:scheduledAt+1},s.env);
  const result=(await draft(s.DB,job.id)).body;
- assert.equal(result.state,'needs_review');
- assert.match(result.output_sha256,/^[a-f0-9]{64}$/);
- assert.equal(calls.filter(x=>x.method==='POST').length,1);
+ assert.equal(result.state,'queued');
  await worker.scheduled({scheduledTime:scheduledAt+2},s.env);
- assert.equal(calls.filter(x=>x.method==='POST').length,1,'cron never replays a completed task');
+ assert.equal(calls.filter(x=>x.method==='POST').length,0);
  const observed=(await status(s.DB)).body.native_schedule.recent_ticks;
  assert.equal(observed.length,3);
- const completion=observed.find(x=>x.inference_completed===1);
- assert.equal(completion.job_id,job.id);
- assert.equal(completion.result_state,'needs_review');
- assert.equal(completion.dispatch_reported,1);
- assert.equal(observed.filter(x=>x.dispatch_reported===1).length,1);
+ assert(!observed.some(x=>x.inference_completed||x.dispatch_reported));
  assert(!JSON.stringify(observed).includes(job.prompt));
- assert(!JSON.stringify(observed).includes(result.output));
- await handle(jsonRequest('/api/hud/workforce/tick',writer,'POST'),s.env,Date.now(),google(calls));
+ await handle(jsonRequest('/api/hud/workforce/tick',writer,'POST'),s.env,Date.now(),inference(calls));
  assert.equal((await status(s.DB)).body.native_schedule.recent_ticks.length,3,'manual tick never impersonates native clock');
  await control(s.DB,false);
 });
@@ -232,7 +216,7 @@ test('new v2 business candidate remains unapproved in git, but an owner-selected
   /owner_workflow_requires_trusted_main_dispatch/);
 });
 
-test('persistent STOP flipped after atomic claim prevents upstream Gemini request and never replays',async()=>{
+test('persistent STOP flipped after atomic claim prevents upstream model request and never replays',async()=>{
  const s=setup();
  approved(s);await intake(s.DB,packet,now);await control(s.DB,true);
  const original=s.DB.prepare.bind(s.DB);
@@ -242,8 +226,8 @@ test('persistent STOP flipped after atomic claim prevents upstream Gemini reques
   if(!sql.startsWith("UPDATE hud_cloud_workforce_jobs SET state='running'"))return statement;
   return {bind(...values){
    const bound=statement.bind(...values);
-   return {...bound,async first(){
-    const row=await bound.first();
+   return {...bound,async run(){
+    const row=await bound.run();
     if(row){s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
       stoppedAfterClaim=true;}
     return row;
@@ -251,16 +235,16 @@ test('persistent STOP flipped after atomic claim prevents upstream Gemini reques
   }};
  };
  const never=()=>{throw Error('STOP must prevent upstream inference');};
- const attempt=await tick(s.env,now,never);
+ const attempt=await hostedAttempt(s.env,now,never);
  assert.equal(stoppedAfterClaim,true);
  assert.equal(attempt.status,200);
- assert.equal(attempt.body.state,'stopped_after_claim');
+ assert.equal(attempt.body.state,'stopped_or_admission_revoked');
  assert.equal(attempt.body.dispatched,0);
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'failed');
- assert.equal(s.db.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).error_code,'stopped_after_claim');
+ assert.equal(s.db.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).error_code,'stopped_or_admission_revoked');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_gemini_chat_model_usage').get().n,0);
  await control(s.DB,true);
- const second=await tick(s.env,now+1000,never);
+ const second=await hostedAttempt(s.env,now+1000,never);
  assert.equal(second.body.dispatched,0,'STOP-aborted job is permanently consumed');
 });
 
@@ -285,7 +269,7 @@ test('standing plan requires separate owner PASS, then native ticks refill fresh
  await intake(s.DB,packet,now-2000);
  await control(s.DB,true);
  const pilotCalls=[];
- await tick(s.env,now,google(pilotCalls));
+ await hostedAttempt(s.env,now,inference(pilotCalls));
  const completed=(await draft(s.DB,job.id)).body;
  assert.equal(completed.state,'needs_review');
  await control(s.DB,false);
@@ -335,9 +319,9 @@ test('standing plan requires separate owner PASS, then native ticks refill fresh
     assert.match(options.body,/ROVOR verified GitHub discovery/);
     assert.match(options.body,/You cannot browse this URL/);
    }
-   return google(calls)(url,options);
+   return inference(calls)(url,options);
  };
- const first=await tick(s.env,now+61000,send);
+ const first=await hostedAttempt(s.env,now+61000,send);
  assert.equal(first.body.state,'needs_review');
  assert.match(first.body.id,/^gc-rec-[a-f0-9]{48}$/);
  const saved=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(first.body.id);
@@ -347,12 +331,12 @@ test('standing plan requires separate owner PASS, then native ticks refill fresh
  assert.equal(saved.human_review,'not_recorded');
  assert.match(saved.prompt,/actions\/runs\/1234/);
  assert(!saved.prompt.includes('NEVER SEND TO MODEL'));
- const next=await tick(s.env,now+121000,send);
+ const next=await hostedAttempt(s.env,now+121000,send);
  assert.equal(next.body.state,'needs_review');
  assert.notEqual(next.body.id,first.body.id);
  assert.equal(s.db.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(next.body.id).task_id,
   'cloud-discovery-issue-1235');
- const noMore=await tick(s.env,now+181000,send);
+ const noMore=await hostedAttempt(s.env,now+181000,send);
  assert.equal(noMore.body.dispatched,0);
  assert.equal(calls.filter(c=>c.method==='POST').length,2);
  assert.equal(githubCalls.length,4,'each discovery uses one scoped token and one fixed metadata read');
@@ -363,7 +347,7 @@ test('standing plan requires separate owner PASS, then native ticks refill fresh
  assert.equal(s.db.prepare('SELECT active FROM hud_cloud_workforce_series WHERE id=1').get().active,0);
  insert.run('disc-3','pr-2345',Math.floor(now/86400000),now+180000,'new evidence',55);
  await control(s.DB,true);
- const stoppedSeries=await tick(s.env,now+241000,send);
+ const stoppedSeries=await hostedAttempt(s.env,now+241000,send);
  assert.equal(stoppedSeries.body.dispatched,0);
  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-rec-%'").get().n,2);
 });
@@ -373,7 +357,7 @@ test('expired standing plan automatically closes STOP gate before dispatch',asyn
  approved(s);
  await intake(s.DB,packet,now);
  await control(s.DB,true);
- await tick(s.env,now,google([]));
+ await hostedAttempt(s.env,now,inference([]));
  const completed=(await draft(s.DB,job.id)).body;
  await control(s.DB,false);
  await review(s.DB,{job_id:job.id,verdict:'passed',
@@ -381,7 +365,7 @@ test('expired standing plan automatically closes STOP gate before dispatch',asyn
  const armed=await control(s.DB,true,'c'.repeat(40),now+2000);
  assert.equal(armed.status,200);
  const calls=[];
- const expired=await tick(s.env,armed.body.expires_at,google(calls));
+ const expired=await hostedAttempt(s.env,armed.body.expires_at,inference(calls));
  assert.equal(expired.body.state,'standing_approval_expired');
  assert.equal(expired.body.dispatched,0);
  assert.equal(calls.length,0);
@@ -525,14 +509,14 @@ test('stale GitHub issue is discarded before any Gemini tokens, remains consumed
   assert.equal(options.method,'GET');
   return Response.json({number:2345,title:'Closed issue',state:'closed'});
  };
- const checked=await tick(s.env,now+1000,send);
+ const checked=await hostedAttempt(s.env,now+1000,send);
  assert.equal(checked.body.state,'discovery_no_longer_actionable');assert.equal(checked.body.dispatched,0);
  assert.equal(checked.body.inference_completed,false);
  assert.equal(provider,0);assert.equal(github,2);
  const receipt=s.db.prepare("SELECT state,started_at,error_code FROM hud_cloud_workforce_jobs WHERE id='gc-rec-stale-issue'").get();
  assert.equal(receipt.state,'failed');assert.equal(receipt.started_at,null);
  assert.equal(receipt.error_code,'discovery_no_longer_actionable');
- assert.equal((await tick(s.env,now+2000,async()=>{throw Error('never replay');})).body.state,'idle_or_safety_limited');
+ assert.equal((await hostedAttempt(s.env,now+2000,async()=>{throw Error('never replay');})).body.state,'idle_or_safety_limited');
 });
 test('GitHub timeout or missing App leaves the queued job and daily inference budget intact',async()=>{
  const s=setup();approved(s);await control(s.DB,true);
@@ -542,12 +526,12 @@ test('GitHub timeout or missing App leaves the queued job and daily inference bu
   .run('gc-rec-unverified-issue','cloud-discovery-issue-2346','Mike','code_review',
   'Issue review','Only numeric issue context','a'.repeat(40),'v2',now);
  let network=0;
- const missing=await tick(s.env,now+1000,async()=>{network++;throw Error('never call without app');});
+ const missing=await hostedAttempt(s.env,now+1000,async()=>{network++;throw Error('never call without app');});
  assert.equal(missing.body.state,'discovery_source_unverified');
  assert.equal(network,0);
  const pem=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs1',format:'pem'});
  Object.assign(s.env,{ROVOR_GITHUB_APP_ID:'123',ROVOR_GITHUB_INSTALLATION_ID:'456',ROVOR_GITHUB_APP_PRIVATE_KEY:pem});
- const outage=await tick(s.env,now+2000,async(url)=>{network++;throw Error('simulated GitHub network outage');});
+ const outage=await hostedAttempt(s.env,now+2000,async(url)=>{network++;throw Error('simulated GitHub network outage');});
  assert.equal(outage.body.state,'discovery_source_unverified');
  assert.equal(outage.body.dispatched,0);assert.equal(outage.body.inference_completed,false);
  assert.equal(network,1);
@@ -572,20 +556,19 @@ test('approved documentation receives one bounded Walter review and keeps human 
   'ACCEPT\nThe replacement identifies the inbox while preserving the original instruction.'];
  const calls=[];
  const send=async(url,opts)=>{
-  if(opts.method==='GET')return google(calls)(url,opts);
+  if(opts.method==='GET')return inference(calls)(url,opts);
   const text=outputs.shift();assert.ok(text,'no duplicate inference');
-  return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text}]}}],
-   usageMetadata:{promptTokenCount:18,candidatesTokenCount:12}});
+  return Response.json({text,input:18,output:12});
  };
- assert.equal((await tick(s.env,now,send)).body.id,id);
- assert.equal((await tick(s.env,now+61000,send)).body.id,'wr-'+id);
+ assert.equal((await hostedAttempt(s.env,now,send)).body.id,id);
+ assert.equal((await hostedAttempt(s.env,now+61000,send)).body.id,'wr-'+id);
  const data=(await status(s.DB,now+62000)).body;
  const original=data.items.find(x=>x.id===id);
  assert.equal(original.walter_verdict,'walter_accepted');
  assert.equal(original.human_review,'not_recorded');
  assert.equal(data.admission.pending_reviews,0);
  assert.equal(data.admission.rolling_day_attempts,2);
- assert.equal((await tick(s.env,now+121000,send)).body.dispatched,0);
+ assert.equal((await hostedAttempt(s.env,now+121000,send)).body.dispatched,0);
 });
 
 

@@ -1,63 +1,3 @@
-// One bounded public-source pilot candidate. Never generalize a free-tagged
-// catalog, trial-only API or user-controlled URL into an approved production route.
-// https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints
-export const BOOTSTRAP_ROUTE='openrouter/google/gemma-4-31b-it:free';
-const MODEL='google/gemma-4-31b-it:free';
-const ENDPOINT='https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints';
-const FRESH=300000, TOKEN=/^[a-f0-9]{64}$/, ID=/^[a-zA-Z0-9_-]{1,128}$/;
-const ret=(status,body)=>({status,body});
-async function checkPrice(send){
- // Workers' 2026-10-24 compatibility date does not support redirect:'error'.
- // Use manual mode and reject every non-200/redirected response instead.
- // The exact fixed public endpoint receives no credentials or job data.
- const r=await send(ENDPOINT,{method:'GET',redirect:'manual',headers:{Accept:'application/json'},signal:AbortSignal.timeout(10000)});
- if(r.status!==200||r.redirected===true){await r.body?.cancel();return false;}
- const text=await r.text();
- if(text.length>100000)return false;
- const d=JSON.parse(text)?.data;
- if(d?.id!==MODEL||!Array.isArray(d.endpoints)||d.endpoints.length!==1)return false;
- const ep=d.endpoints[0],p=ep?.pricing;
- return ep?.model_id===MODEL&&ep.tag==='google-ai-studio'&&ep.provider_name==='Google AI Studio'&&ep.status===0&&
-  p&&p.prompt==='0'&&p.completion==='0'&&Object.entries(p).every(([k,v])=>k==='discount'?v===0:(typeof v==='string'||typeof v==='number')&&/^0(?:\.0+)?$/.test(String(v)));
-}
-export async function bootstrapPolicy(db,now=Date.now()){
- const r=await db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first();
- if(!r||!r.activated_at||r.verified_at>now||now-r.verified_at>FRESH)return [];
- return [{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker}];
-}
-export async function bootstrapMode(db){
- const row=await db.prepare('SELECT activated_at FROM hud_hosted_bootstrap_route WHERE id=1').first();
- return Number.isSafeInteger(row?.activated_at)&&row.activated_at>0;
-}
-export async function prepareBootstrap(env,body,now=Date.now(),send=fetch){
- try{
-  if(!body||body.route!==BOOTSTRAP_ROUTE||!ID.test(body.connection_id||'')||!TOKEN.test(body.connection_key_marker_sha256||'')||body.catalog_listed!==true)return ret(400,{error:'bootstrap_candidate_invalid'});
-  let free;try{free=await checkPrice(send);}catch{return ret(503,{error:'bootstrap_price_transport_unavailable'});}
-  if(!free)return ret(409,{error:'exact_public_free_price_unavailable'});
-  // Only one authorized, registered gateway account. A changed credential
-  // cannot silently replace an established policy; owner must review.
-  const saved=await env.DB.prepare(`INSERT INTO hud_hosted_bootstrap_route(id,connection_id,marker,verified_at)
-   VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET verified_at=excluded.verified_at
-   WHERE connection_id=excluded.connection_id AND marker=excluded.marker`).bind(body.connection_id,body.connection_key_marker_sha256,now).run();
-  if(saved.meta?.changes!==1)return ret(409,{error:'bootstrap_connection_changed'});
-  return ret(200,{route:{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:body.connection_id,connection_key_marker_sha256:body.connection_key_marker_sha256},verified_at:now,scope:'public_repository_only',inference_sent:false});
- }catch{return ret(503,{error:'bootstrap_store_unavailable'});}
-}
-export async function activateBootstrap(env,body,now=Date.now()){
- try{
-  if(body?.route!==BOOTSTRAP_ROUTE||!ID.test(body.key_id||'')||body.restricted_key_verified!==true||!ID.test(body.connection_id||'')||!TOKEN.test(body.connection_key_marker_sha256||''))
-   return ret(400,{error:'restricted_key_proof_required'});
-  const result=await env.DB.prepare(`UPDATE hud_hosted_bootstrap_route SET activated_at=COALESCE(activated_at,?),key_id=?
-   WHERE id=1 AND connection_id=? AND marker=? AND verified_at>=? AND verified_at<=?`)
-   .bind(now,body.key_id,body.connection_id,body.connection_key_marker_sha256,now-FRESH,now).run();
-  // No STOP, approval, seat, billing or scheduled work changes.
-  return result.meta?.changes===1?ret(200,{activated:true,scope:'public_repository_only',stop_unchanged:true,inference_sent:false}):ret(409,{error:'bootstrap_policy_not_current'});
- }catch{return ret(503,{error:'bootstrap_activation_unconfirmed'});}
-}
-
-
-// Authenticated policy contact is separate from route admission and inference.
-// Throttle persisted observations to one per minute, never store credentials.
 export async function recordHostedContact(db,now=Date.now()){
  if(!Number.isSafeInteger(now)||now<=0)return false;
  await db.prepare(`INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)
@@ -68,10 +8,7 @@ export async function recordHostedContact(db,now=Date.now()){
 }
 export async function hostedPresence(db,now=Date.now()){
  const row=await db.prepare('SELECT observed_at FROM hud_hosted_worker_contact WHERE id=1').first();
- const bootstrap=await db.prepare('SELECT activated_at,verified_at FROM hud_hosted_bootstrap_route WHERE id=1').first();
  const observed=Number.isSafeInteger(row?.observed_at)&&row.observed_at>0&&row.observed_at<=now?row.observed_at:null;
- const verified=Number.isSafeInteger(bootstrap?.activated_at)&&bootstrap.activated_at>0&&Number.isSafeInteger(bootstrap?.verified_at)&&bootstrap.verified_at>0&&bootstrap.verified_at<=now?bootstrap.verified_at:null;
  return {source:'authenticated_private_hosted_policy',last_contact_at:observed,contact_fresh:observed!==null&&now-observed<=120000,
-   last_route_verified_at:verified,route_proof_fresh:verified!==null&&now-verified<=FRESH,
-   route:verified===null?null:BOOTSTRAP_ROUTE,inference_proven:false};
+   last_route_verified_at:null,route_proof_fresh:false,route:null,inference_proven:false};
 }

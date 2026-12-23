@@ -290,7 +290,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
  }
  return {register,update,fetch:async r=>{try{return await serve(r);}catch{return plain(503,'Gateway unavailable. Reopen from the HUD.');}}};
 }
-if(typeof Bun!=='undefined'){
+if(typeof Bun!=='undefined'&&import.meta.main){
  const server=consoleServer(Bun.env);
  Bun.serve({port:Number(Bun.env.PORT||8080),hostname:'0.0.0.0',fetch:server.fetch,maxRequestBodySize:8*1024*1024,idleTimeout:90});
  server.register().then(async s=>{

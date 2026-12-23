@@ -15,6 +15,7 @@ const id='51b4eb65-578e-4e9c-83a9-34d578f15ed3';
 function mockDB() {
   const sqlite=new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+  sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
   return {
     sqlite,
     prepare(sql) { return {
@@ -37,7 +38,7 @@ function request(path,method='GET',role='reader',payload=null,{origin=true}={}) 
   return new Request('https://hud.test'+path,{method,headers,
     ...(payload!==null?{body:JSON.stringify(payload)}:{})});
 }
-const environment = () => ({DB:mockDB(),HUD_READER_TOKEN:READER,HUD_WRITER_TOKEN:WRITER});
+const environment = () => ({DB:mockDB(),ROVOR_HOSTED_WORKFORCE:'1',HUD_READER_TOKEN:READER,HUD_WRITER_TOKEN:WRITER});
 const call=(env,path,method='GET',role='reader',payload=null,time=NOW,extra={})=>
   handle(request(path,method,role,payload,extra),env,time);
 
@@ -155,7 +156,7 @@ test('queued chat cancellation is atomic, clears prompt and guarantees Mac canno
   assert.equal((await call(env,'/api/hud/chat/cancel/'+job_id,'POST','reader',{})).status,409);
 });
 
-test('cancellation after Mac claim refuses to pretend it stopped inference',async()=>{
+test('cancellation after hosted claim refuses to pretend it stopped inference',async()=>{
   const env=environment();
   await call(env,'/api/hud/chat/bridge','POST','writer',{models:[MODEL]});
   const {job_id}=await (await call(env,'/api/hud/chat/submit','POST','reader',body)).json();

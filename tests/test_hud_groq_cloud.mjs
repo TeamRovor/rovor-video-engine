@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {validateDeploymentSecrets} from '../integrations/hud-cloud/prepare-github-deploy.mjs';
 import {verifyCloudGroqReadback} from '../integrations/hud-cloud/verify-github-deploy.mjs';
-import {groqCloudReady,groqAdmission,GROQ_CLOUD_ROUTE} from '../integrations/hud-cloud/groq-cloud-chat.mjs';
+import {cloudGroqChat,groqCloudReady,groqAdmission,GROQ_CLOUD_ROUTE} from '../integrations/hud-cloud/groq-cloud-chat.mjs';
 const NOW=Date.parse('2026-11-09T04:00:00Z');
 const R='r'.repeat(48),W='w'.repeat(48);
 function db(){
@@ -43,26 +43,28 @@ test('Groq stays unavailable without cloud key and current owner eligibility evi
   const e=env(false);assert.equal(groqCloudReady(e,NOW),false);
   const models=await (await handle(req('/api/chat/models'),e,NOW)).json();
   assert(!models.models.includes(GROQ_CLOUD_ROUTE));
-  const res=await handle(req('/api/chat','POST',prompt),e,NOW,async()=>{throw Error('network must not be used')});
+  const res=await cloudGroqChat(prompt,e,e.DB,NOW,async()=>{throw Error('network must not be used')});
   assert.equal(res.status,503);
   assert.equal((await res.json()).error,'groq_free_eligibility_unverified_or_expired');
 });
-test('Private Cloud Groq works while Mac and Cloudflare AI bindings are absent',async()=>{
+test('Legacy Groq adapter remains offline-tested but has no exposed inference path',async()=>{
   const e=env();
   assert.equal(groqCloudReady(e,NOW),true);
   const models=await(await handle(req('/api/chat/models'),e,NOW)).json();
-  assert(models.models.includes(GROQ_CLOUD_ROUTE));
-  const first=await handle(req('/api/chat','POST',prompt),e,NOW,upstream);
+  assert(!models.models.includes(GROQ_CLOUD_ROUTE));
+  const denied=await handle(req('/api/chat','POST',prompt),e,NOW,()=>assert.fail('direct route must be closed'));
+  assert.equal(denied.status,410);
+  const first=await cloudGroqChat(prompt,e,e.DB,NOW,upstream);
   assert.equal(first.status,200);
   assert.match(await first.text(),/GROQ_CONNECTED/);
   const data=await(await handle(req('/api/chat/groq/status'),e,NOW)).json();
   assert.equal(data.mac_required,false);assert.equal(data.locally_admitted_today,1);
   assert.equal(data.last_prompt_tokens,77);
-  const throttled=await handle(req('/api/chat','POST',prompt),e,NOW+1000,async()=>{throw Error('must not call upstream')});
+  const throttled=await cloudGroqChat(prompt,e,e.DB,NOW+1000,async()=>{throw Error('must not call upstream')});
   assert.equal(throttled.status,429);
-  const second=await handle(req('/api/chat','POST',prompt),e,NOW+4000,upstream);
+  const second=await cloudGroqChat(prompt,e,e.DB,NOW+4000,upstream);
   assert.equal(second.status,200);
-  const exhausted=await handle(req('/api/chat','POST',prompt),e,NOW+8000,async()=>{throw Error('must not call upstream')});
+  const exhausted=await cloudGroqChat(prompt,e,e.DB,NOW+8000,async()=>{throw Error('must not call upstream')});
   assert.equal(exhausted.status,429);
 });
 test('Groq cloud auth, origin, expiry and model identity fail closed',async()=>{
@@ -72,17 +74,17 @@ test('Groq cloud auth, origin, expiry and model identity fail closed',async()=>{
   const cross=await handle(new Request('https://hud.test/api/chat',{method:'POST',
     headers:{Origin:'https://other.test',Cookie:'rovor_hud_reader='+R},body:JSON.stringify(prompt)}),e,NOW,upstream);
   assert.equal(cross.status,403);
-  const expired=await handle(req('/api/chat','POST',prompt),e,NOW+3600000,async()=>{throw Error('must not call upstream')});
+  const expired=await cloudGroqChat(prompt,e,e.DB,NOW+3600000,async()=>{throw Error('must not call upstream')});
   assert.equal(expired.status,503);
   let called=0;
-  const mismatch=await handle(req('/api/chat','POST',prompt),e,NOW,async()=>{
+  const mismatch=await cloudGroqChat(prompt,e,e.DB,NOW,async()=>{
     called++;return Response.json({model:'other-model',choices:[{finish_reason:'stop',message:{content:'hello'}}],usage:{prompt_tokens:1,completion_tokens:1}});
   });
   assert.equal(mismatch.status,502);assert.equal(called,1);
 });
 test('No unapproved upstream tools, retry, or private credentials in cloud replies',async()=>{
   const e=env();let count=0;
-  const res=await handle(req('/api/chat','POST',prompt),e,NOW,async(url,opts)=>{
+  const res=await cloudGroqChat(prompt,e,e.DB,NOW,async(url,opts)=>{
     count++;const data=JSON.parse(opts.body);assert.equal(data.tool_choice,'none');
     assert.equal(opts.headers.Authorization,'Bearer '+e.GROQ_HUD_API_KEY);
     return Response.json({model:'openai/gpt-oss-20b',choices:[{finish_reason:'stop',message:{content:'ok'}}],usage:{prompt_tokens:2,completion_tokens:1}});
@@ -116,7 +118,7 @@ test('production readback proves a cloud-only Groq route, not local OmniRoute',(
 
 test('Groq refuses an upstream redirect without replay or forwarding the private API key',async()=>{
   const e=env();let calls=0;
-  const response=await handle(req('/api/chat','POST',prompt),e,NOW,async(url,init)=>{
+  const response=await cloudGroqChat(prompt,e,e.DB,NOW,async(url,init)=>{
     calls++;assert.equal(init.redirect,'manual');
     return new Response(null,{status:302,headers:{Location:'https://not-groq.example/steal'}});
   });
@@ -151,7 +153,7 @@ test('authorized Groq responses persist real allowance headers without additiona
  const headers={'x-ratelimit-limit-requests':'1000','x-ratelimit-remaining-requests':'975',
  'x-ratelimit-reset-requests':'2m','x-ratelimit-limit-tokens':'8000',
  'x-ratelimit-remaining-tokens':'7470','x-ratelimit-reset-tokens':'10s'};
- const first=await handle(req('/api/chat','POST',prompt),e,NOW,async()=>{
+ const first=await cloudGroqChat(prompt,e,e.DB,NOW,async()=>{
   calls++;return Response.json({model:'openai/gpt-oss-20b',choices:[{finish_reason:'stop',
    message:{content:'ok'}}],usage:{prompt_tokens:2,completion_tokens:1}},{headers});
  });
@@ -162,7 +164,7 @@ test('authorized Groq responses persist real allowance headers without additiona
  assert.equal(s.completion_quota.response_status,200);
  s=await(await handle(req('/api/chat/groq/status'),e,NOW+11000)).json();
  assert.equal(s.completion_quota.tokens_per_minute,null);
- const second=await handle(req('/api/chat','POST',prompt),e,NOW+4000,async()=>{
+ const second=await cloudGroqChat(prompt,e,e.DB,NOW+4000,async()=>{
   calls++;return new Response(null,{status:429,headers:{'x-ratelimit-limit-requests':'1000',
    'x-ratelimit-remaining-requests':'0','x-ratelimit-reset-requests':'2m'}});
  });

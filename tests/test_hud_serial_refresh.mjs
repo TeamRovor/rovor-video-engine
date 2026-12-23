@@ -30,7 +30,7 @@ test('slow cloud ledger request never starts a second overlapping refresh',async
  const window={ROVOR_LIVE_OMNIROUTE_SNAPSHOT:snapshot};
  const fetch=route=>{
   if(route==='/api/hud/omniroute?period=24h'){localCalls++;throw Error('duplicate gateway request');}
-  assert.equal(route,'/api/ghost/status');
+  assert.equal(route,'/api/hud/state');
   return new Promise(resolve=>pending.push(resolve));
  };
  const MutationObserver=class{observe(){}};
@@ -48,7 +48,7 @@ test('slow cloud ledger request never starts a second overlapping refresh',async
  assert.equal(pending.length,1,'only one cloud read may be in flight');
  assert.equal(localCalls,0,'validated 24h gateway snapshot should be reused');
  pending[0]({ok:true,json:async()=>({
-  execution_source:'cloud_provider',observed_at:Date.now(),providers:[]
+  periods:{'24h':snapshot()},limits:[],observed_at:new Date().toISOString()
  })});
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(paints,1,'only the first settled read paints the popup');

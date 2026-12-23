@@ -80,7 +80,7 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
   {id:'projects',name:'Projects & engineering',group:'owner',state:'tool_installed',detail:'Private plans, milestones, revision history and linked saved deliverables.',action:'projects'},
   {id:'workforce',name:'Employees & scheduling',group:'management',state:ledger?'ledger_observed':'unverified',detail:ledger?(ledger.enabled?'Dispatch enabled; provider and approval gates apply.':'STOP active. New claims prevented.'):'No current ledger evidence.',action:'workforce'},
   {id:'drive',name:'Private Files',group:'management',state:'tool_installed',detail:'Search saved outputs and open original verified files; external storage is separate.',action:'files'},
-  {id:'google',name:'Google / mail / calendar',group:'management',state:'unverified',detail:'Persistent company authorization and scoped tool execution are not verified.',action:null},
+  {id:'google',name:'Google / mail / calendar',group:'management',state:'unverified',detail:'Persistent company authorization and scoped tool execution are not verified.',disabled:true},
   {id:'creative',name:'Creative Studio',group:'management',state:'tool_installed',detail:'Free public-prompt concept images and saved originals; video/audio/3D remain unconnected.',action:'creative'},
   {id:'website',name:'Web Studio',group:'management',state:'tool_installed',detail:'Live read-only website inspection is available. Direct publishing is not verified.',action:'website'},
   {id:'intelligence',name:'Intelligence',group:'developer',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:catalog?catalog.reported+'/9 providers with saved usage reports; not free-route proof.':'Awaiting hosted usage evidence.',action:'network'},
@@ -243,9 +243,9 @@ export function workspaceSearch(data,query,now=Date.now()){
  }
  return data;
 }
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,readProjects,saveProject,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
- if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
+ if(!host?.ownerDocument||![readState,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
  const doc=host.ownerDocument,win=doc.defaultView;
  const root=make(doc,'div','rw');root.dataset.rwView='overview';
@@ -494,7 +494,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const preview=group(doc,'ORIGINAL TEXT','Preview'),previewName=make(doc,'p','rw-source'),previewBody=make(doc,'pre','rw-file-preview'),previewClose=button(doc,'Close preview',()=>closePreview(true));
  previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewClose);preview.hidden=true;
  filePanel.append(fileSearch,fileMeta,fileRows,fileNav,preview);
- const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. Drive and TeraBox storage are not verified; no storage capacity is reported.');
+ const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. R2 and Google Drive storage are not verified; no storage capacity is reported.');
  storage.append(button(doc,'Open saved image library',()=>navigate('creative')));files.append(filePanel,storage);
  let fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null;
  function closePreview(focus=false){
@@ -932,7 +932,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    const tile=make(doc,'article','rw-measured'),title=make(doc,'h3','',q.name+' · '+q.label);
    const value=make(doc,'strong','rw-measured-value',q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+(q.currency?' '+q.currency:'')+' left');
    const meter=make(doc,'meter','rw-measured-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label',q.name+' '+q.label+' remaining');
-   tile.append(title,value,meter,make(doc,'small','rw-source',q.used.toLocaleString('en-US',{maximumFractionDigits:2})+' used · '+(q.reset===null?'Reset not reported':'Reset '+time(q.reset))+' · Read '+time(q.observedAt)));return tile;
+   tile.append(title,value,meter,make(doc,'small','rw-source',q.used.toLocaleString('en-US',{maximumFractionDigits:2})+' used · '+(q.reset===null?'Reset not reported':'Reset '+time(q.reset))+' · Read '+new Date(q.observedAt).toISOString()));return tile;
   }));
   allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Open the separate private account reading or refresh cloud usage.';
   networkSummary.hidden=m.attempts===null;
@@ -945,16 +945,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   pending=new AbortController();const signal=pending.signal;
   const timer=win.setTimeout(()=>pending?.abort(),10000);
   try{
-   // Workforce controls must not wait for a slower usage catalog.
-   await Promise.allSettled([
-    Promise.resolve().then(()=>readWorkforce(signal)).then(
-     value=>{if(!destroyed){updateLedger(workforceEvidence(value,now()));renderRuntime(runtimeEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
-     ()=>{if(!destroyed){updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
-    Promise.resolve().then(()=>readHostedUsage(signal)).then(
-     value=>{if(!destroyed)updateUsage(value);},
-     ()=>{if(!destroyed)updateUsage(null);})
-   ]);
-   if(!destroyed)renderEngineering();
+   const state=await readState(signal).catch(()=>null);
+    if(!destroyed){
+     updateLedger(workforceEvidence(state?.workforce,now()));
+     renderRuntime(runtimeEvidence(state?.workforce,now()));
+     updateTimeline(workforceTimeline(state?.workforce,now()));
+     updateUsage(state?.hosted??null);
+     renderEngineering();
+    }
   }finally{win.clearTimeout(timer);pending=null;}
  }
  updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);navigate('overview');

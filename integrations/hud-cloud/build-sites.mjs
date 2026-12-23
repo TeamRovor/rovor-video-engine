@@ -19,15 +19,15 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if (!html.includes('window.ROVOR_START_OMNIROUTE') || !html.includes('</body>')) throw Error('Original HUD live adapter missing');
   const plain = code => code.replace(/^export (?=(?:(?:async )?function|(?:const|let|class))\b)/gm, '');
   // The legacy Site never participates in owner console ticket issuance or exchange.
-  const consoleImport="import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';";
+  const consoleImport="import {hostedReport,exactHostedLimits,usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';";
   if(core.split(consoleImport).length!==2)throw Error('Unexpected private console import');
-  const noConsole="const usageScreen=()=>new Response(null,{status:404}),hostedUsageSnapshot=()=>null,requestCounts=usageScreen,launchConsole=usageScreen,consoleChannel=usageScreen,authenticateConsoleWorker=()=>false;\n";
+  const noConsole="const hostedReport=()=>null,exactHostedLimits=()=>[],usageScreen=()=>new Response(null,{status:404}),hostedUsageSnapshot=()=>null,requestCounts=usageScreen,launchConsole=usageScreen,consoleChannel=usageScreen,authenticateConsoleWorker=()=>false;\n";
   const monitorImport = "import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';";
   const catalogBridgeImport = "import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';";
   if(core.split(catalogBridgeImport).length!==2)throw Error('Unexpected cloud catalog bridge import');
   // The old Site has a distinct D1 and never gets Cloudflare-only catalog tables.
   const cloudCatalogUnavailable = "const catalogBridgeStatus=()=>({source:'cloudflare_only',provider_count:0,providers:[]}),refreshCatalogBridge=()=>({state:'cloudflare_only'});\n";
-  const cloudGeminiImport = "import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';";
+  const cloudGeminiImport = "import {cloudGeminiModels,cloudGeminiUsage} from './cloud-gemini-chat.mjs';";
   const workforceImport = "import {intake as workforceIntake,control as workforceControl,status as workforceStatus,\n  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}\n  from './approved-workforce.mjs';";
   if(core.split(workforceImport).length!==2)throw Error('Unexpected Cloudflare workforce import');
   // The original legacy Site is a separate private D1 and has no Cloudflare
@@ -39,7 +39,7 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
     'const workforceStatus=__cloudflareOnlyWorkforce, workforceDraft=__cloudflareOnlyWorkforce;',
     'const workforceReview=__cloudflareOnlyWorkforce, workforceTick=__cloudflareOnlyWorkforce;'
   ].join('\n')+'\n';
-  const bootstrapImport="import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';";
+  const bootstrapImport="import {recordHostedContact} from './hosted-bootstrap.mjs';";
   if(core.split(bootstrapImport).length!==2)throw Error('Unexpected bootstrap import');
   const bootstrapUnavailable='const prepareBootstrap=__cloudflareOnlyWorkforce,activateBootstrap=__cloudflareOnlyWorkforce,bootstrapMode=()=>false,recordHostedContact=()=>false;\n';
   const searchImport="import {findWorkspace} from './workspace-search.mjs';";
@@ -57,10 +57,10 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const runtimeImport="import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';";
   if(core.split(runtimeImport).length!==2)throw Error('Unexpected hosted runtime import');
   const runtimeUnavailable='const recordHostedRuntime=()=>false;\n';
-  const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';";
+  const hostedWorkerImport = "import {heartbeat,policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain} from './hosted-workforce.mjs';";
   if(core.split(hostedWorkerImport).length!==2)throw Error('Unexpected hosted workforce import');
-  const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce,closeHostedUncertain=__cloudflareOnlyWorkforce;\n';
-  const groqImport = "import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';";
+  const hostedWorkerUnavailable = 'const heartbeat=__cloudflareOnlyWorkforce,policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce,closeHostedUncertain=__cloudflareOnlyWorkforce;\n';
+  const groqImport = "import {cloudGroqStatus} from './groq-cloud-chat.mjs';";
   const groqProbeImport = "import {probeGroqCatalogue} from './groq-quota-monitor.mjs';";
   const groqCatalogImport = "import {groqCatalogEvidence,recordGroqCompletionQuota,groqCompletionQuotaEvidence} from './groq-quota-monitor.mjs';";
   const ideaImport = "import {submitIdea,listIdeas} from './idea-inbox.mjs';";
@@ -108,9 +108,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
     throw Error('Unexpected Groq quota module import');
   const groqQuota = 'const {groqCatalogEvidence,probeGroqCatalogue,recordGroqCompletionQuota,groqCompletionQuotaEvidence} = (() => {\n' +
     plain(groqQuotaSource) + '\nreturn {groqCatalogEvidence,probeGroqCatalogue,recordGroqCompletionQuota,groqCompletionQuotaEvidence};})();\n';
-  const groqCloud = 'const {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} = (() => {\n' +
+  const groqCloud = 'const {cloudGroqStatus} = (() => {\n' +
     plain(groqCloudSource.replace(groqCatalogImport, '')) +
-    '\nreturn {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus};})();\n';
+    '\nreturn {cloudGroqStatus};})();\n';
   // The legacy Site's self-contained worker must not retain ES module
   // imports from the cloud HUD. Inline the newer modules in dependency order,
   // with private lexical scopes so identical local constants cannot clash.
