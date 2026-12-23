@@ -1,6 +1,6 @@
 import {mountLazyMedia} from '../native-v8-9/studio-media-loader.mjs';
 import {savedResultProof} from '../native-v8-9/workforce-job-detail.mjs';
-import {assignmentReadinessMessage,matchingAssignmentPreview} from '../native-v8-9/assignment-readiness.mjs';
+import {assignmentReadinessMessage,matchingAssignmentPreview,assignmentPreviewReadinessKey} from '../native-v8-9/assignment-readiness.mjs';
 import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming,projectAgenda} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
@@ -522,4 +522,12 @@ test('Workforce task preview selects only independently refreshed exact identity
   assert.equal(matchingAssignmentPreview([{...item,...patch}],item),null);
  assert.equal(matchingAssignmentPreview([],item),null);
  assert.equal(matchingAssignmentPreview([{}],{}),null);
+});
+
+
+test('assignment preview refreshes on real STOP and capacity transitions, not timestamp-only reports',()=>{
+ const x={enabled:true,recurring:true,contact:'fresh',queued:0,running:0,reviews:0,reviewLimit:6,attempts:{used:15,limit:24,nextAt:null},readiness:{queue_clear:true,attempt_slot_available:true,review_slot_available:true},observedAt:now};
+ assert.equal(assignmentPreviewReadinessKey(x),assignmentPreviewReadinessKey({...x,observedAt:now+15000,contactAt:now+10000}));
+ for(const change of [{enabled:false},{recurring:false},{contact:'stale'},{queued:1},{reviews:1},{attempts:{...x.attempts,used:24,nextAt:now+5000}},{readiness:{...x.readiness,queue_clear:false}}])
+  assert.notEqual(assignmentPreviewReadinessKey(x),assignmentPreviewReadinessKey({...x,...change}));
 });

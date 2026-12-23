@@ -8,7 +8,7 @@ import {mountLazyMedia} from './studio-media-loader.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions,ideaProjectFields} from './project-revisions.mjs';
-import {canonicalAssignmentEvidence,assignmentReadinessMessage,mountAssignmentPreview,matchingAssignmentPreview} from './assignment-readiness.mjs';
+import {canonicalAssignmentEvidence,assignmentReadinessMessage,mountAssignmentPreview,matchingAssignmentPreview,assignmentPreviewReadinessKey} from './assignment-readiness.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export {workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl};
@@ -2445,6 +2445,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+' · *includes uncertain jobs.':'No inferred job counts.'));
  }
  function updateLedger(ledger){
+  const recheckAssignments=current==='work'&&assignmentPreviewReadinessKey(latestLedger)!==assignmentPreviewReadinessKey(ledger);
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
@@ -2455,6 +2456,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
   reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;assignmentControls();paintControls();renderCapabilities();
+  if(recheckAssignments){assignmentPreview.clear();void assignmentPreview.load();}
  }
  function renderEngineering(){
   let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}

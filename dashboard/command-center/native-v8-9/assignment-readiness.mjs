@@ -43,6 +43,11 @@ export function matchingAssignmentPreview(items,expected){
  if(!Array.isArray(items)||!expected||!/^gc-[a-f0-9]{48}$/.test(expected.job_id||'')||!/^[a-f0-9]{64}$/.test(expected.packet_sha256||''))return null;
  return items.find(x=>['job_id','task_id','revision','source_commit','packet_sha256'].every(k=>x[k]===expected[k]))||null;
 }
+export function assignmentPreviewReadinessKey(ledger){
+ if(!ledger)return 'unknown';
+ return JSON.stringify([ledger.enabled,ledger.recurring,ledger.contact,ledger.queued,ledger.running,ledger.reviews,ledger.reviewLimit,
+  ledger.attempts?.used,ledger.attempts?.limit,ledger.attempts?.nextAt,ledger.readiness?.queue_clear,ledger.readiness?.attempt_slot_available,ledger.readiness?.review_slot_available]);
+}
 export function mountAssignmentPreview({doc,win,make,button,group,read,digest,open,now,isActive,isDestroyed}){
  const root=group(doc,'OWNER DECISION','Assignments awaiting approval','Reviewed public tasks available to inspect. Nothing is queued until you approve the exact instructions.');
  root.classList.add('rw-assignment-preview');root.hidden=typeof read!=='function';
@@ -57,11 +62,11 @@ export function mountAssignmentPreview({doc,win,make,button,group,read,digest,op
   status.textContent='Open Workforce to read current task choices.';
  }
  function paint(value){
-  list.replaceChildren();all.hidden=!value?.items.length;
+  list.replaceChildren();all.hidden=!value||value.items.length<=3;
   if(!value){status.textContent='Current reviewed assignments could not be verified. No tasks were queued.';return;}
   const n=value.items.length,checked=new Date(now()).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
   status.textContent=(n?n+' reviewed public task'+(n===1?'':'s'):'No new reviewed public tasks')+' · Read '+checked+' · '+
-    (value.ready?'Queue capacity '+value.batchLimit+' · free routes checked at dispatch':assignmentReadinessMessage(value));
+    (value.ready?'Can queue up to '+value.batchLimit+' · free routes checked before execution':assignmentReadinessMessage(value));
   for(const item of value.items.slice(0,3)){
    const row=button(doc,'',()=>open(item),'rw-project-row');row.dataset.assignmentPreview='true';
    const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',item.title),make(doc,'small','',item.employee+' · '+item.kind));
