@@ -37,6 +37,12 @@ export function buildHudSecretPayload(env) {
     'GROQ_HUD_EVIDENCE_SHA256','GROQ_HUD_VERIFIED_AT','GROQ_HUD_VALID_UNTIL','GROQ_HUD_DAILY_BUDGET']) {
     if(env[key])payload[key]=env[key];
   }
+  // The owner-approved hosted GPT-OSS model is scoped to this protected
+  // deployment. Revoke the binding on missing key or explicit disable.
+  if(env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_REPOSITORY==='TeamRovor/rovor-video-engine'){
+    payload.ROVOR_HOSTED_GROQ_MODEL=env.ROVOR_HOSTED_WORKFORCE!=='0'&&/^gsk_[A-Za-z0-9]{24,128}$/.test(env.GROQ_HUD_API_KEY||'')
+      ?'openai/gpt-oss-20b':'disabled';
+  }
   // Independent reviewed hard-free account policies are held only in
   // protected production config, not a model catalog or checked-in route list.
   // An explicit disable or bad optional policy removes static eligibility,

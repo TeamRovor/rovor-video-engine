@@ -290,3 +290,42 @@ test('scoped worker reconciles expired standing approval without contacting Omni
  assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
  assert.deepEqual(calls,['policy','claim','policy']);
 });
+
+test('protected Groq connection binds once while idle and survives OpenRouter expiry without bypassing STOP',async()=>{
+ const f=setup(),env=f.env,key='gsk_ABCD'+'q'.repeat(32)+'9012';
+ const route='groq/openai/gpt-oss-20b',mask='gsk_ABCD****9012',log=[];
+ const candidate={route,connection_id:'groqA',catalog_listed:true,connection_key_marker_sha256:createHash('sha256').update(mask).digest('hex')};
+ const catalog=async(url,opt)=>{
+  assert.equal(url,'https://api.groq.com/openai/v1/models');assert.equal(opt.redirect,'manual');
+  assert.equal(opt.headers.Authorization,'Bearer '+key);
+  return Response.json({data:[{id:'openai/gpt-oss-20b',active:true}]});
+ };
+ await prepareBootstrap(env,proof,NOW,price());
+ await activateBootstrap(env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ env.GROQ_HUD_API_KEY=key;
+ assert.equal((await prepareBootstrap(env,candidate,NOW,catalog)).status,409);
+ env.ROVOR_HOSTED_GROQ_MODEL='openai/gpt-oss-20b';
+ assert.equal((await prepareBootstrap(env,candidate,NOW,catalog)).body.error,'stopped');
+ f.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
+ assert.equal((await prepareBootstrap(env,{...candidate,connection_key_marker_sha256:'a'.repeat(64)},NOW,catalog)).status,409);
+ assert.equal((await prepareBootstrap(env,candidate,NOW,async()=>Response.json({data:[]}))).status,409);
+ const now=NOW+360000;
+ assert.equal((await policyResponse(env,now)).body.bind_groq,true);
+ const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ const worker=createWorker(cfg,{clock:()=>now,log:r=>log.push(r),send:async(url,opt)=>{
+  if(url.endsWith('/policy'))return Response.json((await policyResponse(env,now)).body);
+  if(url.endsWith('/api/auth/login'))return Response.json({},{headers:{'Set-Cookie':'auth_token=test'}});
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:'groqA',provider:'groq',apiKey:mask,isActive:true}]});
+  if(url.includes('/api/models/catalog?'))return Response.json({catalog:{groq:{models:[{id:'openai/gpt-oss-20b'}]}}});
+  assert(url.endsWith('/bootstrap'));assert.deepEqual(JSON.parse(opt.body),candidate);
+  const r=await prepareBootstrap(env,candidate,now,catalog);return Response.json(r.body,{status:r.status});
+ }});
+ assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ assert(log.some(r=>r.event==='groq_binding_confirmed'));
+ assert(!JSON.stringify(log).includes(mask));
+ const policy=(await policyResponse(env,now)).body;
+ assert.deepEqual(policy.routes.map(r=>r.route),[route]);assert(!policy.bind_groq);
+ assert(!JSON.stringify(policy).includes(key));
+ assert.equal((await prepareBootstrap(env,{...candidate,connection_id:'groqB'},now,catalog)).status,409);
+ env.GROQ_HUD_API_KEY=key+'1';assert.deepEqual((await policyResponse(env,now)).body.routes,[]);
+});

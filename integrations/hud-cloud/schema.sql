@@ -378,6 +378,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_rate_limit_evidence(
 );
 
 -- Private first-route activation, independent of STOP and job authorization.
+CREATE TABLE IF NOT EXISTS hud_hosted_groq_binding (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ bound_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS hud_hosted_bootstrap_route (
  id INTEGER PRIMARY KEY CHECK(id=1),
  connection_id TEXT NOT NULL,

@@ -29,8 +29,45 @@ export async function bootstrapMode(db){
  const row=await db.prepare('SELECT activated_at FROM hud_hosted_bootstrap_route WHERE id=1').first();
  return Number.isSafeInteger(row?.activated_at)&&row.activated_at>0;
 }
+const GROQ_MODEL='openai/gpt-oss-20b', GROQ_ROUTE='groq/'+GROQ_MODEL;
+export function groqConfigured(env){
+ return env.ROVOR_HOSTED_GROQ_MODEL===GROQ_MODEL&&/^gsk_[A-Za-z0-9]{24,128}$/.test(env.GROQ_HUD_API_KEY||'');
+}
+async function groqMarker(env){
+ const key=env.GROQ_HUD_API_KEY;
+ const bytes=new TextEncoder().encode(key.slice(0,8)+'****'+key.slice(-4));
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+export async function groqBinding(env){
+ if(!groqConfigured(env))return null;
+ try{
+  const r=await env.DB.prepare('SELECT connection_id,marker FROM hud_hosted_groq_binding WHERE id=1').first();
+  if(r&&ID.test(r.connection_id)&&r.marker===await groqMarker(env))
+   return {route:GROQ_ROUTE,provider:'groq',actual_model:GROQ_MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker};
+ }catch{/* A missing migration must not interrupt other routes. */}
+ return null;
+}
+async function bindGroq(env,body,now,send){
+ if(!groqConfigured(env)||!await bootstrapMode(env.DB)||body.catalog_listed!==true||
+    !ID.test(body.connection_id||'')||body.connection_key_marker_sha256!==await groqMarker(env))
+  return ret(409,{error:'groq_binding_mismatch'});
+ const open=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
+ if(open?.enabled!==1)return ret(409,{error:'stopped'});
+ const res=await send('https://api.groq.com/openai/v1/models',{redirect:'manual',signal:AbortSignal.timeout(7000),
+  headers:{Authorization:'Bearer '+env.GROQ_HUD_API_KEY,Accept:'application/json'}});
+ if(res.status!==200||res.redirected){await res.body?.cancel();return ret(409,{error:'groq_catalog_unavailable'});}
+ const {data}=await res.json();
+ if(!Array.isArray(data)||!data.some(m=>m?.id===GROQ_MODEL&&m.active===true))
+  return ret(409,{error:'groq_model_unavailable'});
+ await env.DB.prepare(`INSERT OR IGNORE INTO hud_hosted_groq_binding(id,connection_id,marker,bound_at)
+  SELECT 1,?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)`)
+  .bind(body.connection_id,body.connection_key_marker_sha256,now).run();
+ const route=await groqBinding(env);
+ return route&&route.connection_id===body.connection_id?ret(200,{route,inference_sent:false}):ret(409,{error:'groq_binding_unconfirmed'});
+}
 export async function prepareBootstrap(env,body,now=Date.now(),send=fetch){
  try{
+  if(body?.route===GROQ_ROUTE)return await bindGroq(env,body,now,send);
   if(!body||body.route!==BOOTSTRAP_ROUTE||!ID.test(body.connection_id||'')||!TOKEN.test(body.connection_key_marker_sha256||'')||body.catalog_listed!==true)return ret(400,{error:'bootstrap_candidate_invalid'});
   let free;try{free=await checkPrice(send);}catch{return ret(503,{error:'bootstrap_price_transport_unavailable'});}
   if(!free)return ret(409,{error:'exact_public_free_price_unavailable'});
