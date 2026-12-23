@@ -167,8 +167,22 @@ function svgNode(doc,tag,attrs={}){
   for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));
   return node;
 }
+// A live route list is a separate short-lived observation. Group only exact
+// known provider prefixes; no inference, quota or account eligibility claim.
+export function groupLiveProviderRoutes(result,now=Date.now()){
+ if(result?.state!=='selectable'||!Array.isArray(result.models)||!result.models.length||result.models.length>100||
+    !Number.isSafeInteger(result.observedAt)||result.observedAt>now+5000||now-result.observedAt>45000)return null;
+ const groups=new Map(PROVIDERS.map(p=>[p.id,[]])),seen=new Set();
+ for(const model of result.models){
+  if(typeof model!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(model)||!model.includes('/')||seen.has(model))return null;
+  const prefix=model.split('/')[0],provider=prefix==='cloudflare-ai'?'cloudflare':prefix;
+  if(!groups.has(provider))return null;
+  seen.add(model);groups.get(provider).push(model);
+ }
+ return {groups,providers:[...groups.values()].filter(rows=>rows.length).length,observedAt:result.observedAt};
+}
 /** Stable button nodes; update text/line properties only, preserving focus. */
-export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{},now=()=>Date.now()}={}){
+export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{},onUseModel=()=>{},now=()=>Date.now()}={}){
   if(!root?.ownerDocument)throw Error('atlas root required');
   const doc=root.ownerDocument;
   root.replaceChildren();
@@ -206,7 +220,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
   }
   const legend=element(doc,'p','ma-legend','Lines represent recorded calls only. Connections without recorded calls have no numeric label.');
   root.append(title,plot,legend,list);
-  let current=unknown(),selected=PROVIDERS[0].id;
+  let current=unknown(),selected=PROVIDERS[0].id,liveResult=null;
   let details=null;
   if(inspector){
     inspector.replaceChildren();const description=element(doc,'div','ma-inspector-body');
@@ -216,6 +230,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const stat=(label)=>{const n=element(doc,'div','ma-stat');const value=element(doc,'strong','','—');n.append(element(doc,'span','',label),value);stats.append(n);return value;};
     const attempts=stat('Logged calls'),successes=stat('Logged successes'),rate=stat('Logged success rate'),tokens=stat('Recorded tokens'),share=stat('Share of calls');
     const allowances=element(doc,'div','ma-allowances');
+    const liveModels=element(doc,'section','ma-allowances');liveModels.hidden=true;
     const modelDetails=element(doc,'details','ma-model-details'),modelSummary=element(doc,'summary','','Model usage & catalog');
     const modelTabs=element(doc,'div','ma-model-tabs'),logged=element(doc,'button','ma-model-tab','Logged usage'),catalog=element(doc,'button','ma-model-tab','Gateway catalog');
     logged.type=catalog.type='button';modelTabs.append(logged,catalog);
@@ -226,8 +241,8 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const source=element(doc,'p','ma-inspector-source','Current source unavailable.');
     const inspection=element(doc,'button','ma-inspector-open','View provider report');inspection.type='button';
     inspection.addEventListener('click',()=>onInspect(selected));
-    description.append(provider,state,stats,allowances,modelDetails,source,inspection);inspector.append(description);
-    details={provider,state,attempts,successes,rate,tokens,share,allowances,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection};
+    description.append(provider,state,liveModels,stats,allowances,modelDetails,source,inspection);inspector.append(description);
+    details={provider,state,attempts,successes,rate,tokens,share,allowances,liveModels,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection};
     logged.addEventListener('click',()=>{modelTab='logged';modelLimit=30;renderModels();});
     catalog.addEventListener('click',()=>{modelTab='catalog';modelLimit=30;renderModels();});
     input.addEventListener('input',()=>{modelLimit=30;renderModels();});
@@ -260,6 +275,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     if(query&&data)details.modelMeta.textContent+=' '+found.length+' matches.';
   }
   function paint(){
+    const live=groupLiveProviderRoutes(liveResult,now());
     freshness.textContent=current.observedAt?(current.fresh?'Recorded log':'Saved log · dated')+' · '+current.reported+'/9 reported':'No reported evidence';
     freshness.dataset.state=current.fresh?'fresh':current.observedAt?'dated':'unknown';
     hub.querySelector('.ma-hub-value').textContent=current.active===null?'—':current.active+'/9';
@@ -267,7 +283,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       const node=nodes.get(row.id),entry=listNodes.get(row.id),edge=lines.get(row.id),isSelected=row.id===selected;
       for(const b of [node.button,entry.row]){b.dataset.state=row.state;b.setAttribute('aria-pressed',String(isSelected));
         b.setAttribute('aria-label',row.label+', '+(connectionText(row)?connectionText(row)+', ':'')+(row.attempts===null?'unknown logged calls':showCount(row.attempts)+' logged calls')+', show details');}
-      node.count.textContent=row.attempts===null?'':showCount(row.attempts);entry.amount.textContent=node.count.textContent;node.count.hidden=entry.amount.hidden=row.attempts===null;entry.status.textContent=stateText(row);
+      node.count.textContent=row.attempts===null?'':showCount(row.attempts);entry.amount.textContent=node.count.textContent;node.count.hidden=entry.amount.hidden=row.attempts===null;entry.status.textContent=stateText(row)+(live?' · '+live.groups.get(row.id).length+' selectable now':'');
       const measured=measuredHostedLimits(current,now()).filter(q=>q.provider===row.id);
       entry.allowance.hidden=!measured.length;entry.allowance.textContent=measured.map(q=>q.left.toLocaleString('en-US',{maximumFractionDigits:2})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:2})+' '+q.label+(q.currency?' '+q.currency:'')+' left').join(' · ');
       edge.dataset.state=row.state;edge.dataset.selected=String(isSelected);edge.setAttribute('stroke-width',edgeWidth(row,current));
@@ -277,6 +293,19 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       const row=atlasProvider(current,selected);
       details.provider.textContent=row.label;
       details.state.textContent=stateText(row)+(row.connectionCount==null&&row.configured!==null?(row.configured?' · configured in snapshot':' · unconfigured in snapshot'):'');
+      details.liveModels.replaceChildren();details.liveModels.hidden=!live;
+      if(live){
+       const routes=live.groups.get(row.id);
+       details.liveModels.append(element(doc,'h3','',routes.length?routes.length+' selectable hosted model'+(routes.length===1?'':'s'):'No selectable model in this live check'));
+       for(const model of routes.slice(0,12)){
+        const b=element(doc,'button','ma-model-more',model);b.type='button';
+        b.setAttribute('aria-label','Open '+model+' in Ask AI');
+        b.onclick=()=>{const fresh=groupLiveProviderRoutes(liveResult,now());if(fresh?.groups.get(row.id).includes(model))onUseModel(model);};
+        details.liveModels.append(b);
+       }
+       if(routes.length>12)details.liveModels.append(element(doc,'small','','Open Ask AI for the remaining models.'));
+      }
+
       details.attempts.textContent=showCount(row.attempts);details.successes.textContent=showCount(row.successes);details.tokens.textContent=showCount(row.tokens);
       details.rate.textContent=row.attempts>0?(row.successes/row.attempts*100).toFixed(1)+'%':'—';
       details.share.textContent=row.share===null?'—':(row.share*100).toFixed(1)+'%';
@@ -300,7 +329,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     }
   }
   function select(id){if(!byId.has(id))return;selected=id;paint();onSelect(id);}
-  return {update(report){current=report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();},select,
+  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report){current=report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();},select,
     openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};
 }
