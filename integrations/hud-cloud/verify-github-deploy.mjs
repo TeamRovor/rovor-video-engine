@@ -274,6 +274,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
     throw Error('nine_provider_meter_asset_missing');
   if (expectedQuotaAsset !== null && js !== expectedQuotaAsset)
     throw Error('deployed_quota_asset_differs_from_checkout_run_deployment');
+  let chatOwnerGateVerified=null,chatCatalogReadbackVerified=null;
   if (expectedChatAsset !== null) {
     if (typeof expectedChatAsset !== 'string' || !expectedChatAsset.includes('window.ROVOR_HUD_CHAT'))
       throw Error('expected_chat_asset_invalid');
@@ -285,16 +286,27 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
     // This checks that the new backend is deployed, authenticated and can
     // read the private D1 chat schema. Mac offline is a valid honest state.
     const modelsResponse = await read('/api/hud/chat/models', true);
-    if (modelsResponse.status !== 200) throw Error('private_chat_model_endpoint_unavailable');
-    let modelsDocument;
-    try { modelsDocument = await modelsResponse.json(); }
-    catch { throw Error('private_chat_model_endpoint_invalid'); }
-    if (modelsDocument?.source !== 'omniroute_outbound_bridge' ||
-        typeof modelsDocument.online !== 'boolean' || !Array.isArray(modelsDocument.models) ||
-        modelsDocument.models.length > 100 ||
-        modelsDocument.models.some(model=>typeof model!=='string' || model.length>200) ||
-        (!modelsDocument.online && modelsDocument.models.length!==0))
-      throw Error('private_chat_model_endpoint_invalid');
+    const native=origin==='https://rovor-hud-telemetry.rovordigital.workers.dev';
+    if(native&&modelsResponse.status===403){
+      // Native chat is owner-only. The release reader must not impersonate
+      // the owner, obtain a cookie, or send inference just to pass a deploy.
+      let denied;try{denied=await modelsResponse.json();}catch{throw Error('private_chat_model_endpoint_invalid');}
+      if(denied?.error!=='owner_access_required'||Object.keys(denied).length!==1)
+        throw Error('private_chat_model_endpoint_invalid');
+      chatOwnerGateVerified=true;chatCatalogReadbackVerified=false;
+    }else{
+      if(modelsResponse.status !== 200) throw Error('private_chat_model_endpoint_unavailable');
+      let modelsDocument;
+      try { modelsDocument = await modelsResponse.json(); }
+      catch { throw Error('private_chat_model_endpoint_invalid'); }
+      if (modelsDocument?.source !== 'omniroute_outbound_bridge' ||
+          typeof modelsDocument.online !== 'boolean' || !Array.isArray(modelsDocument.models) ||
+          modelsDocument.models.length > 100 ||
+          modelsDocument.models.some(model=>typeof model!=='string' || model.length>200) ||
+          (!modelsDocument.online && modelsDocument.models.length!==0))
+        throw Error('private_chat_model_endpoint_invalid');
+      chatCatalogReadbackVerified=true;
+    }
   }
   // A cloud Groq deployment is complete only when the deployed protected
   // Worker advertises the route and independently reports no Mac requirement.
@@ -389,6 +401,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
     quota_asset_matches_checkout: expectedQuotaAsset === null ? null : true,
     chat_asset_matches_checkout: expectedChatAsset === null ? null : true,
     chat_model_endpoint_verified: expectedChatAsset === null ? null : true,
+    chat_owner_gate_verified:chatOwnerGateVerified,chat_catalog_readback_verified:chatCatalogReadbackVerified,
     telemetry_connection: telemetry.connection,
     providers_observed: connections.length,
     request_usage_freshness: liveEligible ? 'fresh' : 'unknown_not_verified',
