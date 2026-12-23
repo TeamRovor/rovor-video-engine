@@ -275,6 +275,44 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
 
+test('owner reviewed batch queues multiple exact public packets atomically with private project links',async()=>{
+ const f=await enrolled(),cookie=await loginCookie(f,owner),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,NOW-1000,NOW+86400000);
+ f.sqlite.prepare('INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(NOW);
+ const packet=(id,employee)=>({id,title:'Review public website '+id,status:'active',owner:'owner',scopes:['public-source'],depends_on:[],
+  cloud_inference:{revision:'v2',approved_for_cloud:false,data_class:'public_repository',employee,kind:'plan',prompt:'Review public source and suggest a useful next action.'}});
+ const tasks={tasks:[packet('first-public','Hank'),packet('second-public','Gus'),packet('third-public','Mike')]} ;
+ const routing={version:1,tasks:Object.fromEntries(tasks.tasks.map(t=>[t.id,{lane:'integration',requires:['github-read']}]))};
+ f.env.ASSETS={fetch:async()=>Response.json({source:'reviewed_github_checkout',commit,mac_required:false,files:{'coordination/TASK-INTAKE.md':{text:'Public source',truncated:false}}})};
+ const send=async(url,opts)=>{assert.equal(opts.method,'GET');return Response.json(url.endsWith('/tasks.json')?tasks:routing);};
+ const req=(method='GET',headers={},body={})=>handle(new Request(origin+path,{method,headers,...(method==='POST'?{body:JSON.stringify(body)}:{})}),f.env,NOW,send);
+ const view=await(await req('GET',{Cookie:cookie})).json();assert.equal(view.ready,true);assert.equal(view.batch_limit,3);assert.equal(view.candidates.length,3);
+ const projectId='a1234567-b123-4123-8123-123456789abc',project={id:projectId,revision:1};
+ f.sqlite.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at)
+ VALUES(?,1,'unique','PRIVATE PROJECT','PRIVATE OBJECTIVE','PRIVATE NEXT','normal','active','[]',?)`).run(projectId,NOW);
+ const body={confirm:'queue_selected_public_canonical_batch',source_commit:commit,project,items:view.candidates.map(x=>({task_id:x.task_id,revision:x.revision,packet_sha256:x.packet_sha256}))};
+ assert.equal((await req('POST',{Cookie:await loginCookie(f),Origin:origin},body)).status,403);
+ for(const invalid of [{...body,items:[body.items[0]]},{...body,items:[body.items[0],body.items[0]]},{...body,items:[...body.items,{...body.items[0]}]},{...body,items:[{...body.items[0],prompt:'private'},body.items[1]]}])
+  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},invalid)).status,400);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...body,items:[body.items[0],{...body.items[1],packet_sha256:'c'.repeat(64)}]})).status,409);
+ for(let i=0;i<11;i++)f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(projectId,'fake-link-'+i,NOW);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},body)).status,409);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_owner_canonical_assignments').get().n,0);
+ f.sqlite.prepare('DELETE FROM hud_project_assignment_links WHERE project_id=?').run(projectId);
+ const queued=await req('POST',{Cookie:cookie,Origin:origin},body);assert.equal(queued.status,201);const receipt=await queued.json();
+ assert.deepEqual(receipt.ids,view.candidates.map(x=>x.job_id));assert.equal(receipt.execution_started,false);assert.deepEqual(receipt.project_link,project);
+ assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,3);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_owner_canonical_assignments').get().n,3);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(projectId).n,3);
+ const content=f.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs').all().map(x=>x.prompt).join(' ');
+ assert(!content.includes('PRIVATE PROJECT')&&!content.includes(projectId));
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},body)).status,409);
+ await control(f.DB,false,null,NOW+5000);
+ assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='failed' AND error_code='stopped_before_claim'").get().n,3);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+});
+
 test('owner can pause one hosted provider atomically without changing STOP or its connection',async()=>{
  const f=await enrolled(),viewer=await loginCookie(f),ownerCookie=await loginCookie(f,owner),path='/api/hud/owner/omniroute-provider';
  const req=(cookie,body,at=NOW,requestOrigin=origin)=>handle(new Request(origin+path,{method:'POST',headers:{Cookie:cookie,Origin:requestOrigin},body:JSON.stringify(body)}),f.env,at,()=>{throw Error('no external request permitted');});

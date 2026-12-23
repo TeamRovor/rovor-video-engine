@@ -193,10 +193,12 @@ test('native assignment chooser validates exact reviewed public packets without 
  const hash=v=>createHash('sha256').update(v).digest('hex');
  item.packet_sha256=hash(JSON.stringify([item.job_id,item.task_id,item.employee,item.kind,item.title,item.prompt,item.source_commit]));
  const data={source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:source,ready:true,candidates:[item]};
- assert.deepEqual(await canonicalAssignmentEvidence(data,hash),{ready:true,sourceCommit:source,items:[item]});
+ assert.deepEqual(await canonicalAssignmentEvidence(data,hash),{ready:true,sourceCommit:source,items:[item],batchLimit:1});
  assert.equal(await canonicalAssignmentEvidence({...data,candidates:[{...item,prompt:'different prompt'}]},hash),null);
  assert.equal(await canonicalAssignmentEvidence({...data,candidates:[item,item]},hash),null);
  assert.equal(await canonicalAssignmentEvidence({...data,model_call_started:true},hash),null);
+ assert.equal((await canonicalAssignmentEvidence({...data,batch_limit:3},hash)).batchLimit,3);
+ assert.equal(await canonicalAssignmentEvidence({...data,batch_limit:4},hash),null);
 });
 
 test('native workforce controls require matching saved and independent D1 state',()=>{
