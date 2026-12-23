@@ -7388,11 +7388,12 @@
       },
       "groq_binding_claim": {
         "participant": "ROVOR / Codex 20261223",
-        "branch": "fix/hosted-groq-binding-20261223",
-        "scope": "Hosted Railway bootstrap and D1 binding for existing Groq connection, independent of UI work",
-        "updated_at": "2026-12-23T08:45:00Z",
+        "branch": "fix/hosted-owner-assignment-20261223",
+        "scope": "Owner-selected hosted_once entry in existing protected dispatch workflow, operator and regression tests",
+        "updated_at": "2026-12-23T08:50:30Z",
         "acceptance": "Exact credential marker match, one model, closed on key changes, existing authorization and receipt checks, tested deployment.",
-        "next_update": "After targeted tests and hosted verification"
+        "next_update": "After CI and private D1 readback",
+        "binding_commit": "fe9949575451d813286fbf3dc0560b4fe1640f86"
       }
     }
   ]
