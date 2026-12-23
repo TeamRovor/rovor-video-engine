@@ -3,10 +3,10 @@
 // No model calls, task submissions, STOP changes or review decisions.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {workforceTimeline,artifactPage,projectIndex,conceptPage} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {workforceTimeline,artifactPage,projectIndex,conceptPage,workspaceSearch} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
-export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false}={}){
+export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false}={}){
  const startedWall=Date.now();
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))
   throw Error('private_reader_secret_missing');
@@ -119,7 +119,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   contactAt=h.last_contact_at;routeAt=h.last_route_verified_at;
   contactFresh=h.contact_fresh;routeFresh=h.route_proof_fresh;
  }
- let artifactVerified=false,artifactIndexVerified=false,artifactIndexPageCount=null;
+ let artifactVerified=false,artifactIndexVerified=false,artifactIndexPageCount=null,searchKnownId=null;
  if(verifyArtifact){
   const anonymousIndex=await request('/api/hud/workforce/artifacts',false);
   if(anonymousIndex.status!==401)throw Error('anonymous_artifact_index_exposed');
@@ -131,7 +131,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   const index=JSON.parse(rawIndex),projection=artifactPage(index,'',now+Math.max(0,Date.now()-startedWall));
   if(!projection||index.items.some(x=>Object.hasOwn(x,'output')||Object.hasOwn(x,'prompt')))throw Error('private_artifact_index_invalid');
   artifactIndexVerified=true;artifactIndexPageCount=index.items.length;
-  const selected=index.items[0];
+  const selected=index.items[0];if(selected?.id?.length<=80)searchKnownId=selected.id;
   if(selected){
    const resource='/api/hud/workforce/artifact/'+selected.id+'/'+selected.output_sha256;
    const anonymous=await request(resource,false);if(anonymous.status!==401)throw Error('anonymous_artifact_exposed');
@@ -180,12 +180,22 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   if(!data||data.items.some(x=>Object.hasOwn(x,'content')||Object.hasOwn(x,'raw_response')))throw Error('private_concept_library_invalid');
   conceptLibraryVerified=true;conceptCount=data.saved_count;
  }
+ let workspaceSearchVerified=false,workspaceSearchKnownJob=null;
+ if(verifySearch){
+  const q=searchKnownId||'ROVOR',resource='/api/hud/search?'+new URLSearchParams({q});
+  const anon=await request(resource,false);if(anon.status!==401)throw Error('anonymous_workspace_search_exposed');await anon.body?.cancel().catch(()=>{});
+  const privateSearch=await request(resource,true);if(privateSearch.status!==200)throw Error('private_workspace_search_unavailable');
+  const raw=await privateSearch.text();if(raw.length>50000)throw Error('workspace_search_too_large');
+  const verified=workspaceSearch(JSON.parse(raw),q,now+Math.max(0,Date.now()-startedWall));if(!verified)throw Error('private_workspace_search_invalid');
+  workspaceSearchVerified=true;workspaceSearchKnownJob=searchKnownId===null?null:verified.jobs.items.some(x=>x.id===searchKnownId);
+  if(workspaceSearchKnownJob===false)throw Error('known_saved_job_not_found');
+ }
  const exact=exactItems.length;
  // Independently exercise the actual user-facing reducer on authenticated D1.
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,private_project_library_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,private_project_library_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
@@ -212,7 +222,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   inference_proven_by_this_read:false,site_review_ledger_synced:false};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true,verifyProjects:true,verifyConcepts:true}).then(r=>{
+ verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true,verifyProjects:true,verifyConcepts:true,verifySearch:true}).then(r=>{
   console.log(JSON.stringify(r));
   if(process.env.GITHUB_STEP_SUMMARY){
    import('node:fs').then(({appendFileSync})=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,

@@ -1,3 +1,4 @@
+import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {readProjects,saveProject} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
@@ -709,6 +710,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
       const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1');return response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/search'){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      const result=await findWorkspace(env.DB,url.searchParams,now);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/tools/concept-images'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});

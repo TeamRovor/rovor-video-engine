@@ -58,6 +58,7 @@ function start(){
     if(actual!==digest)throw Error('image fingerprint mismatch');
     return new Blob([bytes],{type:'image/jpeg'});
    },
+   readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),
    readWebsite:signal=>read('/api/hud/tools/website',signal),
    inspectWebsite:async signal=>{
     const r=await fetch('/api/hud/owner/website-inspect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});

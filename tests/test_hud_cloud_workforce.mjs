@@ -768,3 +768,29 @@ test('Classic concept tool: owner public consent, STOP, fixed anonymous route, a
  assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM hud_concept_images WHERE state='saved'").get().n,1);
  assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs').get().n,0);
 });
+
+test('Spotlight searches actual historical metadata beyond recent activity, latest project versions and saved model records; literal and private',async()=>{
+ const s=setup(),stamp=Date.now(),route='/api/hud/search',probe='spotlight fixture';
+ const insert=s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,output,output_sha256)
+  VALUES(?,?,?,'research',?,'SECRET PRIVATE PROMPT',?,'v2',?,?,'needs_review',?,?)`);
+ for(let i=0;i<63;i++){const id='gc-spot-'+String(i).padStart(3,'0');insert.run(id,id,i===0?'Hank':'Mike',i===0?'Spotlight fixture historical file':'Other job '+i,'a'.repeat(40),stamp-100000+i,stamp-100000+i,'Private deliverable content','a'.repeat(64));}
+ const id=crypto.randomUUID(),id2=crypto.randomUUID();
+ const project=s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,?,?,?,'PRIVATE PROJECT BODY','','normal','draft','[]',?)");
+ project.run(id,1,crypto.randomUUID(),'Spotlight fixture old title',stamp-10);project.run(id,2,crypto.randomUUID(),'Renamed',stamp-5);project.run(id2,1,crypto.randomUUID(),'Spotlight fixture current title',stamp-1);
+ const imageId=crypto.randomUUID(),bytes=Buffer.alloc(40,1);
+ s.db.prepare("INSERT INTO hud_concept_images(id,prompt,aspect,started_at,finished_at,state,cooldown_until,cache,width,height,size,sha256,content) VALUES(?,?,'square',?,?,'saved',?,'MISS',64,64,40,?,?)").run(imageId,'Public spotlight fixture image',stamp-10,stamp-1,stamp-1,'b'.repeat(64),bytes);
+ s.db.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?)').run(stamp,JSON.stringify({at:stamp,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[]}]}));
+ s.db.prepare('INSERT INTO hud_omni_models(provider,observed_at,report) VALUES(?,?,?)').run('groq',stamp,JSON.stringify({at:stamp,provider:'groq',usage:{coverage:'complete',models:[]},catalog:{reported:1,complete:true,models:[{id:'gr/spotlight-fixture',free_tag:false}]}}));
+ const fetcher=()=>{throw Error('search must never make upstream calls')},read=(suffix='',auth=reader)=>handle(jsonRequest(route+suffix,auth),s.env,stamp,fetcher);
+ assert.equal((await read('?q=spotlight',null)).status,401);assert.equal((await read('?q=spotlight',writer)).status,401);
+ assert.equal((await handle(jsonRequest(route,reader,'POST',{}),s.env,stamp,fetcher)).status,405);
+ const response=await(await read('?q='+encodeURIComponent(probe))).json();
+ const {workspaceSearch}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ assert(workspaceSearch(response,probe,stamp));assert.equal(response.projects.items.length,1);assert.equal(response.projects.items[0].id,id2);assert.equal(response.jobs.items.length,1);assert.equal(response.jobs.items[0].id,'gc-spot-000');assert.equal(response.images.items[0].id,imageId);assert.equal(response.jobs.items[0].file_bytes,Buffer.byteLength('Private deliverable content'));
+ assert(!JSON.stringify(response).includes('SECRET PRIVATE PROMPT'));assert(!JSON.stringify(response).includes('PRIVATE PROJECT BODY'));assert(!JSON.stringify(response).includes('Private deliverable content'));
+ const models=await(await read('?q=spotlight-fixture')).json();assert.equal(models.models.items[0].model,'gr/spotlight-fixture');assert.equal(models.models.items[0].source,'catalog');assert.equal(models.model_observed_at,stamp);
+ const employee=await(await read('?q=Mike')).json();assert.equal(employee.jobs.items.length,8);assert.equal(employee.jobs.more,true);assert.equal(employee.employees.items[0].recorded_jobs,62);
+ const injection=await(await read('?q='+encodeURIComponent("%' OR 1=1 --"))).json();assert.equal(injection.jobs.items.length,0);
+ for(const suffix of ['', '?q=a','?q=one&q=two','?q='+ 'x'.repeat(81),'?x=y'])assert.equal((await read(suffix)).status,400);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,63);
+});

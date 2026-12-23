@@ -278,6 +278,6 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
   }
   function select(id){if(!byId.has(id))return;selected=id;paint();onSelect(id);}
   return {update(report){current=report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();},select,
-    openModels(){if(details){details.modelSummary.parentElement.open=true;modelTab='catalog';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
+    openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};
 }

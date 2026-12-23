@@ -74,21 +74,21 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
  const catalog=usage?.source==='hosted_omniroute_saved_usage'&&Number.isSafeInteger(usage.observedAt)&&numeric(usage.reported)&&usage.reported>0&&usage.reported<=9&&typeof usage.fresh==='boolean'?usage:null;
  const source=engineering&&/^[a-f0-9]{7,8}$/i.test(engineering.sha||'')?engineering:null;
  return [
-  {id:'ai',name:'AI & conversations',group:'owner',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:'Model selection is available. The server checks each route before sending.',action:'chat'},
+  {id:'ai',name:'AI & conversations',group:'owner',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:'Open the inline composer and private idea inbox; live private chat needs a verified hosted route.',action:'chat'},
   {id:'assign',name:'Assign repository work',group:'owner',state:ledger?'owner_gate':'unverified',detail:'Prepare a bounded source task for the existing approved workforce.',action:'assign'},
   {id:'review',name:'Approval inbox',group:'owner',state:ledger?'ledger_observed':'unverified',detail:ledger?ledger.reviews+' results awaiting review':'Review actual recorded output when the ledger is reachable.',action:'review'},
-  {id:'projects',name:'Projects & engineering',group:'owner',state:source?'source_verified':'unverified',detail:'Repository tasks are separate from completed AI jobs.',action:'tasks'},
+  {id:'projects',name:'Projects & engineering',group:'owner',state:'tool_installed',detail:'Private plans, milestones, revision history and linked saved deliverables.',action:'projects'},
   {id:'workforce',name:'Employees & scheduling',group:'management',state:ledger?'ledger_observed':'unverified',detail:ledger?(ledger.enabled?'Dispatch enabled; provider and approval gates apply.':'STOP active. New claims prevented.'):'No current ledger evidence.',action:'workforce'},
-  {id:'drive',name:'R2 / Google Drive',group:'management',state:'unverified',detail:'Authenticated storage usage and file operations are not verified.',disabled:true},
+  {id:'drive',name:'Private Files',group:'management',state:'tool_installed',detail:'Search saved outputs and open original verified files; external storage is separate.',action:'files'},
   {id:'google',name:'Google / mail / calendar',group:'management',state:'unverified',detail:'Persistent company authorization and scoped tool execution are not verified.',disabled:true},
-  {id:'creative',name:'Creative & Video Studio',group:'management',state:'unverified',detail:'Cloud rendering and media provider capabilities are not verified.',disabled:true},
-  {id:'website',name:'Web Studio',group:'management',state:'unverified',detail:'Live read-only website inspection is available. Direct publishing is not verified.',action:'website'},
+  {id:'creative',name:'Creative Studio',group:'management',state:'tool_installed',detail:'Free public-prompt concept images and saved originals; video/audio/3D remain unconnected.',action:'creative'},
+  {id:'website',name:'Web Studio',group:'management',state:'tool_installed',detail:'Live read-only website inspection is available. Direct publishing is not verified.',action:'website'},
   {id:'intelligence',name:'Intelligence',group:'developer',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:catalog?catalog.reported+'/9 providers with saved usage reports; not free-route proof.':'Awaiting hosted usage evidence.',action:'network'},
   {id:'gateway',name:'Cloud gateway',group:'developer',state:ledger?.contact==='fresh'?'contact_observed':'unverified',detail:'Private hosted contact is not a successful inference receipt.',action:'gateway'},
   {id:'git',name:'Repository diagnostics',group:'developer',state:source?'source_verified':'unverified',detail:'Inspect verified revision and API capacity.',action:'diagnostics'}
  ];
 }
-const capabilityLabels={usage_reported:'Report available',usage_dated:'Dated report',owner_gate:'Owner approval required',ledger_observed:'Ledger available',source_verified:'Source verified',contact_observed:'Hosted contact',unverified:'Not verified'};
+const capabilityLabels={tool_installed:'Open tool',usage_reported:'Report available',usage_dated:'Dated report',owner_gate:'Owner approval required',ledger_observed:'Ledger available',source_verified:'Source verified',contact_observed:'Hosted contact',unverified:'Not verified'};
 // Same authenticated D1 snapshot as the workforce count. A bounded ledger
 // slice is not an exhaustive job history, and a saved artifact is not a PASS.
 const activityId=/^[a-z0-9][a-z0-9-]{0,149}$/;
@@ -226,7 +226,24 @@ export function conceptPage(d,now=Date.now()){
  if(d.next!==null&&(!last||d.items.length!==24||d.next?.before_at!==last.started_at||d.next?.before_id!==last.id))return null;
  return d;
 }
-export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,readProjects,saveProject,readConcepts,generateConcept,readConceptImage,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+const SEARCH_PROVIDERS=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface']);
+export function workspaceSearch(data,query,now=Date.now()){
+ if(data?.source!=='private_d1_workspace_search'||data.query!==query||!observedTime(data.observed_at,now)||now-data.observed_at>120000||
+ ![null].includes(data.model_observed_at)&&!observedTime(data.model_observed_at,now))return null;
+ const checks={
+  projects:x=>projectId(x?.id)&&projectText(x.title,120)&&x.title.trim()&&Object.hasOwn(PROJECT_STAGES,x.stage)&&observedTime(x.updated_at,now),
+  jobs:x=>x&&typeof x.id==='string'&&activityId.test(x.id)&&projectText(x.title,180)&&x.title.trim()&&projectText(x.employee,50)&&x.employee.trim()&&['queued','running','uncertain','failed','needs_review'].includes(x.state)&&['not_recorded','passed','failed'].includes(x.human_review)&&observedTime(x.at,now)&&((x.file_sha===null&&x.file_bytes===null)||typeof x.file_sha==='string'&&activityHash.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000),
+  employees:x=>projectText(x?.name,50)&&x.name.trim()&&numeric(x.recorded_jobs),
+  images:x=>conceptItem(x,now)&&x.state==='saved',
+  models:x=>x&&SEARCH_PROVIDERS.has(x.provider)&&typeof x.model==='string'&&/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(x.model)&&['catalog','logged'].includes(x.source)&&data.model_observed_at!==null
+ };
+ for(const [name,check] of Object.entries(checks)){
+  const group=data[name];if(!group||typeof group.more!=='boolean'||!Array.isArray(group.items)||group.items.length>8||
+    (group.more&&group.items.length!==8)||group.items.some(x=>!check(x)||Object.hasOwn(x,'output')||Object.hasOwn(x,'content')||(name!=='images'&&Object.hasOwn(x,'prompt'))))return null;
+ }
+ return data;
+}
+export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,readProjects,saveProject,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readState,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -244,7 +261,8 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
  const ask=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-ask');ask.prepend(icon(doc,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'));
  const statusWrap=make(doc,'div','rw-toolbar-status'),status=make(doc,'span','','Cloud readings pending');status.setAttribute('role','status');
  const reviewBadge=linked(doc,'Review / STOP','/workforce-review.html','rw-review-mini');statusWrap.append(status,reviewBadge);
- const appFinder=button(doc,'Apps',()=>navigate('system'),'rw-app-finder');appFinder.prepend(icon(doc,'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'));toolbar.append(breadcrumb,statusWrap,appFinder,ask);main.append(toolbar);
+ const appFinder=button(doc,'Apps',()=>navigate('system'),'rw-app-finder');appFinder.prepend(icon(doc,'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'));
+ const findButton=button(doc,'Find',()=>openSearch(),'rw-find');findButton.setAttribute('aria-label','Find in ROVOR');findButton.prepend(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'));findButton.append(make(doc,'kbd','rw-find-shortcut','⌘K'));toolbar.append(breadcrumb,statusWrap,appFinder,findButton,ask);main.append(toolbar);
  const content=make(doc,'div','rw-content');
  const titles={overview:['Command Center',''],
   ai:['AI Workspace',''],
@@ -767,9 +785,9 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
  }
  let latestLedger=null,latestUsage=null,latestEngineering=null;
  const appNodes=new Map();
- const actions={chat:()=>mountChat?navigate('ai'):openAsk(),tasks:()=>openNative('tasks'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
+ const actions={chat:()=>mountChat?navigate('ai'):openAsk(),tasks:()=>openNative('tasks'),projects:()=>navigate('projects'),files:()=>navigate('files'),creative:()=>navigate('creative'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
  const links={assign:'/workforce-review.html#first-pr',review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
- const actionTitles={chat:'Open AI',assign:'Prepare task',review:'Open inbox',tasks:'Open projects',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
+ const actionTitles={chat:'Open AI',assign:'Prepare task',review:'Open inbox',tasks:'Open task queue',projects:'Open projects',files:'Find files',creative:'Open studio',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
  function renderCapabilities(){
   for(const app of workspaceCapabilities({workforce:latestLedger,usage:latestUsage,engineering:latestEngineering})){
    let row=appNodes.get(app.id);
@@ -786,6 +804,71 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
 
  systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')),button(doc,'Legacy display settings →',()=>openNative('settings')),linked(doc,'Switch to classic layout','/?layout=classic'));
  system.append(launch,modeStrip,management,devSection);showSystem('management');
+ const findDialog=make(doc,'dialog','rw-spotlight');findDialog.setAttribute('aria-label','Find in ROVOR');
+ const findHeader=make(doc,'div','rw-spot-head'),findInput=make(doc,'input','rw-spot-input');findInput.type='search';findInput.placeholder='Search ROVOR…';findInput.maxLength=80;findInput.setAttribute('aria-label','Search ROVOR records');
+ const findClose=button(doc,'Close',()=>closeSearch(),'rw-button');findHeader.append(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'),findInput,findClose);
+ const findHelp=make(doc,'p','rw-spot-help','Search project names, jobs, employee records, saved concepts and model listings. Private content is not searched.');
+ const findStatus=make(doc,'p','rw-source');findStatus.setAttribute('role','status');const findRows=make(doc,'div','rw-spot-results');
+ findDialog.append(findHeader,findHelp,findStatus,findRows);root.append(findDialog);
+ let findCtrl=null,findTimer=null,findReturn=null;
+ function closeSearch(){
+  findCtrl?.abort();findCtrl=null;win.clearTimeout(findTimer);
+  if(findDialog.open)findDialog.close();
+  if(findReturn?.isConnected)findReturn.focus({preventScroll:true});findReturn=null;
+ }
+ function openSearch(){
+  if(findDialog.open)return;findReturn=doc.activeElement;findInput.value='';findStatus.textContent='Type at least two characters for private records.';paintSearch(null,'');
+  findDialog.showModal();findInput.focus();
+ }
+ findDialog.addEventListener('cancel',event=>{event.preventDefault();closeSearch();});
+ const shortcut=event=>{
+  if((event.metaKey||event.ctrlKey)&&!event.altKey&&event.key.toLowerCase()==='k'){event.preventDefault();openSearch();}
+ };
+ doc.addEventListener('keydown',shortcut);
+ function searchResult(title,info,action,secondary=null){
+  const row=make(doc,'div','rw-spot-row'),primary=button(doc,'',()=>{closeSearch();action();},'rw-spot-result');primary.dataset.searchAction='primary';
+  const label=make(doc,'span','rw-spot-label');label.append(make(doc,'strong','',title),make(doc,'small','',info));primary.append(label,make(doc,'span','rw-spot-chevron','›'));row.append(primary);
+  if(secondary){const b=button(doc,secondary.label,()=>{closeSearch();secondary.action();},'rw-button');row.append(b);}return row;
+ }
+ function searchSection(name,rows,more=false){if(!rows.length)return null;const g=make(doc,'section','rw-spot-group');g.append(make(doc,'h3','',name+(more?' · top matches':'')),...rows);return g;}
+ function paintSearch(data,query){
+  const lower=query.toLowerCase(),sections=[];
+  const add=(name,rows,more)=>{const section=searchSection(name,rows,more);if(section)sections.push(section);};
+  add('Workspaces',navItems.filter(([id,label])=>!query||id.includes(lower)||label.toLowerCase().includes(lower)).map(([id,label])=>searchResult(label,'Open workspace',()=>navigate(id))));
+  if(data){
+   add('Projects',data.projects.items.map(p=>searchResult(p.title,PROJECT_STAGES[p.stage]+' · '+time(p.updated_at),()=>{navigate('projects');void showProject(p.id);})),data.projects.more);
+   add('Jobs & saved deliverables',data.jobs.items.map(j=>searchResult(j.title,j.employee+' · '+(j.state==='needs_review'?(j.human_review==='passed'?'Accepted':j.human_review==='failed'?'Rejected':'Saved draft'):j.state)+' · '+time(j.at),
+     ()=>{win.location.assign('/workforce-review.html#job-'+j.id);},j.file_sha?{label:'File',action:()=>{fileSearch.value=j.id.slice(0,80);navigate('files');void openPreview({id:j.id,title:j.title,bytes:j.file_bytes,digest:j.file_sha,href:'/api/hud/workforce/artifact/'+j.id+'/'+j.file_sha},null);}}:null)),data.jobs.more);
+   add('Employee records',data.employees.items.map(e=>searchResult(e.name,e.recorded_jobs+' recorded jobs · not active status',()=>{navigate('work');if(![...employeeSelect.options].some(x=>x.value===e.name)){const option=make(doc,'option','',e.name);option.value=e.name;employeeSelect.append(option);}employeeSelect.value=e.name;updateTimeline();})),data.employees.more);
+   add('Saved images',data.images.items.map(x=>searchResult(x.prompt,x.width+' × '+x.height+' · '+time(x.finished_at),()=>{selectedConcept=x.id;navigate('creative');void showConcept(x);})),data.images.more);
+   add('Hosted model records',data.models.items.map(x=>searchResult(x.model,x.provider+' · '+(x.source==='catalog'?'Saved catalog':'Recorded usage')+' · not eligibility',()=>{navigate('network');directory.open=true;atlas.select(x.provider==='cloudflare-ai'?'cloudflare':x.provider);atlas.openModels(x.model,x.source==='logged'?'logged':'catalog');void refresh();})),data.models.more);
+   const total=['projects','jobs','employees','images','models'].reduce((n,k)=>n+data[k].items.length,0);
+   findStatus.textContent=total?total+' private matches'+(data.model_observed_at?' · catalog read '+time(data.model_observed_at):' · no hosted model catalog reading'):'No matching private records'+(data.model_observed_at===null?' · no hosted model catalog reading':'')+'.';
+  }
+  findRows.replaceChildren(...(sections.length?sections:[make(doc,'p','rw-muted',query?'No matching workspace or record.':'Type to find records.')]));
+ }
+ function startSearch(){
+  findCtrl?.abort();findCtrl=null;win.clearTimeout(findTimer);const query=findInput.value.trim();
+  paintSearch(null,query);
+  if(query.length<2){findStatus.textContent='Type at least two characters for private records.';return;}
+  if(typeof readSearch!=='function'){findStatus.textContent='Private search unavailable.';return;}
+  findStatus.textContent='Searching private records…';
+  findTimer=win.setTimeout(async()=>{
+   const ctl=new AbortController();findCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
+   try{const data=workspaceSearch(await readSearch(query,ctl.signal),query,now());
+    if(findCtrl!==ctl||!findDialog.open||destroyed)return;
+    if(data)paintSearch(data,query);else{findStatus.textContent='Private search unavailable. Workspace shortcuts still work.';paintSearch(null,query);}
+   }catch{if(findCtrl===ctl&&findDialog.open&&!destroyed)findStatus.textContent='Private search unavailable. Workspace shortcuts still work.';}
+   finally{win.clearTimeout(timer);}
+  },280);
+ }
+ findInput.addEventListener('input',startSearch);
+ findDialog.addEventListener('keydown',event=>{
+  const rows=[...findRows.querySelectorAll('[data-search-action]')],index=rows.indexOf(doc.activeElement);
+  if(event.key==='ArrowDown'&&rows.length&&(doc.activeElement===findInput||index>=0)){event.preventDefault();rows[Math.min(index+1,rows.length-1)].focus();}
+  if(event.key==='ArrowUp'&&index>=0){event.preventDefault();(rows[index-1]||findInput).focus();}
+  if(event.key==='Enter'&&doc.activeElement===findInput&&rows.length){event.preventDefault();rows[0].click();}
+ });
  let current='overview',pending=null,destroyed=false;
  function navigate(id){
   if(!views.has(id))return;
@@ -877,6 +960,6 @@ export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,re
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }
