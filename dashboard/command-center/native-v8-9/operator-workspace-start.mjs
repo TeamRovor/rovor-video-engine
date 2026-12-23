@@ -24,6 +24,14 @@ function start(){
    readHostedUsage:signal=>read('/api/hud/omniroute/hosted-usage',signal),
    readWorkforce:signal=>read('/api/hud/workforce/status',signal),
    readWorkforceOwner:signal=>read('/api/hud/owner/session',signal),
+   readWorkforceDraft:(id,signal)=>{
+    if(!/^[a-z0-9][a-z0-9-]{0,149}$/.test(id))throw Error('invalid_result_id');
+    return read('/api/hud/workforce/draft/'+id,signal);
+   },
+   saveWorkforceDecision:async(data,signal)=>{
+    const r=await fetch('/api/hud/workforce/review',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+    if(!r.ok)throw Error('decision_unconfirmed');return r.json();
+   },
    writeWorkforceControl:async(data,signal)=>{
     const r=await fetch('/api/hud/owner/workforce',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
     if(r.status===401||r.status===403)throw Error('owner_access_required');
