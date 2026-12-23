@@ -1517,7 +1517,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
 
  systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')),button(doc,'Legacy display settings →',()=>openNative('settings')),linked(doc,'Switch to classic layout','/?layout=classic'));
  system.append(launch,modeStrip,management,devSection);showSystem('management');
- const assignDialog=make(doc,'dialog','rw-spotlight rw-assign-dialog');assignDialog.setAttribute('aria-label','Assign a task');
+ const assignDialog=make(doc,'dialog','rw-assign-dialog');assignDialog.setAttribute('aria-label','Assign a task');
  const assignHead=make(doc,'div','rw-assign-head'),assignTitle=make(doc,'h2','','Assign a task'),assignClose=button(doc,'Close',()=>closeAssignment(),'rw-button');
  assignHead.append(assignTitle,assignClose);
  const assignIntro=make(doc,'p','rw-muted','Choose a reviewed public task, inspect its instructions, then queue it for the hosted workforce.');
