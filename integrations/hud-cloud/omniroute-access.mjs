@@ -146,8 +146,11 @@ async function refreshCounts(db,origin,now,send){
  await db.prepare('DELETE FROM hud_omni_tickets WHERE expires_at<=?').bind(now).run();
  await db.prepare('INSERT INTO hud_omni_tickets(digest,origin,expires_at) VALUES(?,?,?)').bind(await hash('usage:'+ticket),origin,now+90000).run();
  try{
+  // Workers supports manual redirect mode. 'error' can throw before any
+  // request is sent. Manual mode + an exact 204 check prevents a ticket
+  // from following an untrusted Location or accepting a redirect as success.
   const r=await send(origin+'/usage-refresh',{method:'POST',headers:{'Content-Type':'text/plain'},
-    redirect:'error',body:ticket,signal:AbortSignal.timeout(55000)});
+    redirect:'manual',body:ticket,signal:AbortSignal.timeout(55000)});
   await r.body?.cancel();
   if(r.status===204)return true;
  }catch{}
