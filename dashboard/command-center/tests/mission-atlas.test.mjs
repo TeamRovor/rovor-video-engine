@@ -1,3 +1,4 @@
+import {directOpenRouterAllowance,providerPublicGuidance} from '../native-v8-9/mission-atlas.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deriveAtlas,deriveHostedAtlas,groupLiveProviderRoutes,measuredHostedLimits,edgeWidth,atlasProvider,PROVIDERS,nodePosition} from '../native-v8-9/mission-atlas.mjs';
@@ -68,4 +69,23 @@ test('live model counts are separate from configured accounts and disappear when
  assert.equal(g.providers,3);assert.deepEqual(g.groups.get('cloudflare'),['cloudflare-ai/@cf/model']);
  assert.deepEqual(g.groups.get('gemini'),[]);assert.deepEqual(g.groups.get('groq'),['groq/a']);
  for(const invalid of [{...result,state:'stopped'},{...result,observedAt:now-45001},{...result,models:['unknown/example']},{...result,models:['groq/a','groq/a']}])assert.equal(groupLiveProviderRoutes(invalid,now),null);
+});
+
+test('direct OpenRouter free counter is displayed only as a fresh exact provider-account reading',()=>{
+ const at=Date.parse('2026-12-23T13:32:00Z'),reset=Date.parse('2026-12-24T00:00:00Z');
+ const ids=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
+ const direct={provider:'openrouter',catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,free_model_daily_requests:{source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:12,limit:50,remaining:38,observed_at:at,resets_at:reset}};
+ const snapshot={source:'cloudflare_site_catalog_bridge',mac_required:false,providers:ids.map(provider=>provider==='openrouter'?direct:{provider})};
+ assert.deepEqual(directOpenRouterAllowance(snapshot,at),{used:12,total:50,left:38,observedAt:at,reset});
+ assert.equal(directOpenRouterAllowance(snapshot,at+900001),null);
+ assert.equal(directOpenRouterAllowance({...snapshot,providers:snapshot.providers.map(p=>p.provider==='openrouter'?{...p,direct_setup_blocker:'no_provider_key'}:p)},at),null);
+ assert.equal(directOpenRouterAllowance({...snapshot,providers:snapshot.providers.map(p=>p.provider==='openrouter'?{...p,free_model_daily_requests:{...p.free_model_daily_requests,remaining:39}}:p)},at),null);
+});
+
+test('optional provider guidance uses fixed official sources and never asserts an account entitlement',()=>{
+ for(const id of ['gemini','groq','openrouter','cloudflare','nvidia','mistral','cohere','sambanova','huggingface']){
+  const g=providerPublicGuidance(id);assert(g.text&&g.url.startsWith('https://')&&g.reviewed==='2026-12-23');
+ }
+ assert.match(providerPublicGuidance('huggingface').text,/no included credits/);
+ assert.equal(providerPublicGuidance('__proto__'),null);
 });
