@@ -104,7 +104,7 @@ async function main(){
     if(route==='/api/hud/omniroute/hosted-usage'){
       const at=Date.now();
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
-       connection_checks_excluded:true,observed_at:at,providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:at+3600000,currency:null}]}],
+       connection_checks_excluded:true,observed_at:at,connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:at+3600000,currency:null}]}],
        model_details:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
@@ -424,6 +424,8 @@ async function main(){
 
     const provider='.rw .ma-row';
     assert(await evaluate('return document.querySelector("[data-view-section=network] h2").textContent.includes("Manage your AI providers")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=network]").textContent.includes("2/9 providers configured · 1 with enabled connections")'));
+    assert(await evaluate('return document.querySelector(".rw-connection-directory summary").textContent.includes("2/9 configured")'));
     assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
     assert(await evaluate('return document.querySelector(".rw-measured-value").textContent.includes("16 / 20")'));
     assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),false);

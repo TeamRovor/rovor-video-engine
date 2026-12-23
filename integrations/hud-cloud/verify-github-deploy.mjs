@@ -240,10 +240,17 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
     if(cloud.status!==200||!cloud.headers.get('Cache-Control')?.includes('no-store'))
       throw Error('private_hosted_usage_readback_unavailable');
     const doc=await cloud.json(),ids=new Set(['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface']);
+    const inventory=Object.hasOwn(doc,'connection_inventory')?doc.connection_inventory:null;
+    if(inventory!==null&&(!Array.isArray(inventory)||inventory.length!==ids.size||
+       new Set(inventory.map(r=>r.provider)).size!==ids.size||inventory.some(r=>!ids.has(r.provider)||
+         Object.keys(r).sort().join(',')!=='connection_count,enabled_count,provider'||
+         !Number.isSafeInteger(r.connection_count)||r.connection_count<0||r.connection_count>1000||
+         (r.enabled_count!==null&&(!Number.isSafeInteger(r.enabled_count)||r.enabled_count<0||r.enabled_count>r.connection_count)))))
+      throw Error('private_hosted_connection_inventory_invalid');
     if(doc.source!=='hosted_omniroute_saved_usage'||doc.window!=='retained_current_connections'||
        doc.connection_checks_excluded!==true||!Array.isArray(doc.providers)||doc.providers.length>9||
        new Set(doc.providers.map(p=>p.provider)).size!==doc.providers.length||
-       (doc.providers.length?(!Number.isSafeInteger(doc.observed_at)||doc.observed_at<1e12||doc.observed_at>Date.now()+60000):doc.observed_at!==null)||
+       ((doc.providers.length||inventory!==null)?(!Number.isSafeInteger(doc.observed_at)||doc.observed_at<1e12||doc.observed_at>Date.now()+60000):doc.observed_at!==null)||
        doc.providers.some(p=>!ids.has(p.provider)||Object.keys(p).sort().join(',')!=='calls,limits,ok,provider,tokens'||
          ![p.calls,p.ok,p.tokens].every(n=>Number.isSafeInteger(n)&&n>=0)||p.ok>p.calls||!Array.isArray(p.limits)||
          p.limits.some(q=>Object.keys(q).sort().join(',')!=='currency,key,left,reset,total,used')))
@@ -258,7 +265,11 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
            d.catalog.reported<d.catalog.models.length||d.catalog.models.some(m=>Object.keys(m).sort().join(',')!=='free_tag,id')))))
       throw Error('private_hosted_model_detail_invalid');
     hostedHome={hosted_home_readback_verified:true,hosted_home_provider_count:doc.providers.length,
-      hosted_home_observed_at:doc.observed_at,hosted_home_allowance_count:doc.providers.reduce((n,p)=>n+p.limits.length,0),
+      hosted_home_observed_at:doc.observed_at,hosted_connection_inventory_verified:inventory!==null,
+      hosted_configured_provider_count:inventory?.filter(r=>r.connection_count>0).length??null,
+      hosted_enabled_provider_count:inventory?.filter(r=>r.enabled_count>0).length??null,
+      hosted_unknown_enabled_provider_count:inventory?.filter(r=>r.enabled_count===null).length??null,
+      hosted_home_allowance_count:doc.providers.reduce((n,p)=>n+p.limits.length,0),
       hosted_model_detail_count:doc.model_details.length,
       hosted_exact_model_usage_providers:doc.model_details.filter(d=>d.usage!==null).length,
       hosted_logged_model_count:doc.model_details.reduce((n,d)=>n+(d.usage?.models.length||0),0),
