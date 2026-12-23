@@ -1459,6 +1459,18 @@ async function main(){
   await evaluate('document.querySelector(".rw-owner-create form").requestSubmit();return true');
   await waitFor(()=>evaluate('return document.querySelector("[data-owner-document]")?.textContent.includes("rovor-conversation-")'),'conversation copy saved in D1 fixture');
   assert.equal([...fixtureOwnerDocs.values()][0].original.toString('utf8'),transcript);assert.equal(submits,4,'saving conversation never invokes provider');
+  const archive=JSON.parse(transcript);assert.equal(archive.source,'rovor_private_conversation_v1');
+  assert(archive.messages.every(m=>!Object.hasOwn(m,'receipt')&&!Object.hasOwn(m,'hosted_receipt')&&!Object.hasOwn(m,'model')));
+  const beforeIDs=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)');
+  await evaluate('[...document.querySelector("[data-owner-document]").querySelectorAll("button")].find(b=>b.textContent==="Preview").click();return true');
+  await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-owner-documents button")].some(b=>b.textContent==="Resume in Ask AI"&&!b.hidden)'),'verified original resumable archive');
+  await evaluate('[...document.querySelectorAll(".rw-owner-documents button")].find(b=>b.textContent==="Resume in Ask AI").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc-log").textContent.includes("RESTORED TEXT")&&document.querySelector("#rvc-log").textContent.includes("Native explicit test prompt")'),'restore actual archived text into new chat');
+  const after=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))');
+  assert(!beforeIDs.includes(after[0].id));assert(beforeIDs.every(id=>after.some(s=>s.id===id)));
+  assert(after[0].history.some(m=>m.outcome==="archived"));assert(after[0].history.every(m=>!m.receipt&&!m.hosted_receipt));assert.equal(submits,4,'restoring private archive cannot submit inference or recover prior receipt');
+  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("files");return true');
+  await waitFor(()=>evaluate('return !!document.querySelector("[data-owner-document]")'),'original archive still saved');
   await evaluate('document.querySelector("[data-owner-document] [data-remove-document]").click();document.querySelector("[data-owner-document] [data-remove-document]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'cleanup exact conversation archive fixture');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
