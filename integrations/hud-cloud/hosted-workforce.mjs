@@ -2,7 +2,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from './approved-workforce.mjs';
 import {prepareWalterReview,walterAcceptedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
-import {bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
+import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -45,7 +45,8 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 async function effectivePolicies(env,now){
  const dynamic=await bootstrapPolicy(env.DB,now),active=await bootstrapMode(env.DB);
  const other=routePolicies(env).filter(r=>!(active&&r.route===BOOTSTRAP_ROUTE)&&!dynamic.some(x=>x.route===r.route));
- return [...dynamic,...other];
+ const groq=active&&!other.some(r=>r.provider==='groq')?await groqBinding(env):null;
+ return [...(groq?[groq]:[]),...dynamic,...other];
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  const eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now));
@@ -77,7 +78,8 @@ export async function policyResponse(env,now=Date.now()){
  const routes=await effectivePolicies(env,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>?').bind(now).all()).results||[]:[];
  const active=await bootstrapMode(env.DB),enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active,open=await gate(env.DB);
- return value(200,{enabled,routes,stop_open:open,blocked_connections:blocked.map(r=>r.connection_id),
+ return value(200,{enabled,routes,stop_open:open,
+  ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
   ...(active&&enabled&&open?{work_demand:await hostedDemand(env.DB,now)}:{})});
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
