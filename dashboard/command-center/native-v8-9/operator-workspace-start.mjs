@@ -137,6 +137,11 @@ function start(){
     return new Blob([bytes],{type:'image/jpeg'});
    },
    readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),
+   readOwnerDocumentSearch:async(query,signal)=>{
+    const r=await fetch('/api/hud/owner/documents/search',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({query}),signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(!r.ok)throw Error('document_search_unavailable');return r.json();
+   },
    readToolReports:(signal,cursor=null)=>read('/api/hud/tools/reports'+(cursor?'?'+new URLSearchParams({before_at:String(cursor.at),before_id:cursor.id,before_kind:cursor.kind}):''),signal),
    readToolReport:(path,digest,signal)=>{
     if(!/^\/api\/hud\/tools\/report\/(website|search-discovery)\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid report reference');

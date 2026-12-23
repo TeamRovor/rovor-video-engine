@@ -264,6 +264,11 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
    const viewer=await request(route,true);if(viewer.status!==403)throw Error('reader_owner_document_exposed');
    await viewer.body?.cancel().catch(()=>{});
   }
+  for(const viewer of [false,true]){
+   const denied=await request('/api/hud/owner/documents/search',viewer,'POST');
+   if(denied.status!==(viewer?403:401))throw Error('owner_document_content_search_exposed');
+   await denied.body?.cancel().catch(()=>{});
+  }
   const viewerDocWrite=await request(privateDocumentPaths[0],true,'POST');
   if(viewerDocWrite.status!==403)throw Error('reader_owner_document_mutation_exposed');
   await viewerDocWrite.body?.cancel().catch(()=>{});

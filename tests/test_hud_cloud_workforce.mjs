@@ -943,6 +943,43 @@ test('Spotlight indexes only owner document names and exact references, never re
  assert.equal((await handle(new Request(origin+query('conversation')),s.env,stamp,send)).status,401);
 });
 
+test('explicit owner-only file content search reads exact bounded bytes and returns only current metadata',async()=>{
+ const s=setup(),owner='o'.repeat(40),stamp=Date.now(),route='/api/hud/owner/documents/search';s.env.HUD_OWNER_TOKEN=owner;
+ const send=()=>{throw Error('private search must not call upstream')};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,stamp,send);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const seed=s.db.prepare('INSERT INTO hud_owner_documents(id,name,bytes,sha256,content_b64,created_at,deleted_at) VALUES(?,?,?,?,?,?,?)');
+ const hash=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
+ const content=Buffer.from('Private needle text with a SECRET not in search results. 🎬'),sha=await hash(content);
+ const id=crypto.randomUUID(),deleted=crypto.randomUUID(),tampered=crypto.randomUUID(),nonmatch=crypto.randomUUID();
+ seed.run(id,'Notes.txt',content.length,sha,content.toString('base64'),stamp-10,null);
+ seed.run(deleted,'Deleted.txt',content.length,sha,content.toString('base64'),stamp-5,stamp-2);
+ seed.run(tampered,'Changed.txt',content.length,'f'.repeat(64),content.toString('base64'),stamp-4,null);
+ const other=Buffer.from('Unrelated text');seed.run(nonmatch,'needle-filename.txt',other.length,await hash(other),other.toString('base64'),stamp-3,null);
+ const post=(headers,value={query:'NEEDLE'},suffix='')=>handle(new Request(origin+route+suffix,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(value)}),s.env,stamp,send);
+ const prepare=s.DB.prepare;let scans=0;s.DB.prepare=function(q){if(q.includes('content_b64 FROM hud_owner_documents'))scans++;return prepare.call(this,q);};
+ assert.equal((await post({})).status,401);
+ assert.equal((await post({Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await post({Authorization:'Bearer '+s.env.HUD_WRITER_TOKEN})).status,401);
+ assert.equal((await post({Cookie:cookie,Origin:'https://untrusted.example'})).status,403);
+ assert.equal((await post({Cookie:cookie},{query:'needle',share:true})).status,400);
+ assert.equal((await post({Cookie:cookie},{query:'needle'},'?q=needle')).status,400);
+ assert.equal(scans,0,'denied callers and invalid requests never read document bytes');
+ const r=await post({Cookie:cookie});assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
+ const data=await r.json();assert.equal(data.scanned,3);assert.equal(data.unreadable,1);
+ assert.deepEqual(data.items,[{id,name:'Notes.txt',bytes:content.length,sha256:sha,created_at:stamp-10,href:'/api/hud/owner/document/'+id+'/'+sha}]);
+ assert.equal(data.more,false);assert(!JSON.stringify(data).includes('SECRET'));assert(!JSON.stringify(data).includes(content.toString('base64')));
+ assert.equal(scans,1);
+ const literal=await(await post({Cookie:cookie},{query:"%' OR 1=1 --"})).json();assert.equal(literal.items.length,0);
+ assert.equal((await handle(new Request(origin+route,{headers:{Cookie:cookie}}),s.env,stamp,send)).status,405);
+ const {verifiedPrivateDocumentSearch}=await import('../dashboard/command-center/native-v8-9/project-documents.mjs');
+ assert(verifiedPrivateDocumentSearch(data,'NEEDLE',stamp));
+ assert.equal(verifiedPrivateDocumentSearch({...data,items:[{...data.items[0],snippet:'private text'}]},'NEEDLE',stamp),null);
+ assert.equal(verifiedPrivateDocumentSearch({...data,items:[data.items[0],data.items[0]]},'NEEDLE',stamp),null);
+ assert.equal(verifiedPrivateDocumentSearch(data,'different',stamp),null);
+ assert.equal(s.db.prepare('SELECT COUNT(*) as n FROM hud_owner_documents').get().n,4);
+});
+
 test('canonical engineering handoff is pinned, bounded, public-only, and not execution proof',async()=>{
  const {engineeringMission,engineeringHandoff}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
  const now=Date.now(),sha='b'.repeat(40);

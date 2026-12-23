@@ -5,7 +5,7 @@ import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouter
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
-import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
+import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft,verifiedPrivateDocumentSearch} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions,ideaProjectFields} from './project-revisions.mjs';
 import {canonicalAssignmentEvidence,assignmentReadinessMessage,mountAssignmentPreview,matchingAssignmentPreview,assignmentPreviewReadinessKey} from './assignment-readiness.mjs';
@@ -478,7 +478,7 @@ export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.
  return matches;
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,isConversationArchive,restoreConversation,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readOwnerDocumentSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,isConversationArchive,restoreConversation,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -2328,11 +2328,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  resultDialog.addEventListener('cancel',event=>{event.preventDefault();closeNativeResult();});
  const findDialog=make(doc,'dialog','rw-spotlight');findDialog.setAttribute('aria-label','Find in ROVOR');
- const findHeader=make(doc,'div','rw-spot-head'),findInput=make(doc,'input','rw-spot-input');findInput.type='search';findInput.placeholder='Search ROVOR…';findInput.maxLength=80;findInput.setAttribute('aria-label','Search ROVOR records');
+ const findHeader=make(doc,'div','rw-spot-head'),findInput=make(doc,'input','rw-spot-input');findInput.type='search';findInput.autocomplete='off';findInput.spellcheck=false;findInput.placeholder='Search ROVOR…';findInput.maxLength=80;findInput.setAttribute('aria-label','Search ROVOR records');
  const findClose=button(doc,'Close',()=>closeSearch(),'rw-button');findHeader.append(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'),findInput,findClose);
- const findHelp=make(doc,'p','rw-spot-help','Find projects, notes, file names, jobs, images and models. File contents and chat history are not searched.');
+ const findHelp=make(doc,'p','rw-spot-help','Find projects, notes, file names, jobs, images and models.');
+ const findPrivate=make(doc,'input','');findPrivate.type='checkbox';findPrivate.setAttribute('aria-label','Search inside private files');
+ const findPrivateLabel=make(doc,'label','rw-assign-consent');findPrivateLabel.append(findPrivate,make(doc,'span','','Search inside private files'));findPrivateLabel.hidden=typeof readOwnerDocumentSearch!=='function';
  const findStatus=make(doc,'p','rw-source');findStatus.setAttribute('role','status');const findRows=make(doc,'div','rw-spot-results');
- findDialog.append(findHeader,findHelp,findStatus,findRows);root.append(findDialog);
+ findDialog.append(findHeader,findPrivateLabel,findHelp,findStatus,findRows);root.append(findDialog);
  let findCtrl=null,findTimer=null,findReturn=null;
  function closeSearch(){
   findCtrl?.abort();findCtrl=null;win.clearTimeout(findTimer);
@@ -2340,7 +2342,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(findReturn?.isConnected)findReturn.focus({preventScroll:true});findReturn=null;
  }
  function openSearch(){
-  if(findDialog.open)return;findReturn=doc.activeElement;findInput.value='';findStatus.textContent='Type at least two characters for private records.';paintSearch(null,'');
+  if(findDialog.open)return;findReturn=doc.activeElement;findInput.value='';findPrivate.checked=false;findHelp.textContent='Find projects, notes, file names, jobs, images and models.';findStatus.textContent='Type at least two characters for private records.';paintSearch(null,'');
   findDialog.showModal();findInput.focus();
  }
  findDialog.addEventListener('cancel',event=>{event.preventDefault();closeSearch();});
@@ -2372,21 +2374,37 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
   findRows.replaceChildren(...(sections.length?sections:[make(doc,'p','rw-muted',query?'No matching workspace or record.':'Type to find records.')]));
  }
+ function paintPrivateSearch(data){
+  findRows.replaceChildren();
+  if(!data)return;
+  const group=searchSection('Private file contents',data.items.map(x=>searchResult(x.name,x.bytes.toLocaleString()+' B · '+time(x.created_at),()=>{
+   if(ownerMutation){navigate('files');ownerNotice.textContent='Finish the current document operation first.';return;}
+   ownerDocumentIntent=x;navigate('files');
+  })),data.more);
+  if(group)findRows.append(group);
+  else findRows.append(make(doc,'p','rw-muted','No verified text matches.'));
+  findStatus.textContent=data.items.length+(data.more?'+':'')+' matching files · '+data.scanned+' checked'+(data.unreadable?' · '+data.unreadable+' unreadable':'')+'. Contents never sent to AI.';
+ }
  function startSearch(){
-  findCtrl?.abort();findCtrl=null;win.clearTimeout(findTimer);const query=findInput.value.trim();
-  paintSearch(null,query);
-  if(query.length<2){findStatus.textContent='Type at least two characters for private records.';return;}
-  if(typeof readSearch!=='function'){findStatus.textContent='Private search unavailable.';return;}
-  findStatus.textContent='Searching private records…';
+  findCtrl?.abort();findCtrl=null;win.clearTimeout(findTimer);const query=findInput.value.trim(),inside=findPrivate.checked;
+  const paint=(data)=>inside?paintPrivateSearch(data):paintSearch(data,query);paint(null);
+  if(query.length<2){findStatus.textContent=inside?'Type at least two characters to search saved file text.':'Type at least two characters for private records.';return;}
+  if(typeof (inside?readOwnerDocumentSearch:readSearch)!=='function'){findStatus.textContent='Private search unavailable.';return;}
+  const unavailable=inside?'Private file search unavailable. No file was sent to AI.':'Private search unavailable. Workspace shortcuts still work.';
+  findStatus.textContent=inside?'Checking exact saved private file text…':'Searching private records…';
   findTimer=win.setTimeout(async()=>{
    const ctl=new AbortController();findCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
-   try{const data=workspaceSearch(await readSearch(query,ctl.signal),query,now());
-    if(findCtrl!==ctl||!findDialog.open||destroyed)return;
-    if(data)paintSearch(data,query);else{findStatus.textContent='Private search unavailable. Workspace shortcuts still work.';paintSearch(null,query);}
-   }catch{if(findCtrl===ctl&&findDialog.open&&!destroyed)findStatus.textContent='Private search unavailable. Workspace shortcuts still work.';}
+   try{const data=inside?verifiedPrivateDocumentSearch(await readOwnerDocumentSearch(query,ctl.signal),query,now()):workspaceSearch(await readSearch(query,ctl.signal),query,now());
+    if(findCtrl!==ctl||!findDialog.open||destroyed||findPrivate.checked!==inside)return;
+    if(data)paint(data);else{findStatus.textContent=unavailable;paint(null);}
+   }catch(err){if(findCtrl===ctl&&findDialog.open&&!destroyed)findStatus.textContent=inside&&err?.message==='owner_access_required'?'Existing owner access is required to search file contents.':unavailable;}
    finally{win.clearTimeout(timer);}
   },280);
  }
+ findPrivate.addEventListener('change',()=>{
+  // Do not carry a private content query into the ordinary URL search.
+  findInput.value='';findHelp.textContent=findPrivate.checked?'Search text in saved private files. Results show file names only.':'Find projects, notes, file names, jobs, images and models.';startSearch();findInput.focus();
+ });
  findInput.addEventListener('input',startSearch);
  findDialog.addEventListener('keydown',event=>{
   const rows=[...findRows.querySelectorAll('[data-search-action]')],index=rows.indexOf(doc.activeElement);

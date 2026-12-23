@@ -4,6 +4,16 @@ const HASH=/^[a-f0-9]{64}$/;
 const valid=x=>x&&typeof x.id==='string'&&ID.test(x.id)&&typeof x.name==='string'&&/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i.test(x.name)&&
  typeof x.sha256==='string'&&HASH.test(x.sha256)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
 export const validOwnerDocument=x=>valid(x)&&Number.isSafeInteger(x.created_at);
+export function verifiedPrivateDocumentSearch(data,query,now=Date.now()){
+ if(!data||Object.keys(data).sort().join(',')!=='items,more,observed_at,query,scanned,source,unreadable'||
+  data.source!=='private_d1_owner_document_search'||data.query!==query||!Number.isSafeInteger(data.observed_at)||data.observed_at<=0||
+  data.observed_at>now+5000||now-data.observed_at>120000||!Number.isSafeInteger(data.scanned)||data.scanned<0||data.scanned>20||
+  !Number.isSafeInteger(data.unreadable)||data.unreadable<0||data.unreadable>data.scanned||typeof data.more!=='boolean'||
+  !Array.isArray(data.items)||data.items.length>8||data.items.length+data.unreadable>data.scanned||(data.more&&(data.items.length!==8||data.scanned-data.unreadable<=8))||
+  new Set(data.items.map(x=>x?.id)).size!==data.items.length||
+  data.items.some(x=>!validOwnerDocument(x)||Object.keys(x).sort().join(',')!=='bytes,created_at,href,id,name,sha256'||x.created_at<=0||x.created_at>data.observed_at))return null;
+ return data;
+}
 export function conversationArchiveFilename(text,stamp){
  let title='';try{title=JSON.parse(text).title;}catch{}
  const label=typeof title==='string'?title.replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40):'';
