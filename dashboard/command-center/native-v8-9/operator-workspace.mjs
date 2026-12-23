@@ -529,6 +529,25 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);
  let controlsOwner=false,controlBusy=false,controlArmed=false,controlNote='',controlConfirmed=null,controlEpoch=0,controlCtl=null;
  const controlSurfaces=[];
+ // Keep common owner actions inside the workspace. The original links remain
+ // usable through modified clicks or when the native result reader is unavailable.
+ function followInWorkspace(link,action){
+  link.addEventListener('click',event=>{
+   if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
+   if(action()===true)event.preventDefault();
+  });return link;
+ }
+ function openWorkforceInbox(category='review'){
+  if(typeof readWorkforceDraft!=='function')return false;
+  filter.value=category;navigate('activity');updateTimeline();filter.focus({preventScroll:true});return true;
+ }
+ function followPriority(){
+  const action=workforceNext(latestLedger).action;
+  if(/^Review [0-9]+ results?$/.test(action))return openWorkforceInbox('review');
+  if(action==='Inspect job status'||action==='Inspect queue')return openWorkforceInbox('active');
+  if(action==='Assign task'&&typeof readCanonicalAssignments==='function'&&typeof queueCanonicalAssignment==='function'){openAssignment();return true;}
+  return false;
+ }
  function addWorkforceControls(){
   const box=make(doc,'div','rw-workforce-controls'),row=make(doc,'div','rw-workforce-action-row');
   const start=button(doc,'Start workforce',()=>void changeWorkforce('start'),'rw-button rw-start-workforce');
@@ -583,7 +602,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const commandActions=make(doc,'div','rw-actions');const quickItems=[
   [askMain,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Open model conversations'],
   [button(doc,'Assign a task',()=>openAssignment()),'M12 4v16M4 12h16','Choose an employee task'],
-  [linked(doc,'Review output','/workforce-review.html'),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
+  [followInWorkspace(linked(doc,'Review output','/workforce-review.html'),()=>openWorkforceInbox()),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
   [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Browse models and usage'],
   mountChat?[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']:
    [button(doc,'Files',()=>navigate('files')),'M3 5h7l2 3h9v12H3z','Find saved deliverables']
@@ -592,7 +611,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  command.append(commandActions);
  const attention=group(doc,'WORKFORCE / NEXT ACTION','Checking workforce');attention.classList.add('rw-attention');
  const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
- const overviewReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
+ const overviewReview=followInWorkspace(linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary'),followPriority);
  const actionPanel=make(doc,'div','rw-priority'),head=make(doc,'div','rw-priority-copy');
  const statusPill=make(doc,'span','rw-priority-status','Checking status');statusPill.setAttribute('role','status');
  head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr','rw-button rw-alternative'));
@@ -1243,7 +1262,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  }
 
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
- const workReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
+ const workReview=followInWorkspace(linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary'),followPriority);
  workCard.append(workLedger,addWorkforceControls(),workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
@@ -1257,7 +1276,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  for(const [id,label] of [['all','All recorded jobs'],['review','Needs decision'],['active','Queued or in progress'],['result','Saved results'],['problem','Failed or uncertain']]){
   const option=make(doc,'option','',label);option.value=id;filter.append(option);
  }
- const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source');jobFeed.append(filter,jobMeta,jobRows);
+ const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source'),inboxBoundary=make(doc,'p','rw-source');inboxBoundary.setAttribute('role','status');inboxBoundary.hidden=true;jobFeed.append(filter,jobMeta,inboxBoundary,jobRows,linked(doc,'Open complete review desk','/workforce-review.html','rw-button'));
  let lastTimeline=null;const paintedJobLists=new WeakMap();
  const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Search every recorded deliverable by title, employee or job ID. Downloads are original digest-checked text.');
  const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search title, employee or job ID';fileSearch.setAttribute('aria-label','Search saved deliverables');
@@ -1518,6 +1537,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const rows=model?.rows||[],selected=filter.value;
   recentMeta.textContent=model?'Latest ledger snapshot · '+time(model.observedAt):'Private workforce activity unavailable';
   jobMeta.textContent=model?'Showing the latest '+rows.length+' recorded jobs · '+time(model.observedAt):'Private workforce activity unavailable';
+  const shownReviews=rows.filter(r=>r.category==='review').length,reportedReviews=latestLedger?.reviews;
+  inboxBoundary.hidden=selected!=='review';
+  inboxBoundary.textContent=!model?'Recent results could not be verified. Open the complete review desk.':
+   Number.isSafeInteger(reportedReviews)&&reportedReviews>shownReviews?
+    'Showing '+shownReviews+' recent reviewable '+(shownReviews===1?'result':'results')+'; '+reportedReviews+' awaiting decisions in the ledger. Open the complete review desk for the remainder.':
+    'Open a recorded result to inspect and decide without leaving this workspace. Complete review history is available below.';
   const empty=model?'No recorded jobs in this snapshot.':'No verified job activity available.';
   paintJobList(recentRows,rows.slice(0,3),empty);
   paintJobList(jobRows,selected==='all'?rows:rows.filter(r=>r.category===selected),model&&selected!=='all'?'No jobs match this filter.':empty);
@@ -1783,7 +1808,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    if(!row){
     const card=make(doc,'article','rw-app'),title=make(doc,'h3','',app.name),badge=make(doc,'span','rw-app-status'),detail=make(doc,'p','rw-app-detail');
     card.dataset.app=app.id;card.append(title,badge,detail);
-    if(app.action){const action=links[app.action]?linked(doc,actionTitles[app.action],links[app.action]):button(doc,actionTitles[app.action],actions[app.action]);card.append(action);}
+    if(app.action){const action=links[app.action]?linked(doc,actionTitles[app.action],links[app.action]):button(doc,actionTitles[app.action],actions[app.action]);
+     if(app.action==='review')followInWorkspace(action,()=>openWorkforceInbox());
+     if(app.action==='assign')followInWorkspace(action,()=>{if(typeof readCanonicalAssignments!=='function'||typeof queueCanonicalAssignment!=='function')return false;openAssignment();return true;});
+     card.append(action);}
     (app.group==='owner'?appList:app.group==='management'?mgmtList:devList).append(card);
     row={card,badge,detail};appNodes.set(app.id,row);
    }
