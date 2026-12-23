@@ -842,15 +842,29 @@ async function toolReportRecord(row){
     row.kind!=='search-discovery'||data?.source!=='rovor_public_search_discovery')return null;
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  return {id:row.id,kind:row.kind,actor:row.actor,started_at:row.started_at,finished_at:row.finished_at,
-  bytes:bytes.length,sha256:digest,href:'/api/hud/tools/report/'+row.kind+'/'+row.id+'/'+digest};
+  bytes:bytes.length,sha256:digest,href:'/api/hud/tools/report/'+row.kind+'/'+row.id+'/'+digest,
+  tool:row.kind==='website'?data.tool:'search.discovery',path:row.kind==='website'&&data.tool!=='website.inspect_home'?data.path:null};
 }
-async function toolReportIndex(db){
- const {results}=await db.prepare(`SELECT * FROM (
+function toolReportCursor(q){
+ if(!q.size)return null;
+ if(q.size!==3||['before_at','before_id','before_kind'].some(k=>q.getAll(k).length!==1))return false;
+ const at=q.get('before_at'),id=q.get('before_id'),kind=q.get('before_kind');
+ if(!/^[1-9][0-9]{0,15}$/.test(at)||!Number.isSafeInteger(Number(at))||!TOOL_REPORT_ID.test(id)||!['website','search-discovery'].includes(kind))return false;
+ return {at:Number(at),id,kind};
+}
+async function toolReportIndex(db,cursor=null){
+ let sql=`SELECT * FROM (
   SELECT 'website' AS kind,id,actor,started_at,finished_at,report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL
   UNION ALL SELECT 'search-discovery' AS kind,id,'owner' AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE finished_at IS NOT NULL
- ) ORDER BY finished_at DESC,id DESC LIMIT 21`).all();
- const items=(await Promise.all(results.slice(0,20).map(toolReportRecord))).filter(Boolean);
- return {source:'private_d1_tool_reports',items,more:results.length>20,unreadable:results.slice(0,20).length-items.length};
+ )`;
+ if(cursor)sql+=' WHERE (finished_at,id,kind)<(?,?,?)';
+ sql+=' ORDER BY finished_at DESC,id DESC,kind DESC LIMIT 21';
+ const query=db.prepare(sql);
+ const {results}=await (cursor?query.bind(cursor.at,cursor.id,cursor.kind):query).all();
+ const visible=results.slice(0,20),items=(await Promise.all(visible.map(toolReportRecord))).filter(Boolean);
+ const more=results.length>20,last=visible.at(-1);
+ const next=more&&last&&Number.isSafeInteger(last.finished_at)&&last.finished_at>0&&TOOL_REPORT_ID.test(last.id)?{at:last.finished_at,id:last.id,kind:last.kind}:null;
+ return {source:'private_d1_tool_reports',items,more,next,unreadable:visible.length-items.length};
 }
 async function toolReportRow(db,kind,id){
  const row=kind==='website'?await db.prepare("SELECT 'website' AS kind,id,actor,started_at,finished_at,report FROM hud_website_tool_receipts WHERE id=? AND finished_at IS NOT NULL").bind(id).first():
@@ -1026,9 +1040,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(!match)return response(400,{error:'invalid_document_reference'});
       const result=await ownerDocumentFile(env.DB,match[1],match[2]);return result instanceof Response?result:response(result.status,result.body);
     }
-    if(url.pathname==='/api/hud/tools/reports'&&!url.search){
+    if(url.pathname==='/api/hud/tools/reports'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
-      return response(200,await toolReportIndex(env.DB));
+      const cursor=toolReportCursor(url.searchParams);if(cursor===false)return response(400,{error:'invalid_report_cursor'});
+      return response(200,await toolReportIndex(env.DB,cursor));
     }
     const toolReportMatch=/^\/api\/hud\/tools\/report\/(website|search-discovery)\/([a-f0-9-]{36})\/([a-f0-9]{64})$/.exec(url.pathname);
     if(toolReportMatch&&!url.search&&TOOL_REPORT_ID.test(toolReportMatch[2])){

@@ -93,3 +93,77 @@ export function websiteMaintenanceLabel(packet,now=Date.now(),format=v=>new Date
  if(m.state==='waiting')return m.next_eligible_at<=now?'Automatic inspection due; waiting for the cloud check.':'Next automatic inspection eligible after '+format(m.next_eligible_at)+'.';
  return '';
 }
+
+// Each entry names the actual tool and observed path, not a generic report.
+// Historical rows with no type metadata keep a truthful generic label.
+export function toolReportTitle(f){
+ if(f?.kind==='search-discovery')return 'Search discovery audit';
+ if(f?.kind!=='website')return 'Saved report';
+ if(f.tool==='website.inspect_home'&&f.path===null)return 'Homepage inspection';
+ if(f.tool==='website.check_link'&&safePath(f.path))return 'HTTP check · '+f.path;
+ if(f.tool==='website.inspect_page'&&safePath(f.path))return 'HTML inspection · '+f.path;
+ return 'Public website report';
+}
+const reportID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const reportKind=k=>['website','search-discovery'].includes(k);
+const validCursor=c=>c&&Object.keys(c).sort().join(',')==='at,id,kind'&&Number.isSafeInteger(c.at)&&c.at>0&&reportID.test(c.id)&&reportKind(c.kind);
+export function toolReportPage(data){
+ if(data?.source!=='private_d1_tool_reports'||!Array.isArray(data.items)||data.items.length>20||
+    typeof data.more!=='boolean'||!Number.isSafeInteger(data.unreadable)||data.unreadable<0||data.unreadable+data.items.length>20||
+    !(data.next==null||data.more&&validCursor(data.next)))throw Error('invalid report page');
+ const seen=new Set();
+ for(const f of data.items){
+  if(!reportKind(f.kind)||!['owner','worker'].includes(f.actor)||!reportID.test(f.id)||!/^[a-f0-9]{64}$/.test(f.sha256)||
+     !Number.isSafeInteger(f.bytes)||f.bytes<1||f.bytes>8192||!Number.isSafeInteger(f.finished_at)||f.finished_at<1||
+     f.href!=='/api/hud/tools/report/'+f.kind+'/'+f.id+'/'+f.sha256||seen.has(f.kind+':'+f.id))throw Error('invalid report');
+  seen.add(f.kind+':'+f.id);
+ }
+ return {items:data.items,next:data.next??null,more:data.more,unreadable:data.unreadable};
+}
+export function mountToolReportLibrary({doc,win,group,make,button,linked,icon,time,readToolReports,readToolReport,isActive,isDestroyed,openWebsite}){
+ const root=group(doc,'CLOUD TOOL OUTPUTS','Website reports','Read or download saved inspections and search discovery audits. No new scan or model request.');
+ const meta=make(doc,'p','rw-source'),rows=make(doc,'div','rw-file-list');meta.setAttribute('role','status');
+ const nav=make(doc,'div','rw-actions'),previous=button(doc,'Newer',()=>{if(stack.length>1){stack.pop();void load();}}),next=button(doc,'Older',()=>{if(page?.next){stack.push(page.next);void load();}}),refresh=button(doc,'Refresh reports',()=>{stack=[null];void load();});
+ const preview=group(doc,'ORIGINAL JSON','Report preview'),previewMeta=make(doc,'p','rw-source'),body=make(doc,'pre','rw-file-preview');body.setAttribute('tabindex','0');
+ previewMeta.setAttribute('role','status');preview.append(previewMeta,body,button(doc,'Close report preview',()=>close(true)));preview.hidden=true;
+ nav.append(previous,next,refresh,button(doc,'Open Web Studio',openWebsite));root.append(meta,rows,nav,preview);
+ let stack=[null],page=null,ctl=null,previewCtl=null,trigger=null;
+ function close(focus=false){previewCtl?.abort();previewCtl=null;preview.hidden=true;body.textContent='';previewMeta.textContent='';if(focus&&trigger?.isConnected)trigger.focus({preventScroll:true});trigger=null;}
+ function controls(){previous.disabled=!!ctl||stack.length<2;next.disabled=!!ctl||!page?.next;refresh.disabled=!!ctl||typeof readToolReports!=='function';}
+ async function open(f,b){
+  if(typeof readToolReport!=='function'||!isActive())return;
+  close();trigger=b;preview.hidden=false;previewMeta.textContent='Reading original '+toolReportTitle(f)+'…';
+  const c=new AbortController();previewCtl=c;const timer=win.setTimeout(()=>c.abort(),10000);
+  try{
+   const text=await readToolReport(f.href,f.sha256,c.signal);
+   if(isDestroyed()||!isActive()||previewCtl!==c)return;
+   if(typeof text!=='string'||new TextEncoder().encode(text).length!==f.bytes)throw Error('invalid original');
+   JSON.parse(text);body.textContent=text;previewMeta.textContent=toolReportTitle(f)+' · '+time(f.finished_at)+' · original JSON verified';body.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});
+  }catch{if(!isDestroyed()&&isActive()&&previewCtl===c){body.textContent='';previewMeta.textContent='Saved report unavailable or original digest did not match.';}}
+  finally{win.clearTimeout(timer);if(previewCtl===c)previewCtl=null;}
+ }
+ async function load(){
+  ctl?.abort();close();rows.replaceChildren();page=null;meta.textContent='Reading saved reports…';
+  if(typeof readToolReports!=='function'){meta.textContent='Report library unavailable.';controls();return;}
+  const c=new AbortController();ctl=c;controls();const timer=win.setTimeout(()=>c.abort(),10000);
+  try{
+   const data=await readToolReports(c.signal,stack.at(-1));
+   if(isDestroyed()||ctl!==c||!isActive())return;
+   const model=toolReportPage(data);
+   if(model.next&&stack.some(x=>x&&x.at===model.next.at&&x.id===model.next.id&&x.kind===model.next.kind))throw Error('repeated report cursor');
+   page=model;
+   const entries=model.items.map(f=>{
+    const row=make(doc,'article','rw-file-row'),mark=make(doc,'span','rw-file-icon'),label=make(doc,'div','rw-file-name');
+    mark.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
+    label.append(make(doc,'strong','',toolReportTitle(f)),make(doc,'small','',time(f.finished_at)+' · '+f.actor+' · '+f.bytes+' B'));
+    const actions=make(doc,'div','rw-file-actions'),view=button(doc,'Preview',()=>void open(f,view)),download=linked(doc,'Download JSON',f.href,'rw-button rw-primary');
+    view.disabled=typeof readToolReport!=='function';view.dataset.toolReportPreview='true';download.download='';download.dataset.toolReport='true';actions.append(view,download);row.append(mark,label,actions);return row;
+   });
+   rows.replaceChildren(...entries);
+   meta.textContent='Page '+stack.length+' · '+entries.length+' saved reports'+(model.unreadable?' · '+model.unreadable+' unreadable records':'')+(model.more&&!model.next?' · older records unavailable from this cursor':'')+(!entries.length&&!model.more?' · No more readable reports.':'');
+  }catch{if(!isDestroyed()&&ctl===c)meta.textContent='Report library unavailable. No results assumed.';}
+  finally{win.clearTimeout(timer);if(ctl===c){ctl=null;controls();}}
+ }
+ function clear(){ctl?.abort();ctl=null;close();stack=[null];page=null;rows.replaceChildren();controls();}
+ controls();return {root,load,clear};
+}
