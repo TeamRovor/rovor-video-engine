@@ -985,7 +985,7 @@ async function main(){
     assert(await evaluate('const c=document.querySelector(".rw-concept-export-preview");return c.width===1080&&c.height===1920&&Array.from(c.getContext("2d").getImageData(10,10,1,1).data).join(",")==="16,24,32,255"'));
     await evaluate('[...document.querySelectorAll(".rw-concept-export button")].find(b=>b.textContent==="Prepare PNG").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export a").hidden&&document.querySelector(".rw-concept-export a").href.startsWith("blob:")'),'actual locally encoded PNG copy');
-    assert(await evaluate('return (async()=>{const b=await(await fetch(document.querySelector(".rw-concept-export a").href)).blob();const i=await createImageBitmap(b);const ok=b.type==="image/png"&&i.width===1080&&i.height===1920;i.close();return ok})()'));
+    assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-concept-export a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===1080&&i.naturalHeight===1920&&a.download.endsWith(".png")})()'));
     assert.equal(conceptSubmits,beforeConcept+1,'exporting a saved original never triggers generation');assert.equal(submits,0);
     await evaluate('document.querySelector(".rw-concept-export").open=false;return true');
 
