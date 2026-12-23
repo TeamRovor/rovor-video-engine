@@ -469,6 +469,18 @@ CREATE TABLE IF NOT EXISTS hud_project_assignment_links (
  PRIMARY KEY(project_id,job_id)
 );
 
+-- Owner-selected references to exact saved tool report bytes. No report body,
+-- external sharing, or inference authorization is stored in this link.
+CREATE TABLE IF NOT EXISTS hud_project_report_links (
+ project_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('website','search-discovery')),
+ report_id TEXT NOT NULL,
+ sha256 TEXT NOT NULL,
+ finished_at INTEGER NOT NULL,
+ linked_at INTEGER NOT NULL,
+ PRIMARY KEY(project_id,kind,report_id)
+);
+
 -- Private owner-managed knowledge, scoped to one saved project. No inference.
 CREATE TABLE IF NOT EXISTS hud_project_knowledge (
  project_id TEXT NOT NULL,

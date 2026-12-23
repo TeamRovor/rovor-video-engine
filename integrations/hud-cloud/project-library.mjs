@@ -56,17 +56,19 @@ export async function changeProjectKnowledge(db,b,now=Date.now()){
  if(removing?!(saved?.deleted_at!==null&&saved?.revision===b.base_revision+1&&!saved.title&&!saved.body):!same(saved))return ret(409,{error:'knowledge_revision_conflict_or_capacity'});
  return ret(200,{source:knowledgeSource,project_id:b.project_id,project_revision:b.project_revision,notes:await knowledgeRows(db,b.project_id),observed_at:now});
 }
+export const projectReportQuery=(db,id)=>db.prepare(`SELECT kind,report_id,sha256,finished_at,linked_at FROM hud_project_report_links
+ WHERE project_id=? ORDER BY linked_at DESC,kind,report_id LIMIT 12`).bind(id);
 export async function projectHandoff(db,params,now=Date.now()){
  if([...params.keys()].length!==1||!UUID.test(params.get('id')||''))return ret(400,{error:'invalid_project_query'});
  const id=params.get('id');
  // One transactional read avoids mixing a revised plan with older link state.
- const [p,n,a]=await db.batch([latestQuery(db,id),knowledgeQuery(db,id),assignmentQuery(db,id)]);
+ const [p,n,a,f]=await db.batch([latestQuery(db,id),knowledgeQuery(db,id),assignmentQuery(db,id),projectReportQuery(db,id)]);
  const r=p.results?.[0];
  if(!r)return ret(404,{error:'project_not_found'});
  const project=details(r),notes=n.results,assignments=a.results;
  return ret(200,{schema:'rovor.private_project_handoff.v1',observed_at:now,
   usage:'Private owner-entered context and recorded job states only. These notes are not authorization to execute or share. No private information should be sent to providers without explicit approval.',
-  project,notes,assignments});
+  project,notes,assignments,tool_reports:f.results});
 }
 export async function changeProjectAssignment(db,b,now=Date.now()){
  if(!keys(b,'action,base_revision,job_id,project_id')||typeof b.project_id!=='string'||!UUID.test(b.project_id)||

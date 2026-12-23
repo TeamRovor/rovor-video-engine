@@ -135,3 +135,11 @@ test('publisher authenticates private Sites service access separately from inges
   }
   await assert.rejects(publishOnce({origin: 'https://private.chatgpt.site', token: env.HUD_WRITER_TOKEN, serviceToken: 'bad\r\nvalue'}), /service_token_invalid/);
 });
+
+test('native project tool report references remain Cloudflare-only even for Site owner',async()=>{
+ for(const route of ['/api/hud/projects/reports','/api/hud/tools/reports','/api/hud/tools/report/website/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa/'+'a'.repeat(64)]){
+  assert.equal((await handler(req(route),env)).status,401);
+  const r=await handler(req(route,{identity:'owner-id'}),{DB:{prepare(){throw Error('must not access Site DB');}}});
+  assert.equal(r.status,404);assert.equal((await r.json()).error,'cloudflare_only');
+ }
+});

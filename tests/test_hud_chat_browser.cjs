@@ -16,7 +16,7 @@ const fixtureFile='Original private text <script>never active</script> 🎬',fil
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
-const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureConcepts=[];
+const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
 const sourceText='/* real fixture styling */\n.rw{color:white}',sourceDigest=createHash('sha256').update(sourceText).digest('hex');
@@ -109,6 +109,16 @@ async function main(){
       const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
       const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
       return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
+    }
+    if(route==='/api/hud/projects/reports'){
+      const q=new URL(req.url,'http://127.0.0.1').searchParams;
+      let id=q.get('id'),revision=Number(q.get('revision')),b=null;
+      if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();b=JSON.parse(raw);id=b.project_id;revision=b.project_revision;}
+      const project=fixtureProjects.get(id)?.[0];if(project?.revision!==revision)return respond(res,{error:'project_revision_conflict'},409);
+      const links=fixtureReportLinks.get(id)||[];
+      if(b){if(b.action==='link'){assert.equal(b.sha256,'a'.repeat(64));assert(websiteReceipt||discoveryReceipt);links.push({kind:b.kind,report_id:b.report_id,sha256:b.sha256,finished_at:Date.now(),linked_at:Date.now()});}
+       else if(b.action==='unlink'){const i=links.findIndex(x=>x.report_id===b.report_id);assert(i>=0);links.splice(i,1);}else throw Error('unexpected report action');fixtureReportLinks.set(id,links);}
+      return respond(res,{source:'private_d1_project_reports',project_id:id,project_revision:revision,links});
     }
     if(route==='/api/hud/projects/knowledge'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),project=fixtureProjects.get(b.project_id)?.[0];
@@ -504,6 +514,17 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelectorAll("[data-tool-report=true]").length===2'),'two actual saved fixture reports linked from Files');
     assert(await evaluate('return [...document.querySelectorAll("[data-tool-report=true]")].every(a=>a.hasAttribute("download")&&a.pathname.startsWith("/api/hud/tools/report/"))'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'report library responsive');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project for report link');
+    await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("No reports linked")'),'private project report list loaded');
+    await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Find saved reports").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose saved website report\']").options.length===3'),'actual saved reports selectable');
+    await evaluate('document.querySelector("[aria-label=\'Choose saved website report\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Attach selected report").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("Report attached") && document.querySelector(".rw-project-reports a").pathname.startsWith("/api/hud/tools/report/")'),'report linked to exact project');
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'project report fits screen');
+    await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Unlink report").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("Reference removed")'),'report unlinked without deletion');
     assert.equal(submits,0,'website tool must never submit inference');
     assert.equal(submits,0,'read-only activity must never dispatch');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');

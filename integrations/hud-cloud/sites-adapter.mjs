@@ -10,6 +10,11 @@ export function createSitesHandler(hudHTML, quotaJS = '') {
     if (!identity || identity.length > 200) {
       return Response.json({error: 'site_identity_required'}, {status: 401, headers: {'Cache-Control': 'no-store'}});
     }
+    // Saved tool reports and their project associations live only in native
+    // Cloudflare D1. The legacy Site must not attempt this separate ledger.
+    if(url.pathname==='/api/hud/projects/reports'||url.pathname==='/api/hud/tools/reports'||url.pathname.startsWith('/api/hud/tools/report/')){
+      return Response.json({error:'cloudflare_only'},{status:404,headers:{'Cache-Control':'no-store'}});
+    }
     // The existing quota board is an owner-private static module, not a credential
     // or a new HUD. Never publish it without the same platform viewer identity.
     if (url.pathname === '/hud-quota.js') {

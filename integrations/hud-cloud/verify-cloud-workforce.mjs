@@ -175,6 +175,17 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   const raw=await privateProjects.text();if(raw.length>128000)throw Error('project_library_too_large');
   const data=projectIndex(JSON.parse(raw),now+Math.max(0,Date.now()-startedWall));
   if(!data)throw Error('private_project_library_invalid');
+  const project=data.items[0],reportPath='/api/hud/projects/reports?id='+(project?.id||'00000000-0000-4000-8000-000000000000')+'&revision='+(project?.revision||1);
+  const anonReports=await request(reportPath,false);
+  if(anonReports.status!==401)throw Error('anonymous_project_reports_exposed');
+  await anonReports.body?.cancel().catch(()=>{});
+  const readerReportWrite=await request('/api/hud/projects/reports',true,'POST');
+  if(readerReportWrite.status!==403)throw Error('reader_project_reports_write_not_denied');
+  await readerReportWrite.body?.cancel().catch(()=>{});
+  const privateReportLinks=await request(reportPath,true);
+  if(privateReportLinks.status!==(project?200:409))throw Error('private_project_reports_unavailable');
+  const linked=await privateReportLinks.json();
+  if(project?(linked.source!=='private_d1_project_reports'||linked.project_id!==project.id||linked.project_revision!==project.revision||!Array.isArray(linked.links)||linked.links.length>12):linked.error!=='project_revision_conflict')throw Error('private_project_reports_invalid');
   projectLibraryVerified=true;projectCount=data.items.length;
  }
  let conceptLibraryVerified=false,conceptCount=null;
@@ -226,7 +237,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
