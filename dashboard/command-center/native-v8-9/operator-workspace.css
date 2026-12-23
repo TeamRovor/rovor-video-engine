@@ -412,3 +412,9 @@ body.rw-active #rvc[data-workspace=true] .rvc-provider-inspect{margin:0 10px}
 @media(max-width:880px){.rw-find-shortcut{display:none}.rw-find{padding:7px 10px}}
 @media(max-width:390px){.rw-find{font-size:11px!important;padding:6px}.rw-find svg{width:16px;height:16px}.rw-toolbar{column-gap:5px}.rw-app-finder{padding:6px}.rw-spot-head{padding:10px;gap:7px}.rw-spot-input{font-size:16px}.rw-spot-results{padding:12px 10px}}
 @media(max-width:350px){.rw-breadcrumb{display:none}.rw-toolbar .rw-app-finder{margin-left:0}}
+
+.rw-project-assignments{display:grid;gap:10px;margin-top:24px;border-top:1px solid var(--rw-line,#2d445c);padding-top:18px}
+.rw-project-assignments h3,.rw-project-assignments p{margin:0}
+.rw-assignment-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px;border:1px solid #2d445c;border-radius:12px;background:#112131}
+.rw-assignment-row .rw-actions{justify-content:flex-end;flex-wrap:wrap}
+@media(max-width:620px){.rw-assignment-row{grid-template-columns:minmax(0,1fr)}.rw-assignment-row .rw-actions{justify-content:flex-start}}

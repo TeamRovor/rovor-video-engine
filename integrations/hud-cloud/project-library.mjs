@@ -10,13 +10,44 @@ const summary=r=>{const milestones=JSON.parse(r.milestones);return {id:r.id,revi
 const details=r=>({...summary(r),objective:r.objective,next_action:r.next_action,milestones:JSON.parse(r.milestones),artifact:r.artifact_id?{id:r.artifact_id,sha256:r.artifact_sha256}:null});
 const source='private_d1_project_library';
 const latest=(db,id)=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id).first();
+const ASSIGNMENT_LIMIT=12;
+async function linkedAssignments(db,id){
+ const {results}=await db.prepare(`SELECT j.id,j.title,j.employee,j.state,j.human_review,j.error_code,
+  j.output_sha256,l.linked_at FROM hud_project_assignment_links l
+  JOIN hud_cloud_workforce_jobs j ON j.id=l.job_id WHERE l.project_id=?
+  ORDER BY l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id).all();
+ return results;
+}
+export async function changeProjectAssignment(db,b,now=Date.now()){
+ if(!keys(b,'action,base_revision,job_id,project_id')||typeof b.project_id!=='string'||!UUID.test(b.project_id)||
+    typeof b.job_id!=='string'||!ID.test(b.job_id)||!Number.isSafeInteger(b.base_revision)||b.base_revision<1||
+    !['link','unlink'].includes(b.action))return ret(400,{error:'invalid_assignment_link'});
+ const current=await latest(db,b.project_id);
+ if(!current||current.revision!==b.base_revision)return ret(409,{error:'project_revision_conflict'});
+ if(b.action==='link'){
+  // Conditional write prevents capacity races and linking a non-existent job.
+  await db.prepare(`INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at)
+   SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=?)
+   AND (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?
+   AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<?
+   ON CONFLICT DO NOTHING`).bind(b.project_id,b.job_id,now,b.job_id,b.project_id,b.base_revision,b.project_id,ASSIGNMENT_LIMIT).run();
+ }else{
+  await db.prepare(`DELETE FROM hud_project_assignment_links WHERE project_id=? AND job_id=?
+   AND (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?`).bind(b.project_id,b.job_id,b.project_id,b.base_revision).run();
+ }
+ const check=await latest(db,b.project_id);
+ if(!check||check.revision!==b.base_revision)return ret(409,{error:'project_revision_conflict'});
+ const assignments=await linkedAssignments(db,b.project_id);
+ if(assignments.some(x=>x.id===b.job_id)!==(b.action==='link'))return ret(409,{error:'assignment_unavailable_or_capacity'});
+ return ret(200,{source,project_id:b.project_id,assignments,observed_at:now});
+}
 export async function readProjects(db,params,now=Date.now()){
  const p=[...params.keys()],id=params.get('id');
  if(p.length>(id?1:0)||p.some(k=>k!=='id')||(id!==null&&!UUID.test(id)))return ret(400,{error:'invalid_project_query'});
  if(id){
   const r=await latest(db,id);if(!r)return ret(404,{error:'project_not_found'});
   const history=(await db.prepare('SELECT revision,stage,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all()).results;
-  return ret(200,{source,observed_at:now,project:details(r),history});
+  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id)});
  }
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h
@@ -47,7 +78,7 @@ export async function saveProject(db,b,now=Date.now()){
    r.priority===b.priority&&r.stage===b.stage&&r.milestones===milestones&&r.artifact_id===(b.artifact?.id??null)&&r.artifact_sha256===(b.artifact?.sha256??null);
  const existing=()=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? AND request_id=?').bind(b.id,b.request_id).first();
  const replay=await existing();
- if(replay)return same(replay)?ret(200,{source,project:details(replay),duplicate:true}):ret(409,{error:'request_id_conflict'});
+ if(replay)return same(replay)?ret(200,{source,project:details(replay),assignments:await linkedAssignments(db,b.id),duplicate:true}):ret(409,{error:'request_id_conflict'});
  if(!await verifiedArtifact(db,b.artifact))return ret(409,{error:'artifact_unverified'});
  // A single atomic conditional insert serializes concurrent edits and enforces
  // the initial project capacity. No UPDATE or DELETE of previous revisions.
@@ -59,7 +90,7 @@ export async function saveProject(db,b,now=Date.now()){
   ON CONFLICT DO NOTHING`).bind(b.id,b.base_revision+1,b.request_id,b.title,b.objective,b.next_action,b.priority,b.stage,milestones,
    b.artifact?.id??null,b.artifact?.sha256??null,now,b.id,b.base_revision,b.base_revision,LIMIT).run();
  const saved=await existing();
- if(saved&&same(saved))return ret(result.meta.changes?201:200,{source,project:details(saved),duplicate:!result.meta.changes});
+ if(saved&&same(saved))return ret(result.meta.changes?201:200,{source,project:details(saved),assignments:await linkedAssignments(db,b.id),duplicate:!result.meta.changes});
  if(saved)return ret(409,{error:'request_id_conflict'});
  const current=await latest(db,b.id);
  return ret(409,{error:current||b.base_revision>0?'project_revision_conflict':'project_capacity_reached'});

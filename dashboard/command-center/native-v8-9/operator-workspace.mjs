@@ -208,6 +208,19 @@ function projectDetails(p){
  Array.isArray(p.milestones)&&p.milestones.length<=8&&p.milestones.every(m=>projectText(m?.title,180)&&m.title.trim()&&typeof m.done==='boolean')&&
  (p.artifact===null||(p.artifact&&typeof p.artifact.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(p.artifact.id)&&typeof p.artifact.sha256==='string'&&/^[a-f0-9]{64}$/.test(p.artifact.sha256)));
 }
+export function projectAssignments(rows,now=Date.now()){
+ if(!Array.isArray(rows)||rows.length>12||new Set(rows.map(x=>x?.id)).size!==rows.length||
+ rows.some(x=>!x||typeof x.id!=='string'||!activityId.test(x.id)||!projectText(x.title,180)||!x.title.trim()||
+ !projectText(x.employee,50)||!x.employee.trim()||!activityStates.has(x.state)||!['not_recorded','passed','failed'].includes(x.human_review)||
+ !observedTime(x.linked_at,now)||(x.error_code!==null&&!projectText(x.error_code,100))||
+ (x.output_sha256!==null&&!activityHash.test(x.output_sha256))))return null;
+ return rows;
+}
+function assignmentStatus(x){
+ return x.state==='failed'?(x.error_code==='chat_rate_limited'?'Provider rate limited':'Not completed'):
+ x.state==='uncertain'?'Outcome unknown':x.state==='queued'?'Queued':x.state==='running'?'In progress':
+ x.human_review==='passed'?'Owner accepted':x.human_review==='failed'?'Owner rejected':'Awaiting review';
+}
 const CONCEPT_STATUS={running:'In progress',saved:'Saved',failed:'Failed',uncertain:'Unconfirmed'};
 const CONCEPT_ASPECT={square:'Square',landscape:'Landscape',portrait:'Portrait'};
 function conceptItem(x,now){
@@ -243,7 +256,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  }
  return data;
 }
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -403,22 +416,95 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  artifactSearch.addEventListener('change',()=>void getProjectArtifacts());
  artifactPicker.addEventListener('change',()=>{const [id,sha256]=artifactPicker.value.split('/');if(id&&sha256&&projectCurrent){projectCurrent.artifact={id,sha256};projectDirty=true;paintProjectArtifact();}});
  projectArtifact.append(artifactFind,artifactSearch,artifactPicker,artifactRemove,artifactDownload);
+ const assignmentsBox=make(doc,'section','rw-project-assignments'),assignmentRows=make(doc,'div','rw-project-rows');
+ const assignmentNotice=make(doc,'p','rw-source');assignmentNotice.setAttribute('role','status');
+ const assignmentQuery=make(doc,'input','rw-project-input');assignmentQuery.type='search';assignmentQuery.maxLength=80;
+ assignmentQuery.placeholder='Find by task name or employee';assignmentQuery.setAttribute('aria-label','Find existing assignment');
+ const assignmentPicker=make(doc,'select','rw-project-input');assignmentPicker.setAttribute('aria-label','Choose existing assignment');assignmentPicker.hidden=true;
+ let assignmentCtl=null,assignmentBusy=false,assignmentLinks=[];
+ function paintAssignments(rows){
+  assignmentLinks=rows;assignmentRows.replaceChildren();
+  for(const x of rows){
+   const row=make(doc,'div','rw-assignment-row'),name=make(doc,'span','rw-project-name');
+   name.append(make(doc,'strong','',x.title),make(doc,'small','',x.employee+' · '+assignmentStatus(x)));
+   const actions=make(doc,'span','rw-actions');
+   actions.append(linked(doc,'Inspect','/workforce-review.html#job-'+x.id));
+   if(x.state==='needs_review'&&x.output_sha256)actions.append(linked(doc,'Saved result','/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256));
+   actions.append(button(doc,'Unlink',()=>void updateAssignment('unlink',x.id)));row.append(name,actions);assignmentRows.append(row);
+  }
+  if(!rows.length)assignmentRows.append(make(doc,'p','rw-muted','No assignments linked.'));
+ }
+ async function searchAssignments(){
+  const q=assignmentQuery.value.trim();if(!q||!projectCurrent?.revision||assignmentBusy)return;
+  const id=projectCurrent.id;assignmentCtl?.abort();const ctl=new AbortController();assignmentCtl=ctl;
+  const timer=win.setTimeout(()=>ctl.abort(),10000);assignmentNotice.textContent='Finding recorded assignments…';
+  try{
+   const data=workspaceSearch(await readSearch(q,ctl.signal),q,now());
+   if(destroyed||assignmentCtl!==ctl||projectCurrent?.id!==id)return;
+   if(!data)throw Error('search unavailable');
+   assignmentPicker.replaceChildren();const blank=make(doc,'option','','Select an existing assignment');blank.value='';assignmentPicker.append(blank);
+   const unlinked=data.jobs.items.filter(x=>!assignmentLinks.some(y=>y.id===x.id));
+   for(const x of unlinked){const option=make(doc,'option','',x.title+' · '+x.employee+' · '+assignmentStatus(x));option.value=x.id;assignmentPicker.append(option);}
+   assignmentPicker.hidden=false;assignmentNotice.textContent=unlinked.length?'Choose a recorded assignment to link.':'No unlinked matching assignments.';
+  }catch{if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent='Assignment search unavailable.';}
+  finally{win.clearTimeout(timer);}
+ }
+ async function updateAssignment(action,job_id){
+  if(assignmentBusy||projectBusy||!projectCurrent?.revision||!activityId.test(job_id||'')||typeof changeProjectAssignment!=='function')return;
+  if(projectDirty){assignmentNotice.textContent='Save your project changes first.';return;}
+  const id=projectCurrent.id,revision=projectCurrent.revision;
+  assignmentCtl?.abort();const ctl=new AbortController();assignmentCtl=ctl;assignmentBusy=true;
+  const timer=win.setTimeout(()=>ctl.abort(),10000);assignmentNotice.textContent='Saving assignment link…';
+  try{
+   const data=await changeProjectAssignment({action,job_id,project_id:id,base_revision:revision},ctl.signal);
+   if(destroyed||assignmentCtl!==ctl||projectCurrent?.id!==id)return;
+   const rows=projectAssignments(data?.assignments,now());
+   if(data?.source!=='private_d1_project_library'||data.project_id!==id||!rows||rows.some(x=>x.id===job_id)!==(action==='link'))throw Error('link_unconfirmed');
+   paintAssignments(rows);assignmentPicker.hidden=true;assignmentNotice.textContent=action==='link'?'Assignment linked. No job dispatched.':'Link removed. The actual job is unchanged.';
+  }catch(err){
+   if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed.':err?.message==='project_revision_conflict'?'Project changed in another session. Reopen it.':'Link change not confirmed. Reopen the project.';
+  }finally{win.clearTimeout(timer);assignmentBusy=false;}
+ }
+ async function refreshAssignments(){
+  if(assignmentBusy||!projectCurrent?.revision||typeof readProjects!=='function')return;
+  const id=projectCurrent.id,revision=projectCurrent.revision;
+  assignmentCtl?.abort();const ctl=new AbortController();assignmentCtl=ctl;
+  const timer=win.setTimeout(()=>ctl.abort(),10000);assignmentNotice.textContent='Reading current job states…';
+  try{
+   const d=await readProjects(new URLSearchParams({id}),ctl.signal);
+   if(destroyed||assignmentCtl!==ctl||projectCurrent?.id!==id)return;
+   const rows=projectAssignments(d?.assignments,now());
+   if(d?.source!=='private_d1_project_library'||d.project?.id!==id||!rows||!observedTime(d.observed_at,now))throw Error('unconfirmed');
+   if(d.project.revision!==revision){assignmentNotice.textContent='Project changed in another session. Reopen it.';return;}
+   paintAssignments(rows);assignmentPicker.hidden=true;assignmentNotice.textContent='Job states checked '+time(d.observed_at)+'.';
+  }catch{if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent='Could not refresh linked job states.';}
+  finally{win.clearTimeout(timer);}
+ }
+ const assignmentFind=button(doc,'Find assignment',()=>void searchAssignments());
+ const assignmentAdd=button(doc,'Link selected',()=>void updateAssignment('link',assignmentPicker.value));
+ assignmentsBox.append(make(doc,'h3','','Linked assignments'),make(doc,'p','rw-source','Link existing cloud jobs and inspect their actual state. This never dispatches work.'),assignmentRows,button(doc,'Refresh job states',()=>void refreshAssignments()),assignmentQuery,assignmentFind,assignmentPicker,assignmentAdd,assignmentNotice);
+ assignmentFind.disabled=typeof readSearch!=='function';assignmentAdd.disabled=typeof changeProjectAssignment!=='function';
+ assignmentQuery.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void searchAssignments();}});
  const projectSave=make(doc,'button','rw-button rw-primary','Save project');projectSave.type='submit';
  const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy)return;if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
- projectEdit.append(projectEditorTitle,projectForm);projectEdit.hidden=true;
+ projectEdit.append(projectEditorTitle,projectForm,assignmentsBox);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
- function renderProject(p,history=[]){
+ function renderProject(p,history=[],assignments=null){
   projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;projectEdit.hidden=false;
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
   projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectStage.disabled=p.revision===0;projectPriority.value=p.priority;
   milestonesList.replaceChildren();milestoneAdd.disabled=false;for(const m of p.milestones)addMilestone(m.title,m.done);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
   projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
+  assignmentCtl?.abort();assignmentCtl=null;assignmentPicker.hidden=true;assignmentQuery.value='';
+  assignmentsBox.hidden=!p.revision;assignmentNotice.textContent='';
+  if(assignments!==null)paintAssignments(assignments);
+  else{paintAssignments([]);if(p.revision)assignmentNotice.textContent='Reopen the project to refresh its linked assignments.';}
   projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
  }
- function canSwitch(){if(projectBusy)return false;if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
+ function canSwitch(){if(projectBusy||assignmentBusy)return false;if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
  function newProject(){
   if(!canSwitch())return;projectRead?.abort();projectRead=null;
   renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
@@ -430,7 +516,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    const d=await readProjects(new URLSearchParams({id}),ctl.signal);
    if(projectRead!==ctl||destroyed)return;
    if(d?.source!=='private_d1_project_library'||!projectDetails(d.project)||d.project.id!==id||!Array.isArray(d.history)||d.history.length>12||d.history.some(x=>!Number.isSafeInteger(x.revision)||!Object.hasOwn(PROJECT_STAGES,x.stage)||!Number.isSafeInteger(x.updated_at)))throw Error('invalid project');
-   renderProject(d.project,d.history);projectStatus.textContent='Project loaded from private cloud.';projectTitle.focus({preventScroll:true});
+   const rows=projectAssignments(d.assignments,now());if(!rows)throw Error('invalid assignment links');
+   renderProject(d.project,d.history,rows);projectStatus.textContent='Project loaded from private cloud.';projectTitle.focus({preventScroll:true});
   }catch{if(projectRead===ctl&&!destroyed)projectStatus.textContent='Project unavailable. Try opening it again.';}
   finally{win.clearTimeout(timer);}
  }
@@ -452,7 +539,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   finally{win.clearTimeout(timer);}
  }
  projectForm.addEventListener('submit',async event=>{
-  event.preventDefault();if(projectBusy||!projectCurrent||typeof saveProject!=='function')return;
+  event.preventDefault();if(projectBusy||assignmentBusy||!projectCurrent||typeof saveProject!=='function')return;
   const data={id:projectCurrent.id,base_revision:projectCurrent.revision,title:projectTitle.value.trim(),objective:projectObjective.value.trim(),next_action:projectNext.value.trim(),priority:projectPriority.value,stage:projectStage.value,
    milestones:[...milestonesList.children].map(row=>({title:row.querySelector('input[type=text],input:not([type])').value.trim(),done:row.querySelector('input[type=checkbox]').checked})),artifact:projectCurrent.artifact};
   const signature=JSON.stringify(data);
@@ -462,7 +549,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   try{
    const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
    if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1)throw Error('save_unconfirmed');
-   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}]);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
+   const rows=projectAssignments(r.assignments,now());if(!rows)throw Error('save_unconfirmed');
+   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}],rows);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
   }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='owner_access_required'?'Sign in with your existing owner access to save projects.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
   finally{win.clearTimeout(timer);projectBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;projectStage.disabled=projectCurrent?.revision===0;milestoneAdd.disabled=milestonesList.children.length>=8;}
  });
@@ -962,6 +1050,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

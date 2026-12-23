@@ -452,6 +452,14 @@ CREATE TABLE IF NOT EXISTS hud_project_revisions (
   CHECK((artifact_id IS NULL)=(artifact_sha256 IS NULL))
 );
 
+-- Owner-curated links to existing workforce job identities. Never changes jobs.
+CREATE TABLE IF NOT EXISTS hud_project_assignment_links (
+ project_id TEXT NOT NULL,
+ job_id TEXT NOT NULL,
+ linked_at INTEGER NOT NULL,
+ PRIMARY KEY(project_id,job_id)
+);
+
 -- Owner-approved, public-prompt-only concept images. No workforce dispatch
 -- or paid account. Bounded binary originals remain private under exact SHA.
 CREATE TABLE IF NOT EXISTS hud_concept_images (
