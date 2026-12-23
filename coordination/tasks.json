@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T00:46:23Z",
+      "updated_at": "2026-12-23T00:56:36Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
-      "next_action": "Continue verified hard-free provider eligibility and actual hosted employee output; private chat provenance. Native Projects and concept image gallery deployed. Investigate real independent public-only text route with source/model/usage and no payment; do not replace or claim original nine-provider hub. Continue practical Google/production tools and cross-device project assignment.",
+      "next_action": "Prioritize independently verified $0 commercial routes (OpenRouter, Gemini, Groq, Cloudflare) and genuine hosted employee output/private chat. Actual private Spotlight, Projects, Files, concept images and Web Studio live. Continue one canonical queue with project-to-assignment linkage, explicit safe source scope, practical Google/media/tools and project knowledge. Original nine provider catalog is not nine free production routes.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6912,7 +6912,7 @@
                 [
                   "free-routes",
                   "Verified production-compatible free account routes and capability-based rotation; trial routes isolated",
-                  "one route admitted; successful hosted inference unverified",
+                  "one exact dynamic bootstrap route verified when work pending; successful hosted inference unverified. Current primary terms deny assuming nine free production routes: HF free no monthly credits, Mistral free no API, Samba preview-only, Cohere trial noncommercial, NVIDIA trial-only. Prioritize actual hard-free OpenRouter/Gemini/Groq/Cloudflare proof; no paid fallback.",
                   "exact eligible model, account binding, positive tokens, $0 receipt; bounded cooldown and STOP"
                 ],
                 [
@@ -7048,13 +7048,13 @@
                 [
                   "workspace",
                   "Adaptive native-style desktop and phone layout, multiple windows/tabs, dock, split view, keyboard shortcuts, drag/drop",
-                  "partial; native AI inline workspace verified on phone and desktop, other application functions and cross-device workspace restore incomplete",
+                  "partial; native AI inline, touch/keyboard Spotlight exact navigation and actual Projects/Files/Creative launchers on phone/tablet/desktop. Multi-window/split/restore across devices and other apps incomplete.",
                   "responsive keyboard/touch journeys, no typing zoom or layout shifts, multi-window/tab/split/dock control and restored workspace state across devices"
                 ],
                 [
                   "search",
                   "Universal find across employee, model, conversation, project, job, file and review",
-                  "partial; actual private D1 deliverable metadata search and bounded pages independent of recent 50 jobs, model search; universal query, full-text search and cross-source records incomplete.",
+                  "partial; authenticated native Spotlight with Cmd/Ctrl-K and touch Find, actual existing private saved-job lookup verified in production, all retained job metadata, project names, employee counts, saved concept records and source-validated hosted model records, exact navigation and preview. Private full text, cross-device conversation/document search remain incomplete.",
                   "one query returns real authorized records"
                 ],
                 [
@@ -7204,7 +7204,29 @@
         },
         "classic_text_candidate_20261223_0046": {
           "source": "https://github.com/pollinations/pollinations/blob/master/text.pollinations.ai/cloudflare-cache/src/origin.js",
-          "finding": "Source fixes openai-fast alias to nvidia/nemotron-3.5-lightning:classic, 45-second interval, 100 free replies per network/day, usage headers and OpenAI completion response. Paid x402 outside limits must not be followed. One anonymous generic POST to Classic /v1/chat/completions returned HTTP 400 without payment requirement. No successful text receipt, exact model or tokens verified. Do not repeat unchanged or activate."
+          "finding": "Source fixes openai-fast alias to nvidia/nemotron-3.5-lightning:classic, 45-second interval, 100 free replies per network/day, usage headers and OpenAI completion response. Paid x402 outside limits must not be followed. One anonymous generic POST to Classic /v1/chat/completions returned HTTP 400 without payment requirement. No successful text receipt, exact model or tokens verified. Do not repeat unchanged or activate.",
+          "latest_readback": "Official master source names Nemotron; actual unauthenticated /models catalog showed GPT-6 Luna Azure, /openai/models alias owned_by openai. Exact model conflicts; no admission and do not repeat unchanged 400."
+        },
+        "spotlight_private_search_20261223_0056": {
+          "pr": 570,
+          "merge": "0d912e4b3c3e1f8fde3b8dde2032181098cab7fa",
+          "protected_run": 51212925276,
+          "deploy_job": 158184613794,
+          "observed_at": "2026-12-23T00:56:36Z",
+          "proof": "Protected native workspace assets and authenticated private search verified; exact existing saved-job ID query returned that real job, no title or private data in logs. Anonymous denied. 437 broad local checks passed; exact hosted Chromium verified Cmd/Ctrl-K, touch Find, exact file SHA preview, model directory and project editor across phone/tablet/desktop. Fixed old app launchers for installed Projects, Private Files, Creative and Web Studio.",
+          "limits": "Bounded literal metadata results for latest project names, all retained job metadata and saved outputs, employee recorded-job counts, saved public concept metadata and source-validated saved model records. Not full text, chat, private idea or project objective search, not route eligibility or live model call. No automatic dispatch, no external disclosure or model calls. Native hosted contact remains fresh and no matched employee inference."
+        },
+        "public_provider_terms_20261223_0053": {
+          "observed_at": "2026-12-23T00:53:00Z",
+          "sources": {
+            "huggingface": "https://huggingface.co/docs/inference-providers/pricing",
+            "mistral": "https://docs.mistral.ai/admin/billing-usage/usage-limits",
+            "sambanova": "https://docs.sambanova.ai/docs/en/models/rate-limits",
+            "cohere_trial": "https://cohere.com/pricing",
+            "cohere_command_a_plus": "https://docs.cohere.com/docs/command-a-plus",
+            "cohere_limits": "https://docs.cohere.com/docs/rate-limits"
+          },
+          "finding": "Current HF Free Users no monthly inference credits; Mistral Free mode no API usage; SambaCloud models preview/evaluation only; Cohere trial not permitted production/commercial, special Command A+ hosted free quota does not establish production authorization and production via Model Vault/contact sales. NVIDIA trial-only remains blocked. Do not label all nine existing keys as free commercial production. Prior four candidates remain OpenRouter exact free endpoint, Groq Free plan, Google Gemini free-tier account, Cloudflare Workers Free account; each requires current actual policy/account binding and exact model receipts. No account access, payment, contact or inference on this public-source research."
         }
       }
     }
