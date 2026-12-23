@@ -439,7 +439,7 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -1183,34 +1183,80 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   }catch{if(!destroyed&&toolFilesCtl===ctl)toolFilesMeta.textContent='Report library unavailable. No results assumed.';}
   finally{win.clearTimeout(timer);if(toolFilesCtl===ctl)toolFilesCtl=null;}
  }
- const ownerFiles=group(doc,'OWNER DOCUMENTS','Private text files','Save small UTF-8 text documents to this existing private cloud workspace. Only the owner can read, upload or remove them. No model receives them.');ownerFiles.classList.add('rw-owner-documents');
+ const ownerFiles=group(doc,'OWNER DOCUMENTS','Private text files','Save small UTF-8 text documents to this existing private cloud workspace. Only the owner can create, read, upload or remove them. No model receives them.');ownerFiles.classList.add('rw-owner-documents');
  const ownerMeta=make(doc,'p','rw-source'),ownerNotice=make(doc,'p','rw-source'),ownerRows=make(doc,'div','rw-file-list');
  ownerMeta.setAttribute('role','status');ownerNotice.setAttribute('role','status');
  const pickFile=make(doc,'input','rw-project-input');pickFile.type='file';pickFile.accept='.txt,.md,.json';pickFile.setAttribute('aria-label','Choose private text document');
  const ownerForm=make(doc,'form','rw-project-form');ownerForm.hidden=true;
  const saveOwnerFile=make(doc,'button','rw-button rw-primary','Save selected document');saveOwnerFile.type='submit';saveOwnerFile.disabled=true;
  const ownerRefresh=button(doc,'Refresh private documents',()=>void loadOwnerFiles());
- ownerForm.append(pickFile,saveOwnerFile);ownerFiles.append(ownerMeta,ownerRows,ownerForm,ownerRefresh,ownerNotice);files.insertBefore(ownerFiles,storage);
- let ownerCtl=null,ownerMutation=null,ownerReady=false,pendingOwnerFile=null,removeArmed=null;
+ const ownerCreate=make(doc,'details','rw-owner-create'),ownerCreateForm=make(doc,'form','rw-project-form');
+ const ownerTitle=make(doc,'input','rw-project-input');ownerTitle.type='text';ownerTitle.maxLength=84;ownerTitle.placeholder='plan.txt';ownerTitle.setAttribute('aria-label','New private document filename');
+ const ownerText=make(doc,'textarea','rw-project-input');ownerText.rows=6;ownerText.maxLength=16384;ownerText.placeholder='Type or paste text…';ownerText.setAttribute('aria-label','New private document text');
+ const ownerTextSize=make(doc,'small','rw-source');ownerTextSize.setAttribute('role','status');
+ const ownerSaveText=make(doc,'button','rw-button rw-primary','Save private text');ownerSaveText.type='submit';ownerSaveText.disabled=true;
+ ownerCreateForm.append(make(doc,'p','rw-muted','Create a new text file directly. No upload, model or external service is involved.'),ownerTitle,ownerText,ownerTextSize,ownerSaveText);
+ ownerCreate.append(make(doc,'summary','','Create a text document'),ownerCreateForm);ownerCreate.hidden=true;
+ const ownerPreview=group(doc,'PRIVATE ORIGINAL','Document preview'),ownerPreviewName=make(doc,'p','rw-source'),ownerPreviewBody=make(doc,'pre','rw-file-preview');
+ ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
+ ownerForm.append(pickFile,saveOwnerFile);ownerFiles.append(ownerMeta,ownerRows,ownerPreview,ownerCreate,ownerForm,ownerRefresh,ownerNotice);files.insertBefore(ownerFiles,storage);
+ let ownerCtl=null,ownerMutation=null,ownerReady=false,ownerCapacity=false,pendingOwnerFile=null,pendingOwnerText=null,removeArmed=null,ownerPreviewCtl=null,ownerPreviewTrigger=null,ownerPreviewId=null;
  const docId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
  const docName=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
  const validDoc=x=>x&&docId.test(x.id)&&docName.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&/^[a-f0-9]{64}$/.test(x.sha256)&&Number.isSafeInteger(x.created_at)&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
- function ownerFormState(){ownerForm.hidden=!ownerReady;pickFile.disabled=!!ownerMutation;saveOwnerFile.disabled=!ownerReady||!!ownerMutation||!pickFile.files?.[0]||typeof changeOwnerDocument!=='function';}
+ function preparePrivateTextFromChat(text){
+  // User selected one completed response. Stage it in the existing private
+  // document composer, but do not save or send anything automatically.
+  if(typeof text!=='string'||!text.length||new TextEncoder().encode(text).length>16384||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
+    ownerMutation||ownerTitle.value||ownerText.value)return false;
+  const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
+  ownerTitle.value='rovor-response-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
+  ownerCreate.open=true;navigate('files');ownerFormState();
+  ownerNotice.textContent='Response ready to save. Nothing has been uploaded or shared.';
+  return true;
+ }
+ function ownerFormState(){
+  ownerForm.hidden=ownerCreate.hidden=!ownerReady;pickFile.disabled=ownerTitle.disabled=ownerText.disabled=!!ownerMutation;
+  const bytes=new TextEncoder().encode(ownerText.value).length;
+  ownerTextSize.textContent=bytes.toLocaleString()+' / 16,384 UTF-8 bytes'+(!ownerCapacity&&ownerReady?' · Storage limit reached':'');
+  saveOwnerFile.disabled=!ownerReady||!ownerCapacity||!!ownerMutation||!pickFile.files?.[0]||typeof changeOwnerDocument!=='function';
+  ownerSaveText.disabled=!ownerReady||!ownerCapacity||!!ownerMutation||!docName.test(ownerTitle.value)||bytes<1||bytes>16384||
+   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(ownerText.value)||typeof changeOwnerDocument!=='function';
+ }
+ for(const field of [ownerTitle,ownerText])field.addEventListener('input',()=>{pendingOwnerText=null;ownerNotice.textContent='';ownerFormState();});
+ function closeOwnerPreview(focus=false){
+  ownerPreviewCtl?.abort();ownerPreviewCtl=null;ownerPreviewId=null;ownerPreviewBody.textContent='';ownerPreviewName.textContent='';ownerPreview.hidden=true;
+  if(focus&&ownerPreviewTrigger?.isConnected)ownerPreviewTrigger.focus({preventScroll:true});ownerPreviewTrigger=null;
+ }
+ async function openOwnerPreview(x,trigger){
+  if(!ownerReady||ownerMutation||!validDoc(x)||typeof readOwnerDocument!=='function')return;
+  closeOwnerPreview();ownerPreviewId=x.id;ownerPreviewTrigger=trigger;ownerPreview.hidden=false;ownerPreviewName.textContent=x.name+' · '+x.bytes+' bytes';
+  ownerPreviewBody.textContent='Reading verified original…';
+  const ctl=new AbortController();ownerPreviewCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
+  try{
+   const text=await readOwnerDocument(x.href,x.sha256,ctl.signal);
+   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewBody.textContent=text;ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});}
+  }catch{if(!destroyed&&ownerPreviewCtl===ctl)ownerPreviewBody.textContent='The original could not be verified.';}
+  finally{win.clearTimeout(timer);}
+ }
  pickFile.addEventListener('change',()=>{pendingOwnerFile=null;ownerNotice.textContent='';ownerFormState();});
  function paintOwnerDocs(data){
   if(data?.source!=='private_d1_owner_documents'||!Array.isArray(data.items)||data.items.length>20||!data.items.every(validDoc)||data.active_limit!==20||data.file_byte_limit!==16384||data.lifetime_id_limit!==1000||!Number.isSafeInteger(data.used_ids)||data.used_ids<data.items.length||data.used_ids>1000||data.total_saved_bytes!==data.items.reduce((n,x)=>n+x.bytes,0))throw Error('document_library_invalid');
   ownerRows.replaceChildren();removeArmed=null;
+  if(ownerPreviewId&&!data.items.some(x=>x.id===ownerPreviewId))closeOwnerPreview();
   for(const x of data.items){
    const row=make(doc,'article','rw-file-row'),mark=make(doc,'span','rw-file-icon'),label=make(doc,'div','rw-file-name'),actions=make(doc,'div','rw-file-actions');
    row.dataset.ownerDocument=x.id;mark.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
    label.append(make(doc,'strong','',x.name),make(doc,'small','',time(x.created_at)+' · '+x.bytes.toLocaleString()+' B'));
    const download=linked(doc,'Download',x.href,'rw-button rw-primary');download.download='';
-   const remove=button(doc,'Remove',()=>{if(removeArmed===x.id){void removeOwnerFile(x);return;}removeArmed=x.id;for(const b of ownerRows.querySelectorAll('button'))b.textContent='Remove';remove.textContent='Confirm removal';});
-   actions.append(download,remove);row.append(mark,label,actions);ownerRows.append(row);
+   const open=button(doc,'Preview',()=>void openOwnerPreview(x,open));open.disabled=typeof readOwnerDocument!=='function';
+   const remove=button(doc,'Remove',()=>{if(removeArmed===x.id){void removeOwnerFile(x);return;}removeArmed=x.id;for(const b of ownerRows.querySelectorAll('[data-remove-document]'))b.textContent='Remove';remove.textContent='Confirm removal';});remove.dataset.removeDocument='true';
+   actions.append(open,download,remove);row.append(mark,label,actions);ownerRows.append(row);
   }
   ownerMeta.textContent=data.items.length+'/20 documents · '+data.total_saved_bytes.toLocaleString()+' bytes saved · 16 KiB/file'+(data.used_ids>=1000?' · lifetime file ID limit reached':'');
   if(!data.items.length)ownerRows.append(make(doc,'p','rw-muted','No private text files saved.'));
-  ownerReady=true;ownerFormState();
+  ownerReady=true;ownerCapacity=data.items.length<data.active_limit&&data.used_ids<data.lifetime_id_limit;ownerFormState();
  }
  async function loadOwnerFiles(){
   if(destroyed||current!=='files'||ownerMutation)return;
@@ -1218,7 +1264,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   if(typeof readOwnerDocuments!=='function'){ownerMeta.textContent='Private document library unavailable.';return;}
   const ctl=new AbortController();ownerCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{const data=await readOwnerDocuments(ctl.signal);if(!destroyed&&ownerCtl===ctl&&current==='files')paintOwnerDocs(data);}
-  catch(err){if(!destroyed&&ownerCtl===ctl&&current==='files')ownerMeta.textContent=err?.message==='owner_access_required'?'Existing owner access is required for these documents.':'Private document library unavailable.';}
+  catch(err){if(!destroyed&&ownerCtl===ctl&&current==='files'){closeOwnerPreview();ownerMeta.textContent=err?.message==='owner_access_required'?'Existing owner access is required for these documents.':'Private document library unavailable.';}}
   finally{win.clearTimeout(timer);if(ownerCtl===ctl)ownerCtl=null;}
  }
  ownerForm.addEventListener('submit',async e=>{
@@ -1238,11 +1284,28 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   }catch(err){if(!destroyed)ownerNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is required.':err?.message==='invalid_document_bytes'?'File is not valid supported UTF-8 text.':'Save not confirmed. Retry the same selection or refresh documents.';}
   finally{win.clearTimeout(timer);ownerMutation=null;ownerFormState();if(!destroyed&&current==='files')void loadOwnerFiles();}
  });
+ ownerCreateForm.addEventListener('submit',async e=>{
+  e.preventDefault();if(ownerSaveText.disabled||ownerMutation)return;
+  const name=ownerTitle.value,text=ownerText.value,bytes=new TextEncoder().encode(text);
+  const ctl=new AbortController();ownerMutation=ctl;ownerFormState();const timer=win.setTimeout(()=>ctl.abort(),15000);
+  ownerNotice.textContent='Saving exact private text…';
+  try{
+   if(pendingOwnerText?.name!==name||pendingOwnerText?.text!==text){
+    const sha256=Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    pendingOwnerText={name,text,data:{action:'save',id:win.crypto.randomUUID(),name,content_b64:win.btoa(String.fromCharCode(...bytes)),sha256}};
+   }
+   const data=pendingOwnerText.data,r=await changeOwnerDocument(data,ctl.signal);
+   if(r?.source!=='private_d1_owner_documents'||!validDoc(r.item)||r.item.id!==data.id||r.item.name!==name||r.item.sha256!==data.sha256||r.item.bytes!==bytes.length)throw Error('document_save_unconfirmed');
+   if(destroyed)return;
+   pendingOwnerText=null;ownerTitle.value='';ownerText.value='';ownerCreate.open=false;ownerNotice.textContent='Private text saved. No model call or external sharing.';
+  }catch(err){if(!destroyed)ownerNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is required.':'Save not confirmed. Refresh documents or retry the same text.';}
+  finally{win.clearTimeout(timer);ownerMutation=null;if(!destroyed){ownerFormState();if(current==='files')void loadOwnerFiles();}}
+ });
  async function removeOwnerFile(x){
   if(!ownerReady||ownerMutation||removeArmed!==x.id||typeof changeOwnerDocument!=='function')return;
   const ctl=new AbortController();ownerMutation=ctl;ownerFormState();const timer=win.setTimeout(()=>ctl.abort(),10000);
   ownerNotice.textContent='Removing saved document…';
-  try{const r=await changeOwnerDocument({action:'remove',id:x.id,sha256:x.sha256},ctl.signal);if(r?.source!=='private_d1_owner_documents'||r.id!==x.id||r.removed!==true)throw Error('removal_unconfirmed');ownerNotice.textContent='Removed from active storage. This does not erase historical backups.';}
+  try{const r=await changeOwnerDocument({action:'remove',id:x.id,sha256:x.sha256},ctl.signal);if(r?.source!=='private_d1_owner_documents'||r.id!==x.id||r.removed!==true)throw Error('removal_unconfirmed');if(ownerPreviewId===x.id)closeOwnerPreview();ownerNotice.textContent='Removed from active storage. This does not erase historical backups.';}
   catch{if(!destroyed)ownerNotice.textContent='Removal not confirmed. Refresh documents.';}
   finally{win.clearTimeout(timer);ownerMutation=null;removeArmed=null;ownerFormState();if(!destroyed&&current==='files')void loadOwnerFiles();}
  }
@@ -1854,13 +1917,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   if(current==='ai'&&id!=='ai')leaveFocusedChat();
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
-  if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
+  if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){
-   let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute)===true;}catch{}
+   let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
   if(id==='network')void loadLiveRoutes();
@@ -1952,6 +2015,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }
