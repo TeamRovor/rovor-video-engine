@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T00:07:20Z",
+      "updated_at": "2026-12-23T00:15:38Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
-      "next_action": "Preserve live idle-aware scoped worker. Verify a second truly free production route and the first real hosted deliverable, then complete exact hosted chat provenance and other OS acceptance items. Static cutover draft remains gated; no paid or Mac-dependent fallback. Measure hosting resource effect before claiming savings.",
+      "next_action": "Continue verified $0 provider and actual hosted job activation, private chat provenance, and persistent project lifecycle on the authoritative native HUD. Existing protected Files index and read-only previews live; external storage full-text/asset lifecycle and provider capacity incomplete.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6977,7 +6977,7 @@
                 [
                   "storage",
                   "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery; file tagging, duplicate detection, project/assignment association, sharing permissions and full-text search",
-                  "TeraBox local only; official refresh rotation retains original 30-day expiry; not suitable as sole unattended primary. Persistent Google Drive authorization pending.",
+                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified.",
                   "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
                 ],
                 [
@@ -7054,7 +7054,7 @@
                 [
                   "search",
                   "Universal find across employee, model, conversation, project, job, file and review",
-                  "partial file/model search",
+                  "partial; actual private D1 deliverable metadata search and bounded pages independent of recent 50 jobs, model search; universal query, full-text search and cross-source records incomplete.",
                   "one query returns real authorized records"
                 ],
                 [
@@ -7072,7 +7072,7 @@
                 [
                   "versioning",
                   "Project and artifact version history, revision workflow, recovery and export",
-                  "partial",
+                  "partial; saved original file retrieval checks immutable digest, real private file index; general artifact revision, restore and recovery unverified.",
                   "retry/restore preserves original and passes digest"
                 ],
                 [
@@ -7169,6 +7169,15 @@
           "observed_at": "2026-12-23T00:07:19Z",
           "proof": "Protected deployment passed; existing Railway worker pinned exact merge and running. Authenticated private contact and idle-no-demand observed; runtime receipt readback continued across multiple prior refresh intervals without native route refresh events. Queue/STOP/recovery tests passed. Fresh job still requires exact current route admission. No new service, model calls or permissions.",
           "remaining": "No savings amount is established; actual gateway sleeping and cold wake not yet verified. First real hosted employee output, reportable inference evidence and private chat remain unproven."
+        },
+        "private_file_index_20261223_0015": {
+          "pr": 567,
+          "merge": "0a7edd8d530a748cbc2f0fa1c05d16abf8355c1a",
+          "protected_run": 51205890221,
+          "deploy_job": 158160493435,
+          "observed_at": "2026-12-23T00:15:38Z",
+          "proof": "Protected private D1 artifact index and exact saved original byte digest verified; existing records present. Native workspace assets match checkout. Local SQLite and hosted Chromium verified literal metadata search, stable pagination past former 50-row recent snapshot, exact inert preview/download, reader auth and no content in listing, real stored byte counts. No new inference or publication. External cloud storage not connected; removed empty capacity gauges.",
+          "remaining": "General cloud file upload, storage quota, file content search, version/recovery, tagging and project associations remain unverified. Existing artifacts do not establish a new hosted employee output."
         }
       }
     }
