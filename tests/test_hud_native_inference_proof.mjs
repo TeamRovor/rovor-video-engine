@@ -68,6 +68,12 @@ test('hosted contact is current private readback and never new inference proof',
  assert.equal(r.hosted_last_contact_at,new Date(now-1000).toISOString());
  await assert.rejects(()=>verify({...body,hosted_presence:{...h,last_contact_at:now-130000}}),/hosted_contact_readback_invalid/);
  await assert.rejects(()=>verify({...body,hosted_presence:{...h,inference_proven:true}}),/hosted_contact_readback_invalid/);
+ const cf={...h,route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',last_route_verified_at:now-1000,route_proof_fresh:true};
+ assert.equal((await verify({...body,hosted_presence:cf})).hosted_route_proof_fresh,true);
+ const stale={...cf,last_route_verified_at:now-91000,route_proof_fresh:false};
+ assert.equal((await verify({...body,hosted_presence:stale})).hosted_route_proof_fresh,false);
+ await assert.rejects(()=>verify({...body,hosted_presence:{...stale,route_proof_fresh:true}}),/hosted_contact_readback_invalid/);
+ await assert.rejects(()=>verify({...body,hosted_presence:{...cf,route:'cloudflare-ai/auto'}}),/hosted_contact_readback_invalid/);
 });
 
 test('protected verifier reports only renderable activity count, no job details',async()=>{
