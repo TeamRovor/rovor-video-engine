@@ -27,6 +27,27 @@
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
   const AUTO_ROUTE='__rovor_smart_route__';
+  const hostedJobId=id=>typeof id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
+  const exactRoute=id=>typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(id);
+  async function verifyHostedReply(result,route){
+    if(result?.state!=='complete'||!exactRoute(route)||result.requested_model!==route||
+      result.model_attribution!=='exact_hosted_receipt'||typeof result.provider!=='string'||typeof result.actual_model!=='string'||result.provider+'/'+result.actual_model!==route||
+      !Number.isSafeInteger(result.tokens_input)||result.tokens_input<1||!Number.isSafeInteger(result.tokens_output)||result.tokens_output<1||
+      result.cost_usd!==0||typeof result.output!=='string'||!result.output.trim()||result.output.length>12000||
+      !/^[a-f0-9]{64}$/.test(result.output_sha256||''))throw Error('invalid_receipt');
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(result.output))),b=>b.toString(16).padStart(2,'0')).join('');
+    if(hash!==result.output_sha256)throw Error('invalid_receipt');
+    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0};
+  }
+  const hostedFailureText=error=>({
+    user_cancelled:'Request cancelled before Railway claimed it. No inference started.',
+    relay_timeout:'The hosted receipt expired without a verified completion.',
+    chat_rate_limited:'The selected route was rate limited.',
+    model_not_available:'The selected route was not available.',
+    invalid_receipt:'The hosted response could not be verified.',
+    response_too_large:'The hosted response exceeded the safe output limit.'
+  }[error]||'The hosted request ended without a verified response.');
+
   // A pin is a local UI preference, never an admission grant or model fallback.
   const MODEL_PINS_KEY='rovor_hud_model_pins_v1',MODEL_PIN_LIMIT=40;
   function modelPinKey(source,id){
@@ -823,7 +844,7 @@
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
       if(meta&&meta.role==='assistant'&&meta.outcome){
         const receipt=el('div',{className:'rvc-receipt'});
-        const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
+        const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='pending'?'REQUEST RECEIVED · RESULT NOT YET VERIFIED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
         const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':'CLOUDFLARE AI';
         const route=typeof meta.model==='string'?meta.model.slice(0,80):'Unknown route';
         const verified=meta.hosted_receipt;
@@ -835,6 +856,12 @@
           receipt.textContent+=' · READ-ONLY GIT SNAPSHOT '+String(meta.repo_file).slice(0,100);
         if(meta.receipt&&/^[a-f0-9-]{36}$/i.test(meta.receipt))receipt.title='Private job receipt '+meta.receipt+' (this is a local copy of its last known result)';
         n.append(receipt);
+        if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
+          const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
+          recover.setAttribute('aria-label','Check existing hosted response');
+          recover.onclick=()=>void checkStoredReply(meta,recover);
+          n.append(recover);
+        }
         if(meta.outcome==='complete'){
           const copy=el('button',{className:'rvc-copy',type:'button',textContent:'Copy response'});
           copy.setAttribute('aria-label','Copy this model response');
@@ -868,6 +895,47 @@
       const paint=()=>{log.textContent='';if(!history.length)welcome();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m));};
       if(preserveScroll)paintChatLog(log,paint);else paint();
     };
+    // The browser keeps only the already authorized job reference in its
+    // existing local transcript. Read back the same session-bound receipt;
+    // never POST, re-submit, attach context, wake a route or retry inference.
+    async function checkStoredReply(item,button){
+      if(busy||button.disabled||!history.includes(item)||item.outcome!=='pending'||
+         !hostedJobId(item.receipt)||!exactRoute(item.model))return;
+      const thread=currentId;button.disabled=true;button.textContent='Checking…';
+      const same=()=>!busy&&thread===currentId&&history.includes(item);
+      let updated=null;
+      try{
+        const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(item.receipt),{
+          credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(r.status===401||r.status===403)throw Error('receipt_session_unavailable');
+        if(r.status===404)throw Error('receipt_unavailable');
+        if(!r.ok)throw Error('receipt_check_failed');
+        const result=await r.json();
+        if(result.requested_model!==item.model)throw Error('receipt_route_mismatch');
+        if(result.state==='complete'){
+          const verified=await verifyHostedReply(result,item.model);
+          updated={...item,outcome:'complete',content:result.output,hosted_receipt:verified,recordedAt:Date.now()};
+        }else if(result.state==='failed'){
+          updated={...item,outcome:'failed',content:hostedFailureText(result.error),recordedAt:Date.now()};
+        }else if(result.state==='queued'||result.state==='running'){
+          updated={...item,content:result.state==='queued'?'Still queued · Railway has not claimed this request.':'Railway claimed this request. Check again for the exact result.'};
+        }else throw Error('invalid_receipt');
+      }catch(error){
+        if(same()){
+          const messages={receipt_session_unavailable:'This browser’s original private request session is unavailable. No new request was sent.',
+           receipt_unavailable:'The original receipt is no longer accessible in this session. No new request was sent.',
+           receipt_route_mismatch:'The receipt does not match the selected route. No response was accepted.',
+           invalid_receipt:'The response could not be verified. No new request was sent.'};
+          item.content=messages[error.message]||'Could not check the existing receipt. No new request was sent.';save();redraw(true);
+        }
+      }finally{
+        if(same()&&updated){
+          Object.assign(item,updated);save();redraw(true);
+          stateLabel.textContent=updated.outcome==='complete'?'Recovered verified reply · '+item.model+' · $0 inference':updated.outcome==='failed'?'Existing request ended · no verified reply':'Existing request still pending · no new inference submitted';
+        }
+        if(button.isConnected){button.disabled=false;button.textContent='Check response';}
+      }
+    }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
     const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
@@ -1408,7 +1476,7 @@
       const bubble=add('rvc-bot','Preparing request · no model call confirmed');
       const painter=createStreamPainter(log,bubble,renderText);
       const singleStarted=Date.now();
-      let reply='',sourceCommit=null,hostedReceipt=null;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
+      let reply='',sourceCommit=null,hostedReceipt=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
         const payload={model:target,context:false,messages:history.filter(m=>m.role==='user'||(m.role==='assistant'&&m.outcome==='complete')).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
@@ -1458,8 +1526,13 @@
           const posted=await fetch('/api/hud/chat/submit',{method:'POST',credentials:'same-origin',signal,
             headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
           const ack=await posted.json().catch(()=>({}));
-          if(posted.status!==202||!ack.job_id)throw Error(ack.error||'request_not_accepted');
+          if(posted.status!==202||!ack.job_id||reviewHost&&!hostedJobId(ack.job_id))throw Error(ack.error||'request_not_accepted');
           pendingJob={id:ack.job_id,phase:'queued'};
+          if(reviewHost){
+            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:ack.job_id,outcome:'pending',
+              content:'Request accepted. After reloading, check this response within the hosted ten-minute retention window.',recordedAt:Date.now()};
+            history.push(savedPending);save();
+          }
           stop.textContent='Cancel queued request';
           renderText(bubble,'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
@@ -1468,18 +1541,17 @@
             const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(ack.job_id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
             const result=await r.json();
+            if(reviewHost&&result.requested_model!==target)throw Error('receipt_route_mismatch');
             if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for Railway to claim':'Queued · waiting for Mac bridge to claim'));continue;}
             if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by Railway · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
-              if(reviewHost&&(result.model_attribution!=='exact_hosted_receipt'||result.provider+'/'+result.actual_model!==target||
-                !Number.isSafeInteger(result.tokens_input)||result.tokens_input<1||!Number.isSafeInteger(result.tokens_output)||result.tokens_output<1||
-                result.cost_usd!==0||!(/^[a-f0-9]{64}$/.test(result.output_sha256||''))))throw Error('invalid_receipt');
-              if(reviewHost)hostedReceipt={provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:result.cost_usd};
+              if(reviewHost)hostedReceipt=await verifyHostedReply(result,target);
               recordReceipt(target,'complete',Date.now()-singleStarted);
               reply=result.output;break;
             }
             if(result.state==='failed'){
+              terminalReceipt=true;
               if(pendingJob?.phase==='running')recordReceipt(target,'failed',Date.now()-singleStarted);
               throw Error(result.error||'relay_failed');
             }
@@ -1512,7 +1584,8 @@
           if(!completed)throw Error('incomplete_stream');
         }
         painter.finish(reply);
-        history.push({role:'assistant',content:reply,platform,model:resolvedModel,repo_file:attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()});save();
+        const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
+        if(savedPending)Object.assign(savedPending,completed);else history.push(completed);save();
         redraw(true);
         stateLabel.textContent=platform==='omniroute'?
           (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):
@@ -1535,7 +1608,9 @@
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;
         // Keep failures in local conversation history, but never send their
         // text to the next model as if it were an assistant answer.
-        history.push({role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||null,outcome:'failed',recordedAt:Date.now()});save();
+        const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||null,
+          outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',recordedAt:Date.now()};
+        if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
         redraw(true);
       }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();if(platform==='gemini'&&panel.dataset.open==='true'){refreshProviderInventory();load();}}
     }
