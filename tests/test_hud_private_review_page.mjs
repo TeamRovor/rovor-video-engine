@@ -79,8 +79,8 @@ test('Private review JS verifies exact output SHA-256 before immutable user PASS
 test('Existing Ask ROVOR shows real D1 pending count and an obvious review link only on Cloudflare host',()=>{
  assert.match(chat,/className:'rvc-review-link',href:'\/workforce-review\.html'/);
  assert.match(chat,/window\.location\.hostname==='rovor-hud-telemetry\.rovordigital\.workers\.dev'/);
- assert.match(chat,/data\.items\.filter\(x=>x\.state==='needs_review'/);
- assert.match(chat,/REVIEW '\+count\+' CLOUD DRAFT'/);
+ assert.match(chat,/const count=data\.admission\?\.pending_reviews/);
+ assert.match(chat,/REVIEW '\+count\+' RESULT'/);
  assert.match(chat,/if\(open\)\{load\(\);refreshProviderInventory\(\);void refreshReviewShortcut\(\);/);
 });
 
@@ -109,14 +109,32 @@ test('Post-deploy verifier refuses stale review assets and proves anonymous auth
   anonymous_review_denied:true,deployed_html_matches_checkout:true,
   deployed_review_logic_matches_checkout:true,model_calls:0,review_decisions:0});
  await assert.rejects(()=>verifyPrivateReviewPage({
-  origin,readerToken:token,send,expectedHtml:html+' stale',expectedScript:pageJS}),
+  origin,readerToken:token,send,expectedHtml:html+' stale',expectedScript:pageJS,attempts:1}),
   /review_page_source_mismatch/);
  await assert.rejects(()=>verifyPrivateReviewPage({
-  origin,readerToken:token,send,expectedHtml:html,expectedScript:pageJS+' stale'}),
+  origin,readerToken:token,send,expectedHtml:html,expectedScript:pageJS+' stale',attempts:1}),
   /review_script_source_mismatch/);
  await assert.rejects(()=>verifyPrivateReviewPage({
   origin,readerToken:'wrong',send,expectedHtml:html,expectedScript:pageJS}),
   /private_review_deploy_credentials_invalid/);
+});
+
+test('review release retries only stale authenticated source and rechecks anonymous denial',async()=>{
+ let tries=0,anonymous=0,waits=0,expose=false;
+ const send=async(url,options)=>{
+  const p=new URL(url).pathname,auth=!!options.headers.Authorization;
+  if(!auth){anonymous++;if(p.endsWith('.html'))return new Response(null,{status:303,headers:{Location:origin+'/login?next=%2Fworkforce-review.html'}});
+   return expose&&tries===1?new Response('unsafe',{status:200}):Response.json({error:'unauthorized'},{status:401});}
+  if(p.endsWith('.html'))return new Response(html,{headers:{'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; script-src 'self'"}});
+  if(p.endsWith('.js'))return new Response(++tries===1?pageJS+' stale':pageJS);
+  throw Error('unexpected path');
+ };
+ const pause=async()=>{waits++;};
+ const proof=await verifyPrivateReviewPage({origin,readerToken:token,send,expectedHtml:html,expectedScript:pageJS,pause,attempts:2});
+ assert.equal(proof.deployed_review_logic_matches_checkout,true);assert.equal(anonymous,4);assert.equal(waits,1);
+ tries=anonymous=waits=0;expose=true;
+ await assert.rejects(()=>verifyPrivateReviewPage({origin,readerToken:token,send,expectedHtml:html,expectedScript:pageJS,pause,attempts:3}),/anonymous_review_script_exposed/);
+ assert.equal(waits,1);assert.equal(tries,1);
 });
 
 test('review desk exposes native scheduler evidence and exact per-job usage without fabricating activity',()=>{

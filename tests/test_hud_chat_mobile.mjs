@@ -403,3 +403,21 @@ test('network route selection requires exact fresh availability and never falls 
   if(!listed)assert.match(s.stateLabel.textContent,/Selected route is no longer available/);
  }
 });
+
+test('fresh registered readiness reply renders selectable models without a second network request; stale reply still reads the catalog',async()=>{
+ for(const fresh of [true,false]){
+  const s=catalogHarness();s.context.reviewHost=true;s.sourceSelect.value='omniroute';s.context.panel={dataset:{open:'true'}};
+  s.context.routeGroup=()=> 'Groq · Mac-advertised chat routes';
+  const pending=s.context.load();const packet={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model'],last_seen_at:Date.now()-(fresh?1000:60000)};
+  s.requests[0].resolve({ok:true,status:200,json:async()=>packet});
+  if(!fresh){await new Promise(resolve=>setImmediate(resolve));assert.equal(s.requests.length,2);s.requests[1].resolve({ok:true,status:200,json:async()=>({...packet,last_seen_at:Date.now()})});}
+  await pending;assert.equal(s.context.ready,true);assert.equal(s.requests.length,fresh?1:2);
+ }
+});
+
+test('native Ask AI uses authoritative pending count, avoids unfocused wakeups and refreshes on return',()=>{
+ assert.match(src,/const count=data\.admission\?\.pending_reviews/);
+ assert.match(src,/if\(reviewHost&&!document\.hasFocus\(\)\)return/);
+ assert.match(src,/window\.addEventListener\('focus',\(\)=>\{if\(reviewHost&&panel\.dataset\.open==='true'&&!busy&&!document\.hidden\)\{load\(\{background:true\}\)/);
+ assert.match(src,/payload\.confirm_send='selected_hosted_provider_v1'/);
+});

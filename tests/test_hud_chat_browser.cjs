@@ -193,7 +193,7 @@ async function main(){
       return res.end(home.replace('</head>','<style>'+css+'</style></head>'));
     }
     if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
-    if(route==='/api/hud/chat/ready'){readinessRequests++;return respond(res,{online:true,models:[model,otherModel],transport:'hosted_omniroute',mac_required:false});}
+    if(route==='/api/hud/chat/ready'){readinessRequests++;return respond(res,{online:true,models:[model,otherModel],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()}:{source:'omniroute_outbound_bridge'})});}
     if(route==='/api/hud/chat/edit-options')return respond(res,{source:'rovor_hud_css_edit',configured:true,areas:[{id:'header',label:'Mobile panel headers'}],draft_only:true});
     if(route==='/api/hud/chat/edit-preview'){let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{area:'header'});return respond(res,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,snippet:editFixtureSource,start_line:1,end_line:3,github_written:false,provider_called:false});}
     if(route==='/api/hud/chat/edit-queue'){let raw='';for await(const part of req)raw+=part.toString();editPayload=JSON.parse(raw);editQueues++;return respond(res,{state:'queued',job_id:editFixtureId,snippet_sha256:editFixtureHash,github_written:false,route_policy:'hosted_verified_free'},202);}
@@ -412,6 +412,7 @@ async function main(){
     await evaluate('[...document.querySelectorAll(".rw-live-route")].find(b=>b.textContent==="mistral/owner-approved-test-route").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc-model").value==="mistral/owner-approved-test-route"'),'network selection reverified by actual Ask AI '+width);
     assert.equal(submits,0,'opening a selectable model from Network does not send inference');
+    await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-review-link").textContent==="REVIEW 3 RESULTS"'),'authoritative pending count rather than visible draft rows '+width);
     await evaluate('const select=document.querySelector("#rvc-model");select.value="openrouter/example:free";select.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"'),'return to network');
 
