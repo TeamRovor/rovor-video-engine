@@ -523,6 +523,18 @@ async function main(){
     await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
     assert.equal(submits,0,'history and tool navigation never sends inference');
+    if(width===320){
+      const before=canonicalSubmissions;
+      await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;[...document.querySelectorAll("#rvc .rw-ai-resources button")].find(b=>b.textContent==="Assign employee jobs").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'real task assignment available from Ask AI tools');
+      assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
+      await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-review-link").click();return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
+      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
+      await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+    }
 
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
     assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'omniroute');
