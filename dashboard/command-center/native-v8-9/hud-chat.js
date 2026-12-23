@@ -1912,14 +1912,15 @@
     // The native Projects action stages a new conversation with the reviewed
     // public plan only. Never append an old/private transcript or overwrite
     // the owner's unsent text; this never invokes a model.
-    window.ROVOR_HUD_CHAT.stagePublicContext=text=>{
+    window.ROVOR_HUD_CHAT.stagePublicContext=(text,kind='plan')=>{
       if(!reviewHost||!workspaceHost||busy||input.value.trim()){
-        if(reviewHost&&workspaceHost)stateLabel.textContent='Existing conversation or draft preserved. Finish it before opening the public plan.';
+        if(reviewHost&&workspaceHost)stateLabel.textContent='Existing conversation or draft preserved. Finish it before opening another public source.';
         return false;
       }
       if(typeof text!=='string'||!text.trim()||text.length>5200)return false;
       save();currentId=crypto.randomUUID();history=[];
-      sessions.unshift({id:currentId,title:'ROVOR public mission',source:'omniroute',model:null,history:[]});
+      const title=kind==='website'?'ROVOR website inspection':kind==='search-discovery'?'ROVOR search discovery':kind==='plan'?'ROVOR public mission':'ROVOR public source';
+      sessions.unshift({id:currentId,title,source:'omniroute',model:null,history:[]});
       sessions=sessions.slice(0,16);workspaceRouteIntent=null;panel.dataset.sideOpen='false';
       sourceSelect.value='omniroute';input.value=text;save();drawSessions();redraw();
       input.dispatchEvent(new Event('input',{bubbles:true}));load();updatePlan();

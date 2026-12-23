@@ -175,6 +175,42 @@ export const SOURCE_REVIEW_FILES=Object.freeze([
  ['integrations/hud-cloud/worker.mjs','Cloudflare control plane'],
  ['coordination/TASK-INTAKE.md','Engineering intake rules']
 ]);
+// A model sees only predefined observations from the public home page or
+// two public discovery files. Exclude page title/text, arbitrary URLs,
+// receipt/actor identifiers, private reports and all user data.
+export function publicWebsitePrompt(kind,value,now=Date.now()){
+ const parts=['ROVOR Digital — publicly observable website evidence, not a deployment or indexing claim.'];
+ if(kind==='website'){
+  const r=value?.source==='rovor_website_receipts'?value.receipt?.result:null;
+  const partial=r?.state==='inspected_prefix';
+  if(!r||r.source!=='rovor_public_website_tool'||r.tool!=='website.inspect_home'||!['inspected','inspected_prefix'].includes(r.state)||
+     !['https://rovordigital.com/','https://www.rovordigital.com/'].includes(r.final_url)||!Number.isSafeInteger(r.observed_at)||r.observed_at<=0||r.observed_at>now+5000||
+     !Number.isInteger(r.http_status)||r.http_status<200||r.http_status>=300)return null;
+  const digest=partial?r.sample_sha256:r.sha256,bytes=partial?r.sample_bytes:r.bytes;
+  if(!/^[a-f0-9]{64}$/.test(digest||'')||!Number.isSafeInteger(bytes)||bytes<1||bytes>1048576)return null;
+  parts.push('Public URL: '+r.final_url,'Observed: '+new Date(r.observed_at).toISOString(),'HTTP '+r.http_status+(partial?' · sampled HTML prefix':' · retrieved HTML'),
+   'Observed bytes: '+bytes+' · SHA-256 '+digest);
+  for(const [key,label] of [['description_tag','Description metadata'],['viewport_tag','Viewport metadata'],['canonical_tag','Canonical metadata']])if(typeof r[key]==='boolean')parts.push(label+': '+(r[key]?'observed':'not observed'));
+  const a=r.static_accessibility;
+  if(a&&['declared','missing','empty','ambiguous','unobserved'].includes(a.language)&&['restriction_declared','no_restriction_observed','missing','ambiguous','unobserved'].includes(a.viewport_zoom)){
+   parts.push('Static HTML language: '+a.language,'Static viewport zoom: '+a.viewport_zoom);
+  }
+  parts.push('Do not infer visual accessibility, link validity, SEO rank or whole-page contents from a limited/static observation.');
+ }else if(kind==='search-discovery'){
+  const report=searchDiscoveryEvidence(value,now);
+  if(!report?.receipt||report.receipt.observedAt<=0)return null;
+  parts.push('Observed: '+new Date(report.receipt.observedAt).toISOString());
+  for(const x of report.receipt.files){
+   parts.push(x.url+' · '+(x.http_status===null?'no HTTP response':'HTTP '+x.http_status)+' · '+x.state);
+   if(x.sha256)parts.push('Observed bytes: '+x.bytes+' · SHA-256 '+x.sha256);
+   if(x.state==='observed_robots')parts.push('Wildcard agent: '+x.wildcard_agent+' · root disallow observed: '+x.root_disallow_directive+' · site sitemap declaration: '+x.declares_site_sitemap);
+   if(x.state==='observed_sitemap')parts.push('Document: '+x.document_type+' · locations: '+x.location_elements+' · homepage listed: '+(x.homepage_listed===null?'not checked':x.homepage_listed));
+  }
+  parts.push('No indexing submission, crawling, full robots policy evaluation, or child sitemap inspection was performed.');
+ }else return null;
+ parts.push('Help me prioritize one concrete public website improvement from these exact observations. If evidence is incomplete, state what source or rendered check is needed. Do not claim any edit, external access, or publication occurred.');
+ return parts.join('\n');
+}
 export function sourceComparison(deployed,current,path,sha){
  const valid=/^[a-f0-9]{40}$/;
  const fingerprint=x=>x&&/^[a-f0-9]{64}$/.test(x.sha256||'')&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=300000&&
@@ -776,7 +812,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const aiFallback=make(doc,'div','rw-ai-fallback'),aiFallbackCopy=make(doc,'div','');
  aiFallbackCopy.append(make(doc,'h2','','Ask ROVOR'),make(doc,'p','rw-muted','The conversation workspace is unavailable.'));
  aiFallback.append(aiFallbackCopy,button(doc,'Open existing composer',()=>openAsk(),'rw-button rw-primary'));
- aiMount.append(aiFallback);aiShell.append(aiMount);ai.append(aiShell);
+ aiMount.append(aiFallback);const aiPromptNotice=make(doc,'p','rw-context-notice');aiPromptNotice.setAttribute('role','status');aiPromptNotice.hidden=true;aiShell.append(aiPromptNotice,aiMount);ai.append(aiShell);
+ function openPublicContext(prompt,kind='plan'){
+  if(!prompt||typeof stageChatContext!=='function')return;
+  navigate('ai');const staged=stageChatContext(prompt,kind);aiPromptNotice.hidden=staged;
+  if(!staged)aiPromptNotice.textContent='Your existing conversation draft was preserved. Finish it before opening another source in Ask AI.';
+  else aiPromptNotice.textContent='';
+ }
+
  // The existing private chat controller remains authoritative. Reuse its live
  // controls (not clones), move secondary actions out of the main conversation,
  // and restore their original positions before returning to the classic drawer.
@@ -1282,8 +1325,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
     if(currentMission?.sha!==m.sha)return;
     const prompt=publicMissionPrompt(m);
     if(!prompt){copyState.textContent='The pinned plan could not be verified.';return;}
-    navigate('ai');
-    if(!stageChatContext(prompt)){copyState.textContent='Your existing conversation draft was preserved. Finish it before opening a new plan conversation.';}
+    openPublicContext(prompt);
    },'rw-button rw-primary');
    actions.append(askPlan);
   }
@@ -1764,7 +1806,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const websiteTool=group(doc,'CLOUD WEB TOOL','Inspect public website','Read the ROVOR Digital home page from the cloud. No model call, no publishing, no Mac required.');
  const websiteState=make(doc,'p','rw-source','No saved inspection loaded.'),websiteFacts=make(doc,'div','rw-tool-list');
  websiteState.setAttribute('role','status');
+ let websitePrompt=null,discoveryPrompt=null;
+ const askWebsite=button(doc,'Ask AI about this inspection',()=>openPublicContext(websitePrompt,'website'),'rw-button');
+ const askDiscovery=button(doc,'Ask AI about these results',()=>openPublicContext(discoveryPrompt,'search-discovery'),'rw-button');
+ askWebsite.hidden=askDiscovery.hidden=true;
  function renderWebsiteReceipt(doc){
+  websitePrompt=publicWebsitePrompt('website',doc,now());askWebsite.hidden=!websitePrompt||typeof stageChatContext!=='function';
   const receipt=doc?.source==='rovor_website_receipts'?doc.receipt:null;
   const r=receipt?.result;
   if(r?.source!=='rovor_public_website_tool'||r.tool!=='website.inspect_home'||
@@ -1808,13 +1855,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   finally{win.clearTimeout(timer);websitePending=false;websiteController=null;websiteButton.disabled=typeof inspectWebsite!=='function';}
  }
  const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
- websiteTool.append(websiteButton,websiteState,websiteFacts,make(doc,'small','rw-source','Checks sampled HTML, including language and zoom declarations. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
+ websiteTool.append(websiteButton,websiteState,websiteFacts,askWebsite,make(doc,'small','rw-source','Checks sampled HTML, including language and zoom declarations. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
  website.append(websiteTool);
  const discoveryTool=group(doc,'SEARCH DISCOVERY','Check robots & sitemap','Read the two public discovery files, with exact response evidence. Does not submit URLs, crawl pages, or prove Google indexing.');
  const discoveryState=make(doc,'p','rw-source','No saved audit yet.'),discoveryRows=make(doc,'div','rw-discovery-results');discoveryState.setAttribute('role','status');
  let discoveryCtl=null;
  function paintDiscovery(value){
-  const report=searchDiscoveryEvidence(value,now());discoveryRows.replaceChildren();
+  const report=searchDiscoveryEvidence(value,now());discoveryPrompt=publicWebsitePrompt('search-discovery',value,now());askDiscovery.hidden=!discoveryPrompt||typeof stageChatContext!=='function';discoveryRows.replaceChildren();
   if(!report){discoveryState.textContent='Audit unavailable. No result is assumed.';return;}
   if(!report.receipt){discoveryState.textContent=report.inProgress?'Audit in progress.':'No audit saved. Run a check when needed.';return;}
   discoveryState.textContent='Observed '+time(report.receipt.observedAt)+(value.reused?' · recent receipt reused':'')+(report.inProgress?' · newer audit in progress':'');
@@ -1839,7 +1886,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   finally{win.clearTimeout(timer);if(discoveryCtl===ctl){discoveryCtl=null;discoveryButton.disabled=typeof auditDiscovery!=='function';}}
  }
  const discoveryButton=button(doc,'Audit search discovery',()=>void loadDiscovery(true),'rw-button rw-primary');discoveryButton.disabled=typeof auditDiscovery!=='function';
- discoveryTool.append(discoveryButton,discoveryState,discoveryRows,make(doc,'small','rw-source','Observed directives, not a full robots policy evaluator or XML schema validator. One owner-initiated audit per 15 minutes.'));
+ discoveryTool.append(discoveryButton,discoveryState,discoveryRows,askDiscovery,make(doc,'small','rw-source','Observed directives, not a full robots policy evaluator or XML schema validator. One owner-initiated audit per 15 minutes.'));
  website.append(discoveryTool);
  website.append(button(doc,'Open saved website reports',()=>navigate('files')));
  webTools.append(linked(doc,'Prepare repository change','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Inspect source tasks',()=>openNative('tasks')),linked(doc,'Review pending changes','/workforce-review.html'));
@@ -2163,7 +2210,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
   if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();}
-  if(current==='ai'&&id!=='ai')leaveFocusedChat();
+  if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
   if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
