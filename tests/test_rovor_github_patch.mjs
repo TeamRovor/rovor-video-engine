@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -498,6 +498,13 @@ test('direct HUD edit uses one exact pinned rule, session, independent review an
  const queued=await queueHudChatEdit(s.env,body,NOW,send,session);assert.equal(queued.status,202);assert.equal(queued.body.actual_model,null);const id=queued.body.job_id;
  assert.equal((await queueHudChatEdit(s.env,body,NOW,send,other)).status,409);
  assert.equal((await hudChatEditStatus(s.env,id,other)).status,404);assert.equal((await hudChatEditStatus(s.env,id,session)).body.state,'queued');
+ const history=await hudChatEditHistory(s.env,session);
+ assert.equal(history.status,200);assert.equal(history.body.source,'rovor_hud_css_edit_history');assert.equal(history.body.items.length,1);
+ assert.deepEqual(history.body.items[0],{id,area:'header',label:hudChatEditOptions(s.env).areas.find(x=>x.id==='header').label,authorized_at:NOW,state:'queued',patch_state:null,cancelled:false});
+ assert.deepEqual((await hudChatEditHistory(s.env,other)).body.items,[]);
+ assert.equal((await hudChatEditHistory(s.env,'invalid')).status,400);
+ assert(!JSON.stringify(history.body).includes(session));assert(!JSON.stringify(history.body).includes(body.brief));
+
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
  const change={path,blob_sha:blob,before,after};assert(safeChatCssChange(change));
  for(const bad of [after.replace('font-size:15px','font-size:0px; display:none'),after.replace('font-size:15px','font-size:url(https://evil.invalid)'),after.replace('border-color:#123456','border-color:#fff'),after.replace('header{','header, #secret{')])assert(!safeChatCssChange({...change,after:bad}));
@@ -510,6 +517,7 @@ test('direct HUD edit uses one exact pinned rule, session, independent review an
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
  const opened=await githubPatchTick(s.env,NOW,send);assert.equal(opened.state,'opened');assert.equal(opened.pr_number,99);
  const done=await hudChatEditStatus(s.env,id,session);assert.equal(done.body.draft_url,'https://github.com/TeamRovor/rovor-video-engine/pull/99');assert.equal(done.body.human_review,'not_recorded');
+ assert.equal((await hudChatEditHistory(s.env,session)).body.items[0].patch_state,'opened');
  assert.equal(calls.filter(c=>c.url.endsWith('/pulls')).length,1);assert(!calls.some(c=>/merge|deploy/.test(c.url)));
 });
 test('STOP revokes browser-driven visual edit authority even after restarting',async()=>{

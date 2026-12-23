@@ -640,11 +640,13 @@
       const reviewLink=el('a',{href:'/workforce-review.html',textContent:'Review workforce output',hidden:true});
       const draftLink=el('a',{href:'#',textContent:'Open actual GitHub change',hidden:true,target:'_blank',rel:'noopener'});
       const refreshEdit=el('button',{type:'button',textContent:'Refresh result',hidden:true});
+      const editHistory=el('details',{className:'rvc-edit-history'}),historyHeading=el('summary',{textContent:'Previous HUD changes'}),historyList=el('div',{className:'rvc-edit-history-list'}),historyStatus=el('small',{className:'rvc-edit-history-status',textContent:'Reading your browser’s saved changes…'});
+      historyStatus.setAttribute('role','status');editHistory.append(historyHeading,historyStatus,historyList);
       dialog.append(el('div',{className:'rvc-edit-heading'},heading,closeEdit),
         el('p',{className:'rvc-edit-intro',textContent:'Direct a real cloud workforce assignment. It reads the current HUD source, creates a change and reviews it. Nothing is published automatically.'}),
         el('label',{htmlFor:'rvc-edit-area',textContent:'Area to improve'}),area,
         el('label',{htmlFor:'rvc-edit-brief',textContent:'What should change?'}),brief,preview,sourceInfo,code,consentLabel,
-        el('div',{className:'rvc-edit-actions'},startEdit,refreshEdit),state,reviewLink,draftLink);
+        el('div',{className:'rvc-edit-actions'},startEdit,refreshEdit),state,reviewLink,draftLink,editHistory);
       panel.append(dialog);
       document.head.append(el('style',{textContent:`
 #rvc .rvc-edit-hud{background:#203f4e;border-color:#6d9ca9;color:#e5faff;min-height:44px;white-space:nowrap}
@@ -666,9 +668,17 @@
 #rvc .rvc-edit-consent input{width:20px;height:20px;flex:none;margin:3px 0}
 #rvc .rvc-edit-actions{display:flex;gap:8px;flex-wrap:wrap}
 #rvc .rvc-edit-dialog a{display:block;color:#a7dafa;min-height:36px;padding:8px 0}
+#rvc .rvc-edit-history{margin-top:16px;border-top:1px solid #456778;padding-top:12px}
+#rvc .rvc-edit-history summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650;color:#dcebf3}
+#rvc .rvc-edit-history-status{display:block;color:#a8c3d1;margin:4px 0}
+#rvc .rvc-edit-history-list{display:grid;gap:6px}
+#rvc .rvc-edit-history-list button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;text-align:left;overflow-wrap:anywhere;margin:0}
+#rvc .rvc-edit-history-list button small{color:#aed2de}
+#rvc .rvc-edit-history-list button small:last-child{text-align:right}
+#rvc .rvc-edit-history-label{display:grid;gap:3px;min-width:0}
 @media(max-width:600px){#rvc .rvc-edit-dialog{padding:16px;width:calc(100vw - 16px);max-height:calc(100dvh - 24px);border-radius:16px}}
 `}));
-      let displayed=null,editBusy=false,editJob=null,editTimer=null;
+      let displayed=null,editBusy=false,editJob=null,editTimer=null,historyEpoch=0,resultEpoch=0;
       const editStore='rovor-last-hud-edit-v1';
       try{const remembered=localStorage.getItem(editStore);if(/^gc-patch-src-[a-f0-9]{40}$/.test(remembered||''))editJob=remembered;}catch{}
       const rpc=async(path,data)=>{
@@ -680,17 +690,46 @@
       function editControls(){preview.disabled=editBusy||!area.value||!brief.value.trim()||brief.value.trim().length>500;startEdit.disabled=editBusy||!displayed||!consent.checked;}
       area.onchange=brief.oninput=()=>{resetEditPreview();editControls();};consent.onchange=editControls;
       async function resultCheck(){if(!editJob||editBusy||!dialog.open||displayed||brief.value.trim())return;
-        try{const r=await rpc('edit-status/'+encodeURIComponent(editJob));if(r.id!==editJob||r.draft_only!==true)throw Error('receipt_mismatch');
+        const id=editJob,epoch=++resultEpoch;
+        const current=()=>dialog.open&&epoch===resultEpoch&&editJob===id&&!displayed&&!brief.value.trim()&&!editBusy;
+        try{const r=await rpc('edit-status/'+encodeURIComponent(id));if(!current())return;if(r.id!==id||r.draft_only!==true)throw Error('receipt_mismatch');
           draftLink.hidden=true;
           if(r.patch_state==='applied_in_main'&&/^[a-f0-9]{40}$/.test(r.applied_commit||'')){draftLink.href='https://github.com/TeamRovor/rovor-video-engine/commit/'+r.applied_commit;draftLink.textContent='Open applied change';draftLink.hidden=false;}
           else if(r.draft_url&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/pull\/[1-9][0-9]*$/.test(r.draft_url)){draftLink.href=r.draft_url;draftLink.textContent='Open reviewed change';draftLink.hidden=false;}
           const next=r.cancelled_at?'STOP cancelled automatic editing for this assignment.':r.patch_state==='applied_in_main'?'The exact edit is already on the main branch. Live release is checked separately.':r.patch_state==='opened'?'A real change was committed to GitHub and is awaiting release review.':r.patch_state==='running'?'The reviewed change is being committed.':r.patch_state==='queued'?'The reviewed change is queued for the GitHub writer.':r.patch_state==='failed'||r.patch_state==='uncertain'?'GitHub did not confirm the change. Review its recorded result.':r.state==='queued'?'Assignment queued. Waiting for free cloud execution.':r.state==='running'?'An employee is working on the change through Railway.':r.state==='needs_review'?(r.review_state==='queued'||r.review_state==='running'?'Change produced; independent review is underway.':'Change produced. Check its review and release status.'):r.state==='failed'||r.state==='uncertain'?'The assignment did not complete. No change is claimed.':'Assignment recorded.';
-          state.textContent=next;reviewLink.hidden=false;refreshEdit.hidden=false;
-        }catch{state.textContent='Could not read the latest assignment from this browser. Check workforce review.';reviewLink.hidden=false;}
+          state.textContent=next;reviewLink.href='/workforce-review.html#job-'+id;reviewLink.hidden=false;refreshEdit.hidden=false;
+        }catch{if(current()){draftLink.hidden=true;state.textContent='Could not read the selected assignment from this browser. Check workforce review.';reviewLink.href='/workforce-review.html';reviewLink.hidden=false;}}
       }
-      closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
+      async function readEditHistory(){
+        const epoch=++historyEpoch;
+        historyStatus.textContent='Reading your browser’s saved changes…';
+        try{
+          const r=await rpc('edit-history');
+          if(!dialog.open||epoch!==historyEpoch)return;
+          const states=new Set(['queued','running','needs_review','failed','uncertain']),patchStates=new Set([null,'queued','running','opened','failed','uncertain','applied_in_main']);
+          if(r.source!=='rovor_hud_css_edit_history'||r.draft_only!==true||typeof r.more!=='boolean'||!Array.isArray(r.items)||r.items.length>12||
+             !r.items.every(x=>x&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.id)&&typeof x.label==='string'&&x.label.length<=100&&Number.isSafeInteger(x.authorized_at)&&x.authorized_at>0&&states.has(x.state)&&patchStates.has(x.patch_state)&&typeof x.cancelled==='boolean')||
+             new Set(r.items.map(x=>x.id)).size!==r.items.length)throw Error('history_unconfirmed');
+          historyList.replaceChildren();historyHeading.textContent='Previous HUD changes'+(r.items.length?' · '+r.items.length+(r.more?'+':''):'');
+          historyStatus.textContent=r.items.length?(r.more?'Latest 12 changes in this browser session.':'Saved changes in this browser session.'):'No saved changes in this browser session.';
+          for(const item of r.items){
+            const label=item.cancelled?'Cancelled':item.patch_state==='applied_in_main'?'On main':item.patch_state==='opened'?'GitHub change':item.patch_state==='running'?'Committing':item.patch_state==='failed'||item.patch_state==='uncertain'?'Unconfirmed':item.state==='queued'?'Queued':item.state==='running'?'Working':item.state==='needs_review'?'Review':'Not completed';
+            const date=new Date(item.authorized_at),dateLabel=Number.isFinite(date.valueOf())?date.toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Date unconfirmed';
+            const row=el('button',{type:'button'},el('span',{className:'rvc-edit-history-label'},el('strong',{textContent:item.label}),el('small',{textContent:dateLabel})),el('small',{textContent:label}));row.dataset.editHistoryId=item.id;
+            row.onclick=()=>{if(editBusy||displayed||brief.value.trim()){historyStatus.textContent='Finish or clear the current change before opening a previous result.';return;}
+              editJob=item.id;draftLink.hidden=reviewLink.hidden=true;try{localStorage.setItem(editStore,editJob);}catch{}state.textContent='Reading the selected saved change…';void resultCheck();};
+            historyList.append(row);
+          }
+          if(!r.items.some(x=>x.id===editJob)){
+            editJob=r.items[0]?.id||null;
+            try{if(editJob)localStorage.setItem(editStore,editJob);else localStorage.removeItem(editStore);}catch{}
+          }
+          if(editJob&&!brief.value.trim()&&!displayed&&!editBusy)void resultCheck();
+        }catch{if(dialog.open&&epoch===historyEpoch){historyList.replaceChildren();historyStatus.textContent='Saved history could not be verified. Open workforce review for recorded results.';}}
+      }
+      closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
       refreshEdit.onclick=resultCheck;
-      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;resetEditPreview();brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
+      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
         try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
           area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));const groups=new Map();for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string'){
             const [prefix,...rest]=option.label.split(' · '),label=rest.length?rest.join(' · '):prefix,group=rest.length?prefix:'Mobile layout';
@@ -699,7 +738,7 @@
           }
           area.disabled=false;state.textContent='Choose the affected area and describe the improvement.';
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
-        if(dialog.open){if(editJob)await resultCheck();editTimer=setInterval(resultCheck,10000);}
+        if(dialog.open){void readEditHistory();if(editJob)await resultCheck();editTimer=setInterval(resultCheck,10000);}
       };
       preview.onclick=async()=>{if(preview.disabled)return;resetEditPreview();editBusy=true;editControls();state.textContent='Reading the current public CSS rule…';const chosen=area.value,objective=brief.value.trim();area.disabled=true;brief.disabled=true;
         try{const p=await rpc('edit-preview',{area:chosen});if(p.area!==chosen||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false)throw Error('source_mismatch');
@@ -709,7 +748,7 @@
       startEdit.onclick=async()=>{if(startEdit.disabled||!displayed||displayed.objective!==brief.value.trim()||displayed.area!==area.value)return;editBusy=true;area.disabled=brief.disabled=consent.disabled=true;editControls();state.textContent='Sending one authorized change to the cloud workforce…';
         try{const {area,base_commit,blob_sha,snippet_sha256,objective}=displayed;const r=await rpc('edit-queue',{area,base_commit,blob_sha,snippet_sha256,brief:objective,confirm:'authorize_public_hud_css_draft'});
           if(r.state!=='queued'||!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')||r.snippet_sha256!==snippet_sha256||r.github_written!==false)throw Error('receipt_mismatch');
-          editJob=r.job_id;try{localStorage.setItem(editStore,editJob);}catch{}if(input.value.trim()===brief.value.trim())input.value='';resetEditPreview();brief.value='';state.textContent='Assignment queued. You can close this window while the cloud workforce runs.';reviewLink.hidden=false;refreshEdit.hidden=false;draftLink.hidden=true;
+          editJob=r.job_id;try{localStorage.setItem(editStore,editJob);}catch{}if(input.value.trim()===brief.value.trim())input.value='';resetEditPreview();brief.value='';state.textContent='Assignment queued. You can close this window while the cloud workforce runs.';reviewLink.href='/workforce-review.html#job-'+editJob;reviewLink.hidden=false;refreshEdit.hidden=false;draftLink.hidden=true;void readEditHistory();
         }catch(e){resetEditPreview();state.textContent=e.message==='workforce_stopped'?'STOP is active. No assignment was created.':e.message==='patch_task_duplicate_or_queue_busy'?'A matching assignment or another pending change already exists. Review it before continuing.':'The change request was not confirmed. Preview again before retrying.';}
         finally{editBusy=false;area.disabled=brief.disabled=false;editControls();}
       };
