@@ -651,12 +651,13 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-row")!==null'),'saved idea list reopened');
       await evaluate('const newer=[...document.querySelectorAll("#rvc .rvc-idea-pager button")].find(b=>b.textContent==="Newer ideas");if(newer&&!newer.disabled)newer.click();return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'return to newer saved ideas');
+      const projectsBeforeIdea=fixtureProjects.size;
       await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-list button")].find(b=>b.textContent==="Create project").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"&&document.querySelector("[aria-label=Objective]").value==="Repair the real project workflow"'),'idea opens actual project editor');
-      assert.equal(fixtureProjects.size,0,'idea selection does not save a project');
+      assert.equal(fixtureProjects.size,projectsBeforeIdea,'idea selection does not save a project');
       await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor").textContent.includes("Saved revision 1.")'),'owner explicitly saves idea project');
-      assert([...fixtureProjects.values()].some(rows=>rows[0].objective==='Repair the real project workflow'));
+      assert.equal(fixtureProjects.size,projectsBeforeIdea+1);assert([...fixtureProjects.values()].some(rows=>rows[0].objective==='Repair the real project workflow'));
       assert.equal(ideas.length,1,'original idea remains intact');assert.equal(submits,0,'creating private plan does not submit a model');
       hostedCatalogVerified=true;
     }
