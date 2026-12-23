@@ -7394,6 +7394,14 @@
         "acceptance": "Exact credential marker match, one model, closed on key changes, existing authorization and receipt checks, tested deployment.",
         "next_update": "After CI and private D1 readback",
         "binding_commit": "fe9949575451d813286fbf3dc0560b4fe1640f86"
+      },
+      "usage_transport_claim": {
+        "participant": "ROVOR / Codex 20261223",
+        "scope": "Cloudflare usage refresh redirect compatibility and regression test",
+        "branch": "fix/hosted-usage-manual-redirect-20261223",
+        "updated_at": "2026-12-23T09:36:20Z",
+        "acceptance": "Reject redirects and use Workers-supported manual mode on the registered one-use ticket endpoint",
+        "next_update": "After protected deploy and usage readback"
       }
     },
     {
