@@ -639,3 +639,24 @@ test('saved website reports list and download exact original bytes with reader b
  for(let n=0;n<21;n++)await env.DB.prepare('INSERT INTO hud_search_discovery_audits(id,started_at,finished_at,report) VALUES(?,?,?,?)').bind(crypto.randomUUID(),NOW+n,NOW+n,discovery).run();
  const capped=await (await handle(request(path),env,NOW)).json();assert.equal(capped.items.length,20);assert.equal(capped.more,true);
 });
+
+test('static accessibility evidence distinguishes declared language, zoom restrictions, ambiguous and incomplete markup',async()=>{
+ const send=async html=>inspectPublicWebsite(async(_,opts)=>{
+  assert.equal(opts.credentials,'omit');return new Response(html,{headers:{'content-type':'text/html'}});
+ },NOW);
+ const check=async(html,language,viewport_zoom)=>assert.deepEqual((await send(html)).static_accessibility,{language,viewport_zoom});
+ await check('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body></body></html>','declared','no_restriction_observed');
+ await check('<html data-lang="en"><head><meta NAME="viewport" content="width=device-width, user-scalable=no, maximum-scale=1.5"></head></html>','missing','restriction_declared');
+ await check('<html lang=""><head><meta content="maximum-scale=2.0" name="viewport"></head></html>','empty','no_restriction_observed');
+ await check('<html lang="en"><head><!-- <meta name="viewport" content="maximum-scale=1"> --><script>const f=\'<meta name="viewport" content="user-scalable=no">\'</script><template><div><meta name="viewport" content="user-scalable=no"></div></template><noscript><meta name="viewport" content="user-scalable=no"></noscript><title>&lt;meta name=viewport&gt;</title><meta data-name="viewport" content="user-scalable=no"></head></html>','declared','missing');
+ await check('<html lang="en"><head><meta name="viewport" content="maximum-scale=1"><meta name="viewport" content="maximum-scale=2"></head></html>','declared','ambiguous');
+ await check('<html lang="en"><head><meta name="viewport" content="maximum-scale=1, maximum-scale=2"></head></html>','declared','ambiguous');
+ await check('<html lang="en"><head><meta name="viewport" content="user-scalable=n&#111;"></head></html>','declared','ambiguous');
+ await check('<html lang="en"><head><meta name="viewport" content="maximum-scale=2">','declared','unobserved');
+ await check('<html lang="en"><head><meta name="viewport" content="user-scalable=0">','declared','restriction_declared');
+ await check('<head><meta name="viewport" content="maximum-scale=1"></head>','unobserved','restriction_declared');
+ await check('<html lang="en" lang="fr"><head></head>','ambiguous','missing');
+ await check('<html lang="en"><head><meta name="viewport" content="maximum-scale=0"></head>','declared','ambiguous');
+ const r=await send('<html lang="en"><head><meta name="viewport" content="width=device-width"><meta name="description" content="private fictional raw markup"></head>');
+ assert(!JSON.stringify(r.static_accessibility).includes('private fictional raw markup'));
+});

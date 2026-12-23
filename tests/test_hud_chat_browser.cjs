@@ -80,7 +80,7 @@ async function main(){
     }
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
-      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
+      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
@@ -513,6 +513,7 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'discovery audit fits here');
 
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'));
+    assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("add the primary language") && document.querySelector("[data-view-section=website]").textContent.includes("zoom limit below 200%") && document.querySelector("[data-view-section=website]").textContent.includes("Not a rendered accessibility")'),'static accessibility evidence actionable and limited');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'website receipt overflow '+width);
     await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Open saved website reports").click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll("[data-tool-report=true]").length===2'),'two actual saved fixture reports linked from Files');
