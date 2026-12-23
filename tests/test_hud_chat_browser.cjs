@@ -444,7 +444,7 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".ma-inspector-body button")].find(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc-model").value==="mistral/owner-approved-test-route"'),'provider-specific model launcher selects exact route');
     assert.equal(submits,0,'provider-specific launcher does not send inference');
-    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
+    await evaluate('const select=document.querySelector("#rvc-model");select.value="openrouter/example:free";select.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'re-enter Network');
     await evaluate('if(!document.querySelector(".rw-connection-directory").open)document.querySelector(".rw-connection-directory summary").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".ma-row")].find(x=>x.textContent.includes("Groq"));b.click();return true');
