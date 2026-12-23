@@ -473,6 +473,8 @@ CREATE TABLE IF NOT EXISTS hud_project_knowledge (
  PRIMARY KEY(project_id,id)
 );
 
+CREATE INDEX IF NOT EXISTS hud_project_knowledge_live ON hud_project_knowledge(updated_at DESC,id,project_id) WHERE deleted_at IS NULL;
+
 -- Owner-approved, public-prompt-only concept images. No workforce dispatch
 -- or paid account. Bounded binary originals remain private under exact SHA.
 CREATE TABLE IF NOT EXISTS hud_concept_images (

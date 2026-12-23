@@ -1,4 +1,4 @@
-// Authenticated metadata-only search. Fixed SQL, literal substring matching,
+// Authenticated search returns metadata only. Owner-authored private knowledge may be matched locally. Fixed SQL, literal substring matching,
 // bounded result groups; no content, secrets, private prompts, model calls or
 // remote gateway refresh. The full retained records stay behind their own APIs.
 import {hostedUsageSnapshot} from './omniroute-access.mjs';
@@ -15,6 +15,15 @@ export async function findWorkspace(db,params,now=Date.now()){
  ON r.id=p.id AND r.revision=p.revision
  WHERE instr(lower(r.title),lower(?))>0 OR instr(lower(r.id),lower(?))>0
  ORDER BY r.updated_at DESC,r.id LIMIT 9`).bind(q,q).all()).results.filter(x=>UUID.test(x.id)&&valid(x.title,120));
+ // Search owner-authored notes locally but return only metadata, never note
+ // bodies, private project objectives, prompts, or deliverable contents.
+ const knowledge=(await db.prepare(`SELECT n.id,n.project_id,n.kind,n.title,n.updated_at,p.title AS project_title
+ FROM hud_project_knowledge n JOIN hud_project_revisions p ON p.id=n.project_id
+ AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=n.project_id)
+ WHERE n.deleted_at IS NULL AND (instr(lower(n.title),lower(?))>0 OR instr(lower(n.body),lower(?))>0
+ OR instr(lower(n.kind),lower(?))>0 OR instr(lower(n.id),lower(?))>0)
+ ORDER BY n.updated_at DESC,n.id LIMIT 9`).bind(q,q,q,q).all()).results
+ .filter(x=>UUID.test(x.id)&&UUID.test(x.project_id)&&valid(x.title,100)&&valid(x.project_title,120)&&['decision','requirement','context','risk'].includes(x.kind));
  const jobs=(await db.prepare(`SELECT id,title,employee,state,human_review,COALESCE(finished_at,started_at,created_at) AS at,
  CASE WHEN state='needs_review' AND output IS NOT NULL AND length(output)>0 AND length(output_sha256)=64 AND length(CAST(output AS BLOB))<=120000 THEN output_sha256 ELSE NULL END AS file_sha,
  CASE WHEN state='needs_review' AND output IS NOT NULL AND length(output)>0 AND length(output_sha256)=64 AND length(CAST(output AS BLOB))<=120000 THEN length(CAST(output AS BLOB)) ELSE NULL END AS file_bytes
@@ -47,6 +56,6 @@ export async function findWorkspace(db,params,now=Date.now()){
    if(models.length>LIMIT)break;
   }
  }
- return {status:200,body:{source:'private_d1_workspace_search',observed_at:now,query:q,projects:group(projects),jobs:group(jobs),
+ return {status:200,body:{source:'private_d1_workspace_search',observed_at:now,query:q,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),
   employees:group(employees),images:group(images),models:group(models),model_observed_at}};
 }
