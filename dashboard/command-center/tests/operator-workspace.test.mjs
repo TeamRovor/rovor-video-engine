@@ -469,3 +469,19 @@ test('readable archive preview preserves the exact stored transcript without sug
  assert.equal(conversationArchiveTranscript('not JSON'),null);
  assert.equal(conversationArchiveTranscript(JSON.stringify({source:'wrong',messages:[]})),null);
 });
+
+test('a refresh requested during an in-flight read is coalesced and not lost',async()=>{
+ const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
+ const src=readFileSync(new URL('../native-v8-9/operator-workspace.mjs',import.meta.url),'utf8'),a=src.indexOf(' async function refresh(){'),b=src.indexOf(' updateLedger(null)',a);
+ const reads=[],states=[];
+ const c={destroyed:false,pending:null,refreshAgain:false,doc:{hidden:false},current:'overview',controlEpoch:0,usageEpoch:0,controlBusy:false,usageRefreshCtl:null,AbortController,win:{setTimeout:()=>1,clearTimeout:()=>{}},now:()=>0,
+  readWorkforce:()=>Promise.resolve({}),readHostedUsage:()=>Promise.resolve({}),readWorkforceOwner:()=>new Promise(resolve=>reads.push(resolve)),
+  updateLedger:()=>{},renderRuntime:()=>{},updateTimeline:()=>{},workforceEvidence:()=>null,runtimeEvidence:()=>null,workforceTimeline:()=>null,updateUsage:()=>{},renderEngineering:()=>{},
+  paintControls:()=>states.push(c.controlsOwner),resultControls:()=>{}};
+ const refresh=vm.runInNewContext(src.slice(a,b)+'\nrefresh',c);
+ const first=refresh();await new Promise(setImmediate);assert.equal(reads.length,1);
+ await refresh();await refresh();await refresh();reads[0]({configured:true,owner_authenticated:false});await first;await new Promise(setImmediate);
+ assert.equal(reads.length,2,'multiple overlapping refreshes become one new read');
+ reads[1]({configured:true,owner_authenticated:true});await new Promise(setImmediate);
+ assert.deepEqual(states,[false,true]);assert.equal(c.pending,null);
+});
