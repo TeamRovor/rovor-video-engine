@@ -20,7 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
-let canonicalEnabled=false,canonicalSubmissions=0,controlReady=false,controlWrites=[];
+let canonicalEnabled=false,canonicalSubmissions=0,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
 canonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([canonicalItem.job_id,canonicalItem.task_id,canonicalItem.employee,canonicalItem.kind,canonicalItem.title,canonicalItem.prompt,canonicalItem.source_commit])).digest('hex');
@@ -191,6 +191,13 @@ async function main(){
       }
       return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:[canonicalItem]});
     }
+    if(route==='/api/hud/workforce/draft/gc-timeline-draft')return respond(res,{id:'gc-timeline-draft',state:'needs_review',human_review:nativeReviewVerdict,output:fixtureFile,output_sha256:fileDigest});
+    if(route==='/api/hud/workforce/review'&&req.method==='POST'){
+      let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
+      assert.deepEqual(value,{job_id:'gc-timeline-draft',verdict:'passed',output_sha256:fileDigest});
+      assert.equal(nativeReviewVerdict,'not_recorded');nativeReviewVerdict='passed';nativeReviewWrites++;
+      return respond(res,{id:value.job_id,human_review:value.verdict,output_sha256:fileDigest});
+    }
     if(route==='/api/hud/owner/session')return respond(res,{configured:true,owner_authenticated:true});
     if(route==='/api/hud/owner/workforce'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
@@ -206,7 +213,7 @@ async function main(){
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
       admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:0,running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
-       {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,output_sha256:'a'.repeat(64),actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7},
+       {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:nativeReviewVerdict,created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,reviewed_at:nativeReviewVerdict==='passed'?Date.now()-500:null,output_sha256:fileDigest,actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7},
        {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'}
       ]});}
     if(route==='/home-layout'){
@@ -553,6 +560,21 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Activity"));b.click();return true');
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Review a scoped change")'));
     assert(await evaluate(`return !!document.querySelector("[data-view-section=activity] a[href='/workforce-review.html#job-gc-timeline-draft']")`));
+    if(width===320){
+      await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'verified native result');
+      assert.equal(await evaluate('return document.querySelector(".rw-result-dialog .rw-source-excerpt").textContent'),fixtureFile);
+      assert.equal(nativeReviewWrites,0,'reading an output must not approve it');
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Keep work").click();return true');
+      assert.equal(nativeReviewWrites,0,'arming must not approve');
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Confirm keep").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog [role=status]").textContent.includes("Keep confirmed in D1")'),'exact D1 review decision');
+      assert.equal(nativeReviewWrites,1);
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      nativeReviewVerdict='not_recorded';await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Needs your decision")'),'restore review fixture');
+    }
+
     await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=activity] .rw-job-row").length'),1);
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Rate limited")'));

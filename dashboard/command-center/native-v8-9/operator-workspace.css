@@ -505,3 +505,13 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-workforce-action-row .rw-start-workforce{color:#bcebdc;background:#17382f;border-color:#4d866f;font-weight:650}
 .rw .rw-workforce-action-row .rw-button:disabled{opacity:.55;cursor:not-allowed}
 .rw .rw-control-note{color:#9bb1c2;font-size:12px;line-height:1.55;max-width:44ch}
+
+.rw-result-dialog{width:min(760px,calc(100vw - 24px));max-width:none;max-height:min(85svh,780px);padding:18px;border:1px solid #55748e;border-radius:21px;background:#101e2c;color:#eff6fb;box-shadow:0 24px 100px #000c;overflow:auto;overscroll-behavior:contain}
+.rw-result-dialog[open]{display:flex;flex-direction:column;gap:12px}
+.rw-result-dialog::backdrop{background:#050c17b8;backdrop-filter:blur(7px)}
+.rw-result-dialog .rw-source-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:42svh;overflow:auto}
+.rw-result-dialog [hidden]{display:none!important}
+.rw-result-dialog .rw-actions{display:flex;flex-wrap:wrap;gap:8px}
+.rw-result-dialog .rw-button{min-height:44px}
+.rw-result-dialog .rw-stop-workforce{color:#ffb3b9;background:#391e27;border-color:#99515e}
+@media(max-width:600px){.rw-result-dialog{padding:14px}.rw-result-dialog .rw-actions>*{flex:1 1 130px}}
