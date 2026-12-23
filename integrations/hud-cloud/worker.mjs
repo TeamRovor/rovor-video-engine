@@ -4,7 +4,7 @@ import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,
 import {listArtifacts} from './artifact-library.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile} from './owner-documents.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
-import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
+import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
 import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
 import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';
@@ -1311,7 +1311,7 @@ export default {
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        if(gate?.enabled===1)await refreshCatalogBridge(env,Date.now());
+        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now())]);
       },
       patch:()=>githubPatchTick(env,Date.now())
     });

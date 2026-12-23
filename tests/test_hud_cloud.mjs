@@ -473,6 +473,59 @@ test('owner-only cloud usage keeps tickets separate and never exports key IDs or
  assert.equal(hostedReport({at:NOW,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[{key:'bad'}]}]},NOW),null);
 });
 
+test('existing cloud cron reads pinned hosted usage automatically, deduplicates, respects STOP and preserves stale truth on failure',async()=>{
+ const env=environment(),domain='test-private.up.railway.app',origin='https://hud.private.workers.dev';
+ const {scheduledHostedUsage,hostedUsageSnapshot,requestCounts}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ const credential='f'.repeat(64),pin=createHash('sha256').update(credential).digest('hex');
+ const source=fs.readFileSync(new URL('../integrations/hud-cloud/omniroute-access.mjs',import.meta.url),'utf8')
+  .replace(/const verifier = '[a-f0-9]{64}'/,"const verifier = '"+pin+"'");
+ const {channel}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ let now=NOW,refreshes=0,nativeReads=0,mode='ok',remaining=19;
+ const send=async(url,opts)=>{
+  if(url.startsWith(origin)){
+   assert.ok(!opts.body.includes('private-slot')&&!opts.body.includes('unexportable'));
+   return channel(new Request(url,opts),env.DB,now,r=>r.json());
+  }
+  if(url.endsWith('/api/health'))return new Response('ok');
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{headers:{'Set-Cookie':'auth_token=test; Path=/'}});
+  assert.ok(!opts.method||opts.method==='GET');nativeReads++;
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:'private-slot',provider:'groq',isActive:true}]});
+  if(url.endsWith('/api/usage/private-slot'))return Response.json({quotas:{requests_per_day:{used:20-remaining,total:20,remaining}}});
+  if(url.includes('/api/models/catalog'))return Response.json({catalog:{}});
+  assert.ok(url.includes('/api/usage/call-logs?excludeTests=1')&&url.includes('connectionId=private-slot'));
+  return Response.json({rows:['unexportable'],totals:{count:0,inputTokens:0,outputTokens:0}});
+ };
+ const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,RAILWAY_PUBLIC_DOMAIN:domain,CONSOLE_SERVICE_SECRET:credential,
+  CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>now);
+ const call=async(url,opts)=>{
+  refreshes++;assert.equal(url,'https://'+domain+'/usage-refresh');assert.equal(opts.redirect,'error');assert.match(opts.body,/^[a-f0-9]{64}$/);
+  if(mode==='fail')return new Response(null,{status:503});
+  if(mode==='false_success')return new Response(null,{status:204});
+  return gate.fetch(new Request(url,{...opts,headers:{...opts.headers,'Content-Length':'64'}}));
+ };
+ assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'unregistered');
+ assert.equal(await gate.register(),'registered_204');
+ assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,0);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const both=await Promise.all([scheduledHostedUsage(env.DB,now,call),scheduledHostedUsage(env.DB,now,call)]);
+ assert.deepEqual(both.map(x=>x.state).sort(),['not_due','refreshed']);assert.equal(refreshes,1);
+ const first=await hostedUsageSnapshot(env.DB,now);assert.equal(first.observed_at,now);assert.equal(first.providers[0].limits[0].left,19);assert(nativeReads>0);
+ now+=5*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,1);
+ remaining=17;now+=5*60000+1;mode='false_success';
+ assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'unconfirmed');assert.equal(refreshes,2);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,first.observed_at);
+ mode='fail';now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');
+ now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'unconfirmed');assert.equal(refreshes,3);
+ now+=20*60000;mode='ok';assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'refreshed');assert.equal(refreshes,4);
+ const latest=await hostedUsageSnapshot(env.DB,now);assert.equal(latest.observed_at,now);assert.equal(latest.providers[0].limits[0].left,17);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ now+=30*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,4);
+ const req=new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Origin:origin}});
+ assert.equal((await requestCounts(req,env.DB,false,now,call)).status,403);assert.equal(refreshes,4);
+ assert.equal((await requestCounts(req,env.DB,true,now,call)).status,303);assert.equal(refreshes,5);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);
+});
+
 test('a sleeping private container gets time to wake before any native login',async()=>{
  let probes=0,loginCalls=0,registrations=0;
  const gate=consoleServer({PRIVATE_HUD_ORIGIN:'https://example.site.workers.dev',
