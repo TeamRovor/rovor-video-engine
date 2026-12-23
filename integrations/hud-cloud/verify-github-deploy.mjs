@@ -2,6 +2,7 @@
 // Post-deploy checks use the deployed origin, never a GitHub source claim.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {groqCloudReady} from './groq-cloud-chat.mjs';
@@ -114,7 +115,7 @@ export function summarizeGroqKeyCatalog(status){
 // A secret-bulk update immediately following deploy can briefly route to a
 // previous asset version. Retry only an otherwise valid older pinned commit.
 // Auth failures, exposure, malformed responses and permanent mismatch never pass.
-export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9,pause=delay,intervalMs=3000}={}){
+export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9,pause=delay,intervalMs=3000,expectedFingerprints=null}={}){
  if(!/^[a-f0-9]{40}$/.test(expectedRepoCommit))throw Error('expected_repo_commit_invalid');
  if(!Number.isSafeInteger(attempts)||attempts<1||attempts>20)throw Error('invalid_repo_verification_attempts');
  const srcPath='/api/hud/github/source?path=coordination%2FTASK-INTAKE.md';
@@ -129,7 +130,19 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
    repo.fetched_live!==false||repo.can_write!==false||repo.mac_required!==false||
    typeof repo.text!=='string'||!repo.text||repo.text.length>1800||typeof repo.truncated!=='boolean')
     throw Error('private_repo_source_invalid');
-  if(repo.commit===expectedRepoCommit)return true;
+  if(repo.commit===expectedRepoCommit){
+   if(expectedFingerprints){
+    for(const [file,expected] of Object.entries(expectedFingerprints)){
+     const path='/api/hud/github/source?path='+encodeURIComponent(file);
+     const guest=await read(path,false);if(guest.status!==401)throw Error('anonymous_repo_fingerprint_exposed');
+     const result=await read(path,true);if(result.status!==200)throw Error('private_repo_fingerprint_unavailable');
+     const item=await result.json();
+     if(item.source!=='reviewed_github_checkout'||item.repo!=='TeamRovor/rovor-video-engine'||item.path!==file||item.commit!==expectedRepoCommit||
+      item.sha256!==expected.sha256||item.bytes!==expected.bytes||item.can_write!==false||item.fetched_live!==false||item.mac_required!==false)throw Error('private_repo_fingerprint_mismatch');
+    }
+   }
+   return true;
+  }
   if(attempt<attempts)await pause(intervalMs);
  }
  throw Error('private_repo_source_invalid_commit_mismatch');
@@ -159,7 +172,7 @@ export async function verifyPrivateWorkspaceAssets(read,expectedAssets,{attempts
 }
 export async function verifyGithubHud({origin, readerToken, send = fetch, expectedQuotaAsset = null,
   expectedChatAsset = null, expectCloudGroq = false, expectGroqKeyCatalog = false,
-  requireLiveTelemetry = true, expectedRepoCommit = null, verifyHostedHome = false, expectedWorkspaceAssets = null, pause = delay}) {
+  requireLiveTelemetry = true, expectedRepoCommit = null, expectedFingerprints = null, verifyHostedHome = false, expectedWorkspaceAssets = null, pause = delay}) {
   origin = verifiedOrigin(origin);
   if (typeof readerToken !== 'string' || readerToken.length < 32)
     throw Error('readback_credentials_missing');
@@ -189,7 +202,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
   if(anonymousIdeas.status!==401)throw Error('anonymous_idea_inbox_exposed');
   // Prove this release serves the *exact reviewed Git commit* through the
   // authenticated cloud-only GitHub excerpt endpoint. Never log source text.
-  if(expectedRepoCommit!==null)await verifyPinnedRepoSource(read,expectedRepoCommit,{pause});
+  if(expectedRepoCommit!==null)await verifyPinnedRepoSource(read,expectedRepoCommit,{pause,expectedFingerprints});
   const anonymousRoot = await read('/', false);
   if (anonymousRoot.status !== 303 ||
       !new URL(anonymousRoot.headers.get('Location') || '/', origin).href.startsWith(origin + '/login'))
@@ -390,6 +403,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     expectedWorkspaceAssets:Object.fromEntries(['operator-workspace-start.mjs','operator-workspace.mjs','operator-workspace.css','mission-atlas.mjs'].map(file=>['/'+file,readFileSync(new URL('../../dashboard/command-center/native-v8-9/'+file, import.meta.url),'utf8')])),
 
     expectedRepoCommit: process.env.GITHUB_SHA,
+    expectedFingerprints:Object.fromEntries(['dashboard/command-center/native-v8-9/hud-mobile.css','dashboard/command-center/native-v8-9/operator-workspace.mjs'].map(file=>{const bytes=readFileSync(new URL('../../'+file,import.meta.url));return [file,{sha256:createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length}];})),
     expectCloudGroq: groqCloudReady(process.env,Date.now()),
     expectGroqKeyCatalog:typeof process.env.GROQ_HUD_API_KEY==='string'&&process.env.GROQ_HUD_API_KEY.length>=16})
     .then(async result => {

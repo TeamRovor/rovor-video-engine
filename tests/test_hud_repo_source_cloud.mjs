@@ -82,3 +82,27 @@ test('Cloud UI requires explicit selected file and never exposes GitHub credenti
  assert.match(src,/if\(attachedSource && platform!=='omniroute'\)/);
  assert.doesNotMatch(src,/fetch\(['"]https?:\/\//);
 });
+
+test('frozen checkout fingerprint hashes full file not just exposed prefix',async()=>{
+ const {createHash}=await import('node:crypto');
+ const text='a'.repeat(1800)+'\nactual remaining source';
+ const snap=buildAtCheckout(SHA,()=>SHA,()=>text);
+ const result=selectRepoSnapshot(snap,DOC);
+ assert.equal(result.body.sha256,createHash('sha256').update(text).digest('hex'));
+ assert.equal(result.body.bytes,Buffer.byteLength(text));
+ assert.equal(result.body.text,'a'.repeat(1800));
+ assert.equal(result.body.truncated,true);
+ snap.files[DOC].sha256='bad';assert.equal(selectRepoSnapshot(snap,DOC).status,503);
+});
+test('source comparison accepts exact pinned and complete fingerprints only',async()=>{
+ const {sourceComparison,SOURCE_REVIEW_FILES}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const path=SOURCE_REVIEW_FILES[0][0],commit='b'.repeat(40),entry={path,sha256:'d'.repeat(64),bytes:2000,text:'first 1800 chars',truncated:true};
+ const deployed={...entry,source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',commit:SHA,fetched_live:false,can_write:false,mac_required:false};
+ const current={...entry,source:'public_pinned_github_file',commit};
+ assert.equal(sourceComparison(deployed,current,path,commit).same,true);
+ assert.equal(sourceComparison(deployed,{...current,sha256:'e'.repeat(64)},path,commit).same,false);
+ for(const c of [{...current,commit:'main'},{...current,bytes:1},{...current,sha256:null},{...current,text:'mismatch'}])
+ assert.equal(sourceComparison(deployed,c,path,commit),null);
+ assert.equal(sourceComparison({...deployed,can_write:true},current,path,commit),null);
+ assert.equal(sourceComparison(deployed,current,'../secret',commit),null);
+});

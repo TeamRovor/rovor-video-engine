@@ -19,6 +19,7 @@ let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chrome
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
+const sourceText='/* real fixture styling */\n.rw{color:white}',sourceDigest=createHash('sha256').update(sourceText).digest('hex');
 const missionSha='b'.repeat(40),missionId='hud-hosted-worker-employee-dispatch-20261222';
 const missionFixture={id:missionId,title:'Fixture shared engineering objective',status:'active',updated_at:new Date().toISOString(),next_action:'Prove exact free route before a real assignment',acceptance:'Exact receipt and zero paid fallback',evidence:{product_scope_register:{revision:'fixture-r1',scope:'Full product roadmap, not execution evidence',roadmap:[{gate:'P0 / foundation',features:[['free-routes','Independent account entitlement','Unverified','Exact free receipt'],['chat','Hosted chat','Partial','Actual response']]}]}}};
 const callbacks=new Map();
@@ -44,7 +45,7 @@ async function main(){
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
       const inject='<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>';
       res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; connect-src 'self'"});
-      const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":"routing"),opts);return originalFetch(input,opts);};</script>';
+      const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
     if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
@@ -58,6 +59,11 @@ async function main(){
     if(route==='/fixture-github/head')return respond(res,{sha:missionSha});
     if(route==='/fixture-github/tasks')return respond(res,{tasks:[missionFixture]});
     if(route==='/fixture-github/routing')return respond(res,{tasks:{}});
+    if(route==='/fixture-github/source'){res.writeHead(200,{'Content-Type':'text/plain'});return res.end(sourceText);}
+    if(route==='/api/hud/github/source'){
+      const file=new URL(req.url,'http://127.0.0.1').searchParams.get('path');
+      return respond(res,{source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:file,commit:'a'.repeat(40),text:sourceText,truncated:false,sha256:sourceDigest,bytes:Buffer.byteLength(sourceText),fetched_live:false,can_write:false,mac_required:false});
+    }
     if(route==='/fixture-github/feed')return respond(res,[]);
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
@@ -376,6 +382,14 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'shared roadmap and handoff fit '+width);
     await evaluate('document.querySelector(".rw-shared-register").open=false;document.querySelector(".rw-shared-handoff").open=false;return true');
     assert.equal(submits,0,'reading shared engineering plan never invokes inference');
+    await evaluate('document.querySelector(".rw-source-review").open=true;[...document.querySelectorAll(".rw-source-review button")].find(b=>b.textContent==="Compare source revisions").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-source-compare-results")?.textContent.includes("Identical")||document.querySelector(".rw-source-review [role=status]")?.textContent.includes("Identical full-file digest")'),'actual pinned source comparison');
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-source-compare-file").length'),2);
+    assert(await evaluate('return document.querySelector(".rw-source-compare-file pre").textContent.includes("real fixture styling")'));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'source inspection fits '+width);
+    await evaluate('document.querySelector(".rw-source-review").open=false;return true');
+    assert.equal(submits,0,'source comparison does not send source to a model');
+
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
     const fixtureTitle='Project fixture '+width;
     await evaluate('document.querySelector("[aria-label=\'Project name\']").value='+JSON.stringify(fixtureTitle)+';document.querySelector("[aria-label=Objective]").value="A legitimate fixture objective <script>inert</script>";document.querySelector("[aria-label=\'Next action\']").value="Review source";[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Add milestone").click();document.querySelector("[aria-label=\'Milestone name\']").value="Plan source";return true');

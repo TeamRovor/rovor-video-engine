@@ -484,3 +484,17 @@ test('native workspace asset readback tolerates only temporary valid old bytes; 
  await assert.rejects(()=>verifyPrivateWorkspaceAssets(async(_,a)=>a?new Response(null,{status:403}):new Response(null,{status:401}),expected),
   /http_403_operator-workspace.mjs/);
 });
+
+test('protected checkout verifies entire source file fingerprint, not just excerpt',async()=>{
+ const sha='a'.repeat(40),file='dashboard/command-center/native-v8-9/hud-mobile.css',digest='b'.repeat(64);
+ const expectedFingerprints={[file]:{sha256:digest,bytes:111}};
+ const read=(wrong=false)=>async(path,auth)=>{
+  if(!auth)return new Response(null,{status:401});
+  const selected=new URL(path,'https://hud.test').searchParams.get('path');
+  return Response.json({source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:selected,commit:sha,
+   text:'bounded source',truncated:false,fetched_live:false,can_write:false,mac_required:false,
+   sha256:wrong?'c'.repeat(64):digest,bytes:111});
+ };
+ assert.equal(await verifyPinnedRepoSource(read(),sha,{expectedFingerprints}),true);
+ await assert.rejects(()=>verifyPinnedRepoSource(read(true),sha,{expectedFingerprints}),/private_repo_fingerprint_mismatch/);
+});

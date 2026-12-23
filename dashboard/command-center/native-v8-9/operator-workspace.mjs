@@ -103,6 +103,27 @@ export function engineeringHandoff(m){
   'Before changing anything, read current main and the canonical task; coordinate claims, do not duplicate work. Verify live results independently. Keep the existing STOP, $0 policy and Mac-free architecture.',
   ...m.roadmap.flatMap(g=>['',g.gate,...g.features.map(f=>'- '+f.id+': '+f.goal+'\n  Recorded plan state: '+f.recordedState+'\n  Acceptance: '+f.acceptance)])].join('\n');
 }
+// Only known public tracked files, never arbitrary URL or private workspace data.
+export const SOURCE_REVIEW_FILES=Object.freeze([
+ ['dashboard/command-center/native-v8-9/hud-mobile.css','Mobile HUD styling'],
+ ['dashboard/command-center/native-v8-9/operator-workspace.mjs','Native HUD workspace'],
+ ['dashboard/command-center/native-v8-9/hud-chat.js','AI conversation interface'],
+ ['integrations/hud-cloud/worker.mjs','Cloudflare control plane'],
+ ['coordination/TASK-INTAKE.md','Engineering intake rules']
+]);
+export function sourceComparison(deployed,current,path,sha){
+ const valid=/^[a-f0-9]{40}$/;
+ const fingerprint=x=>x&&/^[a-f0-9]{64}$/.test(x.sha256||'')&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=300000&&
+  typeof x.text==='string'&&x.text.length>0&&x.text.length<=1800&&typeof x.truncated==='boolean';
+ if(!SOURCE_REVIEW_FILES.some(x=>x[0]===path)||!valid.test(sha||'')||
+  deployed?.source!=='reviewed_github_checkout'||deployed.repo!=='TeamRovor/rovor-video-engine'||deployed.path!==path||
+  !valid.test(deployed.commit||'')||deployed.fetched_live!==false||deployed.can_write!==false||deployed.mac_required!==false||
+  current?.source!=='public_pinned_github_file'||current.path!==path||current.commit!==sha||
+  !fingerprint(deployed)||!fingerprint(current))return null;
+ const same=deployed.sha256===current.sha256;
+ if(same&&(deployed.bytes!==current.bytes||deployed.text!==current.text||deployed.truncated!==current.truncated))return null;
+ return {same,path,deployed,current,source:'https://github.com/TeamRovor/rovor-video-engine/blob/'};
+}
 /** Availability is about the exact action, never a blanket claim that an
  * integration or an employee can execute. Missing evidence stays unknown.
  * Planned integrations have no action target until real APIs are connected.
@@ -313,7 +334,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,refreshEngineering,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -694,7 +715,41 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  });
  missionRefresh.disabled=typeof refreshEngineering!=='function';
  const missionTools=make(doc,'div','rw-actions');missionTools.append(missionRefresh);
- sharedMission.append(missionStatus,missionBody,missionTools);projects.append(sharedMission,projectLibrary,projectStart);
+ sharedMission.append(missionStatus,missionBody,missionTools);
+ const sourceReview=group(doc,'SOURCE REVIEW','Compare deployed source','Read the reviewed deployment snapshot and current pinned public GitHub source. Whole-file SHA-256 comparison, with bounded text excerpts. No model or repository write.');
+ const sourceSelect=make(doc,'select','rw-project-input');sourceSelect.setAttribute('aria-label','Source file to compare');
+ for(const [file,label] of SOURCE_REVIEW_FILES){const option=make(doc,'option','',label);option.value=file;sourceSelect.append(option);}
+ const sourceStatus=make(doc,'p','rw-source','Choose a file and compare.');sourceStatus.setAttribute('role','status');
+ const sourceResult=make(doc,'div','rw-source-compare-results');let sourceCtl=null;
+ function resetSource(){sourceCtl?.abort();sourceCtl=null;sourceResult.replaceChildren();sourceStatus.textContent='Choose a file and compare.';sourceButton.disabled=typeof readDeployedSource!=='function'||typeof readPublicSource!=='function';}
+ const sourceButton=button(doc,'Compare source revisions',async()=>{
+  const state=getEngineering(),sha=state?.sha,file=sourceSelect.value;
+  if(state?.mode!=='verified'||!/^[a-f0-9]{40}$/.test(sha||'')||!Number.isSafeInteger(state.updated)||now()-state.updated>600000){
+   sourceResult.replaceChildren();sourceStatus.textContent='Refresh the shared plan to verify current main first.';return;
+  }
+  sourceCtl?.abort();const ctl=new AbortController();sourceCtl=ctl;sourceButton.disabled=true;
+  sourceResult.replaceChildren();sourceStatus.textContent='Comparing the two pinned files…';
+  const timeout=win.setTimeout(()=>ctl.abort(),15000);
+  try{
+   const [deployed,current]=await Promise.all([readDeployedSource(file,ctl.signal),readPublicSource(file,sha,ctl.signal)]);
+   if(sourceCtl!==ctl||destroyed)return;
+   const comparison=sourceComparison(deployed,current,file,sha);if(!comparison)throw Error('source_unverified');
+   sourceStatus.textContent=comparison.same?'Identical full-file digest at both checked revisions.':'Different full-file digests; review the exact GitHub revisions before changing anything.';
+   if(deployed.commit===current.commit&&!comparison.same)sourceStatus.textContent='Integrity mismatch at the same commit. Do not trust this comparison.';
+   for(const [label,item] of [['Deployed checkout',deployed],['Pinned public main',current]]){
+    const tile=make(doc,'section','rw-source-compare-file'),link=linked(doc,'Open full pinned file ↗',comparison.source+item.commit+'/'+file);
+    link.target='_blank';link.rel='noopener noreferrer';
+    tile.append(make(doc,'h3','',label),make(doc,'p','rw-source',item.commit.slice(0,12)+' · '+item.bytes.toLocaleString()+' bytes'),make(doc,'code','rw-source-digest',item.sha256),
+      make(doc,'p','rw-source',item.truncated?'First 1,800 characters only':'Complete text'),make(doc,'pre','rw-source-excerpt',item.text),link);sourceResult.append(tile);
+   }
+  }catch{if(sourceCtl===ctl&&!destroyed)sourceStatus.textContent='Comparison unavailable. Both pinned fingerprints are required; no result is assumed.';}
+  finally{win.clearTimeout(timeout);if(sourceCtl===ctl){sourceCtl=null;sourceButton.disabled=false;}}
+ },'rw-button rw-primary');sourceButton.disabled=typeof readDeployedSource!=='function'||typeof readPublicSource!=='function';
+ sourceSelect.addEventListener('change',resetSource);
+ const sourceControls=make(doc,'div','rw-actions');sourceControls.append(sourceButton,linked(doc,'Prepare approved CSS task','/workforce-review.html#first-pr'));
+ const sourceDetails=make(doc,'details','rw-source-review');sourceDetails.append(make(doc,'summary','','Inspect repository source'),sourceReview);
+ sourceReview.append(sourceSelect,sourceControls,sourceStatus,sourceResult);
+ projects.append(sharedMission,projectLibrary,sourceDetails,projectStart);
  let currentMission=null;
  function renderMission(m){
   if(!m){
@@ -1138,6 +1193,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  function navigate(id){
   if(!views.has(id))return;
   if(current==='ai'&&id!=='ai')unmountChat?.();
+  if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
   if(current==='files'&&id!=='files'){fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
@@ -1228,6 +1284,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }
