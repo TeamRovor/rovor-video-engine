@@ -165,13 +165,35 @@ const patchPanel=byId('patch-preparation'),patchPath=byId('patch-path'),patchSta
  patchTaskButton=byId('patch-task-button'),patchPreparationStatus=byId('patch-preparation-status'),
  patchPrev=byId('patch-prev'),patchNext=byId('patch-next'),patchOpenLink=byId('patch-open-link'),patchOwnerLink=byId('patch-owner-link');
 let patchBusy=false,pageSize=20;
+const projectFragment=location.hash.startsWith('#project-assign/');
+const projectMatch=/^#project-assign\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/([1-9][0-9]{0,4})$/.exec(location.hash);
+const projectContext=byId('patch-project-context');
+let approvedProject=null,projectScrolled=false;
+async function refreshAssignmentProject(){
+ approvedProject=null;
+ if(!projectFragment)return;
+ projectContext.hidden=false;projectContext.textContent='Checking the saved project revision…';
+ if(!projectMatch||!ownerActive){projectContext.textContent='Project context unverified. Reopen the saved project with existing owner access.';return;}
+ const id=projectMatch[1],revision=Number(projectMatch[2]);
+ try{
+  const d=await privateRequest('/api/hud/projects?'+new URLSearchParams({id}));
+  const p=d?.project;
+  if(d?.source!=='private_d1_project_library'||p?.id!==id||p.revision!==revision||
+    p.stage==='closed'||typeof p.title!=='string'||!p.title.trim()||p.title.length>120||
+    !Array.isArray(d.assignments)||d.assignments.length>=12)throw Error('project_changed');
+  approvedProject={id,revision};
+  projectContext.textContent='Linked to '+p.title+' · revision '+revision+'. Only the approved public excerpt and objective below go to the model. Private project context stays here.';
+  if(!projectScrolled&&!patchPanel.hidden){projectScrolled=true;patchPanel.scrollIntoView({block:'start'});}
+ }catch{projectContext.textContent='Project changed, closed, or has no link capacity. Reopen Projects before queueing.';}
+}
+
 function updatePatchButtons(){
  patchPreviewButton.disabled=patchBusy||!ownerActive||!patchConfigured||!patchPath.value;
  patchPrev.hidden=patchNext.hidden=!sourcePreview;
  patchPrev.disabled=patchBusy||!sourcePreview||sourcePreview.start_line<=1;
  patchNext.disabled=patchBusy||!sourcePreview||sourcePreview.end_line>=sourcePreview.total_lines;
  patchTaskButton.disabled=patchBusy||!ownerActive||!patchConfigured||!sourcePreview||!patchConsent.checked||
-  latestWorkforce?.enabled!==true||!patchBrief.value.trim();
+  latestWorkforce?.enabled!==true||!patchBrief.value.trim()||(projectFragment&&!approvedProject);
 }
 function clearSourcePreview(){
  sourcePreview=null;patchConsent.checked=false;patchConsentLabel.hidden=true;
@@ -207,16 +229,17 @@ patchPreviewButton.addEventListener('click',previewPatchSource);
 patchPrev.addEventListener('click',()=>{if(patchPrev.disabled||!sourcePreview)return;const end=sourcePreview.start_line-1;patchStart.value=String(Math.max(1,end-pageSize+1));patchEnd.value=String(end);void previewPatchSource(true);});
 patchNext.addEventListener('click',()=>{if(patchNext.disabled||!sourcePreview)return;const start=sourcePreview.end_line+1;patchStart.value=String(start);patchEnd.value=String(Math.min(sourcePreview.total_lines,start+pageSize-1));void previewPatchSource(true);});
 patchTaskButton.addEventListener('click',async()=>{
- if(patchTaskButton.disabled||!sourcePreview)return;
- const p=sourcePreview;patchBusy=true;updatePatchButtons();
+ if(patchTaskButton.disabled||!sourcePreview||!ownerActive||!patchConfigured||!patchConsent.checked||latestWorkforce?.enabled!==true||(projectFragment&&!approvedProject))return;
+ const p=sourcePreview,selectedProject=approvedProject;patchBusy=true;updatePatchButtons();
  patchPreparationStatus.textContent='Saving exact owner-authorized source task…';
  try{
   const body={path:p.path,start_line:p.start_line,end_line:p.end_line,base_commit:p.base_commit,blob_sha:p.blob_sha,
-    snippet_sha256:p.snippet_sha256,brief:patchBrief.value.trim(),confirm:'authorize_public_safe_patch_inference'};
+    snippet_sha256:p.snippet_sha256,brief:patchBrief.value.trim(),confirm:'authorize_public_safe_patch_inference',...(selectedProject?{project:selectedProject}:{})};
   const saved=await privateRequest('/api/hud/owner/patch-task',{method:'POST',body});
   if(saved.state!=='queued'||!ID.test(saved.job_id)||saved.snippet_sha256!==p.snippet_sha256||
-     saved.provider_called!==false||saved.github_written!==false)throw Error('patch_task_unconfirmed');
-  clearSourcePreview();patchPreparationStatus.textContent='D1 CONFIRMED · queued '+saved.job_id+' · awaiting workforce admission and capacity.';
+     saved.provider_called!==false||saved.github_written!==false||
+     (selectedProject&&(saved.project_link?.id!==selectedProject.id||saved.project_link?.revision!==selectedProject.revision)))throw Error('patch_task_unconfirmed');
+  clearSourcePreview();patchPreparationStatus.textContent='D1 CONFIRMED · queued '+saved.job_id+(selectedProject?' · linked to project':'')+' · awaiting workforce admission and capacity.';
   await refresh(false);
  }catch{patchPreparationStatus.textContent='Task not confirmed. Preview again and inspect the queue before retrying.';clearSourcePreview();}
  finally{patchBusy=false;updatePatchButtons();}
@@ -308,6 +331,7 @@ async function refreshOwner(){
   githubPatchReadiness.textContent='GitHub draft PRs: private configuration could not be verified.';}
  patchPanel.hidden=!(ownerActive&&patchConfigured);patchOpenLink.hidden=patchPanel.hidden;patchOwnerLink.hidden=ownerActive;
  firstPrProgress(patch);
+ await refreshAssignmentProject();
  clearSourcePreview();ownerButtons(latestWorkforce);updatePatchButtons();
 }
 async function ownerControl(action){

@@ -355,6 +355,8 @@ async function main(){
     await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
     assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
+    assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(x=>x.textContent==="Prepare new linked assignment"&&!x.disabled)'));
+
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Find deliverable").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose saved deliverable\']").hidden && document.querySelector("[aria-label=\'Choose saved deliverable\']").options.length>1'),'project artifact selector');
     await evaluate('const a=document.querySelector("[aria-label=\'Choose saved deliverable\']");a.selectedIndex=1;a.dispatchEvent(new Event("change",{bubbles:true}));const stage=document.querySelector("[aria-label=Stage]");stage.value="review";document.querySelector("[aria-label=\'Milestone done\']").checked=true;document.querySelector(".rw-project-form").requestSubmit();return true');

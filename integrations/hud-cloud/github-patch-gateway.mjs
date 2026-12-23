@@ -6,7 +6,7 @@ import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {validateJob} from '../ghost-cloud/runtime.mjs';
 const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
-const DAY=86400000,MAX_FILE=16384;
+const DAY=86400000,MAX_FILE=16384,PROJECT_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const utf8=new TextEncoder();
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&
  Object.keys(value).sort().join(',')===keys;
@@ -177,7 +177,11 @@ export async function previewGithubPatchSource(env,body,now=Date.now(),send=fetc
 }
 export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch){
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
- if(!exact(body,'base_commit,blob_sha,brief,confirm,end_line,path,snippet_sha256,start_line')||
+ const withProject=Object.hasOwn(body||{},'project');
+ const project=withProject?body.project:null;
+ if((withProject&&(!exact(project,'id,revision')||typeof project.id!=='string'||!PROJECT_UUID.test(project.id)||
+    !Number.isSafeInteger(project.revision)||project.revision<1))||
+    !exact(body,withProject?'base_commit,blob_sha,brief,confirm,end_line,path,project,snippet_sha256,start_line':'base_commit,blob_sha,brief,confirm,end_line,path,snippet_sha256,start_line')||
     body.confirm!=='authorize_public_safe_patch_inference'||!SHA.test(body.base_commit||'')||
     !SHA.test(body.blob_sha||'')||!DIGEST.test(body.snippet_sha256||'')||
     !pathPolicy(env).includes(body.path)||!validRange(body.start_line,body.end_line)||
@@ -186,6 +190,12 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch){
  const db=env.DB;
  try{
   if(!await gate(db))return result(409,{error:'workforce_stopped'});
+  if(project){
+   const saved=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(project.id).first();
+   const count=await db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').bind(project.id).first();
+   if(!saved||saved.revision!==project.revision||saved.stage==='closed'||count?.n>=12)
+    return result(409,{error:'project_revision_closed_or_link_capacity'});
+  }
   const scope=await readScopedSource(env,body.path,body.start_line,body.end_line,now,send);
   if(scope.base_commit!==body.base_commit||scope.blob_sha!==body.blob_sha||
      scope.snippet_sha256!==body.snippet_sha256)
@@ -206,24 +216,32 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch){
   // for public-model processing. No raw private-repository auto-disclosure.
   // The job and source authorization commit in one D1 transaction. One
   // outstanding source-patch job, no duplicate task or attempted job replay.
-  const writes=await db.batch([
+  const statements=[
    db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
     (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
     SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
     WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
+      AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
+      AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+      AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
      AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${walterAcceptedSql})))`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now),
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
-    SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
+    SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
      WHERE id=? AND created_at=? AND state='queued' AND prompt=?)`)
     .bind(job.id,scope.path,scope.base_commit,scope.blob_sha,scope.snippet_sha256,scope.snippet,
       scope.start_line,scope.end_line,now,job.id,now,job.prompt)
-  ]);
+  ];
+  if(project)statements.push(db.prepare(`INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at)
+   SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)`)
+   .bind(project.id,job.id,now,job.id,now));
+  const writes=await db.batch(statements);
   if(writes.some(x=>x.meta?.changes!==1))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   return result(202,{job_id:job.id,state:'queued',model:scope.model,source_commit:scope.base_commit,
-   snippet_sha256:scope.snippet_sha256,provider_called:false,github_written:false});
+   snippet_sha256:scope.snippet_sha256,provider_called:false,github_written:false,...(project?{project_link:{id:project.id,revision:project.revision}}:{})});
  }catch(e){return result(409,{error:['patch_source_not_public_safe','patch_source_scope_invalid'].includes(e.message)?e.message:'patch_task_unavailable'});}
 }
 async function verifyApprovedSourceScope(db,id,p){
