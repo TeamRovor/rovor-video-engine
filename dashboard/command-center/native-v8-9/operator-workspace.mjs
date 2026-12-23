@@ -216,6 +216,14 @@ export function projectAssignments(rows,now=Date.now()){
  (x.output_sha256!==null&&!activityHash.test(x.output_sha256))))return null;
  return rows;
 }
+const KNOWLEDGE_KINDS={decision:'Decision',requirement:'Requirement',context:'Context',risk:'Risk'};
+export function projectKnowledge(rows,now=Date.now()){
+ if(!Array.isArray(rows)||rows.length>24||new Set(rows.map(x=>x?.id)).size!==rows.length||
+ rows.some(x=>!x||!projectId(x.id)||!Number.isSafeInteger(x.revision)||x.revision<1||
+ !Object.hasOwn(KNOWLEDGE_KINDS,x.kind)||!projectText(x.title,100)||!x.title.trim()||
+ !projectText(x.body,1200)||!x.body.trim()||!observedTime(x.updated_at,now)))return null;
+ return rows;
+}
 function assignmentStatus(x){
  return x.state==='failed'?(x.error_code==='chat_rate_limited'?'Provider rate limited':'Not completed'):
  x.state==='uncertain'?'Outcome unknown':x.state==='queued'?'Queued':x.state==='running'?'In progress':
@@ -256,7 +264,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  }
  return data;
 }
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -481,7 +489,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   finally{win.clearTimeout(timer);}
  }
  const prepareLinkedAssignment=button(doc,'Prepare new linked assignment',()=>{
-  if(!projectCurrent?.revision||projectBusy||assignmentBusy||projectCurrent.stage==='closed')return;
+  if(!projectCurrent?.revision||projectBusy||assignmentBusy||knowledgeBusy||projectCurrent.stage==='closed')return;
+  if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before preparing an assignment.';return;}
   if(projectDirty){assignmentNotice.textContent='Save the current project before preparing an assignment.';return;}
   win.location.assign('/workforce-review.html#project-assign/'+projectCurrent.id+'/'+projectCurrent.revision);
  },'rw-button rw-primary');
@@ -490,13 +499,73 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  assignmentsBox.append(make(doc,'h3','','Linked assignments'),make(doc,'p','rw-source','Link existing cloud jobs and inspect their actual state. This never dispatches work.'),assignmentRows,prepareLinkedAssignment,button(doc,'Refresh job states',()=>void refreshAssignments()),assignmentQuery,assignmentFind,assignmentPicker,assignmentAdd,assignmentNotice);
  assignmentFind.disabled=typeof readSearch!=='function';assignmentAdd.disabled=typeof changeProjectAssignment!=='function';
  assignmentQuery.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void searchAssignments();}});
+ const knowledgeBox=make(doc,'section','rw-project-assignments rw-project-knowledge');
+ const knowledgeRows=make(doc,'div','rw-project-rows'),knowledgeNotice=make(doc,'p','rw-source');
+ knowledgeNotice.setAttribute('role','status');
+ const knowledgeForm=make(doc,'form','rw-project-form');knowledgeForm.hidden=true;
+ const knowledgeKind=make(doc,'select','rw-project-input');knowledgeKind.setAttribute('aria-label','Knowledge type');
+ for(const [v,name] of Object.entries(KNOWLEDGE_KINDS)){const option=make(doc,'option','',name);option.value=v;knowledgeKind.append(option);}
+ const knowledgeTitle=make(doc,'input','rw-project-input');knowledgeTitle.maxLength=100;knowledgeTitle.required=true;knowledgeTitle.setAttribute('aria-label','Knowledge title');
+ const knowledgeBody=make(doc,'textarea','rw-project-input');knowledgeBody.rows=4;knowledgeBody.maxLength=1200;knowledgeBody.required=true;knowledgeBody.setAttribute('aria-label','Knowledge note');
+ const knowledgeSave=make(doc,'button','rw-button rw-primary','Save knowledge');knowledgeSave.type='submit';
+ const knowledgeCancel=button(doc,'Discard note edits',()=>{if(!knowledgeBusy){knowledgeDirty=false;knowledgeForm.hidden=true;knowledgeCurrent=null;knowledgeNotice.textContent='';}});
+ const knowledgeRemove=button(doc,'Remove note',()=>{if(knowledgeBusy||!knowledgeCurrent?.revision)return;
+  if(!knowledgeDeleteArmed){knowledgeDeleteArmed=true;knowledgeRemove.textContent='Confirm removal';knowledgeNotice.textContent='Remove this note from the private knowledge and future handoffs?';return;}
+  void mutateKnowledge('delete');
+ });
+ const knowledgeActions=make(doc,'div','rw-actions');knowledgeActions.append(knowledgeSave,knowledgeRemove,knowledgeCancel);
+ for(const [label,input] of [['Kind',knowledgeKind],['Title',knowledgeTitle],['Private note',knowledgeBody]]){const wrap=make(doc,'label','rw-project-field',label);wrap.append(input);knowledgeForm.append(wrap);}
+ knowledgeForm.append(knowledgeActions);
+ let knowledgeCurrent=null,knowledgeDirty=false,knowledgeBusy=false,knowledgeCtl=null,knowledgeDeleteArmed=false;
+ function editKnowledge(note){
+  if(knowledgeBusy||projectBusy)return;
+  if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the current note first.';return;}
+  knowledgeCurrent=note?structuredClone(note):{id:win.crypto.randomUUID(),revision:0,kind:'decision',title:'',body:''};
+  knowledgeKind.value=knowledgeCurrent.kind;knowledgeTitle.value=knowledgeCurrent.title;knowledgeBody.value=knowledgeCurrent.body;
+  knowledgeForm.hidden=false;knowledgeDirty=!note;knowledgeDeleteArmed=false;knowledgeRemove.hidden=!knowledgeCurrent.revision;knowledgeRemove.textContent='Remove note';knowledgeTitle.focus();
+ }
+ function paintKnowledge(notes){
+  newKnowledge.disabled=typeof changeProjectKnowledge!=='function'||notes.length>=24;
+  knowledgeRows.replaceChildren();for(const note of notes){
+   const row=make(doc,'div','rw-assignment-row'),name=make(doc,'span','rw-project-name');
+   name.append(make(doc,'strong','',note.title),make(doc,'small','',KNOWLEDGE_KINDS[note.kind]+' · '+time(note.updated_at)));
+   row.append(name,button(doc,'Read / edit',()=>editKnowledge(note)));knowledgeRows.append(row);
+  }
+  if(!notes.length)knowledgeRows.append(make(doc,'p','rw-muted','No knowledge entries saved.'));
+ }
+ async function mutateKnowledge(action){
+  if(knowledgeBusy||projectBusy||assignmentBusy||!projectCurrent?.revision||!knowledgeCurrent||typeof changeProjectKnowledge!=='function')return;
+  if(projectDirty){knowledgeNotice.textContent='Save the project plan before editing its knowledge.';return;}
+  const id=projectCurrent.id,revision=projectCurrent.revision,noteId=knowledgeCurrent.id;
+  const body={action,id:noteId,project_id:id,project_revision:revision,base_revision:knowledgeCurrent.revision,...(action==='save'?{kind:knowledgeKind.value,title:knowledgeTitle.value.trim(),body:knowledgeBody.value.trim()}:{})};
+  if(action==='save'&&(!body.title||!body.body)){knowledgeNotice.textContent='Enter a title and note.';return;}
+  knowledgeCtl?.abort();const ctl=new AbortController();knowledgeCtl=ctl;knowledgeBusy=true;
+  const controls=[...knowledgeForm.elements].map(x=>[x,x.disabled]);for(const [x] of controls)x.disabled=true;
+  const timer=win.setTimeout(()=>ctl.abort(),10000);knowledgeNotice.textContent='Saving private knowledge…';
+  try{
+   const d=await changeProjectKnowledge(body,ctl.signal);
+   if(destroyed||knowledgeCtl!==ctl||projectCurrent?.id!==id)return;
+   const notes=projectKnowledge(d?.notes,now()),saved=notes?.find(x=>x.id===noteId);
+   if(d?.source!=='private_d1_project_knowledge'||d.project_id!==id||d.project_revision!==revision||!notes||
+    (action==='delete'?!!saved:!saved||saved.revision!==body.base_revision+1||saved.kind!==body.kind||saved.title!==body.title||saved.body!==body.body))throw Error('knowledge_unconfirmed');
+   paintKnowledge(notes);knowledgeCurrent=null;knowledgeDirty=false;knowledgeForm.hidden=true;knowledgeDeleteArmed=false;
+   knowledgeNotice.textContent=action==='delete'?'Note removed.':'Private knowledge saved. No model or external service was contacted.';
+  }catch(err){if(!destroyed&&knowledgeCtl===ctl)knowledgeNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed.':'Knowledge change not confirmed. Your edits remain; reopen if another session changed it.';}
+  finally{win.clearTimeout(timer);knowledgeBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;}
+ }
+ knowledgeForm.addEventListener('input',()=>{knowledgeDirty=true;knowledgeDeleteArmed=false;knowledgeRemove.textContent='Remove note';});
+ knowledgeForm.addEventListener('submit',e=>{e.preventDefault();void mutateKnowledge('save');});
+ const newKnowledge=button(doc,'New knowledge entry',()=>editKnowledge(null),'rw-button rw-primary');
+ newKnowledge.disabled=typeof changeProjectKnowledge!=='function';
+ const handoffDownload=linked(doc,'Download current private handoff','#');handoffDownload.download='';
+ knowledgeBox.append(make(doc,'h3','','Project knowledge'),make(doc,'p','rw-source','Save up to 24 decisions, requirements, context and risks. Do not store passwords or API keys. Nothing is sent to AI. The private handoff contains the latest saved plan, notes and recorded job states.'),knowledgeRows,newKnowledge,handoffDownload,knowledgeForm,knowledgeNotice);
  const projectSave=make(doc,'button','rw-button rw-primary','Save project');projectSave.type='submit';
- const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy)return;if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
+ const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy||knowledgeBusy)return;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before reopening the project.';return;}if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
- projectEdit.append(projectEditorTitle,projectForm,assignmentsBox);projectEdit.hidden=true;
+ projectEdit.append(projectEditorTitle,projectForm,assignmentsBox,knowledgeBox);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
- function renderProject(p,history=[],assignments=null){
+ function renderProject(p,history=[],assignments=null,notes=[]){
   projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;projectEdit.hidden=false;
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
   projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectStage.disabled=p.revision===0;projectPriority.value=p.priority;
@@ -507,9 +576,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   assignmentsBox.hidden=!p.revision;prepareLinkedAssignment.disabled=p.stage==='closed';assignmentNotice.textContent='';
   if(assignments!==null)paintAssignments(assignments);
   else{paintAssignments([]);if(p.revision)assignmentNotice.textContent='Reopen the project to refresh its linked assignments.';}
+  knowledgeCtl?.abort();knowledgeCtl=null;knowledgeForm.hidden=true;knowledgeCurrent=null;knowledgeDirty=false;knowledgeDeleteArmed=false;
+  knowledgeBox.hidden=!p.revision;knowledgeNotice.textContent='';handoffDownload.href='/api/hud/projects/handoff?'+new URLSearchParams({id:p.id});paintKnowledge(notes);
   projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
  }
- function canSwitch(){if(projectBusy||assignmentBusy)return false;if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
+ function canSwitch(){if(projectBusy||assignmentBusy||knowledgeBusy)return false;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the knowledge note before switching projects.';return false;}if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
  function newProject(){
   if(!canSwitch())return;projectRead?.abort();projectRead=null;
   renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
@@ -521,8 +592,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    const d=await readProjects(new URLSearchParams({id}),ctl.signal);
    if(projectRead!==ctl||destroyed)return;
    if(d?.source!=='private_d1_project_library'||!projectDetails(d.project)||d.project.id!==id||!Array.isArray(d.history)||d.history.length>12||d.history.some(x=>!Number.isSafeInteger(x.revision)||!Object.hasOwn(PROJECT_STAGES,x.stage)||!Number.isSafeInteger(x.updated_at)))throw Error('invalid project');
-   const rows=projectAssignments(d.assignments,now());if(!rows)throw Error('invalid assignment links');
-   renderProject(d.project,d.history,rows);projectStatus.textContent='Project loaded from private cloud.';projectTitle.focus({preventScroll:true});
+   const rows=projectAssignments(d.assignments,now()),notes=projectKnowledge(d.knowledge,now());if(!rows||!notes)throw Error('invalid project context');
+   renderProject(d.project,d.history,rows,notes);projectStatus.textContent='Project loaded from private cloud.';projectTitle.focus({preventScroll:true});
   }catch{if(projectRead===ctl&&!destroyed)projectStatus.textContent='Project unavailable. Try opening it again.';}
   finally{win.clearTimeout(timer);}
  }
@@ -544,7 +615,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   finally{win.clearTimeout(timer);}
  }
  projectForm.addEventListener('submit',async event=>{
-  event.preventDefault();if(projectBusy||assignmentBusy||!projectCurrent||typeof saveProject!=='function')return;
+  event.preventDefault();if(projectBusy||assignmentBusy||knowledgeBusy||!projectCurrent||typeof saveProject!=='function')return;
+  if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before saving the project.';return;}
   const data={id:projectCurrent.id,base_revision:projectCurrent.revision,title:projectTitle.value.trim(),objective:projectObjective.value.trim(),next_action:projectNext.value.trim(),priority:projectPriority.value,stage:projectStage.value,
    milestones:[...milestonesList.children].map(row=>({title:row.querySelector('input[type=text],input:not([type])').value.trim(),done:row.querySelector('input[type=checkbox]').checked})),artifact:projectCurrent.artifact};
   const signature=JSON.stringify(data);
@@ -554,8 +626,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   try{
    const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
    if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1)throw Error('save_unconfirmed');
-   const rows=projectAssignments(r.assignments,now());if(!rows)throw Error('save_unconfirmed');
-   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}],rows);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
+   const rows=projectAssignments(r.assignments,now()),notes=projectKnowledge(r.knowledge,now());if(!rows||!notes)throw Error('save_unconfirmed');
+   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}],rows,notes);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
   }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='owner_access_required'?'Sign in with your existing owner access to save projects.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
   finally{win.clearTimeout(timer);projectBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;projectStage.disabled=projectCurrent?.revision===0;milestoneAdd.disabled=milestonesList.children.length>=8;}
  });
@@ -1055,6 +1127,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }

@@ -48,9 +48,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const conceptImport="import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';";
   if(core.split(conceptImport).length!==2)throw Error('Unexpected concept image import');
   const conceptUnavailable='const conceptIndex=__cloudflareOnlyWorkforce,generateConcept=__cloudflareOnlyWorkforce,conceptFile=__cloudflareOnlyWorkforce;\n';
-  const projectImport="import {readProjects,saveProject,changeProjectAssignment} from './project-library.mjs';";
+  const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff} from './project-library.mjs';";
   if(core.split(projectImport).length!==2)throw Error('Unexpected project library import');
-  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce;\n';
+  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce;\n';
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';
