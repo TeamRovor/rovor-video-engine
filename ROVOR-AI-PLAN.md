@@ -1,13 +1,12 @@
 # Rovor AI — master plan
 
-Decision date: 2026-10-21. Current operating mode: **ChatGPT-first, human-directed sessions**.
-Future mode: selected workloads on Amar's own hardware, then verified unattended job types.
-This is the canonical direction for both Amar's and Evan's sessions. It is a plan, not evidence that
-all listed capabilities, connections, local models or background workers are installed.
+Decision date: 2026-10-21; production direction updated December 2026. Current mode: **ChatGPT-first collaboration and the existing cloud ROVOR operating system**. Local native applications or hardware are separate optional capability adapters. This plan is the shared direction for Amar's and Evan's sessions, not proof that all listed capabilities, provider routes or native tools are working.
 
-## Updated hybrid inference and always-available workforce direction (Oct 23, 2026)
+## Current deployed cloud control plane (December 2026)
 
-The owner has selected the Breaking Bad-named Walter-led roster with provider-specialized task routing: Gemini for planning/long context, Groq and NVIDIA NIM for fast repetitive tasks, Mistral for code/review, and checked free-only OpenRouter as fallback. Cloudflare Workers Cron + D1 is the **proposed** globally scheduled control/state plane while the existing Mac launchd/SQLite worker remains the only host executor for macOS apps and terminal. Read [architecture/HYBRID-24-7-GHOST-WORKFORCE.md](architecture/HYBRID-24-7-GHOST-WORKFORCE.md) and [coordination/ghost-provider-policy.json](coordination/ghost-provider-policy.json) for the source of truth. This updates provider preferences and cloud scheduling target **without claiming any provider key, cloud deployment, private Mac channel or unattended AI loop exists yet**. Default authorization is zero spend; on quotas/connection failure keep durable state and stop, not paid fallback or infinite retry.
+The authoritative private ROVOR HUD is https://rovor-hud-telemetry.rovordigital.workers.dev/ . Cloudflare Workers/D1 holds the private stopped-or-authorized job/review ledger and the existing scheduled control lane. A single Railway-hosted companion connects privately to hosted OmniRoute and has produced real bounded zero-cost employee outputs with exact receipts. Full 24/7 autonomous business execution, all-nine-provider inference, and native media/app tools remain unfinished. No Mac is required for existing cloud inference and owner workflows; a native GUI app on a specific computer remains a separate verified capability.
+
+Use [WORK.md's production read path](WORK.md#production-operator-loop--verify-one-source-then-implement), the exact current canonical task and protected authenticated release readback. The October [hybrid provider policy](architecture/HYBRID-24-7-GHOST-WORKFORCE.md) and [machine-readable routing design](coordination/ghost-provider-policy.json) preserve earlier local/planned policy and role names, not today's runtime facts. The legacy private Sites connector, local Mac history and direct account data are separate diagnostics. Do not treat them as current hosted eligibility or infer a zero when production readback is unavailable. Keep hard $0 model inference, actual applicable production terms/account evidence, exact independent receipt, STOP, owner authority, private content and bounded source scope. No new paid fallback, Mac tunnel or duplicate scheduler.
 
 ## Mission and current decision
 
@@ -86,12 +85,10 @@ Do not make a single giant prompt responsible for durable ownership, money, proc
 
 ## Phases and exit gates
 
-### Phase A — ChatGPT-first operating system (current)
+### Phase A — ChatGPT-first operating system (ongoing)
 
 Use the shared plan and task queue immediately. Existing main already includes task/routing checks,
-GitHub handoff reports, business templates and a fixed operations reporter. Main's hosted Actions jobs
-recently failed before runner startup; that is an unresolved operational blocker, not a reason to stop
-all local work or remove validation. Check live evidence before claiming it is repaired.
+GitHub handoff reports, business templates and a fixed operations reporter. The earlier October runner-startup problem is historical. Check the exact latest main and protected production release; do not carry its old blockage into present work or remove validation to get a green check.
 
 Next deliverables: a curated Rovor knowledge pack; a role/tool playbook proven on real tasks; a service
 delivery playbook; truthful portfolio proof; and capability evaluation examples. Produce business work
@@ -139,7 +136,7 @@ licenses at selection time. Brand knowledge comes first from curated retrieval, 
 Exit gate: actual machine/model/version, cold/warm latency, memory peak, output-quality score, failure rate,
 and power/thermal behavior are recorded on Rovor examples. Demonstrate adequate headroom during real use.
 
-### Phase E — Bounded ghost employees
+### Phase E — Bounded ghost employees (initial cloud job types deployed; broader acceptance unfinished)
 
 Promote ONE verified job type at a time to event/scheduled execution. Start with a read-only report or
 internal draft. A ghost employee is a persistent, monitored worker that can finish that defined job while
@@ -177,7 +174,7 @@ adapters and a review interface. SQLite is a reasonable initial metadata-store c
 must remain on the hosting machine. Other computers use an authenticated API, not a network-shared SQLite
 file or Git/Dropbox synchronization of a live database. Add a distributed database only when justified.
 
-GitHub's development task queue and the future runtime job store serve different purposes: the former
+GitHub's development task queue and the existing private cloud runtime job store serve different purposes: the former
 coordinates code changes, the latter records submitted production jobs. Never maintain competing ownership
 records for the SAME task. A runtime job may reference its source revision/capability; it is not a code claim.
 
@@ -192,8 +189,8 @@ The existing working installation and active render should survive an update fai
 
 ## Decisions, evidence and change control
 
-Current decisions: ChatGPT-first; GitHub as shared versioned coordination; one development queue; reuse
-existing engines; capability-specific workflows; local hardware later; no new subscriptions by default;
+Current decisions: ChatGPT-first collaboration with the existing cloud control plane; GitHub as shared versioned coordination; one development queue; reuse
+existing engines; capability-specific workflows; local native adapters optional; no new subscriptions by default;
 performance and business improvement claims require measured evidence.
 
 Unresolved until needed: final PC/OS, local model/provider, authenticated remote access, business-system

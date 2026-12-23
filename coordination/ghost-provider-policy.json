@@ -2,6 +2,16 @@
   "schema_version": 1,
   "release": "hybrid-workforce-provider-policy-v1",
   "deployment_status": "design_only_not_running",
+  "scope": "legacy_local_design_only_not_hosted_runtime_status",
+  "production_readback": {
+    "authoritative_surface": "private_cloudflare_hud",
+    "hud": "https://rovor-hud-telemetry.rovordigital.workers.dev/",
+    "canonical_task_id": "hud-hosted-worker-employee-dispatch-20261222",
+    "protected_workflow": ".github/workflows/deploy-private-hud-cloudflare.yml",
+    "legacy_site_or_local_counts_are_hosted_evidence": false,
+    "this_policy_is_live_status": false,
+    "unavailable_hosted_readback_means": "unknown_not_zero"
+  },
   "control_plane": {
     "planned_provider": "cloudflare_workers",
     "schedule_utc": "*/5 * * * *",
