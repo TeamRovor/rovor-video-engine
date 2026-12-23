@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T14:24:58Z",
+      "updated_at": "2026-12-23T14:57:27Z",
       "next_update": "Use real hosted model output and deployed changes as acceptance evidence; distinguish catalog inventory from live eligible routes, and preserve the shared queue.",
-      "next_action": "Continue distinct real hosted work within the existing free-only scope and rolling attempt limit; no repeated repaired objectives. Complete native owner controls and shared project workflow, verify Gemini project free entitlement only after scoped authorization, and configure the exact protected native HUD CSS path before wider AI edits. Keep one cloud queue, STOP and immutable receipts; do not confuse nine connected accounts with nine verified free production routes.",
+      "next_action": "Build practical owner workflows and useful distinct public-source assignments within existing standing scope, immutable receipts and rolling attempt limit. Activate Gemini only with exact scoped free-project identity authorization; enable broader native HUD CSS edits only after explicit protected path configuration. Continue existing cloud-only queue, do not replay completed jobs, do not conflate nine configured providers with verified free inference.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6897,7 +6897,7 @@
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
         "product_scope_register": {
-          "revision": "2026-12-23-r15",
+          "revision": "2026-12-23-r16",
           "scope": "Owner-approved comprehensive ROVOR OS direction, including the detailed Organize AI Providers product vision. Implementation and live acceptance remain separate. One completed employee assignment is baseline functioning, not the end goal. Preserve all open features and do not replace the active task.",
           "roadmap": [
             {
@@ -6918,19 +6918,19 @@
                 [
                   "capacity",
                   "Accurate provider/model request/token/spend/reset readings; shared quotas once, no blank gauges",
-                  "Hosted usage refresh recovered (#602/#616); nine retained provider usage reports, actual nine configured and enabled in hosted OmniRoute inventory (#628). Measured-only allowances and recorded model activity, no empty gauges. Exact eligible route launcher (#631); inventory is not quota, availability or inference proof.",
+                  "Hosted usage refresh recovered (#602/#616); nine retained provider usage reports, actual nine configured and enabled in hosted OmniRoute inventory (#628). Measured-only allowances and recorded model activity, no empty gauges. Exact eligible route launcher (#631); inventory is not quota, availability or inference proof. Native provider catalog lazily builds expanded model rows, preserves unchanged search focus/route nodes and normalizes hosted evidence once (#641). No invented speed or quota measurement.",
                   "current exact account and model evidence with source/time, no estimates presented as limits"
                 ],
                 [
                   "chat",
                   "Usable hosted Ask interface, exact model picker, conversations, stream/cancel/export",
-                  "Native same-login hosted Ask AI, exact model launcher and Smart one-model selection (#629/#631), no fanout or paid fallback. Actual hosted responses from Groq and Cloudflare. Cross-device history, streaming, private file attachment and broader eligible-provider coverage incomplete.",
+                  "Native same-login hosted Ask AI, exact model launcher and Smart one-model selection (#629/#631), no fanout or paid fallback. Actual hosted responses from Groq and Cloudflare. Cross-device history, streaming, private file attachment and broader eligible-provider coverage incomplete. Same-browser acknowledged job recovery via explicit receipt GET (#638), exact output SHA-256, no resubmission; existing ten-minute hosted retention remains. Hot selected-model send uses recent exact registered proof to skip one redundant readiness request; backend still rechecks STOP and eligibility.",
                   "authorized cloud-only chat returns actual response and exact receipt, searchable models, pinned choices, conversation history and export, real cancellation and clear failure; backend must prove hosted-only transport rather than generic Mac relay"
                 ],
                 [
                   "queue",
                   "One durable scheduler, task claims, dependencies, recurring objectives, automatic refill and bounded retries",
-                  "One D1 durable queue and private Railway worker. Four real hosted employee output receipts, three applied source changes, zero pending reviews in protected #634 readback. A separate invalid model output independently repaired is not attributed to the model. Native Overview/Projects exact public assignment chooser (#634) uses explicit consent and immutable queued receipt; no artificial production task or eight-role continuous throughput claim.",
+                  "One D1 durable queue and private Railway worker. Four real hosted employee output receipts, three applied source changes, zero pending reviews in protected #634 readback. A separate invalid model output independently repaired is not attributed to the model. Native Overview/Projects exact public assignment chooser (#634) uses explicit consent and immutable queued receipt; no artificial production task or eight-role continuous throughput claim. Native role-specific task picker and atomic project-linked public canonical assignments (#637/#639), guarded by current project revision, link capacity, STOP and current queue checks; private project metadata excluded from inference.",
                   "fresh useful job claims, resumes and completes without duplicate"
                 ],
                 [
@@ -6977,7 +6977,7 @@
                 [
                   "storage",
                   "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery; file tagging, duplicate detection, project/assignment association, sharing permissions and full-text search",
-                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified. Private bounded concept image originals and gallery deployed; not general media upload or R2/Drive. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified. Owner can explicitly attach original saved website report references to projects and download exact bytes; private handoff includes those references. Production owner project not created artificially. Native owner-only small UTF-8 document save and exact-original download deployed, with explicit removal and 20 x 16 KiB cap. Protected owner boundary verified; no owner document fabricated, not general external storage or model attachments.",
+                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified. Private bounded concept image originals and gallery deployed; not general media upload or R2/Drive. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified. Owner can explicitly attach original saved website report references to projects and download exact bytes; private handoff includes those references. Production owner project not created artificially. Native owner-only small UTF-8 document save and exact-original download deployed, with explicit removal and 20 x 16 KiB cap. Protected owner boundary verified; no owner document fabricated, not general external storage or model attachments. Native direct private UTF-8 text authoring, exact digest-verified original preview, explicit selected AI reply staged then saved in owner-only Files (#642), existing 16 KiB/file and 20 active limit; no general drive or external transfer.",
                   "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
                 ],
                 [
@@ -6995,7 +6995,7 @@
                 [
                   "specialists",
                   "Walter, Gus, Mike, Jesse, Gale, Jane, Saul, Hank persistent role profiles and tool permissions; owner employee setup wizard, role-specific resource budget, collaboration, handoffs and escalation",
-                  "partial",
+                  "Eight defined roles are selectable in native Workforce (#637), filtered actual recent job evidence and role-specific reviewed public task selection. No claim of eight live independent processes or roles with successful inference. The owner-only role picker filters reviewed public candidates before the shared list cap (#644).",
                   "owner creates and configures employee with role/tool scopes and budget, assigns real task, employee hands off/reviews and resumes without losing knowledge"
                 ],
                 [
@@ -7036,7 +7036,7 @@
                 [
                   "projects",
                   "Business projects, milestones, priorities, deadlines, assignments and dependencies; objective feasibility, planning, execution, quality verification, owner review, delivery and knowledge retention as distinct lifecycle stages",
-                  "Private owner project library with objective, next action, stages, milestones, revision history, exact saved deliverable and immutable job links, private knowledge and handoff. Native exact public assignment chooser #634 available from Overview and Projects; existing owner login and queue readiness. No artificial production owner project. Automated dependencies/deadlines and complete delivery workflow remain unproven.",
+                  "Private owner project library with objective, next action, stages, milestones, revision history, exact saved deliverable and immutable job links, private knowledge and handoff. Native exact public assignment chooser #634 available from Overview and Projects; existing owner login and queue readiness. No artificial production owner project. Automated dependencies/deadlines and complete delivery workflow remain unproven. Reviewed public canonical assignment can queue and link to an existing saved project in one owner-confirmed D1 transaction (#639), independent link readback; no private title/notes/context sent to model, no artificial owner project.",
                   "owner creates project and opens its delivered artifacts"
                 ],
                 [
@@ -7048,7 +7048,7 @@
                 [
                   "workspace",
                   "Adaptive native-style desktop and phone layout, multiple windows/tabs, dock, split view, keyboard shortcuts, drag/drop",
-                  "Native mobile/desktop Ask AI, direct Edit HUD, exact model launcher #631, actual configured-provider inventory #628, safe-area source repairs deployed #627/#633, native task assignment #634. Native START/STOP in Overview and Workforce #635. Full advanced HUD, integrated tools and user acceptance remain open.",
+                  "Native mobile/desktop Ask AI, direct Edit HUD, exact model launcher #631, actual configured-provider inventory #628, safe-area source repairs deployed #627/#633, native task assignment #634. Native START/STOP in Overview and Workforce #635. Full advanced HUD, integrated tools and user acceptance remain open. Native role directory and project-linked assignment, same-browser AI receipt recovery, stable catalog search and selected routes (#637–641). Direct text authoring, exact private original preview and explicit save of selected AI response to existing bounded owner Files (#642).",
                   "responsive keyboard/touch journeys, no typing zoom or layout shifts, multi-window/tab/split/dock control and restored workspace state across devices"
                 ],
                 [
@@ -7096,7 +7096,7 @@
                 [
                   "recovery",
                   "Self-diagnosis, restart checkpoints, safe recovery and no repeated failed tests",
-                  "Bounded rejection/lease recovery, idle wake, correct hosted usage transport and exact applied-source repair verified. Other provider entitlement remediation and durable credential/storage recovery remain incomplete.",
+                  "Bounded rejection/lease recovery, idle wake, correct hosted usage transport and exact applied-source repair verified. Other provider entitlement remediation and durable credential/storage recovery remain incomplete. Browser can recover already accepted chat using the original private same-session receipt within existing retention without another submit (#638). Exact chat asset readback retries bounded propagation while requiring independent anonymous denial and full byte equality (#640).",
                   "provider, worker, storage, credential and release failures recover within policy"
                 ]
               ]
@@ -7438,6 +7438,19 @@
             636
           ],
           "proof": "Protected #634 deployment 51353378791 / 158655489749 verified native owner canonical assignment boundary, actual nine configured provider inventory, four hosted employee outputs, three applied source receipts and zero pending reviews. #633 first actual app-authored PR merged with Walter exact ACCEPT and independent tested source validation; deploy 51351420429 / 158648722790 succeeded. #632 exact app merge reconciliation verified. Native task chooser deployed, no fabricated task submission. #635 direct owner START and STOP deployed protected 51354632672 / 158659661221; no production control mutation. #636 native exact saved-result view and owner decision deployed after protected release; no fabricated decision."
+        },
+        "native_owner_workflow_20261223_1448": {
+          "release_prs": [
+            637,
+            638,
+            639,
+            640,
+            641,
+            642,
+            643,
+            644
+          ],
+          "proof": "Protected #637 51356137925 / 158664855508 role directory; #638 51357620352 / 158670935262 exact chat asset rerun succeeded, existing session receipt recovery; #639 51358545686 / 158673122865 atomic project-linked reviewed assignment, owner project count remained zero; #640 51359043882 / 158675199817 exact chat bytes and protected auth; #641 51359779073 / 158677623699 catalog refresh behavior and authenticated readback: nine configured and enabled, four actual hosted employee receipts, three applied source changes, zero pending reviews. No fake work or production owner decision. #642 protected 51360647841 / 158680880825 direct text/selected AI response storage and exact private preview; no fabricated saved owner file. #643 protected 51361252842 / 158682899992 verified hot send avoids redundant readiness POST while exact backend guards remain. #644 protected 51361829683 / 158684532710 exact owner role filter before bounded candidate cap; no new dispatch."
         }
       },
       "groq_binding_claim": {
