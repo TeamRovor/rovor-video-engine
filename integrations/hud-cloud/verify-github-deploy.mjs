@@ -170,6 +170,8 @@ export async function verifyPrivateWorkspaceAssets(read,expectedAssets,{attempts
   for(let i=0;i<attempts;i++){
    if((await read(resource,false)).status!==401)throw Error('anonymous_native_workspace_asset_exposed');
    const actual=await read(resource,true);
+   // A newly uploaded module may be briefly absent on the prior asset revision.
+   if(actual.status===404&&i+1<attempts){await actual.body?.cancel().catch(()=>{});await pause(intervalMs);continue;}
    if(actual.status!==200)throw Error('native_workspace_asset_http_'+actual.status+'_'+resource.slice(1));
    if(!(actual.headers.get('Content-Type')||'').includes(resource.endsWith('.css')?'css':'javascript'))
     throw Error('native_workspace_asset_mime_mismatch_'+resource.slice(1));

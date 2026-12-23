@@ -508,8 +508,17 @@ test('native workspace asset readback tolerates only temporary valid old bytes; 
   /http_403_operator-workspace.mjs/);
 });
 
+test('new private native asset propagation waits for exact bytes, not persistent absence or exposure',async()=>{
+ const path='/studio-image.mjs',expected={[path]:'export const image=1;'};let read=0,anonymous=0;
+ const good=()=>new Response(expected[path],{headers:{'Content-Type':'application/javascript'}});
+ assert.equal(await verifyPrivateWorkspaceAssets(async(_,auth)=>auth?(++read===1?new Response(null,{status:404}):good()):(++anonymous,new Response(null,{status:401})),expected,{attempts:2,pause:async()=>{}}),true);
+ assert.equal(read,2);assert.equal(anonymous,2);
+ await assert.rejects(()=>verifyPrivateWorkspaceAssets(async(_,auth)=>new Response(null,{status:auth?404:401}),expected,{attempts:2,pause:async()=>{}}),/http_404_studio-image.mjs/);
+ anonymous=0;await assert.rejects(()=>verifyPrivateWorkspaceAssets(async(_,auth)=>auth?new Response(null,{status:404}):(++anonymous===1?new Response(null,{status:401}):good()),expected,{attempts:2,pause:async()=>{}}),/anonymous_native_workspace_asset_exposed/);
+});
+
 test('local media modules are checked as private exact-byte workspace assets',async()=>{
- const expected={'/studio-audio.mjs':'export const audio=1;','/studio-video.mjs':'export const video=1;','/studio-web-links.mjs':'export const links=1;','/workforce-job-detail.mjs':'export const details=1;'};
+ const expected={'/studio-audio.mjs':'export const audio=1;','/studio-video.mjs':'export const video=1;','/studio-image.mjs':'export const image=1;','/project-documents.mjs':'export const docs=1;','/studio-web-links.mjs':'export const links=1;','/workforce-job-detail.mjs':'export const details=1;'};
  const read=async(path,auth)=>{assert(Object.hasOwn(expected,path));return auth?new Response(expected[path],{headers:{'Content-Type':'application/javascript'}}):new Response(null,{status:401});};
  assert.equal(await verifyPrivateWorkspaceAssets(read,expected),true);
  await assert.rejects(()=>verifyPrivateWorkspaceAssets(async()=>new Response(expected['/studio-audio.mjs'],{headers:{'Content-Type':'application/javascript'}}),expected),/anonymous_native_workspace_asset_exposed/);
