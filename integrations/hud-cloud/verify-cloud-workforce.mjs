@@ -7,6 +7,7 @@ import {workforceTimeline,artifactPage} from '../../dashboard/command-center/nat
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
 export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false}={}){
+ const startedWall=Date.now();
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))
   throw Error('private_reader_secret_missing');
  async function request(resource,authenticated,method='GET'){
@@ -127,7 +128,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   if(privateIndex.status!==200)throw Error('private_artifact_index_unavailable');
   const rawIndex=await privateIndex.text();
   if(rawIndex.length>30000)throw Error('private_artifact_index_too_large');
-  const index=JSON.parse(rawIndex),projection=artifactPage(index,'',Date.now());
+  const index=JSON.parse(rawIndex),projection=artifactPage(index,'',now+Math.max(0,Date.now()-startedWall));
   if(!projection||index.items.some(x=>Object.hasOwn(x,'output')||Object.hasOwn(x,'prompt')))throw Error('private_artifact_index_invalid');
   artifactIndexVerified=true;artifactIndexPageCount=index.items.length;
   const selected=index.items[0];
