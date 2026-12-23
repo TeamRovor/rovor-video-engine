@@ -22,6 +22,18 @@ function start(){
  try{
   controller=mountOperatorWorkspace(host,{
    readState:signal=>read('/api/hud/state',signal),
+   readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),
+   readArtifact:async(path,digest,signal)=>{
+    if(!/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid file reference');
+    const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
+    if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||!r.headers.get('Content-Type')?.startsWith('text/plain'))throw Error('original unavailable');
+    const reader=r.body?.getReader(),chunks=[];if(!reader)throw Error('original missing');
+    let size=0;try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>120000)throw Error('original too large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
+    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+    if(actual!==digest)throw Error('original digest mismatch');
+    return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+   },
    readWebsite:signal=>read('/api/hud/tools/website',signal),
    inspectWebsite:async signal=>{
     const r=await fetch('/api/hud/owner/website-inspect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});

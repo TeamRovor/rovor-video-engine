@@ -1,3 +1,4 @@
+import {listArtifacts} from './artifact-library.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {hostedReport,exactHostedLimits,usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
@@ -706,6 +707,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if (request.method === 'GET' && url.pathname === '/api/hud/workforce/status') {
       const result=await workforceStatus(env.DB,now,env.ROVOR_HOSTED_WORKFORCE==='1');return response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/workforce/artifacts'){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      const result=await listArtifacts(env.DB,url.searchParams,now);return response(result.status,result.body);
     }
     // A saved output is a real private file, not a new inference, verdict, or
     // public share. Require the exact immutable digest in the request and

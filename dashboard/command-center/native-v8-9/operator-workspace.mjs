@@ -132,19 +132,25 @@ export function workforceTimeline(doc,now=Date.now()){
  return {observedAt:doc.admission.observed_at,rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
 }
 
-/** Build file references from the same validated recent D1 snapshot.
- * Never construct a download URL from a filename or an arbitrary URL.
- * The existing private artifact handler checks authorization and exact bytes. */
-export function workspaceFiles(doc,now=Date.now()){
- const model=workforceTimeline(doc,now);
- if(!model)return null;
- const ids=new Map(doc.items.map(x=>[x.id,x]));
- return {observedAt:model.observedAt,files:model.rows.filter(x=>x.saved).map(x=>{
-  const raw=ids.get(x.id);
-  return {id:x.id,title:x.title,employee:x.employee,at:x.at,status:x.label,
-   href:'/api/hud/workforce/artifact/'+x.id+'/'+raw.output_sha256,
-   review:'/workforce-review.html#job-'+x.id};
- })};
+// Validate only the dedicated authenticated artifact index. File paths are
+// derived from exact immutable references, never arbitrary response URLs.
+export function artifactPage(data,query,now=Date.now()){
+ if(data?.source!=='private_d1_artifact_index'||data.query!==query||!observedTime(data.observed_at,now)||
+   now-data.observed_at>120000||!Array.isArray(data.items)||data.items.length>24)return null;
+ const seen=new Set(),files=[];
+ for(const x of data.items){
+  if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.output_sha256!=='string'||!activityHash.test(x.output_sha256)||
+    typeof x.title!=='string'||!x.title.trim()||x.title.length>180||typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||
+    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>120000||
+    !['not_recorded','passed','failed'].includes(x.human_review))return null;
+  seen.add(x.id);
+  files.push({id:x.id,title:x.title,employee:x.employee,at:x.finished_at,bytes:x.bytes,digest:x.output_sha256,
+   status:x.human_review==='passed'?'Owner accepted':x.human_review==='failed'?'Owner rejected':'Saved draft',
+   href:'/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256});
+ }
+ const last=files.at(-1),next=data.next;
+ if(next!==null&&(!last||files.length!==24||next?.before_at!==last.at||next?.before_id!==last.id))return null;
+ return {observedAt:data.observed_at,files,next};
 }
 const navItems=[
  ['overview','Overview','M3 10 12 3l9 7v10h-6v-6H9v6H3z','Workspace'],
@@ -185,7 +191,7 @@ function time(value){return new Date(value).toLocaleString('en-US',{month:'short
 /** Only approved host controls can be supplied. Mount does GET readbacks on
  *  visible pages, with one bounded per-source read and no automatic gateway
  *  wake. Destroy cancels polls and pending requests. */
-export function mountOperatorWorkspace(host,{readState,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readState,readFiles,readArtifact,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readState,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -307,32 +313,64 @@ export function mountOperatorWorkspace(host,{readState,readWebsite,inspectWebsit
   const option=make(doc,'option','',label);option.value=id;filter.append(option);
  }
  const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source');jobFeed.append(filter,jobMeta,jobRows);
- let lastTimeline=null,lastFiles=null;const paintedJobLists=new WeakMap();
- const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables');
- const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.placeholder='Search files or employees';fileSearch.setAttribute('aria-label','Search saved deliverables');
- const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');
- filePanel.append(fileSearch,fileMeta,fileRows);
- const storage=group(doc,'CLOUD STORAGE','R2 / Google Drive','Cloud storage is not connected or verified. The files above are retrieved from the existing private D1 receipt store, not from TeraBox.');
- const storageMetrics=make(doc,'div','rw-metrics');for(const label of ['Used','Total','Free'])storageMetrics.append(metric(doc,label).root);storage.append(storageMetrics);
+ let lastTimeline=null;const paintedJobLists=new WeakMap();
+ const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Search every recorded deliverable by title, employee or job ID. Downloads are original digest-checked text.');
+ const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search title, employee or job ID';fileSearch.setAttribute('aria-label','Search saved deliverables');
+ const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');fileMeta.setAttribute('role','status');
+ const fileNav=make(doc,'div','rw-actions'),previousFilePage=button(doc,'Previous',()=>{if(fileStack.length>1){fileStack.pop();void loadFiles();}}),nextFilePage=button(doc,'Next',()=>{if(filePage?.next){fileStack.push(filePage.next);void loadFiles();}}),refreshFiles=button(doc,'Refresh',()=>{fileStack=[null];void loadFiles();});
+ fileNav.append(previousFilePage,nextFilePage,refreshFiles);previousFilePage.disabled=true;nextFilePage.disabled=true;
+ const preview=group(doc,'ORIGINAL TEXT','Preview'),previewName=make(doc,'p','rw-source'),previewBody=make(doc,'pre','rw-file-preview'),previewClose=button(doc,'Close preview',()=>closePreview(true));
+ previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewClose);preview.hidden=true;
+ filePanel.append(fileSearch,fileMeta,fileRows,fileNav,preview);
+ const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. R2 and Google Drive storage are not verified; no storage capacity is reported.');
  files.append(filePanel,storage);
- function paintFiles(model=lastFiles){
-  lastFiles=model;
-  const query=fileSearch.value.trim().toLocaleLowerCase(),all=model?.files||[];
-  const rows=all.filter(x=>!query||(x.title+' '+x.employee+' '+x.status).toLocaleLowerCase().includes(query));
-  fileMeta.textContent=model?rows.length+' of '+all.length+' saved deliverables · '+time(model.observedAt):'Private file listing unavailable.';
-  const focused=doc.activeElement,focusId=fileRows.contains(focused)?focused?.closest('[data-file-id]')?.dataset.fileId:null;
-  const focusAction=focused?.dataset?.fileAction;
+ let fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null;
+ function closePreview(focus=false){
+  previewController?.abort();previewController=null;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
+  if(focus&&previewTrigger?.isConnected)previewTrigger.focus({preventScroll:true});
+  previewTrigger=null;
+ }
+ async function openPreview(file,trigger){
+  closePreview();previewTrigger=trigger;preview.hidden=false;previewName.textContent=file.title+' · '+file.bytes.toLocaleString()+' bytes';
+  previewBody.textContent='Loading verified original…';
+  const controller=new AbortController();previewController=controller;
+  const timer=win.setTimeout(()=>controller.abort(),10000);
+  try{
+   const text=await readArtifact(file.href,file.digest,controller.signal);
+   if(previewController===controller&&!destroyed){previewBody.textContent=text;previewBody.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});}
+  }catch{if(previewController===controller&&!destroyed)previewBody.textContent='The saved original could not be verified. Try again from the file list.';}
+  finally{win.clearTimeout(timer);}
+ }
+ function paintFiles(model,loading=false){
+  filePage=model;const rows=model?.files||[];
+  fileMeta.textContent=loading?'Reading private file index…':model?'Page '+fileStack.length+' · '+rows.length+' saved deliverables'+(model.next?' · more available':'')+' · '+time(model.observedAt):'Private file listing unavailable.';
+  previousFilePage.disabled=loading||fileStack.length<=1;nextFilePage.disabled=loading||!model?.next;
   const entries=rows.map(f=>{
    const row=make(doc,'article','rw-file-row');row.dataset.fileId=f.id;
    const fileIcon=make(doc,'span','rw-file-icon');fileIcon.append(icon(doc,'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6'));
-   const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+f.status+' · '+time(f.at)));
-   const actions=make(doc,'div','rw-file-actions'),review=linked(doc,'Review',f.review),download=linked(doc,'Download',f.href,'rw-button rw-primary');
-   review.dataset.fileAction='review';download.dataset.fileAction='download';download.download='';actions.append(review,download);row.append(fileIcon,name,actions);return row;
+   const name=make(doc,'div','rw-file-name');name.append(make(doc,'strong','',f.title),make(doc,'small','',f.employee+' · '+f.status+' · '+time(f.at)+' · '+f.bytes.toLocaleString()+' B'));
+   const actions=make(doc,'div','rw-file-actions'),open=button(doc,'Preview',()=>void openPreview(f,open)),download=linked(doc,'Download',f.href,'rw-button rw-primary');
+   open.dataset.fileAction='preview';open.disabled=typeof readArtifact!=='function';download.dataset.fileAction='download';download.download='';actions.append(open,download);row.append(fileIcon,name,actions);return row;
   });
-  fileRows.replaceChildren(...(entries.length?entries:[make(doc,'p','rw-muted',model?(query?'No matching deliverables.':'No saved output in this recent snapshot.'):'No verified saved output available.')]));
-  if(focusId){const row=[...fileRows.children].find(r=>r.dataset.fileId===focusId);[...(row?.querySelectorAll('[data-file-action]')||[])].find(a=>a.dataset.fileAction===focusAction)?.focus({preventScroll:true});}
+  fileRows.replaceChildren(...(entries.length?entries:[make(doc,'p','rw-muted',loading?'Loading files…':model?(fileSearch.value.trim()?'No matching deliverables.':'No saved outputs on this page.'):'File index unavailable. Use Refresh to try again.')]));
  }
- fileSearch.addEventListener('input',()=>paintFiles());
+ async function loadFiles(){
+  if(destroyed||current!=='files')return;
+  fileController?.abort();closePreview();paintFiles(null,true);
+  const controller=new AbortController();fileController=controller;
+  const timer=win.setTimeout(()=>controller.abort(),10000),query=fileSearch.value.trim();
+  const params=new URLSearchParams(query?{q:query}:{});
+  const cursor=fileStack.at(-1);if(cursor){params.set('before_at',String(cursor.before_at));params.set('before_id',cursor.before_id);}
+  try{
+   const data=await readFiles(params,controller.signal);
+   if(fileController===controller&&!destroyed&&current==='files')paintFiles(artifactPage(data,query,now()));
+  }catch{if(fileController===controller&&!destroyed&&current==='files')paintFiles(null);}
+  finally{win.clearTimeout(timer);if(fileController===controller)fileController=null;}
+ }
+ fileSearch.addEventListener('input',()=>{
+  fileController?.abort();fileController=null;closePreview();fileStack=[null];paintFiles(null,true);
+  win.clearTimeout(fileTimer);fileTimer=win.setTimeout(()=>void loadFiles(),250);
+ });
  const workerJobs=group(doc,'ASSIGNMENTS','Employee work history','Only employees with actual recorded jobs appear in this recent snapshot.');
  const employeeSelect=make(doc,'select','rw-job-filter');employeeSelect.setAttribute('aria-label','Filter by employee');
  const allEmployees=make(doc,'option','','All employees');allEmployees.value='';employeeSelect.append(allEmployees);
@@ -508,6 +546,7 @@ export function mountOperatorWorkspace(host,{readState,readWebsite,inspectWebsit
  function navigate(id){
   if(!views.has(id))return;
   if(current==='ai'&&id!=='ai')unmountChat?.();
+  if(current==='files'&&id!=='files'){fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
@@ -517,6 +556,7 @@ export function mountOperatorWorkspace(host,{readState,readWebsite,inspectWebsit
    aiFallback.hidden=mounted;
   }
   if(id==='website')void loadWebsite();
+  if(id==='files'){fileStack=[null];void loadFiles();}
  }
  function renderLedger(box,model){
   box.replaceChildren();
@@ -580,17 +620,16 @@ export function mountOperatorWorkspace(host,{readState,readWebsite,inspectWebsit
      updateLedger(workforceEvidence(state?.workforce,now()));
      renderRuntime(runtimeEvidence(state?.workforce,now()));
      updateTimeline(workforceTimeline(state?.workforce,now()));
-     paintFiles(workspaceFiles(state?.workforce,now()));
      updateUsage(state?.hosted??null);
      renderEngineering();
     }
   }finally{win.clearTimeout(timer);pending=null;}
  }
- updateLedger(null);renderRuntime(null);updateTimeline(null);paintFiles(null);renderEngineering();updateUsage(null);navigate('overview');
+ updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);navigate('overview');
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;unmountChat?.();pending?.abort();websiteController?.abort();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }
