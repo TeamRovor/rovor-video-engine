@@ -437,7 +437,7 @@
     const refreshButton=el('button',{type:'button',className:'rvc-refresh',textContent:'↻ Check',title:'Refresh model availability and provider telemetry'});
     refreshButton.setAttribute('aria-label','Refresh model availability and provider status');
     const reviewLink=el('a',{className:'rvc-review-link',href:'/workforce-review.html',
-      textContent:'REVIEW CLOUD DRAFTS',hidden:!reviewHost,
+      textContent:'WORKFORCE RESULTS',hidden:!reviewHost,
       title:'Open private D1 review desk for completed cloud worker drafts'});
     const connectionBar=el('div',{className:'rvc-connection-bar'},stateLabel,reviewLink,refreshButton);
     document.head.append(el('style',{textContent:`
@@ -900,14 +900,17 @@
         const data=await reply.json();
         if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||
            !Array.isArray(data.items)||data.items.length>50)throw Error('review_status_invalid');
-        const count=data.items.filter(x=>x.state==='needs_review'&&
-          x.human_review==='not_recorded').length;
-        reviewLink.textContent=count?'REVIEW '+count+' CLOUD DRAFT'+(count===1?'':'S'):'REVIEW CLOUD DRAFTS';
+        // The authoritative count excludes exact applied source receipts,
+        // superseded artifacts and independently accepted worker reviews.
+        // Counting raw needs_review rows would bring completed work back.
+        const count=data.admission?.pending_reviews;
+        if(!Number.isSafeInteger(count)||count<0)throw Error('review_status_invalid');
+        reviewLink.textContent=count?'REVIEW '+count+' RESULT'+(count===1?'':'S'):'WORKFORCE RESULTS';
         reviewLink.dataset.pending=String(count>0);
-        reviewLink.title=count?count+' saved D1 model output(s) need owner PASS/FAIL':
-          'Open private D1 review desk';
+        reviewLink.title=count?count+' saved model result(s) need your decision':
+          'Open workforce results and review history';
       }catch{
-        reviewLink.textContent='REVIEW CLOUD DRAFTS';
+        reviewLink.textContent='WORKFORCE RESULTS';
         reviewLink.dataset.pending='false';
       }
     }
@@ -924,6 +927,7 @@
         clearInterval(autoRefresh);
         autoRefresh=setInterval(()=>{
           if(panel.dataset.open!=='true'||busy||document.hidden)return;
+          if(reviewHost&&!document.hasFocus())return; // an unattended tab is not demand
           if(reviewHost&&ready&&(input.value.trim()||!modelSheet.hidden)){
             if(document.hasFocus())void fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
             return;
@@ -942,6 +946,9 @@
       if(open){load();refreshProviderInventory();void refreshReviewShortcut();void refreshOwnerAccess();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
+
+    // Recheck immediately when the owner returns to the open workspace.
+    window.addEventListener('focus',()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();}});
 
     async function refreshProviderInventory(){
       if(panel.dataset.open!=='true')return;
@@ -1124,20 +1131,32 @@
         // Native signed-in browser presence is an expiring read-only demand hint,
         // never a model request. It wakes the existing Railway worker only
         // while the conversation workspace is actually open.
+        let info=null,models=[];
         if(reviewHost&&omni){
           const connected=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
           if(connected.status===401||connected.status===403)throw Error('signed_in_browser_required');
           if(!connected.ok)throw Error('catalog_unavailable');
+          // The authenticated readiness response already contains the same
+          // exact registered catalog. Reuse only a current proof (or STOP);
+          // otherwise poll the existing endpoint. Send still rechecks.
+          let packet=null;try{packet=await connected.json();}catch{}
+          const age=Date.now()-packet?.last_seen_at;
+          if(packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&packet.mac_required===false&&
+            (packet.stopped===true||(packet.online===true&&Number.isSafeInteger(packet.last_seen_at)&&age>=-5000&&age<=45000&&Array.isArray(packet.models)&&packet.models.length))){
+            info=packet;models=catalogRoutes(info,requestedSource);
+          }
         }
-        let info=null,models=[];
         const attempts=reviewHost&&omni?24:1;
         for(let attempt=0;attempt<attempts;attempt++){
           if(epoch!==loadEpoch||busy||(reviewHost&&panel.dataset.open!=='true'))return;
-          const r=await fetch(catalogPath,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-          if(r.status===401||r.status===403)throw Error('signed_in_browser_required');
-          if(!r.ok)throw Error('catalog_unavailable');
-          info=await r.json();models=catalogRoutes(info,requestedSource);
+          if(!info){
+            const r=await fetch(catalogPath,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+            if(r.status===401||r.status===403)throw Error('signed_in_browser_required');
+            if(!r.ok)throw Error('catalog_unavailable');
+            info=await r.json();models=catalogRoutes(info,requestedSource);
+          }
           if(!reviewHost||!omni||info.transport!=='hosted_omniroute'||info.mac_required!==false||info.stopped||info.online&&models.length)break;
+          if(attempt<attempts-1)info=null; // next poll must obtain a new registered observation
           if(attempt>=4&&!keepReady)stateLabel.textContent='Waking the hosted gateway and verifying routes…';
           if(attempt<attempts-1)await new Promise(done=>setTimeout(done,1800));
         }

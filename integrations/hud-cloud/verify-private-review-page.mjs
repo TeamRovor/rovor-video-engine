@@ -7,7 +7,7 @@ import path from 'node:path';
 const REQUIRED_ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 export async function verifyPrivateReviewPage({
  origin=REQUIRED_ORIGIN,readerToken,send=fetch,
- expectedHtml,expectedScript
+ expectedHtml,expectedScript,attempts=9,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),intervalMs=3000
 }={}){
  if(origin!==REQUIRED_ORIGIN||typeof readerToken!=='string'||
     readerToken.length<32||readerToken.length>500||/[\r\n]/.test(readerToken))
@@ -17,6 +17,10 @@ export async function verifyPrivateReviewPage({
   headers:authenticated?{Authorization:'Bearer '+readerToken}:{},
   signal:AbortSignal.timeout(12000)
  });
+ // Cloudflare can briefly return prior authenticated asset bytes during an
+ // atomic deployment. Retry only valid-but-stale source, and re-prove both
+ // anonymous boundaries on every attempt. Do not accept any mismatch.
+ for(let attempt=1;attempt<=attempts;attempt++){
  const anonPage=await get('/workforce-review.html',false);
  if(anonPage.status!==303||
     anonPage.headers.get('location')!==origin+'/login?next=%2Fworkforce-review.html')
@@ -30,15 +34,23 @@ export async function verifyPrivateReviewPage({
  if(!page.headers.get('content-security-policy')?.includes("script-src 'self'"))
   throw Error('review_page_csp_missing');
  const html=await page.text();
- if(html!==expectedHtml||html.includes('window.ROVOR_START_OMNIROUTE'))
-  throw Error('review_page_source_mismatch');
+ if(html.includes('window.ROVOR_START_OMNIROUTE'))throw Error('review_page_source_mismatch');
+ if(html!==expectedHtml){
+  if(attempt===attempts)throw Error('review_page_source_mismatch');
+  await pause(intervalMs);continue;
+ }
  const script=await get('/workforce-review.js',true);
  if(script.status!==200)throw Error('review_script_private_unavailable');
  const js=await script.text();
- if(js!==expectedScript)throw Error('review_script_source_mismatch');
+ if(js!==expectedScript){
+  if(attempt===attempts)throw Error('review_script_source_mismatch');
+  await pause(intervalMs);continue;
+ }
  return {private_auth_verified:true,anonymous_review_denied:true,
   deployed_html_matches_checkout:true,deployed_review_logic_matches_checkout:true,
   model_calls:0,review_decisions:0};
+ }
+ throw Error('private_review_verification_failed');
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  verifyPrivateReviewPage({
