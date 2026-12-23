@@ -14,10 +14,10 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false,websiteReceipt=null,websiteInspections=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
-const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
+const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
 let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true;
@@ -55,11 +55,11 @@ async function main(){
     if(route==='/'&&new URL(req.url,'http://127.0.0.1').searchParams.has('workspaceFixture')){
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
       const inject='<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>';
-      res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; connect-src 'self'"});
+      res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; media-src blob: 'self'; connect-src 'self'"});
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/project-milestones.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -107,8 +107,14 @@ async function main(){
       return respond(res,{source:'rovor_search_discovery_receipts',receipt:discoveryReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
+    if(route==='/api/hud/tools/website-link')return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false});
+    if(route==='/api/hud/owner/website-link-check'&&req.method==='POST'){
+      let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);assert.deepEqual(value,{path:'/services'});websiteLinkChecks++;const at=Date.now();
+      websiteLinkReceipt={id:'fixture-link',actor:'owner',started_at:at,finished_at:at,result:{source:'rovor_public_website_tool',tool:'website.check_link',path:'/services',requested_url:'https://rovordigital.com/services',observed_at:at,state:'redirect_observed',http_status:302}};
+      return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false,reused:false});
+    }
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
-      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
+      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/owner/omniroute-provider'){
@@ -130,6 +136,10 @@ async function main(){
     if(route==='/api/hud/owner/omniroute-usage'){
       assert.equal(req.method,'POST');assert.equal(req.headers.accept,'application/json');usageRefreshes++;usageRefreshAt=Date.now();
       return respond(res,{source:'hosted_omniroute_owner_refresh',state:'refreshed',observed_at:usageRefreshAt,model_call_started:false});
+    }
+    if(route==='/api/hud/provider-catalogs'){
+      const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>provider==='openrouter'?{provider,catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,free_model_daily_requests:{source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:12,limit:50,remaining:38,observed_at:at,resets_at:(Math.floor(at/86400000)+1)*86400000}}:{provider});
+      return respond(res,{source:'cloudflare_site_catalog_bridge',mac_required:false,providers});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
       const at=Date.now();
@@ -157,6 +167,15 @@ async function main(){
       const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
       const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
       return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
+    }
+    if(route==='/api/hud/projects/documents'){
+      const q=new URL(req.url,'http://127.0.0.1').searchParams;let id=q.get('id'),revision=Number(q.get('revision')),b=null;
+      if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();b=JSON.parse(raw);id=b.project_id;revision=b.project_revision;}
+      if(fixtureProjects.get(id)?.[0]?.revision!==revision)return respond(res,{error:'project_revision_conflict'},409);
+      const links=fixtureDocLinks.get(id)||new Map();
+      if(b){const doc=fixtureOwnerDocs.get(b.document_id);if(b.action==='link'){assert.equal(doc?.sha256,b.sha256);links.set(doc.id,doc.sha256);}else if(b.action==='unlink'){assert.equal(links.get(b.document_id),b.sha256);links.delete(b.document_id);}else throw Error('unexpected document link action');fixtureDocLinks.set(id,links);}
+      const items=[...links].filter(([key,sha])=>fixtureOwnerDocs.get(key)?.sha256===sha).map(([key])=>{const {original,...x}=fixtureOwnerDocs.get(key);return {...x,linked_at:Date.now()};});
+      return respond(res,{source:'private_d1_project_documents',project_id:id,project_revision:revision,items});
     }
     if(route==='/api/hud/projects/reports'){
       const q=new URL(req.url,'http://127.0.0.1').searchParams;
@@ -213,7 +232,7 @@ async function main(){
         assert(canonicalEnabled,'native canonical task cannot queue while STOP is active');
         if(batchFixtureMode){
           assert.deepEqual(value,{confirm:'queue_selected_public_canonical_batch',source_commit:canonicalItem.source_commit,items:batchFixtureItems.map(x=>({task_id:x.task_id,revision:x.revision,packet_sha256:x.packet_sha256}))});
-          batchSubmissions++;return respond(res,{ids:batchFixtureItems.map(x=>x.job_id),queued:true,mac_required:false,execution_started:false,owner_review_required:true},201);
+          batchSubmissions++;return respond(res,{error:'fixture_response_lost_after_durable_intake'},502);
         }
 
         const candidate=projectTaskMode?projectCanonicalItem:canonicalItem;
@@ -260,10 +279,11 @@ async function main(){
       start_readiness:{source:'read_only_private_D1',observed_at:observed,prior_owner_pass:true,stopped:!canonicalEnabled,standing_inactive:!canonicalEnabled,queue_clear:true,review_slot_available:controlReady||canonicalEnabled,attempt_slot_available:true},
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
-      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:cancelFixture?.state==='queued'?1:0,running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
+      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:(cancelFixture?.state==='queued'?1:0)+(batchFixtureMode&&batchSubmissions?batchFixtureItems.length:0),running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:nativeReviewVerdict,created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,reviewed_at:nativeReviewVerdict==='passed'?Date.now()-500:null,output_sha256:fileDigest,actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7},
-       {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'},
-       ...(cancelFixture?[cancelFixture]:[])
+       {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,started_at:Date.now()-6000,finished_at:Date.now()-4000,error_code:'chat_rate_limited',hosted_429_receipts:3,hosted_requeues:2,hosted_latest_429_at:Date.now()-4500,rate_retry_not_before:Date.now()+60000},
+       ...(cancelFixture?[cancelFixture]:[]),
+       ...(batchFixtureMode&&batchSubmissions?batchFixtureItems.map(x=>({id:x.job_id,task_id:x.task_id,employee:x.employee,kind:x.kind,title:x.title,source_commit:x.source_commit,state:'queued',human_review:'not_recorded',created_at:Date.now()-100})):[])
       ]});}
     if(route==='/home-layout'){
       const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
@@ -471,7 +491,7 @@ async function main(){
       assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-batch-rows .rw-tool-row").length'),2);
       assert(await evaluate('return document.querySelector(".rw-assign-batch button.rw-primary").disabled'));
       await evaluate('document.querySelector(".rw-assign-batch input").click();document.querySelector(".rw-assign-batch button.rw-primary").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("2 public tasks queued")'),'explicit exact batch queued');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("2 exact recorded assignments found in the durable ledger")'),'lost batch response recovered from exact durable records');
       assert.equal(batchSubmissions,1);assert.equal(submits,0);
       await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
       batchFixtureMode=false;
@@ -523,6 +543,18 @@ async function main(){
     await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
     assert.equal(submits,0,'history and tool navigation never sends inference');
+    if(width===320){
+      const before=canonicalSubmissions;
+      await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;[...document.querySelectorAll("#rvc .rw-ai-resources button")].find(b=>b.textContent==="Assign employee jobs").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'real task assignment available from Ask AI tools');
+      assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
+      await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-review-link").click();return true');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
+      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
+      await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+    }
 
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
     assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'omniroute');
@@ -625,10 +657,17 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-connection-directory summary").textContent.includes("2/9 configured")'));
     assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
     assert(await evaluate('return document.querySelector(".rw-measured-value").textContent.includes("16 / 20")'));
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-direct-allowance").hidden&&document.querySelector(".rw-direct-allowance").textContent.includes("38 / 50 free requests left")'),'fresh direct account counter in same native HUD');
+    assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.href.includes("chatgpt.site"))&&document.querySelector(".rw-direct-allowance").textContent.includes("not proof of hosted model access")'));
+
     assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),false);
     await evaluate('document.querySelector(".rw-connection-directory summary").click();return true');
     await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
+    await evaluate('document.querySelector(".ma-provider-guidance").open=true;return true');
+    assert(await evaluate('const d=document.querySelector(".ma-provider-guidance");return d.textContent.includes("not an account-specific verification")&&d.querySelector("a").href==="https://console.groq.com/docs/rate-limits"'));
+    await evaluate('document.querySelector(".ma-provider-guidance").open=false;return true');
+
     await waitFor(()=>evaluate('return document.querySelector(".ma-inspector-body").textContent.includes("No selectable model in this live check")'),'configured provider with no selectable route shown separately');
     await evaluate('const b=[...document.querySelectorAll(".ma-row")].find(x=>x.textContent.includes("Mistral"));b.click();return true');
     assert(await evaluate('return [...document.querySelectorAll(".ma-inspector-body button")].some(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI")'));
@@ -745,6 +784,14 @@ async function main(){
     await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=activity] .rw-job-row").length'),1);
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Rate limited")'));
+    if(width===390){
+      await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-limited]").click();return true');
+      await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Recorded rate-limit refusals")&&d.textContent.includes("Recorded reroutes")&&d.textContent.includes("Recorded retry not before")'),'exact failed assignment inspected natively');
+      assert(await evaluate('return document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
+      assert.equal(submits,0,'job inspection never starts inference');
+      await evaluate('[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Close").click();return true');
+    }
+
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'activity overflow '+width);
 
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
@@ -765,6 +812,19 @@ async function main(){
     await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'digest-checked inert text preview');
     assert(await evaluate('return !document.querySelector(".rw-file-preview script")'));
+    if(width===320){
+      await waitFor(()=>evaluate('return !document.querySelector(".rw-owner-create").hidden'),'owner private document ready for result copy');
+      await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(b=>b.textContent==="Edit private copy").click();return true');
+      assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document text\']").value'),fixtureFile);
+      assert(await evaluate('return document.querySelector("[aria-label=\'New private document filename\']").value.startsWith("rovor-deliverable-")'));
+      assert.equal(fixtureOwnerDocs.size,0,'editing result does not write or send');
+      await evaluate('const t=document.querySelector("[aria-label=\'New private document text\']");t.value+="\\nMy edited copy";t.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector(".rw-owner-create form").requestSubmit();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll("[data-owner-document]").length===1'),'edited employee result saved privately');
+      assert.equal([...fixtureOwnerDocs.values()][0].original.toString('utf8'),fixtureFile+'\nMy edited copy');
+      await evaluate('document.querySelector("[data-owner-document] [data-remove-document]").click();document.querySelector("[data-owner-document] [data-remove-document]").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'fixture copy removed');
+      assert.equal(fixtureOwnerDocs.size,0);
+    }
     await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Next");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Older project 23")'),'keyset next page');
@@ -869,9 +929,25 @@ async function main(){
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
     const fixtureTitle='Project fixture '+width;
     await evaluate('document.querySelector("[aria-label=\'Project name\']").value='+JSON.stringify(fixtureTitle)+';document.querySelector("[aria-label=Objective]").value="A legitimate fixture objective <script>inert</script>";document.querySelector("[aria-label=\'Next action\']").value="Review source";[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Add milestone").click();document.querySelector("[aria-label=\'Milestone name\']").value="Plan source";return true');
+    await evaluate('const d=document.querySelector("[aria-label=\'Milestone due date\']");d.value="2050-12-31";d.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert(await evaluate('return document.querySelector(".rw-project-milestone [role=status]").textContent.includes("Due in")'));
     await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
     assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
+    if(width===320){
+      const original=Buffer.from('Private attachment fixture'),id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaab',sha256=createHash('sha256').update(original).digest('hex');
+      fixtureOwnerDocs.set(id,{id,name:'Owner-attachment.txt',bytes:original.length,created_at:Date.now(),sha256,href:'/api/hud/owner/document/'+id+'/'+sha256,original});
+      await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-documents button")].some(b=>b.textContent==="Find private documents"&&!b.disabled)'),'project private references loaded');
+      await evaluate('[...document.querySelectorAll(".rw-project-documents button")].find(b=>b.textContent==="Find private documents").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Document to attach\']").options.length===2'),'owner document picker');
+      await evaluate('const s=document.querySelector("[aria-label=\'Document to attach\']");s.selectedIndex=1;s.dispatchEvent(new Event("change"));[...document.querySelectorAll(".rw-project-documents button")].find(b=>b.textContent==="Attach document").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-documents .rw-project-rows").textContent.includes("Owner-attachment.txt")'),'attached exact private file');
+      assert.equal(await evaluate('return document.querySelector(".rw-project-documents a").pathname'),'/api/hud/owner/document/'+id+'/'+sha256);
+      await evaluate('[...document.querySelectorAll(".rw-project-documents button")].find(b=>b.textContent==="Unlink document").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-documents .rw-project-rows").textContent.includes("No private documents attached")'),'explicit unlink confirmation');
+      assert.equal(fixtureOwnerDocs.get(id).original.toString(),original.toString());fixtureOwnerDocs.delete(id);
+    }
+
     await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="New knowledge entry").click();document.querySelector("[aria-label=\'Knowledge title\']").value="Fixture decision";document.querySelector("[aria-label=\'Knowledge note\']").value="Private fixture context <script>inert</script>";document.querySelector(".rw-project-knowledge form").requestSubmit();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("Fixture decision")'),'knowledge save confirmation');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-knowledge a")].some(a=>a.href.includes("/api/hud/projects/handoff?id=")&&a.hasAttribute("download"))'));
@@ -896,9 +972,11 @@ async function main(){
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor .rw-source:last-child").textContent.includes("#1")'),'project history readback');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-form > .rw-source:last-child").textContent.includes("#1")'),'project history readback');
     assert(await evaluate('return document.querySelector("[aria-label=Objective]").value.includes("<script>inert</script>") && !document.querySelector(".rw-project-editor script")'));
     assert(await evaluate('return document.querySelector("[aria-label=\'Milestone done\']").checked && document.querySelector("[aria-label=Stage]").value==="review"'));
+    assert(await evaluate('return document.querySelector("[aria-label=\'Milestone due date\']").value==="2050-12-31"&&document.querySelector(".rw-project-milestone [role=status]").textContent==="Completed"'));
+
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-editor a")].some(a=>a.href.endsWith('+JSON.stringify('/gc-timeline-draft/'+fileDigest)+'))'));
     await evaluate('document.querySelector("[aria-label=\'Find existing assignment\']").value="Mike";[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Find assignment").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose existing assignment\']").options.length>1'),'assignment search result');
@@ -966,6 +1044,50 @@ async function main(){
     assert.equal(conceptSubmits,beforeConcept+1);
     assert(await evaluate('return document.querySelector(".rw-concept-preview a").href.endsWith('+JSON.stringify('/'+fixtureJpegSha)+')'));
     assert(await evaluate('return document.querySelector(".rw-concept-preview").textContent.includes("64 × 64")'));
+    await evaluate('document.querySelector(".rw-concept-export").open=true;return true');
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export-preview").hidden'),'verified original export preview');
+    await evaluate('const s=document.querySelector(".rw-concept-export select");s.value="portrait";s.dispatchEvent(new Event("change"));return true');
+    assert(await evaluate('const c=document.querySelector(".rw-concept-export-preview");return c.width===1080&&c.height===1920&&Array.from(c.getContext("2d").getImageData(10,10,1,1).data).join(",")==="16,24,32,255"'));
+    await evaluate('[...document.querySelectorAll(".rw-concept-export button")].find(b=>b.textContent==="Prepare PNG").click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export a").hidden&&document.querySelector(".rw-concept-export a").href.startsWith("blob:")'),'actual locally encoded PNG copy');
+    assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-concept-export a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===1080&&i.naturalHeight===1920&&a.download.endsWith(".png")})()'));
+    assert.equal(conceptSubmits,beforeConcept+1,'exporting a saved original never triggers generation');assert.equal(submits,0);
+    await evaluate('document.querySelector(".rw-concept-export").open=false;return true');
+    if(width===390){
+      await evaluate('return (async()=>{const c=document.createElement("canvas");c.width=120;c.height=60;const ctx=c.getContext("2d");ctx.fillStyle="red";ctx.fillRect(0,0,120,60);const png=await new Promise(r=>c.toBlob(r,"image/png"));const dt=new DataTransfer();dt.items.add(new File([png],"photo.png",{type:"image/png"}));const el=document.querySelector(".rw-local-photo");el.open=true;const f=el.querySelector("input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true})()');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-photo-preview").width===120&&!document.querySelector(".rw-photo-preview").hidden'),'local photo decoded without upload');
+      await evaluate('const m=document.querySelector("[aria-label=\'Photo framing\']");m.value="crop";m.dispatchEvent(new Event("input"));const f=document.querySelector("[aria-label=\'Photo format\']");f.value="image/png";f.dispatchEvent(new Event("input"));[...document.querySelectorAll(".rw-local-photo button")].find(b=>b.textContent==="Prepare photo").click();return true');
+      await waitFor(()=>evaluate('return !document.querySelector(".rw-local-photo a").hidden'),'actual photo export');
+      assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-local-photo a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===60&&i.naturalHeight===60&&a.download.endsWith(".png")})()'));
+      assert.equal(conceptSubmits,beforeConcept+1);assert.equal(submits,0);
+    }
+    if(width===390){
+      await evaluate('document.querySelector(".rw-audio-tool").open=true;const b=new Uint8Array(1644),v=new DataView(b.buffer),str=(a,s)=>{for(let i=0;i<s.length;i++)b[a+i]=s.charCodeAt(i)};str(0,"RIFF");v.setUint32(4,1636,true);str(8,"WAVE");str(12,"fmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,"data");v.setUint32(40,1600,true);for(let i=0;i<800;i++)v.setInt16(44+i*2,Math.round(Math.sin(i/10)*16000),true);const dt=new DataTransfer();dt.items.add(new File([b],"local-audio.wav",{type:"audio/wav"}));const f=document.querySelector(".rw-audio-tool input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-audio-tool").textContent.includes("0.100 s selected")'),'local WAV parsed and waveform displayed');
+      await evaluate('const inputs=document.querySelectorAll(".rw-audio-tool input[type=number]");inputs[0].value="0.025";inputs[1].value="0.075";inputs[1].dispatchEvent(new Event("input"));[...document.querySelectorAll(".rw-audio-tool button")].find(b=>b.textContent==="Prepare WAV").click();return true');
+      await waitFor(()=>evaluate('const a=document.querySelector(".rw-audio-tool a");return !a.hidden&&a.href.startsWith("blob:")&&a.download==="rovor-trimmed.wav"&&document.querySelector(".rw-audio-tool").textContent.includes("844 bytes")'),'actual exact sample-range WAV export');
+      assert.equal(conceptSubmits,beforeConcept+1,'local WAV processing does not generate images');assert.equal(submits,0,'local WAV processing never starts inference');
+      assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'local WAV editor fits phone');
+      await evaluate('const raw=Uint8Array.from(atob("SUQzAwAAAAAAIlRTU0UAAAAOAAAATGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/80DEABRohnAXWBgAf+SgJjpjpjpDpFqbwO6CpC2ZhObYnOp1mbUgoam7ju5GIYfx/IxGKSw7gYGBiwfeIAQBDLh/o3cv4Y4Dfwxy/uDEQAmD+TBB2Az/d+XD4IBjSmxEUMIGAwIBAP/zQsQJFslynZ+aaAIAABgSYWk/cl4lkhFFhg0hBswEtAtMWyJrUgAT6MieiYiW/hbgWoFa/JEeo9TL/HMMMTR6j1/8yLxeMS6XUv/8vEkYl0umReLx3/KhIGhKEgaK1R9t5Lrrh+6Wq//zQMQJEsBWSH/eAADQBQADABBwMBsFAwVQEjA5CyMQsN42UySTEWDPKAlEijADAIV+xF2pXO7LVoF1RXkbtbv/Ff+vK//Z+/Yv/Z///e43oiqj/3rcFGMNKtFrSYRgCgAWakMNCBqk//NCxBkRIEokVOf0QHgTeyKitiynMV55DzOp6uj6NB9T/5VVZP9e2Xt2EKTjzDN6LrEUbnfV2vm1gNmEqY/et1npMj95NJhqAEwBsAWNc5IYQfGGhLNoTR2AjIhJNmo3fv66Gd+qu938//NAxDASAEog9Of0QFSd57Np2aR7G2r0MeOIewenMN/9Fj00m/1jqZYUZCWWFgDROMAFAADANgDc4hA3COeBw4qTNb6TT9cV3qrL2UUVHU4p6e7J6vZfv6uWunO5tLNZ2Ls2XYg/fdr/80LEQxFAThQA7/ZAimhhPx/dAz0x/mouckKAgAEwCsAyN2dNMThQQSGVJPLIrARZapbt9D/XyNVNPDoqyjsqQ3O9LCnq/Jbbupdwpc2tdXIu6GUKDL9fldZ8YEUExlzUhgEABGAVAHL/80DEWhFYShgi7/ZAbqYchHCA4cNK9eaQ21S7U7f+z7d6t/49nuqaNc1v0pqt4ruFqAHPN0bNnTd7f6+uzMXAARpZE1mioFTBBEsZU5KpTAJASPw9+8JuUjA07aGNj52/RV9dt/92j//zQsRvEWj6GCL+xGT2Df/9v9mr9rrH//6tan/kbAEeDACgAoGgEpgMgNGMggZgyoKiYQgFpGFoADhqXhSUYW2BqmCQAnxgYQD4YDoAeGAJgGZMAHKyiQAWsSWf//z//3f6/7f1f/bVEP/zQMSFDZhGLbQ/siSSSjjaEcCBjAVBYQiEEA4TBA1M+6A0uXTG8xMLEMwYLToQYCAmd0CJjkLiwsMFgaKV+h9JsnsuWk36Xuf+CpxEEHCNxaa3Lv/xPRfqYbBbkNW63//+ruUM3cCB//NCxKkTCFogAV8AACu/spnYl////7WIZZfDL9xiD61Nd1jZx//////fyihyhi9DRyye5WETSTfzgRC4EAiGnl//j0IQdJBMARGdBpIECUfM0TpFX5kidpmwLNC9xZItsrp6kExaZH6F//NAxLgk+aJoUZzIALKV2sRfmEQQIiKpaMjI+5pc99azabWtb9ZW+ytW1mzT3A0HfrOiUNKBpQNVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEfxPZAcgB2GAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU="),c=>c.charCodeAt(0)),dt=new DataTransfer();dt.items.add(new File([raw],"local-tone.mp3",{type:"audio/mpeg"}));const f=document.querySelector(".rw-audio-tool input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-audio-tool").textContent.includes("decoded MP3 to PCM16 WAV")'),'actual synthetic MP3 decoded locally');
+      await evaluate('[...document.querySelectorAll(".rw-audio-tool button")].find(b=>b.textContent==="Prepare WAV").click();return true');
+      await waitFor(()=>evaluate('const a=document.querySelector(".rw-audio-tool a");return !a.hidden&&a.href.startsWith("blob:")&&a.download==="rovor-trimmed.wav"'),'decoded MP3 selection exports real local WAV');
+      assert.equal(conceptSubmits,beforeConcept+1);assert.equal(submits,0,'MP3 decode is local, not model inference');
+
+      await evaluate('document.querySelector(".rw-audio-tool").open=false;return true');
+      await evaluate('document.querySelector(".rw-local-video").open=true;const raw=Uint8Array.from(atob("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJLEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggI17AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAf0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIvmGBxw3AYfOcgQAitZyDdW5kiIEAhoVWX1ZQOYOBASPjg4QF9eEA4JCwgUC6gTCagQJVsIRVuYEBElTDZ0B/c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43LjEwM3Nz2mPAi2PFiL5hgccNwGHzZ8ilRaOHRU5DT0RFUkSHmExhdmM2MS4xOS4xMDEgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnVAh+eBAKOugQAAgIJJg0IAA/AC9gA4JBwYSgAAMGAAABO///v9OAAR////+rHWf////kGIAKOTgQBkAIYAQJKcAFAAAAMgAABUcKOTgQDIAIYAQJKcAE7gAAMgAABUcKOTgQEsAIYAQJKcAFAAAAMgAABUcKOTgQGQAIYAQJKcAE1AAAMgAABUcBxTu2uRu4+zgQC3iveBAfGCAajwgQM="),c=>c.charCodeAt(0)),dt=new DataTransfer();dt.items.add(new File([raw],"local-video.webm",{type:"video/webm"}));const f=document.querySelector(".rw-local-video input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true');
+      await waitFor(()=>evaluate('const v=document.querySelector(".rw-local-video video");return !v.hidden&&v.videoWidth===64&&v.videoHeight===48'),'actual chosen video metadata');
+      await evaluate('const t=document.querySelector(".rw-local-video input[type=number]");t.value="0.2";[...document.querySelectorAll(".rw-local-video button")].find(b=>b.textContent==="Go to time").click();return true');
+      await waitFor(()=>evaluate('const v=document.querySelector(".rw-local-video video"),b=[...document.querySelectorAll(".rw-local-video button")].find(b=>b.textContent==="Capture frame");return !v.seeking&&v.readyState>=2&&!b.disabled&&Math.abs(v.currentTime-.2)<.05'),'local video seek completed');
+      await evaluate('[...document.querySelectorAll(".rw-local-video button")].find(b=>b.textContent==="Capture frame").click();return true');
+      await waitFor(()=>evaluate('const a=document.querySelector(".rw-local-video a");return !a.hidden&&a.href.startsWith("blob:")&&a.download.endsWith(".png")'),'actual locally encoded video frame PNG');
+      assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-local-video a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===64&&i.naturalHeight===48})()'));
+      assert.equal(conceptSubmits,beforeConcept+1);assert.equal(submits,0,'video frame capture never calls a provider');
+      await evaluate('document.querySelector(".rw-local-video").open=false;return true');
+
+    }
+
+
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'concept studio overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'concept studio touch targets '+width);
     await evaluate('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));return true');
@@ -991,6 +1113,17 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'),'owner actual website inspection UI');
     await waitFor(()=>websiteInspections===beforeWebsite+1,'new website inspection request received');
     assert.equal(websiteInspections,beforeWebsite+1);
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-website-navigation").hidden'),'actual navigation receipt shown');
+    await evaluate('document.querySelector(".rw-website-navigation").open=true;return true');
+    assert(await evaluate('const d=document.querySelector(".rw-website-navigation");return d.textContent.includes("not a link-health check")&&[...d.querySelectorAll("a")].map(a=>a.href).join(",")==="https://rovordigital.com/services,https://rovordigital.com/about"'));
+    const beforeChecks=websiteLinkChecks;
+    await evaluate('const p=document.querySelector(".rw-website-link-check select");p.value="/services";p.dispatchEvent(new Event("change"));return true');
+    assert.equal(websiteLinkChecks,beforeChecks,'choosing a path does not check it');
+    await evaluate('document.querySelector(".rw-website-link-check button").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-website-link-check [role=status]").textContent.includes("HTTP 302 · Redirect observed")'),'explicit HEAD receipt shown');
+    assert.equal(websiteLinkChecks,beforeChecks+1);assert.equal(submits,0,'website link check does not start inference');
+    await evaluate('document.querySelector(".rw-website-navigation").open=false;return true');
+
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'new website inspection complete');
     const beforeAudit=discoveryAudits;
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Audit search discovery").disabled'),'search discovery readback loaded');
@@ -1237,6 +1370,14 @@ async function main(){
   await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'exact CSS source preview');
   assert.equal(editQueues,0);assert.equal(submits,4);assert(await evaluate('return document.querySelector("#rvc .rvc-edit-start").disabled'));
+  await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'),'edit dialog closes without starting a job');
+  await evaluate('document.querySelector("#rvc .rvc-edit-hud").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'reopen unsent HUD change');
+  assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-source").hidden&&document.querySelector("#rvc .rvc-edit-start").disabled&&!document.querySelector("#rvc-edit-consent").checked'));
+  assert.equal(editQueues,0,'reopening an unsent change cannot reuse approval or queue work');
+  await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'fresh source before restored edit');
   await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-start").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Assignment queued")'),'browser edit assignment receipt');
   assert.equal(editQueues,1);assert.equal(submits,4);assert.deepEqual(editPayload,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,brief:'Increase mobile header text size.',confirm:'authorize_public_hud_css_draft'});

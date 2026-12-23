@@ -1,7 +1,12 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,showCount} from './mission-atlas.mjs';
+import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount} from './mission-atlas.mjs';
+import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
+import {mountWorkforceJobInspector} from './workforce-job-detail.mjs';
+import {mountLocalMediaTools} from './studio-image.mjs';
+import {mountProjectDocumentLinks} from './project-documents.mjs';
+import {mountProjectMilestones,validMilestoneDate} from './project-milestones.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -273,7 +278,7 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
   {id:'workforce',name:'Employees & scheduling',group:'management',state:ledger?'ledger_observed':'unverified',detail:ledger?(ledger.enabled?'Dispatch enabled; provider and approval gates apply.':'STOP active. New claims prevented.'):'No current ledger evidence.',action:'workforce'},
   {id:'drive',name:'Private Files',group:'management',state:'tool_installed',detail:'Search saved outputs and open original verified files; external storage is separate.',action:'files'},
   {id:'google',name:'Google / mail / calendar',group:'management',state:'unverified',detail:'Persistent company authorization and scoped tool execution are not verified.',action:null},
-  {id:'creative',name:'Creative Studio',group:'management',state:'tool_installed',detail:'Free public-prompt concept images and saved originals; video/audio/3D remain unconnected.',action:'creative'},
+  {id:'creative',name:'Creative Studio',group:'management',state:'tool_installed',detail:'Free concept images, local photo/audio/video tools; cloud media rendering unconnected.',action:'creative'},
   {id:'website',name:'Web Studio',group:'management',state:'tool_installed',detail:'Live read-only website inspection is available. Direct publishing is not verified.',action:'website'},
   {id:'intelligence',name:'Intelligence',group:'developer',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:catalog?catalog.reported+'/9 providers with saved usage reports; not free-route proof.':'Awaiting hosted usage evidence.',action:'network'},
   {id:'gateway',name:'Cloud gateway',group:'developer',state:ledger?.contact==='fresh'?'contact_observed':'unverified',detail:'Private hosted contact is not a successful inference receipt.',action:'gateway'},
@@ -446,7 +451,7 @@ export function projectIndex(data,now=Date.now()){
 }
 function projectDetails(p){
  return projectSummary(p)&&projectText(p.objective,1200)&&p.objective.trim()&&projectText(p.next_action,400)&&
- Array.isArray(p.milestones)&&p.milestones.length<=8&&p.milestones.every(m=>projectText(m?.title,180)&&m.title.trim()&&typeof m.done==='boolean')&&
+ Array.isArray(p.milestones)&&p.milestones.length<=8&&p.milestones.every(m=>projectText(m?.title,180)&&m.title.trim()&&typeof m.done==='boolean'&&(!Object.hasOwn(m,'due_date')||validMilestoneDate(m.due_date)))&&
  (p.artifact===null||(p.artifact&&typeof p.artifact.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(p.artifact.id)&&typeof p.artifact.sha256==='string'&&/^[a-f0-9]{64}$/.test(p.artifact.sha256)));
 }
 export function projectAssignments(rows,now=Date.now()){
@@ -473,6 +478,17 @@ function assignmentStatus(x){
 }
 const CONCEPT_STATUS={running:'In progress',saved:'Saved',failed:'Failed',uncertain:'Unconfirmed'};
 const CONCEPT_ASPECT={square:'Square',landscape:'Landscape',portrait:'Portrait'};
+const CONCEPT_EXPORT_FRAMES=Object.freeze({square:[1080,1080],portrait:[1080,1920],landscape:[1920,1080]});
+// Fit, never crop: the original picture and its watermark remain visible.
+// Output pixels are not newly AI-generated detail.
+export function conceptExportGeometry(width,height,frame){
+ if(!Number.isSafeInteger(width)||width<32||width>768||!Number.isSafeInteger(height)||height<32||height>768||
+    typeof frame!=='string'||!Object.hasOwn(CONCEPT_EXPORT_FRAMES,frame))return null;
+ const [outWidth,outHeight]=CONCEPT_EXPORT_FRAMES[frame],scale=Math.min(outWidth/width,outHeight/height);
+ const drawWidth=Math.min(outWidth,Math.round(width*scale)),drawHeight=Math.min(outHeight,Math.round(height*scale));
+ return {width:outWidth,height:outHeight,drawWidth,drawHeight,x:Math.floor((outWidth-drawWidth)/2),y:Math.floor((outHeight-drawHeight)/2)};
+}
+
 function conceptItem(x,now){
  if(!x||!projectId(x.id)||typeof x.prompt!=='string'||x.prompt.length<8||x.prompt.length>480||
   !Object.hasOwn(CONCEPT_ASPECT,x.aspect)||!Object.hasOwn(CONCEPT_STATUS,x.state)||!observedTime(x.started_at,now)||
@@ -538,7 +554,26 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items,batchLimit};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
+// A lost queue acknowledgement is not permission to send the request again.
+// Only a fresh durable ledger with the exact immutable assignment identity can
+// confirm an existing record. A limited recent list cannot prove absence.
+export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.now()){
+ const timeline=workforceTimeline(doc,now);
+ if(!timeline||!Number.isSafeInteger(submittedAt)||timeline.observedAt<submittedAt-5000||
+    now-timeline.observedAt>60000||!Array.isArray(selected)||selected.length<1||selected.length>3||
+    new Set(selected.map(x=>x?.job_id)).size!==selected.length)return null;
+ const matches=[];
+ for(const item of selected){
+  if(!item||!/^gc-[a-f0-9]{48}$/.test(item.job_id||'')||!/^[a-f0-9]{40}$/.test(item.source_commit||'')||
+     !/^[a-f0-9]{64}$/.test(item.packet_sha256||''))return null;
+  const row=doc.items.find(x=>x.id===item.job_id&&x.task_id===item.task_id&&x.employee===item.employee&&
+    x.kind===item.kind&&x.title===item.title&&x.source_commit===item.source_commit);
+  if(row)matches.push({id:row.id,state:row.state});
+ }
+ return matches;
+}
+
+export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -699,11 +734,32 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  for(const [,m] of engMetrics)engineeringRows.append(m.root);
  engineering.append(engineeringRows,button(doc,'Open engineering tasks →',()=>openNative('tasks')));
  const network=views.get('network'),allowancePanel=group(doc,'ACCOUNT CAPACITY','Verified usage','Only recent and consistent provider-reported allowances. No estimates or blank gauges.'),
- allowanceRows=make(doc,'div','rw-measured-list'),allowanceMeta=make(doc,'p','rw-source','No current hosted allowance.'),
- accountSource=linked(doc,'OpenRouter account reading','https://rovor-private-hud.mm98z652cq.chatgpt.site','rw-button');
- let measuredSignature=null;
- accountSource.rel='noreferrer';allowancePanel.append(allowanceRows,allowanceMeta,accountSource,make(doc,'small','rw-source','The separate private account report is not proof of hosted route access.'));
+ allowanceRows=make(doc,'div','rw-measured-list'),allowanceMeta=make(doc,'p','rw-source','No current hosted allowance.');
+ const directAllowanceRows=make(doc,'div','rw-measured-list rw-direct-allowance');directAllowanceRows.hidden=true;
+ let measuredSignature=null,directDoc=null,directCtl=null,directTimer=null,hostedOpenRouterRead=false;
+ allowancePanel.append(allowanceRows,directAllowanceRows,allowanceMeta);
  network.append(allowancePanel);
+ function paintDirectAllowance(){
+  win.clearTimeout(directTimer);directTimer=null;
+  const q=directOpenRouterAllowance(directDoc,now());directAllowanceRows.replaceChildren();directAllowanceRows.hidden=!q||hostedOpenRouterRead;
+  if(q&&!hostedOpenRouterRead){
+   const tile=make(doc,'article','rw-measured'),value=make(doc,'strong','rw-measured-value',q.left.toLocaleString()+' / '+q.total.toLocaleString()+' free requests left');
+   const meter=make(doc,'meter','rw-direct-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label','OpenRouter direct account free requests remaining');
+   tile.append(make(doc,'h3','','OpenRouter · direct account'),value,meter,make(doc,'small','rw-source',q.used+' used · Reset '+time(q.reset)+' · Read '+time(q.observedAt)+' · Separate account reading; not proof of hosted model access.'));
+   directAllowanceRows.append(tile);
+   directTimer=win.setTimeout(()=>paintDirectAllowance(),Math.max(100,Math.min(q.reset,q.observedAt+900001)-now()));
+  }
+ }
+ function clearDirectAllowance(){directCtl?.abort();directCtl=null;win.clearTimeout(directTimer);directTimer=null;directDoc=null;directAllowanceRows.hidden=true;directAllowanceRows.replaceChildren();}
+ async function loadDirectAllowance(force=false){
+  if(destroyed||current!=='network'||typeof readDirectCatalog!=='function'||directCtl&&!force)return;
+  if(force)directCtl?.abort();
+  const ctl=new AbortController();directCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
+  try{const report=await readDirectCatalog(ctl.signal);if(!destroyed&&directCtl===ctl&&current==='network'){directDoc=report;paintDirectAllowance();}}
+  catch{if(!destroyed&&directCtl===ctl&&current==='network'){directDoc=null;paintDirectAllowance();}}
+  finally{win.clearTimeout(timer);if(directCtl===ctl)directCtl=null;}
+ }
+
  const atlasLayout=make(doc,'div','rw-atlas-layout'),atlasRoot=make(doc,'section','rw-card rw-atlas'),inspector=make(doc,'aside','rw-card rw-inspector');
  const networkSummary=make(doc,'div','rw-net-summary'),networkCalls=metric(doc,'Logged calls'),networkSuccess=metric(doc,'Logged successes'),networkCoverage=metric(doc,'Reported providers');
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
@@ -729,7 +785,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    // A simultaneous automatic read may be newer; never overwrite it with
    // a dated acknowledgement. The actual report timestamp must confirm.
    if(report?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(report.observed_at)||report.observed_at<r.observed_at||report.observed_at>now()+60000)throw Error('hosted_reading_unconfirmed');
-   const rendered=updateUsage(report);
+   const rendered=updateUsage(report);void loadDirectAllowance(true);
    if(rendered?.observedAt!==report.observed_at)throw Error('hosted_reading_unconfirmed');
    usageRefreshStatus.textContent=(r.state==='reused'&&report.observed_at===r.observed_at?'Recent reading reused':'Provider readings updated')+' · '+time(report.observed_at)+'. No inference.';
   }catch(e){if(!destroyed&&usageRefreshCtl===ctl&&current==='network')usageRefreshStatus.textContent=e?.message==='owner_access_required'?'Existing owner access is required to refresh. Saved readings remain available.':'Could not confirm a fresh reading. Saved readings remain available.';}
@@ -870,7 +926,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
  const ai=views.get('ai'),aiShell=make(doc,'div','rw-ai-shell'),aiMount=make(doc,'div','rw-ai-mount');
  const aiResources=make(doc,'div','rw-ai-resources');
- aiResources.append(button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),linked(doc,'Provider usage','/usage?view=cloud'));
+ aiResources.append(button(doc,'Assign employee jobs',()=>openAssignment()),button(doc,'Projects & shared plan',()=>navigate('projects')),
+  button(doc,'Private Files',()=>navigate('files')),button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),button(doc,'Provider controls',()=>navigate('network')));
+
  const aiFallback=make(doc,'div','rw-ai-fallback'),aiFallbackCopy=make(doc,'div','');
  aiFallbackCopy.append(make(doc,'h2','','Ask ROVOR'),make(doc,'p','rw-muted','The conversation workspace is unavailable.'));
  aiFallback.append(aiFallbackCopy,button(doc,'Open existing composer',()=>openAsk(),'rw-button rw-primary'));
@@ -928,7 +986,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    move(source,sourceLabel);
   }
   const provider=q('.rvc-provider-inspect');if(provider){provider.open=false;move(provider,advanced);}
-  move(q('.rvc-review-link'),advanced);move(q('.rvc-routing-note'),advanced);move(aiResources,advanced);
+  const reviewLink=q('.rvc-review-link');move(reviewLink,advanced);
+  if(reviewLink){const inWorkspace=event=>{
+   if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
+   if(openWorkforceInbox())event.preventDefault();
+  };reviewLink.addEventListener('click',inWorkspace);restores.push(()=>reviewLink.removeEventListener('click',inWorkspace));}
+  move(q('.rvc-routing-note'),advanced);move(aiResources,advanced);
   advanced.open=false;
   panel.dataset.sideOpen='false';
   const oldInert=sidebar.inert;
@@ -974,16 +1037,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   for(const [value,name] of Object.entries(entries)){const o=make(doc,'option','',name);o.value=value;input.append(o);}wrap.append(input);projectFields.append(wrap);return input;
  }
  const projectPriority=projectSelect('Priority',PROJECT_PRIORITIES),projectStage=projectSelect('Stage',PROJECT_STAGES);
- const milestonesBox=make(doc,'div','rw-project-milestones'),milestonesList=make(doc,'div','rw-project-milestone-list'),milestoneAdd=button(doc,'Add milestone',()=>{addMilestone('',false);projectDirty=true;});
- milestonesBox.append(make(doc,'h3','','Milestones'),milestonesList,milestoneAdd);
  let projectCurrent=null,projectDirty=false,projectBusy=false,projectRead=null,projectArtifactRead=null,projectRequest=null;
- function addMilestone(title,done){
-  if(milestonesList.children.length>=8)return;
-  const row=make(doc,'div','rw-project-milestone'),check=make(doc,'input');check.type='checkbox';check.checked=done;check.setAttribute('aria-label','Milestone done');
-  const name=make(doc,'input','rw-project-input');name.value=title;name.required=true;name.maxLength=180;name.setAttribute('aria-label','Milestone name');
-  const remove=button(doc,'Remove',()=>{row.remove();milestoneAdd.disabled=false;projectDirty=true;});
-  row.append(check,name,remove);milestonesList.append(row);milestoneAdd.disabled=milestonesList.children.length>=8;
- }
+ const milestones=mountProjectMilestones({doc,make,button,now,dirty:()=>{projectDirty=true;}});
+ const {box:milestonesBox,list:milestonesList,add:milestoneAdd}=milestones;
  let artifactDisplay=null;
  const artifactLabel=make(doc,'p','rw-source','No saved deliverable linked.'),artifactPicker=make(doc,'select','rw-project-input');artifactPicker.setAttribute('aria-label','Choose saved deliverable');
  artifactPicker.hidden=true;
@@ -1239,13 +1295,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy||knowledgeBusy)return;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before reopening the project.';return;}if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
- projectEdit.append(projectEditorTitle,projectForm,assignmentsBox,knowledgeBox,reportBox);projectEdit.hidden=true;
+ const docLinks=mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerDocuments,canWrite:()=>!projectDirty&&!projectBusy&&!assignmentBusy&&!knowledgeDirty&&!knowledgeBusy&&!reportBusy});
+ projectEdit.append(projectEditorTitle,projectForm,assignmentsBox,knowledgeBox,reportBox,docLinks.box);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
   projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
   projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectStage.disabled=p.revision===0;projectPriority.value=p.priority;
-  milestonesList.replaceChildren();milestoneAdd.disabled=false;for(const m of p.milestones)addMilestone(m.title,m.done);
+  milestones.load(p.milestones);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
   projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
   assignmentCtl?.abort();assignmentCtl=null;assignmentPicker.hidden=true;assignmentQuery.value='';
@@ -1255,9 +1312,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   knowledgeCtl?.abort();knowledgeCtl=null;knowledgeForm.hidden=true;knowledgeCurrent=null;knowledgeDirty=false;knowledgeDeleteArmed=false;
   knowledgeBox.hidden=!p.revision;knowledgeNotice.textContent='';handoffDownload.href='/api/hud/projects/handoff?'+new URLSearchParams({id:p.id});paintKnowledge(notes);
   reportCtl?.abort();reportCtl=null;reportRows.replaceChildren();reportLinks=[];reportCandidates=[];reportPicker.hidden=true;reportNotice.textContent='';reportBox.hidden=!p.revision;if(p.revision)void loadReportLinks();
-  projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
+  void docLinks.load(p);projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
  }
- function canSwitch(){if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy)return false;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the knowledge note before switching projects.';return false;}if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
+ function canSwitch(){if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy||docLinks.isBusy())return false;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the knowledge note before switching projects.';return false;}if(projectDirty){projectNotice.textContent='Save or discard your unsaved edits before opening another project.';return false;}return true;}
  function newProject(){
   if(!canSwitch())return;projectRead?.abort();projectRead=null;
   renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
@@ -1299,14 +1356,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   event.preventDefault();if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy||!projectCurrent||typeof saveProject!=='function')return;
   if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before saving the project.';return;}
   const data={id:projectCurrent.id,base_revision:projectCurrent.revision,title:projectTitle.value.trim(),objective:projectObjective.value.trim(),next_action:projectNext.value.trim(),priority:projectPriority.value,stage:projectStage.value,
-   milestones:[...milestonesList.children].map(row=>({title:row.querySelector('input[type=text],input:not([type])').value.trim(),done:row.querySelector('input[type=checkbox]').checked})),artifact:projectCurrent.artifact};
+   milestones:milestones.read(),artifact:projectCurrent.artifact};
   const signature=JSON.stringify(data);
   if(projectRequest?.signature!==signature)projectRequest={signature,id:win.crypto.randomUUID()};
   projectBusy=true;const controls=[...projectForm.elements].map(x=>[x,x.disabled]);for(const [x] of controls)x.disabled=true;
   projectNotice.textContent='Saving private project revision…';const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
    const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
-   if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1)throw Error('save_unconfirmed');
+   if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1||JSON.stringify(r.project.milestones)!==JSON.stringify(data.milestones))throw Error('save_unconfirmed');
    const rows=projectAssignments(r.assignments,now()),notes=projectKnowledge(r.knowledge,now());if(!rows||!notes)throw Error('save_unconfirmed');
    if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}],rows,notes);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
   }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='owner_access_required'?'Sign in with your existing owner access to save projects.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
@@ -1429,7 +1486,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const fileNav=make(doc,'div','rw-actions'),previousFilePage=button(doc,'Previous',()=>{if(fileStack.length>1){fileStack.pop();void loadFiles();}}),nextFilePage=button(doc,'Next',()=>{if(filePage?.next){fileStack.push(filePage.next);void loadFiles();}}),refreshFiles=button(doc,'Refresh',()=>{fileStack=[null];void loadFiles();});
  fileNav.append(previousFilePage,nextFilePage,refreshFiles);previousFilePage.disabled=true;nextFilePage.disabled=true;
  const preview=group(doc,'ORIGINAL TEXT','Preview'),previewName=make(doc,'p','rw-source'),previewBody=make(doc,'pre','rw-file-preview'),previewClose=button(doc,'Close preview',()=>closePreview(true));
- previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewClose);preview.hidden=true;
+ const previewCopy=button(doc,'Edit private copy',()=>{if(!previewCopy.disabled&&ownerReady&&ownerCapacity&&preparePrivateTextFromChat(previewBody.textContent,'deliverable',previewCopy.dataset.job))ownerCreate.scrollIntoView({block:'nearest'});else previewName.textContent='Finish your current document or refresh private storage.';},'rw-button rw-primary');previewCopy.disabled=true;
+ previewBody.setAttribute('tabindex','0');preview.append(previewName,previewBody,previewCopy,previewClose);preview.hidden=true;
  filePanel.append(fileSearch,fileMeta,fileRows,fileNav,preview);
  const storage=group(doc,'CLOUD STORAGE','External file storage','These records are stored in the private ROVOR ledger. Drive and TeraBox storage are not verified; no storage capacity is reported.');
  storage.append(button(doc,'Open saved image library',()=>navigate('creative')));files.append(filePanel,storage);
@@ -1487,16 +1545,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const docId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
  const docName=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
  const validDoc=x=>x&&docId.test(x.id)&&docName.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&/^[a-f0-9]{64}$/.test(x.sha256)&&Number.isSafeInteger(x.created_at)&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
- function preparePrivateTextFromChat(text,kind='response'){
+ function preparePrivateTextFromChat(text,kind='response',job=''){
   // User selected one completed response. Stage it in the existing private
   // document composer, but do not save or send anything automatically.
   if(typeof text!=='string'||!text.length||new TextEncoder().encode(text).length>16384||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
     ownerMutation||ownerTitle.value||ownerText.value)return false;
   const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
-  ownerTitle.value='rovor-'+(kind==='conversation'?'conversation':'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
-  ownerCreate.open=true;navigate('files');ownerFormState();
-  ownerNotice.textContent=(kind==='conversation'?'Conversation':'Response')+' ready to save. Nothing has been uploaded or shared.';
+  ownerTitle.value='rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):kind==='conversation'?'conversation':'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
+  ownerCreate.open=true;if(current!=='files')navigate('files');ownerFormState();
+  ownerNotice.textContent=(kind==='deliverable'?'Employee result':kind==='conversation'?'Conversation':'Response')+' ready to edit and save as a separate document. Original unchanged.';
   return true;
  }
  function ownerFormState(){
@@ -1604,7 +1662,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  let fileStack=[null],filePage=null,fileController=null,previewController=null,fileTimer=null,previewTrigger=null;
  function closePreview(focus=false){
-  previewController?.abort();previewController=null;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
+  previewController?.abort();previewController=null;previewCopy.disabled=true;delete previewCopy.dataset.job;preview.hidden=true;previewBody.textContent='';previewName.textContent='';
   if(focus&&previewTrigger?.isConnected)previewTrigger.focus({preventScroll:true});
   previewTrigger=null;
  }
@@ -1615,7 +1673,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const timer=win.setTimeout(()=>controller.abort(),10000);
   try{
    const text=await readArtifact(file.href,file.digest,controller.signal);
-   if(previewController===controller&&!destroyed){previewBody.textContent=text;previewBody.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});}
+   if(previewController===controller&&!destroyed){previewBody.textContent=text;previewCopy.dataset.job=file.id;previewCopy.disabled=new TextEncoder().encode(text).length>16384||!text.length;previewBody.focus({preventScroll:true});preview.scrollIntoView({block:'nearest'});}
   }catch{if(previewController===controller&&!destroyed)previewBody.textContent='The saved original could not be verified. Try again from the file list.';}
   finally{win.clearTimeout(timer);}
  }
@@ -1666,6 +1724,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  workerJobs.append(employeeSelect,roleAssign,workerRows);work.append(workerJobs);
  employeeSelect.addEventListener('change',()=>updateTimeline());
  
+ const jobInspector=mountWorkforceJobInspector({doc,win,root,make,button,linked,readWorkforce,now,validateTimeline:workforceTimeline,isDestroyed:()=>destroyed,openResult:openNativeResult});
  function paintJobList(target,rows,empty){
   const signature=JSON.stringify(rows??null)+empty;
   if(paintedJobLists.get(target)===signature)return;
@@ -1673,9 +1732,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const active=doc.activeElement,focusedId=target.contains(active)?active?.closest?.('[data-job-id]')?.dataset.jobId:null;
   const children=(rows||[]).map(j=>{
    const link=linked(doc,'','/workforce-review.html#job-'+j.id,'rw-job-row');link.dataset.jobId=j.id;
-   if((j.saved||j.queueCancellable)&&typeof readWorkforceDraft==='function')link.addEventListener('click',event=>{
+   link.addEventListener('click',event=>{
     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
-    event.preventDefault();void openNativeResult(j,link);
+    if((j.saved||j.queueCancellable)&&typeof readWorkforceDraft==='function'){event.preventDefault();void openNativeResult(j,link);}
+    else if(typeof readWorkforce==='function'&&jobInspector.open(j,link))event.preventDefault();
    });
    const desc=make(doc,'div','rw-job-desc'),header=make(doc,'strong','',j.title);
    desc.append(header,make(doc,'small','',j.employee+' · '+time(j.at)));
@@ -1795,16 +1855,71 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const conceptTitle=make(doc,'strong','','Saved preview'),conceptImage=make(doc,'img','rw-concept-image');conceptImage.alt='Generated concept';conceptImage.hidden=true;
  const conceptEmpty=make(doc,'p','rw-muted','Select a saved image or create a new concept.'),conceptInfo=make(doc,'p','rw-source');
  const conceptDownload=linked(doc,'Download original','#','rw-button rw-primary');conceptDownload.download='';conceptDownload.hidden=true;
+ const conceptExport=make(doc,'details','rw-concept-export'),exportSummary=make(doc,'summary','','Resize & export copy');
+ conceptExport.hidden=true;
+ const exportLabel=make(doc,'label','rw-project-field','Output size'),exportFrame=make(doc,'select','rw-project-input');
+ exportFrame.setAttribute('aria-label','Concept export size');
+ for(const [id,label] of [['square','Square · 1080 × 1080'],['portrait','Story / vertical · 1080 × 1920'],['landscape','Landscape · 1920 × 1080']]){
+  const option=make(doc,'option','',label);option.value=id;exportFrame.append(option);
+ }
+ exportLabel.append(exportFrame);
+ const exportCanvas=make(doc,'canvas','rw-concept-export-preview');exportCanvas.hidden=true;exportCanvas.setAttribute('role','img');
+ exportCanvas.style.cssText='max-width:100%;max-height:260px;width:auto;height:auto;object-fit:contain';
+ const exportStatus=make(doc,'p','rw-source');exportStatus.setAttribute('role','status');
+ const exportButton=button(doc,'Prepare PNG',()=>prepareConceptExport(),'rw-button rw-primary');exportButton.disabled=true;
+ const exportDownload=linked(doc,'Download PNG','#','rw-button');exportDownload.download='';exportDownload.hidden=true;
+ conceptExport.append(exportSummary,make(doc,'p','rw-muted','A private browser-only copy. Fits the entire original with a neutral background; preserves the watermark. No new image detail or provider request.'),exportLabel,exportCanvas,exportStatus,exportButton,exportDownload);
+
  conceptForm.append(promptLabel,aspectRow,consent,conceptAvailability,conceptSend,conceptNotice);
- conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptDownload);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
+ conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptDownload,conceptExport);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
  const conceptGallery=group(doc,'PRIVATE IMAGE LIBRARY','Saved concepts & attempts','Preview and download stored originals. A cached image is not a new generation; failures are not saved as artwork.');
  const conceptRows=make(doc,'div','rw-project-rows'),conceptMeta=make(doc,'p','rw-source');conceptMeta.setAttribute('role','status');
  const conceptNav=make(doc,'div','rw-actions'),conceptPrev=button(doc,'Previous',()=>{if(conceptStack.length>1){conceptStack.pop();void loadConcepts();}}),conceptNext=button(doc,'Next',()=>{if(conceptDoc?.next){conceptStack.push(conceptDoc.next);void loadConcepts();}}),conceptRefresh=button(doc,'Refresh',()=>{conceptStack=[null];void loadConcepts();});
  conceptNav.append(conceptPrev,conceptNext,conceptRefresh);conceptGallery.append(conceptMeta,conceptRows,conceptNav);creative.append(concept,conceptGallery);
  let conceptDoc=null,conceptBusy=false,conceptCtl=null,conceptImageCtl=null,conceptObjectUrl=null,conceptTimer=null,conceptStack=[null],conceptRequest=null,selectedConcept=null;
  const conceptPath=x=>'/api/hud/tools/concept-image/'+x.id+'/'+x.sha256;
+ let exportUrl=null,exportEpoch=0,exportItem=null,exportBusy=false;
+ function clearExportCopy(){
+  exportEpoch++;exportBusy=false;
+  if(exportUrl){win.URL.revokeObjectURL(exportUrl);exportUrl=null;}
+  exportDownload.hidden=true;exportDownload.href='#';exportDownload.download='';
+ }
+ function clearConceptExport(){
+  clearExportCopy();exportItem=null;conceptExport.open=false;conceptExport.hidden=true;
+  exportCanvas.width=exportCanvas.height=1;exportCanvas.hidden=true;exportButton.disabled=true;exportStatus.textContent='';
+ }
+ function renderConceptExport(){
+  clearExportCopy();exportCanvas.hidden=true;exportButton.disabled=true;
+  if(!conceptExport.open||!exportItem||conceptImage.hidden)return;
+  const g=conceptExportGeometry(exportItem.width,exportItem.height,exportFrame.value);
+  if(!g)return;
+  try{
+   exportCanvas.width=g.width;exportCanvas.height=g.height;
+   const ctx=exportCanvas.getContext('2d');if(!ctx)throw Error('canvas unavailable');
+   ctx.fillStyle='#101820';ctx.fillRect(0,0,g.width,g.height);
+   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+   ctx.drawImage(conceptImage,g.x,g.y,g.drawWidth,g.drawHeight);
+   exportCanvas.setAttribute('aria-label','Export preview, '+g.width+' by '+g.height+' pixels, entire original visible');
+   exportCanvas.hidden=false;exportButton.disabled=false;exportStatus.textContent=g.width+' × '+g.height+' PNG · original fully visible.';
+  }catch{exportStatus.textContent='This browser could not prepare an image preview. The original download remains available.';}
+ }
+ function prepareConceptExport(){
+  if(exportBusy||exportButton.disabled||!exportItem||exportCanvas.hidden)return;
+  clearExportCopy();const epoch=exportEpoch,item=exportItem,frame=exportFrame.value;
+  exportBusy=true;exportButton.disabled=true;exportStatus.textContent='Preparing PNG locally…';
+  try{exportCanvas.toBlob(blob=>{
+   if(destroyed||exportEpoch!==epoch||exportItem!==item||exportFrame.value!==frame)return;
+   exportBusy=false;exportButton.disabled=false;
+   if(!blob||blob.type!=='image/png'||blob.size<=0||blob.size>16*1024*1024){exportStatus.textContent='PNG conversion unavailable. Use the verified original download.';return;}
+   exportUrl=win.URL.createObjectURL(blob);exportDownload.href=exportUrl;exportDownload.download='rovor-concept-'+frame+'.png';exportDownload.hidden=false;
+   exportStatus.textContent='PNG ready · '+exportCanvas.width+' × '+exportCanvas.height+' · '+blob.size.toLocaleString()+' bytes. Original unchanged.';
+  },'image/png');}catch{exportBusy=false;exportButton.disabled=false;exportStatus.textContent='PNG conversion unavailable. Use the verified original download.';}
+ }
+ exportFrame.addEventListener('change',renderConceptExport);
+ conceptExport.addEventListener('toggle',()=>{if(conceptExport.open)renderConceptExport();else{clearExportCopy();exportCanvas.width=exportCanvas.height=1;exportCanvas.hidden=true;exportButton.disabled=true;}});
+
  function clearConceptPreview(){
-  conceptImageCtl?.abort();conceptImageCtl=null;
+  clearConceptExport();conceptImageCtl?.abort();conceptImageCtl=null;
   if(conceptObjectUrl){win.URL.revokeObjectURL(conceptObjectUrl);conceptObjectUrl=null;}
   conceptImage.hidden=true;conceptImage.removeAttribute('src');conceptDownload.hidden=true;conceptInfo.textContent='';conceptEmpty.hidden=false;
  }
@@ -1819,7 +1934,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(conceptImage.naturalWidth!==item.width||conceptImage.naturalHeight!==item.height)throw Error('image size mismatch');
    conceptImage.hidden=false;conceptEmpty.hidden=true;conceptImage.alt=item.prompt;
    conceptInfo.textContent=item.width+' × '+item.height+' · '+item.bytes.toLocaleString()+' bytes · '+(item.cache==='MISS'?'Provider recorded fresh generation':'Retrieved from provider cache')+' · watermark retained';
-   conceptDownload.href=conceptPath(item);conceptDownload.hidden=false;
+   conceptDownload.href=conceptPath(item);conceptDownload.hidden=false;exportItem=item;conceptExport.hidden=false;
   }catch{if(conceptImageCtl===ctl&&!destroyed){clearConceptPreview();conceptEmpty.textContent='The image could not be verified. Try reopening it.';}}
   finally{win.clearTimeout(timer);}
  }
@@ -1868,9 +1983,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch(err){if(!destroyed)conceptNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed to generate.':err?.message==='concept_hold_or_limit'?'A local safety limit or wait period is active.':err?.message==='stopped'?'STOP blocked this request.':err?.message==='invalid_or_sensitive_public_prompt'?'Use a public description with no credentials or personal details.':'Request outcome unconfirmed. No automatic retry; refresh the library.';}
   finally{win.clearTimeout(timer);conceptBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;conceptDoc=null;conceptControl();conceptStack=[null];void loadConcepts();}
  });
+ const mediaTools=mountLocalMediaTools({doc,win,creative,group,make,button,linked,isActive:()=>current==='creative',isDestroyed:()=>destroyed});
  const creativeTools=group(doc,'OTHER MEDIA','Video, audio and rendering','These still require verified cloud tools. No paid providers or simulated generation.');
  const toolRows=make(doc,'div','rw-tool-list');
- for(const [label,detail] of [['Video Studio','Generation, FFmpeg editing and exports'],['Audio Studio','Voice and audio production'],['3D & Render','Cloud Blender and render jobs']]){
+ for(const [label,detail] of [['Video Studio','Generation, FFmpeg editing and exports'],['Cloud audio automation','Voice and unattended audio production'],['3D & Render','Cloud Blender and render jobs']]){
   const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'span','',detail),make(doc,'small','','Not connected'));toolRows.append(row);
  }
  creativeTools.append(toolRows);creative.append(creativeTools);
@@ -1878,12 +1994,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const website=views.get('website'),webTools=group(doc,'SOURCE & REVIEW','Website changes','Prepare scoped changes for review; production publishing remains unverified.');
  const websiteTool=group(doc,'CLOUD WEB TOOL','Inspect public website','Read the ROVOR Digital home page from the cloud. No model call, no publishing, no Mac required.');
  const websiteState=make(doc,'p','rw-source','No saved inspection loaded.'),websiteFacts=make(doc,'div','rw-tool-list');
+ const websiteNavigation=make(doc,'details','rw-website-navigation');websiteNavigation.hidden=true;
+ const websiteLink=mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,checkWebsiteLink,now,isActive:()=>current==='website',isDestroyed:()=>destroyed});
  websiteState.setAttribute('role','status');
  let websitePrompt=null,discoveryPrompt=null;
  const askWebsite=button(doc,'Ask AI about this inspection',()=>openPublicContext(websitePrompt,'website'),'rw-button');
  const askDiscovery=button(doc,'Ask AI about these results',()=>openPublicContext(discoveryPrompt,'search-discovery'),'rw-button');
  askWebsite.hidden=askDiscovery.hidden=true;
  function renderWebsiteReceipt(doc){
+  websiteNavigation.hidden=true;websiteNavigation.replaceChildren();websiteLink.setPaths([]);
   websitePrompt=publicWebsitePrompt('website',doc,now());askWebsite.hidden=!websitePrompt||typeof stageChatContext!=='function';
   const receipt=doc?.source==='rovor_website_receipts'?doc.receipt:null;
   const r=receipt?.result;
@@ -1909,6 +2028,18 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(partial&&Number.isSafeInteger(r.sample_bytes))rows.push(['HTML sampled',r.sample_bytes.toLocaleString()+' bytes · not whole page']);
     if(partial&&typeof r.sample_sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sample_sha256))rows.push(['Sample fingerprint',r.sample_sha256]);
     if(!partial&&Number.isSafeInteger(r.anchor_elements))rows.push(['Link elements',String(r.anchor_elements)+' · not link validation']);
+    const nav=r.navigation;
+    const safePath=p=>typeof p==='string'&&p.length<=120&&/^\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?)?$/i.test(p)&&
+      !p.split('/').some(x=>/^(?:api|admin|auth|oauth|account|login|logout|signin|signout|checkout|cart|reset|private|dashboard|billing|token|secret|password)$/i.test(x.replace(/\.html$/i,'')));
+    if(nav?.source==='sampled_html_navigation'&&nav.coverage===(partial?'prefix':'complete')&&Array.isArray(nav.paths)&&nav.paths.length<=12&&
+       nav.paths.every(safePath)&&new Set(nav.paths).size===nav.paths.length&&typeof nav.more==='boolean'&&typeof nav.relative_suppressed==='boolean'&&numeric(nav.fragment_refs)){
+      const summary=make(docNode,'summary','','Observed site navigation · '+nav.paths.length+(nav.more?'+':'')+' paths');
+      websiteNavigation.hidden=false;websiteNavigation.append(summary,make(docNode,'p','rw-muted',(partial?'Sampled HTML prefix':'Complete HTML response')+' · observed page paths only, not a link-health check. '+nav.fragment_refs+' page anchor reference'+(nav.fragment_refs===1?'':'s')+' observed.'+(nav.relative_suppressed?' Relative links omitted because a base tag was present.':'')));
+      const links=make(docNode,'div','rw-actions');
+      for(const path of nav.paths){const a=linked(docNode,path,'https://rovordigital.com'+path);a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
+      if(nav.paths.length){websiteLink.setPaths(nav.paths);websiteNavigation.append(links,websiteLink.root);}else websiteNavigation.append(make(docNode,'p','rw-source','No simple public page paths observed in this reading.'));
+    }
+
     if(!partial&&Number.isSafeInteger(r.bytes))rows.push(['HTML bytes',r.bytes.toLocaleString()]);
     if(!partial&&typeof r.sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sha256))rows.push(['Content fingerprint',r.sha256]);
   }
@@ -1928,7 +2059,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);websitePending=false;websiteController=null;websiteButton.disabled=typeof inspectWebsite!=='function';}
  }
  const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
- websiteTool.append(websiteButton,websiteState,websiteFacts,askWebsite,make(doc,'small','rw-source','Checks sampled HTML, including language and zoom declarations. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
+ websiteTool.append(websiteButton,websiteState,websiteFacts,websiteNavigation,askWebsite,make(doc,'small','rw-source','Checks sampled HTML, including language, zoom declarations and simple same-site navigation paths. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
  website.append(websiteTool);
  const discoveryTool=group(doc,'SEARCH DISCOVERY','Check robots & sitemap','Read the two public discovery files, with exact response evidence. Does not submit URLs, crawl pages, or prove Google indexing.');
  const discoveryState=make(doc,'p','rw-source','No saved audit yet.'),discoveryRows=make(doc,'div','rw-discovery-results');discoveryState.setAttribute('role','status');
@@ -2073,9 +2204,29 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
  }
+ async function recoverAssignmentReceipt(selected,project,submittedAt,originalCtrl){
+  const readCtrl=new AbortController(),readTimer=win.setTimeout(()=>readCtrl.abort(),9000);
+  let matches=null,projectLinked=false;
+  assignStatus.textContent='Queue response interrupted. Checking the durable ledger; no retry is being sent…';
+  try{
+   matches=recoveredCanonicalAssignments(await readWorkforce(readCtrl.signal),selected,submittedAt,now());
+   if(matches?.length===selected.length&&project){
+    const d=await readProjects(new URLSearchParams({id:project.id}),readCtrl.signal),rows=projectAssignments(d?.assignments,now());
+    projectLinked=!!(d?.source==='private_d1_project_library'&&d.project?.id===project.id&&d.project.revision===project.revision&&
+     rows&&selected.every(x=>rows.some(j=>j.id===x.job_id)));
+    if(projectLinked&&!destroyed&&assignCtrl===originalCtrl&&projectCurrent?.id===project.id&&projectCurrent.revision===project.revision){paintAssignments(rows);assignmentNotice.textContent='Existing recorded assignments and project links confirmed. No retry sent.';}
+   }
+  }catch{}finally{win.clearTimeout(readTimer);}
+  if(destroyed||assignCtrl!==originalCtrl)return;
+  const count=matches?.length??0,all=count===selected.length;
+  if(all)assignStatus.textContent=count+' exact recorded assignment'+(count===1?'':'s')+' found in the durable ledger. No retry sent.'+(project?(projectLinked?' Project link confirmed.':' Project link not confirmed; check the project.'):'');
+  else assignStatus.textContent=count?'Only '+count+' of '+selected.length+' exact assignments were visible. Check the durable queue before retrying.':'Queue intake remains unconfirmed. Check the durable queue before retrying.';
+  assignReview.href=selected.length===1&&all?'/workforce-review.html#job-'+selected[0].job_id:'/workforce-review.html';assignReview.hidden=false;
+  void refresh();
+ }
  async function submitAssignment(){
   if(assignSubmit.disabled||!assignSelected)return;
-  const item=assignSelected,project=assignProject,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),15000);
+  const item=assignSelected,project=assignProject,submittedAt=now(),ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),15000);
   assignBusy=true;assignSubmitting=true;assignmentControls();assignStatus.textContent='Queueing the exact selected assignment…';
   try{
    const value=await queueCanonicalAssignment({confirm:'queue_one_public_canonical_assignment',task_id:item.task_id,revision:item.revision,source_commit:item.source_commit,packet_sha256:item.packet_sha256,...(project?{project:{id:project.id,revision:project.revision}}:{})},ctl.signal);
@@ -2098,12 +2249,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     }catch{if(!destroyed&&assignCtrl===ctl)assignStatus.textContent='Task queued; project link readback unavailable. Check the project before retrying.';}
    }
    void refresh();
-  }catch{if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent='Assignment not confirmed. Check the task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
+  }catch(err){if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);if(err?.message==='canonical_assignment_source_changed'||err?.message==='canonical_assignment_candidate_changed'){assignStatus.textContent='The task source changed. Reload the tasks and review the current instructions before starting.';}else await recoverAssignmentReceipt([item],project,submittedAt,ctl);}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
  async function submitAssignmentBatch(){
   if(assignBatchSubmit.disabled||!assignModel)return;
-  const selected=[...reviewedBatch.values()],project=assignProject,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),20000);
+  const selected=[...reviewedBatch.values()],project=assignProject,submittedAt=now(),ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),20000);
   assignBusy=true;assignSubmitting=true;assignmentControls();assignStatus.textContent='Queueing '+selected.length+' exact reviewed public assignments…';
   try{
    const value=await queueCanonicalAssignment({confirm:'queue_selected_public_canonical_batch',source_commit:assignModel.sourceCommit,
@@ -2125,8 +2276,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     }catch{if(!destroyed&&assignCtrl===ctl)assignStatus.textContent='Batch queued; project links could not be verified. Check the project before retrying.';}
    }
    void refresh();
-  }catch{if(!destroyed&&assignCtrl===ctl){reviewedBatch.clear();assignBatchConsent.checked=false;assignModel=null;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);
-    assignStatus.textContent='Batch not confirmed. Check the durable task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
+  }catch(err){if(!destroyed&&assignCtrl===ctl){reviewedBatch.clear();assignBatchConsent.checked=false;assignModel=null;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);
+    if(err?.message==='canonical_assignment_source_changed'||err?.message==='canonical_assignment_candidate_changed')assignStatus.textContent='The task source changed. Reload and review each current task before starting.';else await recoverAssignmentReceipt(selected,project,submittedAt,ctl);}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
  function openAssignment(role='',project=null){
@@ -2331,10 +2482,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(!views.has(id))return;
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
-  if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();if(usageRefreshCtl){usageRefreshCtl.abort();usageRefreshCtl=null;usageEpoch++;refreshProviderButton.disabled=false;}usageRefreshStatus.hidden=true;}
+  if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();clearDirectAllowance();if(usageRefreshCtl){usageRefreshCtl.abort();usageRefreshCtl=null;usageEpoch++;refreshProviderButton.disabled=false;}usageRefreshStatus.hidden=true;}
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
-  if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
+  if(current==='website'&&id!=='website')websiteLink.clear();
+  if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
   if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
@@ -2344,8 +2496,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='network'){void loadLiveRoutes();void loadAdmission();}
-  if(id==='website'){void loadWebsite();void loadDiscovery();}
+  if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();}
+  if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
   if(id==='files'){fileStack=[null];void loadFiles();void loadToolReports();void loadOwnerFiles();}
@@ -2394,7 +2546,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   directorySummary.textContent=inventory?'Connections & model catalog · '+inventory.configured+'/9 configured':'Connections & model catalog · 9 planned';
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
   coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
-  const measured=measuredHostedLimits(m,now());
+  const measured=measuredHostedLimits(m,now());hostedOpenRouterRead=measured.some(q=>q.provider==='openrouter'&&q.label==='Requests / day');paintDirectAllowance();
   readAI.value.textContent=measured.length?String(measured.length):'None';
   readAISub.textContent=measured.length?'Current account readings':'No exact hosted reading';
   const signature=JSON.stringify(measured);
@@ -2425,7 +2577,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      value=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(value);},
      ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(null);})
    ]);
-   if(!destroyed){renderEngineering();if(current==='network')void loadAdmission();}
+   if(!destroyed){renderEngineering();if(current==='network'){void loadAdmission();void loadDirectAllowance();}}
   }finally{win.clearTimeout(timer);pending=null;}
  }
  updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);
@@ -2443,6 +2595,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }

@@ -717,6 +717,7 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal((await write({...plan,stage:'active'})).status,400);
  assert.equal((await write({...plan,title:'x'.repeat(121)})).status,400);
  assert.equal((await write({...plan,unknown:true})).status,400);
+ for(const due_date of ['2027-02-29','2026-13-01','2026-12-01T00:00:00Z',null])assert.equal((await write({...plan,milestones:[{title:'Plan',done:false,due_date}]})).status,400);
  assert.equal((await write({...plan,artifact:{id:job.id,sha256:'a'.repeat(64)}})).status,409);
  assert.equal((await write(plan)).status,201);
  const duplicate=await write(plan);assert.equal(duplicate.status,200);assert.equal((await duplicate.json()).duplicate,true);
@@ -746,10 +747,10 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  const {projectAssignments}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
  assert(projectAssignments(linkedData.assignments,now));
  assert.equal(projectAssignments([{...linkedData.assignments[0],output_sha256:'bad'}],now),null);
- const next={...plan,base_revision:1,request_id:crypto.randomUUID(),stage:'review',milestones:[{title:'Plan',done:true}],artifact:{id:job.id,sha256:sha}};
+ const next={...plan,base_revision:1,request_id:crypto.randomUUID(),stage:'review',milestones:[{title:'Plan',done:true,due_date:'2028-02-29'}],artifact:{id:job.id,sha256:sha}};
  assert.equal((await write(next)).status,201);
  assert.equal((await write({...next,request_id:crypto.randomUUID(),stage:'quality'})).status,409);
- const updated=await(await read(route+'?id='+id)).json();assert.equal(updated.project.revision,2);assert.deepEqual(updated.project.artifact,next.artifact);assert.equal(updated.history.length,2);
+ const updated=await(await read(route+'?id='+id)).json();assert.equal(updated.project.revision,2);assert.deepEqual(updated.project.artifact,next.artifact);assert.deepEqual(updated.project.milestones,next.milestones);assert.equal(updated.history.length,2);
  assert.equal(updated.assignments[0].id,job.id);
  assert.equal((await linkWrite({...link,action:'unlink'})).status,409);
  const unlinked=await linkWrite({...link,action:'unlink',base_revision:2});assert.equal(unlinked.status,200);
@@ -757,6 +758,7 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'needs_review');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions').get().n,2);
  assert.equal(s.db.prepare('SELECT objective FROM hud_project_revisions WHERE id=? AND revision=1').get(id).objective,plan.objective);
+ assert.deepEqual(JSON.parse(s.db.prepare('SELECT milestones FROM hud_project_revisions WHERE id=? AND revision=1').get(id).milestones),plan.milestones);
  s.db.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run('tampered',job.id);
  assert.equal((await write({...next,base_revision:2,request_id:crypto.randomUUID()})).status,409);
  assert.equal((await read(route+'?id='+id+'&id='+id)).status,400);
@@ -989,4 +991,47 @@ test('hosted_once submits one approved immutable assignment without touching the
  const id=await queueHostedOnce(input,send);assert.match(id,/^gc-[a-f0-9]{48}$/);
  input.before.items.push({id});await assert.rejects(queueHostedOnce(input,send),/existing_immutable_assignment/);
  assert.deepEqual(calls,['/api/hud/workforce/intake']);
+});
+
+test('project document references require owner, exact revision and immutable private digest; deletion hides links',async()=>{
+ const s=setup(),owner='o'.repeat(40),base='/api/hud/projects',route=base+'/documents',docs='/api/hud/owner/documents';s.env.HUD_OWNER_TOKEN=owner;
+ const noSend=()=>{throw Error('no external or model call')};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,noSend);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const write=(path,b,requestOrigin=origin)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:requestOrigin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(b)}),s.env,now,noSend);
+ const read=path=>handle(new Request(origin+path,{headers:{Cookie:cookie}}),s.env,now,noSend);
+ const project_id=crypto.randomUUID(),plan={id:project_id,request_id:crypto.randomUUID(),base_revision:0,title:'Owner project',objective:'Private',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
+ assert.equal((await write(base,plan)).status,201);
+ const raw=Buffer.from('Private document content, never included in link metadata.','utf8'),sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join(''),id=crypto.randomUUID();
+ assert.equal((await write(docs,{action:'save',id,name:'Private.txt',content_b64:raw.toString('base64'),sha256})).status,201);
+ const b={action:'link',project_id,project_revision:1,document_id:id,sha256},path=route+'?id='+project_id+'&revision=1';
+ assert.equal((await handle(jsonRequest(path,null),s.env,now,noSend)).status,401);
+ assert.equal((await handle(jsonRequest(path,reader),s.env,now,noSend)).status,403);
+ assert.equal((await handle(jsonRequest(route,reader,'POST',b),s.env,now,noSend)).status,403);
+ assert.equal((await write(route,b,'https://evil.invalid')).status,403);
+ assert.equal((await write(route,{...b,project_revision:2})).status,409);
+ assert.equal((await write(route,{...b,sha256:'a'.repeat(64)})).status,409);
+ assert.equal((await write(route,b)).status,200);assert.equal((await write(route,b)).status,200);
+ const data=await(await read(path)).json();assert.equal(data.items.length,1);assert.equal(data.items[0].id,id);assert.equal(data.items[0].sha256,sha256);
+ assert(!JSON.stringify(data).includes(raw.toString()));
+ const handoff=await(await handle(jsonRequest(base+'/handoff?id='+project_id,reader),s.env,now,noSend)).json();assert(!JSON.stringify(handoff).includes('Private.txt'));assert(!JSON.stringify(handoff).includes(id));
+ assert.equal((await write(route,{...b,action:'unlink',sha256:'f'.repeat(64)})).status,409);
+ assert.equal((await write(route,{...b,action:'unlink'})).status,200);
+ assert.equal((await read(data.items[0].href)).status,200);
+ assert.equal((await write(route,b)).status,200);
+ assert.equal((await write(docs,{action:'remove',id,sha256})).status,200);
+ assert.equal((await(await read(path)).json()).items.length,0);
+ assert.equal((await read(data.items[0].href)).status,404);
+ assert.equal((await write(route,b)).status,409);
+ const additions=[];
+ for(let i=0;i<13;i++){
+  const document_id=crypto.randomUUID();additions.push(document_id);
+  assert.equal((await write(docs,{action:'save',id:document_id,name:'Attachment-'+i+'.txt',content_b64:raw.toString('base64'),sha256})).status,201);
+  assert.equal((await write(route,{...b,document_id})).status,i===12?409:200);
+ }
+ assert.equal((await(await read(path)).json()).items.length,12);
+ assert.equal((await write(docs,{action:'remove',id:additions[0],sha256})).status,200);
+ assert.equal((await write(route,{...b,document_id:additions[12]})).status,200);
+ assert.equal((await(await read(path)).json()).items.length,12);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });

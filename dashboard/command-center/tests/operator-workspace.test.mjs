@@ -1,5 +1,11 @@
+import {validMilestoneDate,milestoneTiming} from '../native-v8-9/project-milestones.mjs';
+import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
+import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
+import {websiteLinkEvidence} from '../native-v8-9/studio-web-links.mjs';
+import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
-import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
+import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
+import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -244,4 +250,90 @@ test('provider admission visibility never invents quota or makes stale proof sel
  assert.equal(hostedAdmissionEvidence(owned,at).rows.find(x=>x.provider==='groq').pausedAt,at-100);
  assert.equal(hostedAdmissionEvidence({...owned,providers:owned.providers.map(x=>x.provider==='groq'?{...x,selectable_routes:1}:x)},at),null);
 
+});
+
+test('lost queue response recognizes only fresh exact durable records, never absence or a mismatched source',()=>{
+ const item={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical',employee:'Mike',kind:'code_review',title:'Review source',source_commit:'c'.repeat(40),packet_sha256:'d'.repeat(64)};
+ const row={id:item.job_id,task_id:item.task_id,employee:item.employee,kind:item.kind,title:item.title,source_commit:item.source_commit,state:'queued',human_review:'not_recorded',created_at:now-100};
+ const doc={...snapshot,items:[row]};
+ assert.deepEqual(recoveredCanonicalAssignments(doc,[item],now-200,now),[{id:item.job_id,state:'queued'}]);
+ assert.deepEqual(recoveredCanonicalAssignments({...doc,items:[{...row,source_commit:'e'.repeat(40)}]},[item],now-200,now),[]);
+ assert.deepEqual(recoveredCanonicalAssignments({...doc,items:[]},[item],now-200,now),[]);
+ assert.equal(recoveredCanonicalAssignments(doc,[item],now+6000,now+6000),null);
+ assert.equal(recoveredCanonicalAssignments(doc,[item],now-200,now+61000),null);
+ assert.equal(recoveredCanonicalAssignments(doc,[item,item],now-200,now),null);
+});
+
+test('concept export fits the entire original into standard frames without cropping',()=>{
+ assert.deepEqual(conceptExportGeometry(512,512,'portrait'),{width:1080,height:1920,drawWidth:1080,drawHeight:1080,x:0,y:420});
+ assert.deepEqual(conceptExportGeometry(768,432,'square'),{width:1080,height:1080,drawWidth:1080,drawHeight:608,x:0,y:236});
+ assert.deepEqual(conceptExportGeometry(432,768,'landscape'),{width:1920,height:1080,drawWidth:608,drawHeight:1080,x:656,y:0});
+ for(const [w,h,f] of [[0,512,'square'],[999,512,'square'],[512,512,'custom'],[512,512,'__proto__']])assert.equal(conceptExportGeometry(w,h,f),null);
+});
+
+test('local WAV trimmer preserves exact PCM samples, boundaries and original bytes',()=>{
+ const raw=new Uint8Array(52),v=new DataView(raw.buffer),text=(at,str)=>{for(let i=0;i<str.length;i++)raw[at+i]=str.charCodeAt(i);};
+ text(0,'RIFF');v.setUint32(4,44,true);text(8,'WAVE');text(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);text(36,'data');v.setUint32(40,8,true);
+ [100,-200,32767,-32768].forEach((x,i)=>v.setInt16(44+i*2,x,true));const original=raw.slice();
+ const m=parsePcmWav(raw);assert.equal(m.frames,4);assert.equal(m.rate,8000);
+ const trimmed=trimPcmWav(raw,1/8000,3/8000);assert.equal(parsePcmWav(trimmed).frames,2);
+ const t=new DataView(trimmed.buffer);assert.equal(t.getInt16(44,true),-200);assert.equal(t.getInt16(46,true),32767);assert.deepEqual(raw,original);
+ assert.equal(trimPcmWav(raw,-1,1),null);assert.equal(trimPcmWav(raw,0,1),null);assert.equal(parsePcmWav(raw.subarray(0,50)),null);
+ const unsupported=raw.slice();new DataView(unsupported.buffer).setUint16(20,3,true);assert.equal(parsePcmWav(unsupported),null);
+});
+
+test('bounded MP3 frame scan accepts synthetic encoded audio and rejects truncation; decode conversion is explicit PCM16',()=>{
+ const bytes=Uint8Array.from(Buffer.from("SUQzAwAAAAAAIlRTU0UAAAAOAAAATGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/80DEABRohnAXWBgAf+SgJjpjpjpDpFqbwO6CpC2ZhObYnOp1mbUgoam7ju5GIYfx/IxGKSw7gYGBiwfeIAQBDLh/o3cv4Y4Dfwxy/uDEQAmD+TBB2Az/d+XD4IBjSmxEUMIGAwIBAP/zQsQJFslynZ+aaAIAABgSYWk/cl4lkhFFhg0hBswEtAtMWyJrUgAT6MieiYiW/hbgWoFa/JEeo9TL/HMMMTR6j1/8yLxeMS6XUv/8vEkYl0umReLx3/KhIGhKEgaK1R9t5Lrrh+6Wq//zQMQJEsBWSH/eAADQBQADABBwMBsFAwVQEjA5CyMQsN42UySTEWDPKAlEijADAIV+xF2pXO7LVoF1RXkbtbv/Ff+vK//Z+/Yv/Z///e43oiqj/3rcFGMNKtFrSYRgCgAWakMNCBqk//NCxBkRIEokVOf0QHgTeyKitiynMV55DzOp6uj6NB9T/5VVZP9e2Xt2EKTjzDN6LrEUbnfV2vm1gNmEqY/et1npMj95NJhqAEwBsAWNc5IYQfGGhLNoTR2AjIhJNmo3fv66Gd+qu938//NAxDASAEog9Of0QFSd57Np2aR7G2r0MeOIewenMN/9Fj00m/1jqZYUZCWWFgDROMAFAADANgDc4hA3COeBw4qTNb6TT9cV3qrL2UUVHU4p6e7J6vZfv6uWunO5tLNZ2Ls2XYg/fdr/80LEQxFAThQA7/ZAimhhPx/dAz0x/mouckKAgAEwCsAyN2dNMThQQSGVJPLIrARZapbt9D/XyNVNPDoqyjsqQ3O9LCnq/Jbbupdwpc2tdXIu6GUKDL9fldZ8YEUExlzUhgEABGAVAHL/80DEWhFYShgi7/ZAbqYchHCA4cNK9eaQ21S7U7f+z7d6t/49nuqaNc1v0pqt4ruFqAHPN0bNnTd7f6+uzMXAARpZE1mioFTBBEsZU5KpTAJASPw9+8JuUjA07aGNj52/RV9dt/92j//zQsRvEWj6GCL+xGT2Df/9v9mr9rrH//6tan/kbAEeDACgAoGgEpgMgNGMggZgyoKiYQgFpGFoADhqXhSUYW2BqmCQAnxgYQD4YDoAeGAJgGZMAHKyiQAWsSWf//z//3f6/7f1f/bVEP/zQMSFDZhGLbQ/siSSSjjaEcCBjAVBYQiEEA4TBA1M+6A0uXTG8xMLEMwYLToQYCAmd0CJjkLiwsMFgaKV+h9JsnsuWk36Xuf+CpxEEHCNxaa3Lv/xPRfqYbBbkNW63//+ruUM3cCB//NCxKkTCFogAV8AACu/spnYl////7WIZZfDL9xiD61Nd1jZx//////fyihyhi9DRyye5WETSTfzgRC4EAiGnl//j0IQdJBMARGdBpIECUfM0TpFX5kidpmwLNC9xZItsrp6kExaZH6F//NAxLgk+aJoUZzIALKV2sRfmEQQIiKpaMjI+5pc99azabWtb9ZW+ytW1mzT3A0HfrOiUNKBpQNVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEfxPZAcgB2GAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=","base64"));
+ const m=inspectMp3Frames(bytes);assert.deepEqual(m,{frames:12,rate:22050,channels:1,duration:12*576/22050});
+ assert.equal(inspectMp3Frames(bytes.subarray(0,bytes.length-1)),null);assert.equal(inspectMp3Frames(new Uint8Array(100)),null);
+ const pcm=decodedPcmWav([new Float32Array([-1,0,1]),new Float32Array([.5,-.5,0])],48000);
+ const info=parsePcmWav(pcm),v=new DataView(pcm.buffer);assert.equal(info.channels,2);assert.equal(info.frames,3);
+ assert.equal(v.getInt16(44,true),-32768);assert.equal(v.getInt16(46,true),16384);assert.equal(v.getInt16(54,true),0);
+ assert.equal(decodedPcmWav([new Float32Array(2),new Float32Array(3)],48000),null);
+});
+
+test('local video frame export fits source aspect and never upscales',()=>{
+ assert.deepEqual(videoFrameGeometry(3840,2160),{width:1920,height:1080});
+ assert.deepEqual(videoFrameGeometry(1080,1920),{width:607,height:1080});
+ assert.deepEqual(videoFrameGeometry(64,48),{width:64,height:48});
+ assert.equal(videoFrameGeometry(99999,2160),null);assert.equal(videoFrameGeometry(0,480),null);
+});
+
+test('website link evidence is exact observed company path, owner receipt and honest HEAD status',()=>{
+ const r={source:'rovor_public_website_tool',tool:'website.check_link',path:'/about',requested_url:'https://rovordigital.com/about',state:'redirect_observed',http_status:302,observed_at:now};
+ const value={source:'rovor_website_link_receipts',in_progress:false,receipt:{actor:'owner',result:r}};
+ assert.equal(websiteLinkEvidence(value,now,'/about').status,302);
+ assert.equal(websiteLinkEvidence(value,now,'/other'),null);
+ assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:r}},now),null);
+ for(const bad of [{requested_url:'https://outside.example/about'},{path:'/api/private',requested_url:'https://rovordigital.com/api/private'},{state:'reachable'}])assert.equal(websiteLinkEvidence({...value,receipt:{actor:'owner',result:{...r,...bad}}},now),null);
+});
+
+test('native job detail shows precise current identity and refusal history without guessing result',()=>{
+ const selected={id:'gc-'+('1'.repeat(48)),title:'Public work',employee:'Mike'};
+ const row={...selected,state:'failed',human_review:'not_recorded',created_at:now-2000,started_at:now-1500,finished_at:now-1000,error_code:'chat_rate_limited',hosted_429_receipts:3,hosted_requeues:2,hosted_latest_429_at:now-1100,rate_retry_not_before:now+30000};
+ const doc={...snapshot,items:[row]},detail=workforceJobDetails(doc,selected,now,workforceTimeline);
+ assert.equal(detail.job.label,'Rate limited · 3 recorded refusals');assert.equal(detail.rateLimited,3);assert.equal(detail.reroutes,2);assert.equal(detail.retry,now+30000);assert.equal(detail.times.Started,now-1500);
+ assert.equal(workforceJobDetails(doc,{...selected,title:'Different task'},now,workforceTimeline),null);
+ assert.equal(workforceJobDetails(doc,selected,now+61000,workforceTimeline),null);
+});
+
+test('local photo editor fits and crops without upscaling, validates PNG header and rejects animation',()=>{
+ assert.deepEqual(photoGeometry(120,60,'square','fit'),{sx:0,sy:0,sw:120,sh:60,width:120,height:60});
+ assert.deepEqual(photoGeometry(120,60,'square','crop'),{sx:30,sy:0,sw:60,sh:60,width:60,height:60});
+ assert.equal(photoGeometry(8192,8192,'wide','fit'),null);
+ const png=new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWlUAAAAASUVORK5CYII=','base64'));
+ assert.deepEqual(photoHeader(png),{width:1,height:1,type:'image/png'});
+ assert.equal(photoHeader(png.subarray(0,png.length-1)),null);
+ const anim=png.slice();new DataView(anim.buffer).setUint32(37,0x6163544c);assert.equal(photoHeader(anim),null);
+ const huge=png.slice();new DataView(huge.buffer).setUint32(16,99999);assert.equal(photoHeader(huge),null);
+});
+
+test('milestone due dates are validated calendar days, not ambiguous timestamps',()=>{
+ assert.equal(validMilestoneDate('2028-02-29'),true);
+ for(const x of ['2027-02-29','2026-02-30','2026-13-01','2026-4-01','2026-12-01T00:00:00Z',null])assert.equal(validMilestoneDate(x),false);
+ const now=new Date(2026,11,23,15).getTime();
+ assert.equal(milestoneTiming('2026-12-23',false,now),'Due today');
+ assert.equal(milestoneTiming('2026-12-22',false,now),'1 day overdue');
+ assert.equal(milestoneTiming('2026-12-24',false,now),'Due tomorrow');
+ assert.equal(milestoneTiming('2026-12-22',true,now),'Completed');
 });

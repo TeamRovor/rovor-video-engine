@@ -9,6 +9,23 @@ export const PROVIDERS = Object.freeze([
   ['mistral','Mistral'], ['cloudflare','Cloudflare'], ['openrouter','OpenRouter'],
   ['cohere','Cohere'], ['sambanova','SambaNova'], ['huggingface','Hugging Face']
 ].map(([id,label])=>Object.freeze({id,label})));
+// Public provider documentation is separate from the user's current account.
+// Links are fixed official sources, never data from an inference response.
+const PUBLIC_GUIDANCE=Object.freeze({
+ gemini:['Free-tier API access depends on the exact Google project and model. A connected key does not establish the billing mode.','https://ai.google.dev/gemini-api/docs/billing'],
+ groq:['Groq publishes free-plan limits. The signed-in organization has the exact current limits; ROVOR still checks the connected account.','https://console.groq.com/docs/rate-limits'],
+ openrouter:['Free model IDs and account request limits can change. Only an exact currently verified $0 route is used; a rate limit is not a paid fallback.','https://openrouter.ai/docs/api_reference/limits'],
+ cloudflare:['Workers AI publishes a 10,000-neuron daily free allocation. Account plan, model restrictions and remaining usage still matter.','https://developers.cloudflare.com/workers-ai/platform/pricing/'],
+ nvidia:['API Catalog trial terms allow evaluation but not production. A separate verified production entitlement would be needed.','https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf'],
+ mistral:['The current published Free mode does not include API usage. A legacy or separately granted account allowance would need verification.','https://docs.mistral.ai/admin/billing-usage/usage-limits/'],
+ cohere:['Trial keys are limited to testing and proofs of concept. A current production-compatible $0 grant must be established separately.','https://docs.cohere.com/docs/cohere-faqs'],
+ sambanova:['SambaCloud publishes a free tier but describes its Preview models as evaluation rather than production use.','https://docs.sambanova.ai/docs/en/models/rate-limits'],
+ huggingface:['Current Inference Providers pricing lists no included credits for Free users. Legacy or separately granted free usage would need current account evidence.','https://huggingface.co/docs/inference-providers/main/pricing']
+});
+export function providerPublicGuidance(id){
+ if(typeof id!=='string'||!Object.hasOwn(PUBLIC_GUIDANCE,id))return null;
+ const [text,url]=PUBLIC_GUIDANCE[id];return {text,url,reviewed:'2026-12-23'};
+}
 const MAX_AGE_MS=90000;
 const validCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000000;
 const byId=new Map(PROVIDERS.map(p=>[p.id,p]));
@@ -137,6 +154,21 @@ export function measuredHostedLimits(model,now=Date.now()){
    (q.reset===null||Number.isSafeInteger(q.reset)&&q.reset>now)
  ).map(q=>({provider:r.id,name:r.label,observedAt:model.observedAt,...q})));
 }
+// The existing direct account bridge is a distinct source, not proof of the
+// hosted connection or per-model allowance. Never substitute stale data.
+export function directOpenRouterAllowance(document,now=Date.now()){
+ const expected=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+ if(document?.source!=='cloudflare_site_catalog_bridge'||document.mac_required!==false||!Array.isArray(document.providers)||document.providers.length!==9||
+    new Set(document.providers.map(p=>p?.provider)).size!==9||document.providers.some(p=>!expected.has(p?.provider)))return null;
+ const row=document.providers.find(p=>p.provider==='openrouter'),q=row?.free_model_daily_requests;
+ if(row?.catalog_source!=='direct_provider'||row.status!=='catalog_received'||row.freshness!=='fresh'||row.direct_setup_blocker!==null||
+    q?.source!=='authenticated_openrouter_key_free_model_daily_requests'||q.scope!=='provider_account')return null;
+ const {used,limit,remaining,observed_at,resets_at}=q,day=Math.floor(now/86400000);
+ if(![used,limit,remaining,observed_at,resets_at].every(Number.isSafeInteger)||used<0||remaining<0||limit<1||limit>10000000||
+    used+remaining!==limit||observed_at<=0||observed_at>now||now-observed_at>900000||
+    Math.floor(observed_at/86400000)!==day||resets_at!==(day+1)*86400000||resets_at<=now)return null;
+ return {used,total:limit,left:remaining,observedAt:observed_at,reset:resets_at};
+}
 export function atlasProvider(model,id){
   return model.rows.find(p=>p.id===id)||model.rows[0]||null;
 }
@@ -238,11 +270,13 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const modelMeta=element(doc,'p','ma-model-meta'),modelList=element(doc,'div','ma-model-list'),more=element(doc,'button','ma-model-more','Show more models');more.type='button';
     modelDetails.append(modelSummary,modelTabs,input,modelMeta,modelList,more);
 
+    const guidance=element(doc,'details','ma-model-details ma-provider-guidance'),guidanceSummary=element(doc,'summary','','Published free-access requirements'),guidanceText=element(doc,'p','ma-inspector-source'),guidanceDate=element(doc,'small','ma-inspector-source'),guidanceLink=element(doc,'a','ma-inspector-open','Official provider documentation');
+    guidanceLink.target='_blank';guidanceLink.rel='noopener noreferrer';guidance.append(guidanceSummary,guidanceText,guidanceDate,guidanceLink);
     const source=element(doc,'p','ma-inspector-source','Current source unavailable.');
     const inspection=element(doc,'button','ma-inspector-open','View provider report');inspection.type='button';
     inspection.addEventListener('click',()=>onInspect(selected));
-    description.append(provider,state,liveModels,stats,allowances,modelDetails,source,inspection);inspector.append(description);
-    details={provider,state,attempts,successes,rate,tokens,share,allowances,liveModels,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection};
+    description.append(provider,state,liveModels,stats,allowances,modelDetails,source,inspection,guidance);inspector.append(description);
+    details={provider,state,attempts,successes,rate,tokens,share,allowances,liveModels,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection,guidance,guidanceText,guidanceDate,guidanceLink};
     logged.addEventListener('click',()=>{modelTab='logged';modelLimit=30;renderModels();});
     catalog.addEventListener('click',()=>{modelTab='catalog';modelLimit=30;renderModels();});
     input.addEventListener('input',()=>{modelLimit=30;renderModels();});
@@ -302,6 +336,9 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     if(details){
       const row=atlasProvider(current,selected);
       details.provider.textContent=row.label;
+      const g=providerPublicGuidance(row.id);details.guidance.hidden=!g;
+      if(g){details.guidanceText.textContent=g.text;details.guidanceDate.textContent='Published guidance · checked '+g.reviewed+' · not an account-specific verification.';details.guidanceLink.href=g.url;}
+
       details.state.textContent=stateText(row)+(row.connectionCount==null&&row.configured!==null?(row.configured?' · configured in snapshot':' · unconfigured in snapshot'):'');
       const routes=live?.groups.get(row.id)??null,signature=JSON.stringify([row.id,routes]);
       if(liveSignature!==signature){

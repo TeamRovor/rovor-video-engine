@@ -2,7 +2,7 @@ import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
-import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile} from './owner-documents.mjs';
+import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
@@ -524,6 +524,42 @@ export function staticWebsiteAccessibility(markup){
    viewports[0]==='restriction_declared'?'restriction_declared':!closed?'unobserved':viewports[0]||'missing';
  return {language,viewport_zoom};
 }
+// Navigation inventory from the same sampled HTML, never a crawl or HTTP
+// validation. Persist only uncomplicated company page paths; never raw hrefs,
+// query strings, external destinations, credential/account paths or page text.
+const safeWebsitePath=path=>typeof path==='string'&&path.length<=120&&/^\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?)?$/i.test(path)&&
+ !path.split('/').some(p=>/^(?:api|admin|auth|oauth|account|login|logout|signin|signout|checkout|cart|reset|private|dashboard|billing|token|secret|password)$/i.test(p.replace(/\.html$/i,'')));
+export function staticWebsiteNavigation(markup,url,complete){
+ const tags=/<\/?([a-z][a-z0-9:-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+ let depth=0,baseSeen=false,fragmentRefs=0;
+ const paths=new Set(),relativePaths=new Set();
+
+ for(let tag;(tag=tags.exec(markup));){
+  const name=tag[1].toLowerCase(),closing=tag[0].startsWith('</');
+  if(name==='template'){depth=closing?Math.max(0,depth-1):depth+1;continue;}
+  if(!closing&&['title','textarea','noscript','iframe','xmp','script','style','noembed','noframes'].includes(name)){
+   const end=new RegExp('</'+name+'\\s*>','ig');end.lastIndex=tags.lastIndex;const match=end.exec(markup);
+   if(!match)break;tags.lastIndex=end.lastIndex;continue;
+  }
+  if(depth||closing)continue;
+  if(name==='base'){baseSeen=true;continue;}
+  if(name!=='a')continue;
+  const href=webAttributes(tag[0],tag[1])?.get('href')?.trim();
+  if(!href)continue;
+  if(/^#[a-z0-9_-]{1,80}$/i.test(href)){fragmentRefs++;continue;}
+  if(/[?#%&\\\s]/.test(href)||href.startsWith('//')||href.length>180)continue;
+  const absolute=/^https:\/\//i.test(href);
+  if(!absolute&&!/^\/?[a-z0-9/_\-.]+$/i.test(href))continue;
+  if(href.split('/').some(p=>p==='.'||p==='..'))continue;
+  let next;try{next=new URL(href,url);}catch{continue;}
+  if(next.protocol!=='https:'||!WEBSITE_TOOL_HOSTS.has(next.hostname)||next.port||next.username||next.password||!safeWebsitePath(next.pathname))continue;
+  const target=absolute?paths:relativePaths;
+  if(target.size<13)target.add(next.pathname);
+ }
+ const combined=[...new Set([...paths,...(baseSeen?[]:relativePaths)])];
+ return {source:'sampled_html_navigation',coverage:complete?'complete':'prefix',paths:combined.slice(0,12),more:combined.length>12,fragment_refs:fragmentRefs,relative_suppressed:baseSeen};
+}
+
 /** Read the fixed public home, without transmitting company secrets or running HTML.
  *  Metadata is observable HTML evidence only, not a rendered-browser QA verdict. */
 export async function inspectPublicWebsite(send=fetch,now=Date.now()){
@@ -573,7 +609,8 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
    const meta=(name)=>observed(new RegExp('<meta\\b[^>]*\\bname\\s*=\\s*["\']?'+name+'(?:["\'\\s/>])','i').test(metaSource));
    const metadata={title:title||null,head_complete:headComplete,description_tag:meta('description'),viewport_tag:meta('viewport'),
     canonical_tag:observed(/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(metaSource)),
-    static_accessibility:kind==='text/html'?staticWebsiteAccessibility(html):{language:'unobserved',viewport_zoom:'unobserved'}};
+    static_accessibility:kind==='text/html'?staticWebsiteAccessibility(html):{language:'unobserved',viewport_zoom:'unobserved'},
+    ...(kind==='text/html'?{navigation:staticWebsiteNavigation(html,url.href,complete)}:{})};
    if(!complete)return finish({state:'inspected_prefix',http_status:r.status,sample_bytes:size,sample_sha256:digest,...metadata});
    return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,...metadata,
     anchor_elements:(html.match(/<a(?:\s|>)/gi)||[]).length});
@@ -581,11 +618,14 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
  }catch{return finish({state:'unavailable',http_status:null});}
  return finish({state:'unavailable',http_status:null});
 }
+const HOME_RECEIPT_FILTER="(report IS NULL OR CASE WHEN json_valid(report) THEN json_extract(report,'$.tool')='website.inspect_home' ELSE 0 END)";
+const LINK_RECEIPT_FILTER="(CASE WHEN json_valid(report) THEN json_extract(report,'$.tool')='website.check_link' ELSE 0 END)";
+const LINK_CHECK_INTERVAL=15*60000,LINK_CHECK_LIMIT=4,LINK_HOME_FRESH=24*60*60000;
 async function latestWebsiteInspection(db,now){
- const row=await db.prepare('SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts ORDER BY started_at DESC LIMIT 1').first();
+ const row=await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
  if(!row)return {source:'rovor_website_receipts',receipt:null,in_progress:false};
  const busy=row.finished_at==null&&row.started_at>now-WEBSITE_TOOL_INTERVAL;
- const saved=row.finished_at==null?await db.prepare('SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1').first():row;
+ const saved=row.finished_at==null?await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL AND ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first():row;
  if(!saved)return {source:'rovor_website_receipts',receipt:null,in_progress:busy};
  const result=JSON.parse(saved.report);
  return {source:'rovor_website_receipts',in_progress:busy,receipt:{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,actor:saved.actor,result}};
@@ -600,7 +640,7 @@ async function runWebsiteInspection(db,actor,now,send){
  // Atomic lease. Repeated button clicks, retries, parallel requests and
  // redeploy verification reuse the last observation, even on HTTP failure.
  const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor)
-  SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE started_at>?)`)
+  SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE started_at>? AND ${HOME_RECEIPT_FILTER})`)
   .bind(id,now,actor,now-WEBSITE_TOOL_INTERVAL).run();
  if(claim.meta?.changes!==1)return {...await latestWebsiteInspection(db,now),reused:true};
  const report=actor==='worker'&&!await websiteWorkerAllowed(db,clock())?
@@ -612,6 +652,48 @@ async function runWebsiteInspection(db,actor,now,send){
  const result=await latestWebsiteInspection(db,now);
  if(result.receipt?.id!==id)throw Error('website_tool_readback_unconfirmed');
  return {...result,reused:false};
+}
+
+// Explicit owner-only reachability check for one path already observed in
+// the latest private company-home receipt. No crawl, arbitrary URL, redirect
+// following, authentication forwarding, or model request. Home receipts stay
+// immutable and retain their own throttle.
+function websiteLinkReceipt(row){return row?{id:row.id,started_at:row.started_at,finished_at:row.finished_at,actor:row.actor,result:JSON.parse(row.report)}:null;}
+async function latestWebsiteLinkCheck(db,now){
+ const row=await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
+ const busy=!!row&&row.finished_at==null&&row.started_at>now-30000;
+ const saved=row&&row.finished_at==null?await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1`).first():row;
+ return {source:'rovor_website_link_receipts',in_progress:busy,receipt:websiteLinkReceipt(saved)};
+}
+export async function checkObservedWebsiteLink(db,path,now,send){
+ if(!safeWebsitePath(path))return {status:400,body:{error:'invalid_website_path'}};
+ const home=await latestWebsiteInspection(db,now),r=home.receipt?.result;
+ if(!r||!['inspected','inspected_prefix'].includes(r.state)||!Number.isSafeInteger(r.observed_at)||r.observed_at>now+5000||now-r.observed_at>LINK_HOME_FRESH||
+    r.navigation?.source!=='sampled_html_navigation'||!Array.isArray(r.navigation.paths)||!r.navigation.paths.includes(path))
+  return {status:409,body:{error:'fresh_observed_website_path_required'}};
+ const existing=await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NOT NULL
+  AND json_extract(report,'$.path')=? AND started_at>? ORDER BY started_at DESC LIMIT 1`).bind(path,now-60000).first();
+ if(existing)return {status:200,body:{source:'rovor_website_link_receipts',in_progress:false,reused:true,receipt:websiteLinkReceipt(existing)}};
+ const id=crypto.randomUUID(),wall=Date.now(),clock=()=>now+Math.max(0,Date.now()-wall),url=WEBSITE_TOOL_URL.replace(/\/$/,'')+path;
+ const base={source:'rovor_public_website_tool',tool:'website.check_link',path,requested_url:url,observed_at:now,state:'checking',http_status:null};
+ const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor,report)
+  SELECT ?,?,'owner',? WHERE
+  (SELECT COUNT(*) FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND started_at>?)<?
+  AND NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NULL AND started_at>?)`)
+  .bind(id,now,JSON.stringify(base),now-LINK_CHECK_INTERVAL,LINK_CHECK_LIMIT,now-30000).run();
+ if(claim.meta?.changes!==1)return {status:429,body:{error:'website_link_check_limit_or_busy'}};
+ let report;
+ try{
+  const result=await send(url,{method:'HEAD',redirect:'manual',credentials:'omit',headers:{Accept:'text/html,application/xhtml+xml'},signal:AbortSignal.timeout(8000)});
+  await result.body?.cancel().catch(()=>{});
+  const status=Number.isInteger(result.status)&&result.status>=100&&result.status<=599?result.status:null;
+  report={...base,observed_at:clock(),http_status:status,state:status===null?'unavailable':result.redirected?'redirect_rejected':result.ok?'reachable':[301,302,303,307,308].includes(status)?'redirect_observed':'http_error'};
+ }catch{report={...base,observed_at:clock(),state:'unavailable'};}
+ const save=await db.prepare('UPDATE hud_website_tool_receipts SET finished_at=?,report=? WHERE id=? AND finished_at IS NULL').bind(clock(),JSON.stringify(report),id).run();
+ if(save.meta?.changes!==1)throw Error('website_link_receipt_unconfirmed');
+ const saved=await db.prepare('SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE id=? AND finished_at IS NOT NULL').bind(id).first();
+ if(saved?.report!==JSON.stringify(report))throw Error('website_link_readback_unconfirmed');
+ return {status:200,body:{source:'rovor_website_link_receipts',in_progress:false,reused:false,receipt:websiteLinkReceipt(saved)}};
 }
 
 // Owner-initiated deterministic search-discovery audit. Fixed two public
@@ -703,7 +785,7 @@ async function toolReportRecord(row){
  const bytes=new TextEncoder().encode(row.report);
  if(!bytes.length||bytes.length>TOOL_REPORT_MAX)return null;
  let data;try{data=JSON.parse(row.report);}catch{return null;}
- if(row.kind==='website'?(data?.source!=='rovor_public_website_tool'||data.tool!=='website.inspect_home'):
+ if(row.kind==='website'?(data?.source!=='rovor_public_website_tool'||!(data.tool==='website.inspect_home'||(data.tool==='website.check_link'&&row.actor==='owner'&&safeWebsitePath(data.path)))):
     row.kind!=='search-discovery'||data?.source!=='rovor_public_search_discovery')return null;
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  return {id:row.id,kind:row.kind,actor:row.actor,started_at:row.started_at,finished_at:row.finished_at,
@@ -854,7 +936,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -910,6 +992,17 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
       if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).length!==0)return response(400,{error:'invalid_tool_request'});
       return response(200,await runDiscoveryAudit(env.DB,now,fetcher));
+    }
+    if(url.pathname==='/api/hud/tools/website-link'&&!url.search){
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      return response(200,await latestWebsiteLinkCheck(env.DB,now));
+    }
+    if(url.pathname==='/api/hud/owner/website-link-check'){
+      if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
+      if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).join(',')!=='path')return response(400,{error:'invalid_tool_request'});
+      const result=await checkObservedWebsiteLink(env.DB,body.path,now,fetcher);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/tools/website'&&!url.search){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
@@ -1159,6 +1252,18 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       const match=/^\/api\/hud\/tools\/concept-image\/([a-f0-9-]{36})\/([a-f0-9]{64})$/.exec(url.pathname);
       if(!match)return response(400,{error:'invalid_image_reference'});
       const result=await conceptFile(env.DB,match[1],match[2]);return result instanceof Response?result:response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/projects/documents'){
+      if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(request.method==='GET'){
+        const p=url.searchParams,id=p.get('id'),revision=p.get('revision');
+        if([...p.keys()].length!==2||!/^\d{1,5}$/.test(revision||''))return response(400,{error:'invalid_project_query'});
+        const result=await readProjectDocuments(env.DB,id,Number(revision));return response(result.status,result.body);
+      }
+      if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project_document_link'});}
+      const result=await changeProjectDocument(env.DB,body,now);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects/reports'){
       if(request.method==='GET'){

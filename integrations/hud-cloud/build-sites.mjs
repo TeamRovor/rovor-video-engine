@@ -57,9 +57,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery} from './project-library.mjs';";
   if(core.split(projectImport).length!==2)throw Error('Unexpected project library import');
   const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce;\n';
-  const documentsImport="import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile} from './owner-documents.mjs';";
+  const documentsImport="import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';";
   if(core.split(documentsImport).length!==2)throw Error('Unexpected owner documents import');
-  const documentsUnavailable='const ownerDocumentIndex=__cloudflareOnlyWorkforce,saveOwnerDocument=__cloudflareOnlyWorkforce,removeOwnerDocument=__cloudflareOnlyWorkforce,ownerDocumentFile=__cloudflareOnlyWorkforce;\n';
+  const documentsUnavailable='const ownerDocumentIndex=__cloudflareOnlyWorkforce,saveOwnerDocument=__cloudflareOnlyWorkforce,removeOwnerDocument=__cloudflareOnlyWorkforce,ownerDocumentFile=__cloudflareOnlyWorkforce,readProjectDocuments=__cloudflareOnlyWorkforce,changeProjectDocument=__cloudflareOnlyWorkforce;\n';
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';

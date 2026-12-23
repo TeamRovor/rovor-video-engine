@@ -628,3 +628,12 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_access (
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_holds (
  connection_id TEXT PRIMARY KEY,route TEXT NOT NULL,provider TEXT NOT NULL,cooldown_until INTEGER NOT NULL
 );
+
+-- Private owner document links. No document bytes/name copied to projects.
+CREATE TABLE IF NOT EXISTS hud_project_document_links (
+ project_id TEXT NOT NULL,
+ document_id TEXT NOT NULL,
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ linked_at INTEGER NOT NULL,
+ PRIMARY KEY(project_id,document_id)
+);
