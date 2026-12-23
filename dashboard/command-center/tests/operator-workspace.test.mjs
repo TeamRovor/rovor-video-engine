@@ -5,7 +5,7 @@ import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming,projectAgenda} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
-import {websiteLinkEvidence,websitePageEvidence,websiteMaintenanceLabel} from '../native-v8-9/studio-web-links.mjs';
+import {websiteLinkEvidence,websitePageEvidence,websiteMaintenanceLabel,toolReportPage,toolReportTitle} from '../native-v8-9/studio-web-links.mjs';
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
 import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
@@ -431,4 +431,17 @@ test('website schedule is advisory, only shown for validated states and never pr
  assert.equal(websiteMaintenanceLabel(packet('due',now+10000),now),'');
  assert.equal(websiteMaintenanceLabel(packet('paused',now),now),'');
  assert.equal(websiteMaintenanceLabel(packet('waiting','invalid'),now),'');
+});
+
+test('saved report library validates exact references, cursor and tool-specific labels',()=>{
+ const id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',sha256='a'.repeat(64),kind='website';
+ const item={id,kind,actor:'owner',finished_at:now,bytes:80,sha256,href:'/api/hud/tools/report/'+kind+'/'+id+'/'+sha256,tool:'website.inspect_page',path:'/about'};
+ const packet={source:'private_d1_tool_reports',items:[item],more:true,unreadable:0,next:{at:now,id,kind}};
+ assert.equal(toolReportPage(packet).next.id,id);assert.equal(toolReportTitle(item),'HTML inspection · /about');
+ assert.equal(toolReportTitle({...item,path:'/admin'}),'Public website report');
+ assert.equal(toolReportTitle({...item,kind:'search-discovery'}),'Search discovery audit');
+ assert.throws(()=>toolReportPage({...packet,items:[item,item]}));
+ assert.throws(()=>toolReportPage({...packet,items:[{...item,href:'https://external.example'}]}));
+ assert.throws(()=>toolReportPage({...packet,next:{...packet.next,id:'invalid'}}));
+ assert.throws(()=>toolReportPage({...packet,more:false}));
 });

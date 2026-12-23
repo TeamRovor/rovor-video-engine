@@ -10,9 +10,9 @@ async function read(path,signal){
 }
 // Both existing owner files and workforce artifacts are exact original
 // text, never HTML. Each caller fixes its own authenticated route and cap.
-async function readExactText(path,digest,signal,maxBytes){
+async function readExactText(path,digest,signal,maxBytes,mime='text/plain'){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
- if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||!r.headers.get('Content-Type')?.startsWith('text/plain'))throw Error('original unavailable');
+ if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||!r.headers.get('Content-Type')?.startsWith(mime))throw Error('original unavailable');
  const reader=r.body?.getReader(),chunks=[];if(!reader)throw Error('original missing');
  let size=0;try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>maxBytes)throw Error('original too large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
@@ -137,7 +137,11 @@ function start(){
     return new Blob([bytes],{type:'image/jpeg'});
    },
    readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),
-   readToolReports:signal=>read('/api/hud/tools/reports',signal),
+   readToolReports:(signal,cursor=null)=>read('/api/hud/tools/reports'+(cursor?'?'+new URLSearchParams({before_at:String(cursor.at),before_id:cursor.id,before_kind:cursor.kind}):''),signal),
+   readToolReport:(path,digest,signal)=>{
+    if(!/^\/api\/hud\/tools\/report\/(website|search-discovery)\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid report reference');
+    return readExactText(path,digest,signal,8192,'application/json');
+   },
    readWebsite:signal=>read('/api/hud/tools/website',signal),
    readWebsiteLink:signal=>read('/api/hud/tools/website-link',signal),
    checkWebsiteLink:async(path,signal,mode='head')=>{

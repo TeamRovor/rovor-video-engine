@@ -757,7 +757,26 @@ test('saved website reports list and download exact original bytes with reader b
  assert.equal((await handle(request(item.href),env,NOW)).status,404);
  assert.equal((await handle(request(item.href.replace('/website/','/search-discovery/')),env,NOW)).status,404);
  for(let n=0;n<21;n++)await env.DB.prepare('INSERT INTO hud_search_discovery_audits(id,started_at,finished_at,report) VALUES(?,?,?,?)').bind(crypto.randomUUID(),NOW+n,NOW+n,discovery).run();
- const capped=await (await handle(request(path),env,NOW)).json();assert.equal(capped.items.length,20);assert.equal(capped.more,true);
+ const capped=await (await handle(request(path),env,NOW)).json();assert.equal(capped.items.length,20);assert.equal(capped.more,true);assert.ok(capped.next);
+ const cursor=new URLSearchParams({before_at:String(capped.next.at),before_id:capped.next.id,before_kind:capped.next.kind});
+ const earlier=await (await handle(request(path+'?'+cursor),env,NOW)).json();
+ assert.equal(earlier.more,false);assert.equal(earlier.next,null);assert.equal(earlier.items.length,3);
+ assert.equal(new Set([...capped.items,...earlier.items].map(x=>x.kind+':'+x.id)).size,23);
+ assert.equal(item.tool,'website.inspect_home');assert.equal(item.path,null);
+ assert.equal((await handle(request(path+'?'+cursor,{token:null}),env,NOW)).status,401);
+ for(const invalid of ['?before_at=1','?'+cursor+'&before_at=1','?'+cursor+'&extra=1'])assert.equal((await handle(request(path+invalid),env,NOW)).status,400);
+});
+
+test('tool report keyset does not skip tied timestamps or an identical cross-kind ID',async()=>{
+ const env=environment(),time=NOW-100,raw='{"source":"rovor_public_website_tool","tool":"website.inspect_page","path":"/about"}',discovery='{"source":"rovor_public_search_discovery"}';
+ for(let n=0;n<20;n++){
+  const id='aaaaaaaa-aaaa-4aaa-aaaa-'+String(n).padStart(12,'0');
+  await env.DB.prepare('INSERT INTO hud_website_tool_receipts(id,actor,started_at,finished_at,report) VALUES(?,?,?,?,?)').bind(id,'owner',time,time,raw).run();
+  if(n===0)await env.DB.prepare('INSERT INTO hud_search_discovery_audits(id,started_at,finished_at,report) VALUES(?,?,?,?)').bind(id,time,time,discovery).run();
+ }
+ const first=await(await handle(request('/api/hud/tools/reports'),env,NOW)).json();assert.equal(first.items.length,20);assert.equal(first.items.at(-1).kind,'website');assert.equal(first.items.at(-1).path,'/about');
+ const next=await(await handle(request('/api/hud/tools/reports?'+new URLSearchParams({before_at:String(first.next.at),before_id:first.next.id,before_kind:first.next.kind})),env,NOW)).json();
+ assert.equal(next.items.length,1);assert.equal(next.items[0].id,first.items.at(-1).id);assert.equal(next.items[0].kind,'search-discovery');
 });
 
 test('static accessibility evidence distinguishes declared language, zoom restrictions, ambiguous and incomplete markup',async()=>{

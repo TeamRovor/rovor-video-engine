@@ -93,12 +93,21 @@ async function main(){
       if(!found)return respond(res,{error:'document_unavailable_or_changed'},404);
       res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="'+found.name+'"','X-ROVOR-Output-SHA256':found.sha256});return res.end(found.original);
     }
-    if(route==='/api/hud/tools/reports'){
-      const items=[['website',websiteReceipt],['search-discovery',discoveryReceipt]].filter(x=>x[1]).map(([kind,receipt],i)=>{
-        const id=i?'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb':'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',digest='a'.repeat(64);
-        return {id,kind,actor:receipt.actor||'owner',finished_at:receipt.finished_at,bytes:JSON.stringify(receipt.result).length,sha256:digest,href:'/api/hud/tools/report/'+kind+'/'+id+'/'+digest};
+    if(route==='/api/hud/tools/reports'||route.startsWith('/api/hud/tools/report/')){
+      const receipts=[['website',websiteReceipt],['search-discovery',discoveryReceipt]].filter(x=>x[1]).map(([kind,receipt],i)=>{
+        const id=i?'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb':'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',original=JSON.stringify(receipt.result),digest=createHash('sha256').update(original).digest('hex');
+        return {original,item:{id,kind,actor:receipt.actor||'owner',finished_at:receipt.finished_at,bytes:Buffer.byteLength(original),sha256:digest,href:'/api/hud/tools/report/'+kind+'/'+id+'/'+digest,tool:kind==='website'?'website.inspect_home':'search.discovery',path:null}};
       });
-      return respond(res,{source:'private_d1_tool_reports',items,more:false,unreadable:0});
+      const old=websiteReceipt?{...websiteReceipt.result,observed_at:websiteReceipt.result.observed_at-86400000,title:'Older homepage report'}:null;
+      const older=old?(()=>{const original=JSON.stringify(old),sha256=createHash('sha256').update(original).digest('hex'),id='cccccccc-cccc-4ccc-cccc-cccccccccccc';return {original,item:{id,kind:'website',actor:'worker',finished_at:old.observed_at,bytes:Buffer.byteLength(original),sha256,href:'/api/hud/tools/report/website/'+id+'/'+sha256,tool:'website.inspect_home',path:null}};})():null;
+      if(route!=='/api/hud/tools/reports'){
+       const found=[...receipts,...(older?[older]:[])].find(x=>x.item.href===route);if(!found)return respond(res,{error:'report_unavailable'},404);
+       res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','X-ROVOR-Output-SHA256':found.item.sha256});return res.end(found.original);
+      }
+      const q=new URL(req.url,'http://127.0.0.1').searchParams;
+      if(q.size){assert.equal(q.size,3);return respond(res,{source:'private_d1_tool_reports',items:older?[older.item]:[],more:false,next:null,unreadable:0});}
+      const last=receipts.at(-1)?.item,more=!!older&&!!last;
+      return respond(res,{source:'private_d1_tool_reports',items:receipts.map(x=>x.item),more,next:more?{at:last.finished_at,id:last.id,kind:last.kind}:null,unreadable:0});
     }
     if(route==='/api/hud/tools/search-discovery')return respond(res,{source:'rovor_search_discovery_receipts',receipt:discoveryReceipt,in_progress:false});
     if(route==='/api/hud/owner/search-discovery-audit'&&req.method==='POST'){
@@ -185,7 +194,7 @@ async function main(){
       if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();b=JSON.parse(raw);id=b.project_id;revision=b.project_revision;}
       const project=fixtureProjects.get(id)?.[0];if(project?.revision!==revision)return respond(res,{error:'project_revision_conflict'},409);
       const links=fixtureReportLinks.get(id)||[];
-      if(b){if(b.action==='link'){assert.equal(b.sha256,'a'.repeat(64));assert(websiteReceipt||discoveryReceipt);links.push({kind:b.kind,report_id:b.report_id,sha256:b.sha256,finished_at:Date.now(),linked_at:Date.now()});}
+      if(b){if(b.action==='link'){const receipt=b.kind==='website'?websiteReceipt:discoveryReceipt;assert(receipt);const result=b.report_id==='cccccccc-cccc-4ccc-cccc-cccccccccccc'?{...receipt.result,observed_at:receipt.result.observed_at-86400000,title:'Older homepage report'}:receipt.result;assert.equal(b.sha256,createHash('sha256').update(JSON.stringify(result)).digest('hex'));links.push({kind:b.kind,report_id:b.report_id,sha256:b.sha256,finished_at:Date.now(),linked_at:Date.now()});}
        else if(b.action==='unlink'){const i=links.findIndex(x=>x.report_id===b.report_id);assert(i>=0);links.splice(i,1);}else throw Error('unexpected report action');fixtureReportLinks.set(id,links);}
       return respond(res,{source:'private_d1_project_reports',project_id:id,project_revision:revision,links});
     }
@@ -1227,6 +1236,16 @@ async function main(){
     await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Open saved website reports").click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll("[data-tool-report=true]").length===2'),'two actual saved fixture reports linked from Files');
     assert(await evaluate('return [...document.querySelectorAll("[data-tool-report=true]")].every(a=>a.hasAttribute("download")&&a.pathname.startsWith("/api/hud/tools/report/"))'));
+    await evaluate('document.querySelector("[data-tool-report-preview=true]").click();return true');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll("pre")].some(p=>p.textContent.includes("rovor_public_website_tool")&&p.textContent.includes("Test website"))'),'exact saved report original preview');
+    assert(await evaluate('return ![...document.querySelectorAll("pre")].some(p=>p.querySelector("script"))'));
+    await evaluate('[...document.querySelectorAll("button")].find(b=>b.textContent==="Close report preview").click();return true');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Older").click();return true');
+    await waitFor(()=>evaluate('return document.querySelectorAll("[data-tool-report=true]").length===1&&document.querySelector("[data-view-section=files]").textContent.includes("Page 2 · 1 saved reports")'),'real older page navigation');
+    await evaluate('document.querySelector("[data-tool-report-preview=true]").click();return true');
+    await waitFor(()=>evaluate('return [...document.querySelectorAll("pre")].some(p=>p.textContent.includes("Older homepage report"))'),'older report original preview');
+    await evaluate('[...document.querySelectorAll("[data-view-section=files] button")].find(b=>b.textContent==="Newer").click();return true');
+    await waitFor(()=>evaluate('return document.querySelectorAll("[data-tool-report=true]").length===2'),'return to first report page');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'report library responsive');
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project for report link');
@@ -1239,6 +1258,14 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'project report fits screen');
     await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Unlink report").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("Reference removed")'),'report unlinked without deletion');
+    await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Find saved reports").click();return true');
+    await waitFor(()=>evaluate('return ![...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Older reports").hidden'),'older project report selection available');
+    await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Older reports").click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose saved website report\']").hidden&&document.querySelector("[aria-label=\'Choose saved website report\']").options.length===2'),'older project report arrived');
+    await evaluate('document.querySelector("[aria-label=\'Choose saved website report\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Attach selected report").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("Report attached")&&document.querySelector(".rw-project-reports a").pathname.includes("cccccccc-cccc-4ccc-cccc-cccccccccccc")'),'older exact report linked');
+    await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Unlink report").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("Reference removed")'),'older report reference removed');
     assert.equal(submits,0,'website tool must never submit inference');
     assert.equal(submits,0,'read-only activity must never dispatch');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
