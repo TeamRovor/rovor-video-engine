@@ -614,6 +614,21 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'files overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'file touch targets '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-role-button").length'),8);
+    assert(await evaluate('return document.querySelector("[data-employee-role=Jane] .rw-role-evidence").textContent.includes("No recent assignment recorded")'));
+    if(width===320){
+      await evaluate('document.querySelector("[data-employee-role=Jane]").click();return true');
+      assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("No recent assignments match this role")'));
+      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Assign Jane").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("No reviewed public assignments")'),'role-specific real task filter');
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-choice").length'),0);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      await evaluate('document.querySelector("[data-employee-role=Mike]").click();[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Assign Mike").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'role-specific existing task selection');
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-choice").length'),1);
+      assert.equal(canonicalSubmissions,1,'viewing a role never queues another task');
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+    }
     await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=work] .rw-job-row").length'),1);
     assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("Rate limited")'));

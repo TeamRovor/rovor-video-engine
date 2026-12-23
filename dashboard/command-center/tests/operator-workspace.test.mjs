@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {canonicalAssignmentEvidence,confirmedWorkforceControl} from '../native-v8-9/operator-workspace.mjs';
+import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -189,4 +189,12 @@ test('native workforce controls require matching saved and independent D1 state'
  for(const mismatch of [{...started,enabled:false},{...started,standing_plan:{expires_at:expiry+1}},{...started,recurring_execution_authorized:false},{...started,admission:{...started.admission,observed_at:now-300001}}])assert.equal(confirmedWorkforceControl('start',saved,mismatch,now),false);
  assert.equal(confirmedWorkforceControl('stop',{enabled:false},started,now),false);
  assert.equal(confirmedWorkforceControl('start',{...saved,expires_at:now},started,now),false);
+});
+
+test('defined employee roles do not imply activity',()=>{
+ assert.equal(workforceRoles.length,8);
+ assert.equal(roleWorkSummary(null,'Jane'),'Recent activity unavailable');
+ assert.equal(roleWorkSummary({rows:[]},'Jane'),'No recent assignment recorded');
+ assert.equal(roleWorkSummary({rows:[{employee:'Mike',category:'active'},{employee:'Mike',category:'review'}]},'Mike'),'1 active or queued');
+ assert.equal(roleWorkSummary({rows:[{employee:'Mike',category:'result',label:'Applied on main'}]},'Mike'),'Applied on main · latest recorded');
 });

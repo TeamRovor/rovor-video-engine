@@ -283,6 +283,20 @@ export function artifactPage(data,query,now=Date.now()){
  if(next!==null&&(!last||files.length!==24||next?.before_at!==last.at||next?.before_id!==last.id))return null;
  return {observedAt:data.observed_at,files,next};
 }
+// Defined role roster, from the existing reviewed ghost-role-bootstrap and
+// native supervisor profile. Roles are not separate live-process claims.
+export const workforceRoles=Object.freeze([
+ ['Walter','Supervisor'],['Mike','Systems engineering'],['Jane','Video editing'],
+ ['Jesse','Moho 2D'],['Gale','Blender 3D'],['Gus','Business operations'],
+ ['Saul','Marketing'],['Hank','Quality assurance']
+].map(([name,role])=>Object.freeze({name,role})));
+export function roleWorkSummary(model,name){
+ if(!model)return 'Recent activity unavailable';
+ const jobs=model.rows.filter(x=>x.employee===name);
+ if(!jobs.length)return 'No recent assignment recorded';
+ const active=jobs.filter(x=>x.category==='active').length,review=jobs.filter(x=>x.category==='review').length;
+ return active?active+' active or queued':review?review+' awaiting decision':jobs[0].label+' · latest recorded';
+}
 const navItems=[
  ['overview','Overview','M3 10 12 3l9 7v10h-6v-6H9v6H3z','Workspace'],
  ['ai','AI','M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Workspace'],
@@ -1272,10 +1286,21 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   fileController?.abort();fileController=null;closePreview();fileStack=[null];paintFiles(null,true);
   win.clearTimeout(fileTimer);fileTimer=win.setTimeout(()=>void loadFiles(),250);
  });
- const workerJobs=group(doc,'ASSIGNMENTS','Employee work history','Only employees with actual recorded jobs appear in this recent snapshot.');
+ const roster=group(doc,'ROVOR TEAM','Your eight employee roles','Select a role to see its recent work or choose a reviewed assignment. Roles are not separate running processes.');
+ const rosterGrid=make(doc,'div','rw-role-grid');roster.append(rosterGrid);work.append(roster);
+ const workerJobs=group(doc,'ASSIGNMENTS','Employee work history','Recorded jobs only, from the latest private ledger snapshot.');
  const employeeSelect=make(doc,'select','rw-job-filter');employeeSelect.setAttribute('aria-label','Filter by employee');
  const allEmployees=make(doc,'option','','All employees');allEmployees.value='';employeeSelect.append(allEmployees);
- const workerRows=make(doc,'div','rw-job-list');workerJobs.append(employeeSelect,workerRows);work.append(workerJobs);
+ const workerRows=make(doc,'div','rw-job-list'),roleAssign=button(doc,'Assign selected role',()=>openAssignment(employeeSelect.value),'rw-button rw-primary');roleAssign.hidden=true;
+ const rosterButtons=new Map();
+ for(const {name,role} of workforceRoles){
+  const b=button(doc,'',()=>{employeeSelect.value=employeeSelect.value===name?'':name;updateTimeline();},'rw-role-button');
+  b.dataset.employeeRole=name;b.setAttribute('aria-pressed','false');
+  const label=make(doc,'div','rw-role-name'),avatar=make(doc,'span','rw-role-avatar',name[0]),copy=make(doc,'span','');
+  copy.append(make(doc,'strong','',name),make(doc,'small','',role));label.append(avatar,copy);
+  const state=make(doc,'small','rw-role-evidence');b.append(label,state);rosterGrid.append(b);rosterButtons.set(name,{b,state});
+ }
+ workerJobs.append(employeeSelect,roleAssign,workerRows);work.append(workerJobs);
  employeeSelect.addEventListener('change',()=>updateTimeline());
  
  function paintJobList(target,rows,empty){
@@ -1308,13 +1333,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const empty=model?'No recorded jobs in this snapshot.':'No verified job activity available.';
   paintJobList(recentRows,rows.slice(0,3),empty);
   paintJobList(jobRows,selected==='all'?rows:rows.filter(r=>r.category===selected),model&&selected!=='all'?'No jobs match this filter.':empty);
-  const employees=[...new Set(rows.map(r=>r.employee))].sort();
+  const employees=[...new Set([...workforceRoles.map(r=>r.name),...rows.map(r=>r.employee)])];
   const currentEmployee=employeeSelect.value;
   if(JSON.stringify([...employeeSelect.options].slice(1).map(o=>o.value))!==JSON.stringify(employees)){
    employeeSelect.replaceChildren(allEmployees,...employees.map(name=>{const o=make(doc,'option','',name);o.value=name;return o;}));
    employeeSelect.value=employees.includes(currentEmployee)?currentEmployee:'';
   }
-  paintJobList(workerRows,rows.filter(r=>!employeeSelect.value||r.employee===employeeSelect.value),empty);
+  for(const [name,{b,state}] of rosterButtons){b.setAttribute('aria-pressed',String(employeeSelect.value===name));state.textContent=roleWorkSummary(model,name);}
+  roleAssign.hidden=!employeeSelect.value;roleAssign.textContent=employeeSelect.value?'Assign '+employeeSelect.value:'Assign selected role';
+  paintJobList(workerRows,rows.filter(r=>!employeeSelect.value||r.employee===employeeSelect.value),employeeSelect.value&&model?'No recent assignments match this role.':empty);
  }
  filter.addEventListener('change',()=>updateTimeline());
 
@@ -1592,7 +1619,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit);
  const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
  assignDialog.append(assignHead,assignIntro,assignStatus,assignList,assignDetail,assignReload,assignReview);root.append(assignDialog);
- let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null;
+ let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='';
  function assignmentControls(){
   assignSubmit.disabled=assignBusy||!assignModel?.ready||!assignSelected||!assignConsent.checked||latestLedger?.enabled!==true;
   assignReload.disabled=assignBusy;assignClose.disabled=assignSubmitting;assignConsent.disabled=assignBusy;
@@ -1616,12 +1643,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    if(destroyed||assignCtrl!==ctl||!assignDialog.open)return;
    if(!checked)throw Error('assignment_packet_unconfirmed');
    assignModel=checked;
-   for(const item of checked.items){
+   const eligibleItems=checked.items.filter(item=>!assignRole||item.employee===assignRole);
+   for(const item of eligibleItems){
     const b=button(doc,'',()=>selectAssignment(item),'rw-assign-choice');
     b.dataset.jobId=item.job_id;b.setAttribute('aria-pressed','false');
     b.append(make(doc,'small','',item.employee+' · '+item.kind),make(doc,'strong','',item.title));assignList.append(b);
    }
-   assignStatus.textContent=!checked.items.length?'No new reviewed canonical tasks are available.':
+   assignStatus.textContent=!eligibleItems.length?(assignRole?'No reviewed public assignments are currently available for '+assignRole+'.':'No new reviewed canonical tasks are available.'):
     checked.ready?'Choose an assignment to see its exact instructions.':'You can inspect these tasks; dispatch capacity or STOP currently prevents queueing.';
   }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
@@ -1639,9 +1667,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   }catch{if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent='Assignment not confirmed. Check the task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
- function openAssignment(){
+ function openAssignment(role=''){
   if(typeof readCanonicalAssignments!=='function'||typeof queueCanonicalAssignment!=='function'){win.location.assign('/workforce-review.html#canonical-assignment');return;}
-  if(assignDialog.open)return;assignReturn=doc.activeElement;assignDialog.showModal();void loadAssignments();
+  if(assignDialog.open)return;assignRole=typeof role==='string'&&role.length<=50?role:'';assignTitle.textContent=assignRole?'Assign '+assignRole:'Assign a task';assignReturn=doc.activeElement;assignDialog.showModal();void loadAssignments();
  }
  function closeAssignment(){
   if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;selectAssignment(null);

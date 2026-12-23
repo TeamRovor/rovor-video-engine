@@ -515,3 +515,12 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-result-dialog .rw-button{min-height:44px}
 .rw-result-dialog .rw-stop-workforce{color:#ffb3b9;background:#391e27;border-color:#99515e}
 @media(max-width:600px){.rw-result-dialog{padding:14px}.rw-result-dialog .rw-actions>*{flex:1 1 130px}}
+
+.rw .rw-role-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:14px}
+.rw .rw-role-button{display:flex;flex-direction:column;justify-content:space-between;text-align:left;gap:12px;min-height:90px;padding:12px;background:#142332;color:#e4eff7;border:1px solid #30485c;border-radius:12px;min-width:0}
+.rw .rw-role-button[aria-pressed=true]{background:#1b3949;border-color:#78d4f7;box-shadow:0 0 0 1px #78d4f7}
+.rw .rw-role-name{display:flex;align-items:center;gap:9px;min-width:0}.rw .rw-role-name>span:last-child{display:grid;gap:2px;min-width:0}
+.rw .rw-role-avatar{flex:none;display:grid;place-items:center;width:32px;height:32px;background:#2a4359;border-radius:50%;color:#bdeaff;font-weight:650}
+.rw .rw-role-name small,.rw .rw-role-evidence{color:#a7b9c8;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+@media(max-width:1000px){.rw .rw-role-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:390px){.rw .rw-role-button{padding:9px}.rw .rw-role-avatar{width:27px;height:27px}.rw .rw-role-name{gap:6px}}
