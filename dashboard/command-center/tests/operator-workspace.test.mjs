@@ -122,7 +122,7 @@ test('file library uses only exact server-validated references from current save
 test('empty authorized workforce routes the primary action to a real task preparation surface',()=>{
  const empty={...hosted,enabled:true,recurring_execution_authorized:true,admission:{...hosted.admission,pending_reviews:0,queued_jobs:0,running_or_uncertain:0},start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false,review_slot_available:true}};
  const action=workforceNext(workforceEvidence(empty,now));
- assert.equal(action.title,'No work running');assert.equal(action.href,'/workforce-review.html#canonical-assignment');
+ assert.equal(action.title,'No tasks running');assert.equal(action.action,'Assign task');assert.match(action.detail,/free-route checks apply/);assert.equal(action.href,'/workforce-review.html#canonical-assignment');
  const disconnected=workforceNext(workforceEvidence({...empty,hosted_presence:{...empty.hosted_presence,contact_fresh:false}},now));
  assert.equal(disconnected.title,'Worker contact not current');assert.equal(disconnected.href,undefined);
 });

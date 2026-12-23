@@ -294,7 +294,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
     assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
-    assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Verified account limits")'));
+    assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
     assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),5);
     assert(await evaluate('return document.querySelector(".rw-attention").getBoundingClientRect().top<document.querySelector(".rw-command").getBoundingClientRect().top'));
@@ -309,6 +309,12 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'workspace touch targets at '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'overview-'+width+'.png'),Buffer.from(shot.data,'base64'));}
+    assert(await evaluate('return document.querySelector(".rw-toolbar-status").textContent.includes("Usage reports · 1/9")'));
+    await evaluate('const edit=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Edit HUD");edit.click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens real editor '+width);
+    assert.equal(editQueues,0,'opening the editor from Overview never queues work');
+    assert.equal(submits,0,'opening the editor from Overview never invokes inference');
+    await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();document.querySelector("[data-nav=overview]").click();return true');
     await evaluate('document.querySelector(".rw-ask").focus();document.querySelector(".rw-ask").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector(".rw-ai-mount #rvc").dataset.open==="true"'),'real inline AI workspace '+width);
     assert.equal(submits,0,'opening composer must not invoke any model');

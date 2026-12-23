@@ -56,7 +56,7 @@ export function workforceNext(model){
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
  if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
  if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
- return {title:'No work running',detail:'The workforce is authorized, but nothing is queued. Prepare a task; free-route checks will still apply.',action:'Assign one task',href:'/workforce-review.html#canonical-assignment'};
+ return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Create a task; free-route checks apply.',action:'Assign task',href:'/workforce-review.html#canonical-assignment'};
 }
 export function engineeringEvidence(state){
  if(state?.mode!=='verified'||!Array.isArray(state.tasks)||typeof state.sha!=='string'||!/^[a-f0-9]{7,64}$/i.test(state.sha))return null;
@@ -383,7 +383,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const main=make(doc,'main','rw-main');main.id='rw-main';
  const toolbar=make(doc,'header','rw-toolbar'),breadcrumb=make(doc,'div','rw-breadcrumb','ROVOR / '),place=make(doc,'strong','','Overview');breadcrumb.append(place);
  const ask=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-ask');ask.prepend(icon(doc,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'));
- const statusWrap=make(doc,'div','rw-toolbar-status'),status=make(doc,'span','','Cloud readings pending');status.setAttribute('role','status');
+ const statusWrap=make(doc,'div','rw-toolbar-status'),status=make(doc,'span','','Usage reports loading');status.setAttribute('role','status');
  const reviewBadge=linked(doc,'Review / STOP','/workforce-review.html','rw-review-mini');statusWrap.append(status,reviewBadge);
  const appFinder=button(doc,'Apps',()=>navigate('system'),'rw-app-finder');appFinder.prepend(icon(doc,'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'));
  const findButton=button(doc,'Find',()=>openSearch(),'rw-find');findButton.setAttribute('aria-label','Find in ROVOR');findButton.prepend(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'));findButton.append(make(doc,'kbd','rw-find-shortcut','⌘K'));toolbar.append(breadcrumb,statusWrap,appFinder,findButton,ask);main.append(toolbar);
@@ -415,8 +415,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   [askMain,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Open model conversations'],
   [linked(doc,'Assign a task','/workforce-review.html#canonical-assignment'),'M12 4v16M4 12h16','Choose an employee task'],
   [linked(doc,'Review output','/workforce-review.html'),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
-  [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Manage existing connections'],
-  [button(doc,'Files',()=>navigate('files')),'M3 5h7l2 3h9v12H3z','Find saved deliverables']
+  [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Browse models and usage'],
+  mountChat?[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']:
+   [button(doc,'Files',()=>navigate('files')),'M3 5h7l2 3h9v12H3z','Find saved deliverables']
  ];
  for(const [action,path,label] of quickItems){action.classList.add('rw-quick');const name=make(doc,'strong','',action.textContent);action.replaceChildren(icon(doc,path),name,make(doc,'small','',label));commandActions.append(action);}
  command.append(commandActions);
@@ -429,7 +430,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  actionPanel.append(head,overviewLedger);attention.append(actionPanel);
  const mission=make(doc,'div','rw-mission');mission.append(attention,command);overview.append(mission);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
- const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Verified account limits'),readSuccess=metric(doc,'Logged successful calls');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Account limits verified'),readSuccess=metric(doc,'Successful calls logged');
  const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Only measured allowances'),readSuccessSub=make(doc,'small','rw-readout-note','Not employee completions');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
  readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,mission);
@@ -456,7 +457,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
- const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage existing connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);network.append(connectionHub);
+ const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);network.append(connectionHub);
  const modes=make(doc,'div','rw-atlas-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','Provider view');
  const modeMap=button(doc,'Network',()=>setMode('map'),'rw-mode'),modeList=button(doc,'List',()=>setMode('list'),'rw-mode');
  modes.append(modeMap,modeList);function setMode(mode){atlasRoot.dataset.mode=mode;modeMap.setAttribute('aria-pressed',String(mode==='map'));modeList.setAttribute('aria-pressed',String(mode==='list'));}
@@ -534,6 +535,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   };
  }
  function leaveFocusedChat(){aiFocusCleanup?.();unmountChat?.();}
+ function openHudEditor(){
+  navigate('ai');
+  // The existing authenticated editor owns preview, consent, STOP and task submission.
+  // Opening it from Overview never creates a job or invokes a model.
+  const edit=aiMount.querySelector('#rvc .rvc-edit-hud');
+  if(edit&&!edit.hidden&&!edit.disabled)edit.click();
+ }
  const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Preparing a project does not dispatch an employee or publish a result. Use the approved assignment process separately.');
  projectStart.append(linked(doc,'Prepare assignment','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
  const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Your plans are saved in the cloud, available on the phone or desktop. Status and milestones are your own decisions.');
@@ -1546,9 +1554,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   }));
   allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Cloud refreshes automatically when dispatch is enabled.';
   networkSummary.hidden=m.attempts===null;
-  readSuccessSub.textContent=m.observedAt?(m.fresh?'Provider calls, not employee output':'Saved reading · '+time(m.observedAt)):'No hosted reading';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
+  readSuccessSub.textContent=m.observedAt?(m.fresh?'Provider activity, not employee output':'Saved reading · '+time(m.observedAt)):'No hosted reading';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
-  status.textContent=m.observedAt?(m.fresh?'Cloud reading':'Saved cloud reading')+' · '+m.reported+'/9':'Cloud usage unknown';latestUsage=m;renderCapabilities();
+  status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;renderCapabilities();
  }
  async function refresh(){
   if(destroyed||pending||doc.hidden)return;
