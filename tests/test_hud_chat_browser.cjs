@@ -818,8 +818,8 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Review a scoped change")'));
     assert(await evaluate('return document.querySelector(".rw-file-row [data-file-action=download]").getAttribute("href")==='+JSON.stringify('/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest)));
     await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'digest-checked inert text preview');
-    assert(await evaluate('return !document.querySelector(".rw-file-preview script")'));
+    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=files] .rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'digest-checked inert text preview');
+    assert(await evaluate('return !document.querySelector("[data-view-section=files] .rw-file-preview script")'));
     if(width===320){
       await waitFor(()=>evaluate('return !document.querySelector(".rw-owner-create").hidden'),'owner private document ready for result copy');
       await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(b=>b.textContent==="Edit private copy").click();return true');
@@ -1115,7 +1115,7 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Review a scoped change") && document.querySelector(".rw-spot-results").textContent.includes("recorded jobs")'),'Spotlight actual private fixture job and employee');
     assert(await evaluate('const d=document.querySelector(".rw-spotlight").getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+2'));
     await evaluate('[...document.querySelectorAll(".rw-spot-row button")].find(x=>x.textContent==="File").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files" && document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'Spotlight deep-link original file');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files" && document.querySelector("[data-view-section=files] .rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'Spotlight deep-link original file');
     await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="model-a";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("gr/model-a")'),'Spotlight saved model catalog');
     await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes("gr/model-a")&&!x.textContent.includes("high")).click();return true');
