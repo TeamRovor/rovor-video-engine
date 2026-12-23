@@ -119,6 +119,28 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(!await boundConnection(route,connections))return null;
   return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:clock()};
  }
+ let nextGroqBind=0;
+ async function bindGroq(){
+  const route='groq/openai/gpt-oss-20b';
+  if(!config.usePolicy&&!config.routes.has(route))return;
+  nextGroqBind=clock()+900000;
+  try{
+   const {connections}=await management('/api/providers');
+   const matches=connections.filter(c=>c.provider==='groq'&&c.isActive!==false);
+   const c=matches[0];
+   if(matches.length!==1||!CONNECTION.test(c.id||'')||!/^gsk_[A-Za-z0-9]{4}\*{4}[A-Za-z0-9]{4}$/.test(c.apiKey||'')){
+    safeLog('groq_connection_unconfirmed');return;
+   }
+   const full=await management('/api/models/catalog?configuredOnly=1&prefix=canonical');
+   if(!full?.catalog?.groq?.models?.some(m=>[route,'openai/gpt-oss-20b'].includes(m.id)&&(!m.type||m.type==='chat'))){
+    safeLog('groq_model_missing');return;
+   }
+   const marker=await sha(c.apiKey);
+   const result=await rpc(PRIVATE+'bootstrap',{route,connection_id:c.id,connection_key_marker_sha256:marker,catalog_listed:true});
+   if(result.route?.route!==route||result.route.connection_id!==c.id||result.route.connection_key_marker_sha256!==marker)throw Error();
+   bootstrapAt=0;lastBootstrapAttempt=0;lastRefresh=0;safeLog('groq_binding_confirmed');
+  }catch{safeLog('groq_binding_unconfirmed');}
+ }
  async function bootstrap(){
   const now=clock();
   if(!config.bootstrap)return;
@@ -322,6 +344,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     }
     if(stopIdle!==false)safeLog('worker_dispatch_enabled');
     stopIdle=false;
+    if(policy.bind_groq===true&&clock()>=nextGroqBind)await bindGroq();
     // Idle means Cloudflare has no presently claimable work, not that the
     // gateway or any provider is healthy. Continue contact/resource polling.
     // Missing or unknown hints retain the existing conservative refresh path.
@@ -351,7 +374,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  return {runOnce,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
 }
 async function main(){
- const config=readConfig(process.env),worker=createWorker(config,{log:e=>console.log(JSON.stringify(e))});
+ const config=readConfig(process.env),worker=createWorker(config,{log:e=>console.log(JSON.stringify({...e,message:e.event}))});
  if(process.argv.includes('--print-routes')){if(config.bootstrap)throw Error('bootstrap_print_read_only_use_existing_key');console.log('ALLOWED_ROUTES='+(await worker.listEligible()).join(','));return;}
  if(process.env.ROVOR_BOOTSTRAP_ONLY==='1'){const list=await worker.listEligible();if(!list.length)throw Error('bootstrap_not_verified');return;}
  let stopping=false;
