@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,employeeModelUsage,appendEmployeeUsage} from './mission-atlas.mjs';
+import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
@@ -74,33 +74,7 @@ export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
 }
 // The same signed-in browser route catalog as Ask ROVOR. A model can be
 // selected, not presumed to have remaining quota or a successful inference.
-const ADMISSION_PROVIDERS=Object.freeze(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
-export function hostedAdmissionEvidence(doc,now=Date.now()){
- if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>k!=='model_receipts_30d').sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
-  !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
-  !Array.isArray(doc.providers)||doc.providers.length!==ADMISSION_PROVIDERS.length)return null;
- const at=doc.catalog_observed_at;
- if(at!==null&&(!Number.isSafeInteger(at)||at>doc.observed_at||doc.observed_at-at>45000))return null;
- const seen=new Set(),rows=[];
- for(const r of doc.providers){
-  const n=r?.verified_policy_routes,h=r?.held_routes,q=r?.selectable_routes,retry=r?.cooldown_retry_at,pausedAt=r?.owner_paused_at;
-  const keys=Object.keys(r||{}).sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
-  if(!ADMISSION_PROVIDERS.includes(r?.provider)||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!numeric(n)||n>100||!numeric(h)||h>n||
-   (at===null?q!==null:!numeric(q)||q>n-h||(pausedAt!==null&&q!==0))||
-   (pausedAt!==null&&(!Number.isSafeInteger(pausedAt)||pausedAt<1||pausedAt>doc.observed_at))||
-   (h===0?retry!==null:!Number.isSafeInteger(retry)||retry<=doc.observed_at||retry<=now)||
-   !numeric(r.output_count_30d)||r.output_count_30d>100000||(r.output_count_30d===0?r.last_output_at!==null:!Number.isSafeInteger(r.last_output_at)||r.last_output_at<doc.observed_at-30*86400000||r.last_output_at>doc.observed_at))return null;
-  if(receiptTokens&&!((r.tokens_input_30d===null&&r.tokens_output_30d===null)||(r.output_count_30d>0&&numeric(r.tokens_input_30d)&&r.tokens_input_30d>0&&numeric(r.tokens_output_30d)&&r.tokens_output_30d>0)))return null;
-  const expected=!doc.stop_open?'stopped':pausedAt!==null?'owner_paused':n===0?'no_current_free_policy':h===n?'cooldown':
-   q>0?'selectable':at===null?'awaiting_live_check':'not_advertised';
-  if(r.state!==expected)return null;
-  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at,pausedAt,...(receiptTokens&&r.tokens_input_30d!==null?{receiptInput:r.tokens_input_30d,receiptOutput:r.tokens_output_30d}:{})});
- }
- // A live catalog cannot remain advertised after the underlying proof expires.
- if(at!==null&&now-at>45000)return null;
- const usage=employeeModelUsage(doc.model_receipts_30d,rows,doc.observed_at);if(usage)for(const r of rows)r.receiptModels=usage.get(r.provider);
- return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open};
-}
+export {hostedAdmissionEvidence};
 export function hostedRouteEvidence(doc,now=Date.now()){
  const route=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
  if(doc?.source!=='registered_private_railway_chat'||doc.transport!=='hosted_omniroute'||doc.mac_required!==false||
@@ -2490,7 +2464,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();}
+  if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){mediaTools.load();conceptStack=[null];void loadConcepts();}
@@ -2558,7 +2532,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  async function refresh(){
   if(destroyed||pending||doc.hidden)return;
-  pending=new AbortController();const signal=pending.signal,epoch=controlEpoch,readingEpoch=usageEpoch;
+  pending=new AbortController();const signal=pending.signal,epoch=controlEpoch,readingEpoch=usageEpoch,detail=current==='network';
   const timer=win.setTimeout(()=>pending?.abort(),10000);
   try{
    // Workforce controls must not wait for a slower usage catalog.
@@ -2567,12 +2541,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(workforceEvidence(value,now()));renderRuntime(runtimeEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
      ()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
     typeof readWorkforceOwner==='function'?Promise.resolve().then(()=>readWorkforceOwner(signal)).then(value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=value?.owner_authenticated===true;ownerSessionKnown=typeof value?.owner_authenticated==='boolean'&&typeof value?.configured==='boolean';ownerAccessConfigured=value?.configured===true;paintControls();resultControls();}},()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=false;ownerSessionKnown=false;ownerAccessConfigured=false;paintControls();resultControls();}}):Promise.resolve(),
-    Promise.resolve().then(()=>readHostedUsage(signal)).then(
-     value=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(value);},
-     ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(null);})
+    Promise.resolve().then(()=>readHostedUsage(signal,detail)).then(
+     value=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch&&(detail||current!=='network'))updateUsage(value);},
+     ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch&&(detail||current!=='network'))updateUsage(null);})
    ]);
    if(!destroyed){renderEngineering();if(current==='network'){void loadAdmission();void loadDirectAllowance();}}
-  }finally{win.clearTimeout(timer);pending=null;}
+  }finally{win.clearTimeout(timer);pending=null;if(!destroyed&&!detail&&current==='network')void refresh();}
  }
  updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);
  navigate(workspaceViewFromHash(win.location.hash),null,false);

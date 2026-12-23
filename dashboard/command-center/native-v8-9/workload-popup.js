@@ -180,7 +180,7 @@
     if(document.body?.classList.contains('rw-active')||!privateHome()||previewBusy||document.hidden===true||!previewRoot||previewRoot.isConnected===false)return;
     previewBusy=true;
     try{
-      const response=await fetch('/api/hud/omniroute/hosted-usage',{
+      const response=await fetch('/api/hud/omniroute/hosted-usage?view=summary',{
         credentials:'same-origin',cache:'no-store',
         signal:typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'
           ?AbortSignal.timeout(8000):undefined

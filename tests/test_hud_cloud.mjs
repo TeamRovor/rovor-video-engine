@@ -637,6 +637,11 @@ test('native hosted usage is same private read boundary, sanitized and no gatewa
  const report=await read.json();
  assert.equal(report.observed_at,raw.at);assert.equal(report.providers.length,1);
  assert.deepEqual(report.providers[0],{provider:'groq',calls:3,ok:2,tokens:13,limits:[{key:'requests_per_day',total:20,left:19,used:1,reset:null,currency:null}]});
+ for(const token of [null,WRITER])assert.equal((await handle(request(route+'?view=summary',{token}),env,NOW)).status,401);
+ const summary=await handle(request(route+'?view=summary'),env,NOW);
+ assert.equal(summary.status,200);assert.equal(summary.headers.get('cache-control'),'no-store');
+ const reduced=await summary.json();assert.equal(reduced.detail_mode,'summary');assert.deepEqual(reduced.model_details,[]);assert.deepEqual(reduced.providers,report.providers);
+ assert.equal((await handle(request(route+'?view=summary&refresh=1'),env,NOW)).status,404);
  assert.equal((await handle(request(route+'?refresh=1'),env,NOW)).status,404);
  assert.equal((await handle(request(route,{method:'POST',body:{}}),env,NOW)).status,404);
  assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_omni_tickets').first()).n,0);

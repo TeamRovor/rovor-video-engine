@@ -1185,7 +1185,7 @@
       }
       if(reviewHost){
         try{
-          const reply=await fetch('/api/hud/omniroute/hosted-usage',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+          const reply=await fetch('/api/hud/omniroute/hosted-usage?view=summary',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
           if(!reply.ok)throw Error();
           const data=await reply.json();
           if(panel.dataset.open!=='true')return;

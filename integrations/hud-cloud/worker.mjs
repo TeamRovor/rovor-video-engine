@@ -1032,8 +1032,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'cloudflare_only'});
       const result=await hostedRouteAdmissionSummary(env,now,await ownerSession(request,env,now));return response(result.status,result.body);
     }
-    if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&!url.search){
-      const hosted=await hostedUsageSnapshot(env.DB,now);
+    if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&(!url.search||url.search==='?view=summary')){
+      const hosted=await hostedUsageSnapshot(env.DB,now,!url.search);
       return hosted?response(200,hosted):response(404,{error:'cloudflare_only'});
     }
     if(url.pathname==='/api/hud/owner/omniroute-provider'){

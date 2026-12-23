@@ -250,7 +250,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
   }
   let hostedHome=null;
   if(verifyHostedHome){
-    if(!html.includes("fetch('/api/hud/omniroute/hosted-usage'")||
+    if(!html.includes("fetch('/api/hud/omniroute/hosted-usage?view=summary'")||
        !html.includes('href="/usage?view=cloud"'))
       throw Error('hosted_home_navigation_or_source_missing');
     const route='/api/hud/omniroute/hosted-usage';
@@ -283,7 +283,18 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
          (d.catalog!==null&&(!Array.isArray(d.catalog?.models)||!Number.isSafeInteger(d.catalog.reported)||
            d.catalog.reported<d.catalog.models.length||d.catalog.models.some(m=>Object.keys(m).sort().join(',')!=='free_tag,id')))))
       throw Error('private_hosted_model_detail_invalid');
-    hostedHome={hosted_home_readback_verified:true,hosted_home_provider_count:doc.providers.length,
+    const summaryPath=route+'?view=summary';
+    if((await read(summaryPath,false)).status!==401)throw Error('anonymous_hosted_usage_summary_exposed');
+    const summaryResponse=await read(summaryPath,true);
+    if(summaryResponse.status!==200||!summaryResponse.headers.get('Cache-Control')?.includes('no-store'))throw Error('private_hosted_usage_summary_unavailable');
+    const summary=await summaryResponse.json();
+    if(summary.source!==doc.source||summary.window!==doc.window||summary.connection_checks_excluded!==true||summary.detail_mode!=='summary'||
+       !Array.isArray(summary.providers)||summary.providers.length>9||summary.providers.some(p=>!ids.has(p.provider)||Object.keys(p).sort().join(',')!=='calls,limits,ok,provider,tokens')||
+       !Array.isArray(summary.model_details)||summary.model_details.length!==0||
+       (summary.observed_at===doc.observed_at&&(JSON.stringify(summary.providers)!==JSON.stringify(doc.providers)||
+          JSON.stringify(summary.connection_inventory??null)!==JSON.stringify(inventory))))
+      throw Error('private_hosted_usage_summary_invalid');
+    hostedHome={hosted_home_readback_verified:true,hosted_home_summary_verified:true,hosted_home_provider_count:doc.providers.length,
       hosted_home_observed_at:doc.observed_at,hosted_connection_inventory_verified:inventory!==null,
       hosted_configured_provider_count:inventory?.filter(r=>r.connection_count>0).length??null,
       hosted_enabled_provider_count:inventory?.filter(r=>r.enabled_count>0).length??null,

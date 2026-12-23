@@ -308,12 +308,12 @@ export function assembleCatalog(parts,at,provider,reported){
 }
 // Same sanitized D1 aggregate used by the authenticated Cloud usage page.
  // No gateway wake, credentials, connection IDs, model requests, or mutation.
-export async function hostedUsageSnapshot(db,now){
+export async function hostedUsageSnapshot(db,now,includeModels=true){
  const record=await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first();
  let hosted=null;
  try{if(record)hosted=hostedReport(JSON.parse(record.report),now);}catch{}
  const model_details=[];
- if(hosted){
+ if(hosted&&includeModels){
   try{
    const stored=await db.prepare('SELECT report FROM hud_omni_models WHERE observed_at=?').bind(hosted.at).all();
    for(const row of stored.results||[]){
@@ -334,7 +334,7 @@ export async function hostedUsageSnapshot(db,now){
  }
  return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
   connection_checks_excluded:true,observed_at:hosted?.at??null,
-  providers:hosted?.rows??[],model_details,...(hosted?.inventory?{connection_inventory:hosted.inventory}:{})};
+  providers:hosted?.rows??[],model_details,...(!includeModels?{detail_mode:'summary'}:{}),...(hosted?.inventory?{connection_inventory:hosted.inventory}:{})};
 }
 // Display only recent provider-reported balances with consistent arithmetic.
 // Cloudflare estimated neurons, missing data, and elapsed reset windows are
