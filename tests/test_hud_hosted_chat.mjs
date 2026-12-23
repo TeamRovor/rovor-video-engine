@@ -201,16 +201,39 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  assert.equal((await req('POST',{Cookie:cookie,Origin:'https://untrusted.invalid'},a)).status,403);
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,source_commit:'c'.repeat(40)})).status,409);
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,packet_sha256:'f'.repeat(64)})).status,409);
- // Serialize the fake D1 wrapper's async queries like real D1 transactional
- // batches; the queue guard itself is in SQL, not browser-local state.
- const first=await req('POST',{Cookie:cookie,Origin:origin},a);assert.equal(first.status,201);
+ // The optional private project is only a D1 link. Its title, objective,
+ // notes and identifier must not enter the actual public model packet.
+ const projectId='a1234567-b123-4123-8123-123456789abc',currentProject={id:projectId,revision:2};
+ const projectRow=(revision,stage='active')=>f.sqlite.prepare(`INSERT INTO hud_project_revisions
+  (id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+  .run(projectId,revision,'private-'+revision,'PRIVATE PROJECT TITLE','PRIVATE OBJECTIVE','PRIVATE NEXT','normal',stage,'[]',NOW);
+ projectRow(1);projectRow(2);
+ for(const project of [null,{...currentProject,notes:'secret'},{...currentProject,revision:0}])
+  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,project})).status,400);
+ for(const project of [{...currentProject,revision:1},{id:'b1234567-b123-4123-8123-123456789abc',revision:1}])
+  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,project})).status,409);
+ projectRow(3,'closed');
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,project:{id:projectId,revision:3}})).status,409);
+ projectRow(4);currentProject.revision=4;
+ for(let i=0;i<12;i++)f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(projectId,'fixture-link-'+i,NOW);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,project:currentProject})).status,409);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_owner_canonical_assignments').get().n,0);
+ f.sqlite.prepare('DELETE FROM hud_project_assignment_links WHERE project_id=?').run(projectId);
+ const first=await req('POST',{Cookie:cookie,Origin:origin},{...a,project:currentProject});assert.equal(first.status,201);
  const receipt=await first.json();assert.equal(receipt.id,data.candidates[0].job_id);assert.equal(receipt.execution_started,false);
+ assert.deepEqual(receipt.project_link,currentProject);
+ assert.equal(f.sqlite.prepare('SELECT job_id FROM hud_project_assignment_links WHERE project_id=?').get(projectId).job_id,receipt.id);
+ const storedJob=f.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(receipt.id);
+ assert.equal(storedJob.prompt,data.candidates[0].prompt);
+ assert(!storedJob.prompt.includes('PRIVATE')&&!storedJob.prompt.includes(projectId));
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},b)).status,409);
  // Simulate a request that already passed a stale readiness precheck: SQL
  // still refuses a second assignment, regardless of the browser timing.
  const {planOwnerSelectedJob}=await import('../integrations/ghost-cloud/owner-selected-job.mjs');
  const {intake}=await import('../integrations/hud-cloud/approved-workforce.mjs');
  const second=await planOwnerSelectedJob(tasks,routing,commit,b.task_id,b.revision);
+ assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',job:second,revision:b.revision},NOW,null,currentProject)).status,400);
  assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',job:second,revision:b.revision},NOW,b.packet_sha256)).status,409);
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,1);
  assert.equal(f.sqlite.prepare('SELECT packet_sha256 FROM hud_owner_canonical_assignments').get().packet_sha256,a.packet_sha256);

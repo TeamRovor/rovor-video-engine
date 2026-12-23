@@ -20,10 +20,12 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
-let canonicalEnabled=false,canonicalSubmissions=0,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0;
+let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
 canonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([canonicalItem.job_id,canonicalItem.task_id,canonicalItem.employee,canonicalItem.kind,canonicalItem.title,canonicalItem.prompt,canonicalItem.source_commit])).digest('hex');
+const projectCanonicalItem={...canonicalItem,job_id:'gc-'+'d'.repeat(48),task_id:'fixture-project-canonical-review',title:'Review public project source'};
+projectCanonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([projectCanonicalItem.job_id,projectCanonicalItem.task_id,projectCanonicalItem.employee,projectCanonicalItem.kind,projectCanonicalItem.title,projectCanonicalItem.prompt,projectCanonicalItem.source_commit])).digest('hex');
 
 const sourceText='/* real fixture styling */\n.rw{color:white}',sourceDigest=createHash('sha256').update(sourceText).digest('hex');
 const missionSha='b'.repeat(40),missionId='hud-hosted-worker-employee-dispatch-20261222';
@@ -186,10 +188,20 @@ async function main(){
       if(req.method==='POST'){
         let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
         assert(canonicalEnabled,'native canonical task cannot queue while STOP is active');
-        assert.deepEqual(value,{confirm:'queue_one_public_canonical_assignment',task_id:canonicalItem.task_id,revision:canonicalItem.revision,source_commit:canonicalItem.source_commit,packet_sha256:canonicalItem.packet_sha256});
+        const candidate=projectTaskMode?projectCanonicalItem:canonicalItem;
+        const common={confirm:'queue_one_public_canonical_assignment',task_id:candidate.task_id,revision:candidate.revision,source_commit:candidate.source_commit,packet_sha256:candidate.packet_sha256};
+        if(projectTaskMode){
+          const project=fixtureProjects.get(value.project?.id)?.[0];assert(project&&project.revision===value.project.revision);
+          assert.deepEqual(value,{...common,project:{id:project.id,revision:project.revision}});
+          projectCanonicalSubmissions++;const rows=fixtureAssignmentLinks.get(project.id)||[];
+          rows.unshift({id:candidate.job_id,title:candidate.title,employee:candidate.employee,state:'queued',human_review:'not_recorded',error_code:null,output_sha256:null,linked_at:Date.now()});
+          fixtureAssignmentLinks.set(project.id,rows);
+          return respond(res,{id:candidate.job_id,queued:true,execution_started:false,owner_review_required:true,project_link:{id:project.id,revision:project.revision}},201);
+        }
+        assert.deepEqual(value,common);
         canonicalSubmissions++;return respond(res,{id:canonicalItem.job_id,queued:true,execution_started:false,owner_review_required:true},202);
       }
-      return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:[canonicalItem]});
+      return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:[projectTaskMode?projectCanonicalItem:canonicalItem]});
     }
     if(route==='/api/hud/workforce/draft/gc-timeline-draft')return respond(res,{id:'gc-timeline-draft',state:'needs_review',human_review:nativeReviewVerdict,output:fixtureFile,output_sha256:fileDigest});
     if(route==='/api/hud/workforce/review'&&req.method==='POST'){
@@ -692,6 +704,26 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'));
     await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Unlink").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("No assignments linked")'),'assignment unlink readback');
+    if(width===320){
+      canonicalEnabled=true;projectTaskMode=true;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state").textContent.includes("Dispatch enabled")'),'project assignment dispatch readiness');
+      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Assign reviewed task").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native project assignment chooser');
+      assert(await evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("The link stays private")'));
+      await evaluate('document.querySelector(".rw-assign-choice").click();return true');
+      assert.equal(projectCanonicalSubmissions,0);
+      assert(await evaluate('return [...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Queue and link task").disabled'));
+      await evaluate('document.querySelector(".rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Queue and link task").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("queued and linked to")'),'project-linked exact queue receipt');
+      assert.equal(projectCanonicalSubmissions,1);
+      assert(await evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("Review public project source")'));
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(x=>x.textContent==="Close").click();return true');
+      canonicalEnabled=false;projectTaskMode=false;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state").textContent.includes("STOP active")'),'restore project fixture STOP');
+    }
+
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'project editor overflow '+width);
     assert.equal(submits,0,'project save must never dispatch inference');
     for(const app of ["ai","projects","creative","website","google"]){

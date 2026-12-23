@@ -828,6 +828,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   }catch{if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent='Could not refresh linked job states.';}
   finally{win.clearTimeout(timer);}
  }
+ const assignReviewedProject=button(doc,'Assign reviewed task',()=>{
+  if(!projectCurrent?.revision||projectBusy||assignmentBusy||knowledgeBusy||projectCurrent.stage==='closed')return;
+  if(knowledgeDirty||projectDirty){assignmentNotice.textContent='Save the project and any edited notes first.';return;}
+  if(assignmentLinks.length>=12){assignmentNotice.textContent='This project has reached its assignment link limit.';return;}
+  openAssignment('',{id:projectCurrent.id,revision:projectCurrent.revision,title:projectCurrent.title});
+ },'rw-button rw-primary');
  const prepareLinkedAssignment=button(doc,'Prepare new linked assignment',()=>{
   if(!projectCurrent?.revision||projectBusy||assignmentBusy||knowledgeBusy||projectCurrent.stage==='closed')return;
   if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before preparing an assignment.';return;}
@@ -836,7 +842,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  },'rw-button rw-primary');
  const assignmentFind=button(doc,'Find assignment',()=>void searchAssignments());
  const assignmentAdd=button(doc,'Link selected',()=>void updateAssignment('link',assignmentPicker.value));
- assignmentsBox.append(make(doc,'h3','','Linked assignments'),make(doc,'p','rw-source','Link existing cloud jobs and inspect their actual state. This never dispatches work.'),assignmentRows,prepareLinkedAssignment,button(doc,'Refresh job states',()=>void refreshAssignments()),assignmentQuery,assignmentFind,assignmentPicker,assignmentAdd,assignmentNotice);
+ assignmentsBox.append(make(doc,'h3','','Linked assignments'),make(doc,'p','rw-source','Link existing cloud jobs and inspect their actual state. This never dispatches work.'),assignmentRows,assignReviewedProject,prepareLinkedAssignment,button(doc,'Refresh job states',()=>void refreshAssignments()),assignmentQuery,assignmentFind,assignmentPicker,assignmentAdd,assignmentNotice);
  assignmentFind.disabled=typeof readSearch!=='function';assignmentAdd.disabled=typeof changeProjectAssignment!=='function';
  assignmentQuery.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void searchAssignments();}});
  const reportBox=make(doc,'section','rw-project-assignments rw-project-reports');
@@ -970,7 +976,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
   projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
   assignmentCtl?.abort();assignmentCtl=null;assignmentPicker.hidden=true;assignmentQuery.value='';
-  assignmentsBox.hidden=!p.revision;prepareLinkedAssignment.disabled=p.stage==='closed';assignmentNotice.textContent='';
+  assignmentsBox.hidden=!p.revision;prepareLinkedAssignment.disabled=assignReviewedProject.disabled=p.stage==='closed';assignmentNotice.textContent='';
   if(assignments!==null)paintAssignments(assignments);
   else{paintAssignments([]);if(p.revision)assignmentNotice.textContent='Reopen the project to refresh its linked assignments.';}
   knowledgeCtl?.abort();knowledgeCtl=null;knowledgeForm.hidden=true;knowledgeCurrent=null;knowledgeDirty=false;knowledgeDeleteArmed=false;
@@ -1609,19 +1615,22 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  const assignHead=make(doc,'div','rw-assign-head'),assignTitle=make(doc,'h2','','Assign a task'),assignClose=button(doc,'Close',()=>closeAssignment(),'rw-button');
  assignHead.append(assignTitle,assignClose);
  const assignIntro=make(doc,'p','rw-muted','Choose a reviewed public task, inspect its instructions, then queue it for the hosted workforce.');
+ const assignProjectNote=make(doc,'p','rw-source');assignProjectNote.hidden=true;
  const assignStatus=make(doc,'p','rw-source');assignStatus.setAttribute('role','status');
  const assignList=make(doc,'div','rw-assign-list'),assignDetail=make(doc,'section','rw-assign-detail');assignDetail.hidden=true;
  const assignName=make(doc,'h3','',''),assignMeta=make(doc,'p','rw-source'),assignPrompt=make(doc,'pre','rw-source-excerpt');
  const assignConsent=make(doc,'input','');assignConsent.type='checkbox';const assignLabel=make(doc,'label','rw-assign-consent');
- assignLabel.append(assignConsent,make(doc,'span','','I reviewed this exact public task. Queue it through the free hosted workforce.'));
+ const assignConsentText=make(doc,'span','','I reviewed this exact public task. Queue it through the free hosted workforce.');
+ assignLabel.append(assignConsent,assignConsentText);
  const assignSubmit=button(doc,'Queue task',()=>void submitAssignment(),'rw-button rw-primary');
  const assignReview=linked(doc,'Open workforce results','/workforce-review.html','rw-button');assignReview.hidden=true;
  assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit);
  const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
- assignDialog.append(assignHead,assignIntro,assignStatus,assignList,assignDetail,assignReload,assignReview);root.append(assignDialog);
- let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='';
+ assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignReload,assignReview);root.append(assignDialog);
+ let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='',assignProject=null;
  function assignmentControls(){
-  assignSubmit.disabled=assignBusy||!assignModel?.ready||!assignSelected||!assignConsent.checked||latestLedger?.enabled!==true;
+  assignSubmit.disabled=assignBusy||!assignModel?.ready||!assignSelected||!assignConsent.checked||latestLedger?.enabled!==true||
+   !!assignProject&&(projectCurrent?.id!==assignProject.id||projectCurrent?.revision!==assignProject.revision||projectCurrent.stage==='closed'||projectDirty||knowledgeDirty);
   assignReload.disabled=assignBusy;assignClose.disabled=assignSubmitting;assignConsent.disabled=assignBusy;
  }
  assignConsent.addEventListener('change',assignmentControls);
@@ -1656,24 +1665,45 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  }
  async function submitAssignment(){
   if(assignSubmit.disabled||!assignSelected)return;
-  const item=assignSelected,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),15000);
+  const item=assignSelected,project=assignProject,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),15000);
   assignBusy=true;assignSubmitting=true;assignmentControls();assignStatus.textContent='Queueing the exact selected assignment…';
   try{
-   const value=await queueCanonicalAssignment({confirm:'queue_one_public_canonical_assignment',task_id:item.task_id,revision:item.revision,source_commit:item.source_commit,packet_sha256:item.packet_sha256},ctl.signal);
+   const value=await queueCanonicalAssignment({confirm:'queue_one_public_canonical_assignment',task_id:item.task_id,revision:item.revision,source_commit:item.source_commit,packet_sha256:item.packet_sha256,...(project?{project:{id:project.id,revision:project.revision}}:{})},ctl.signal);
    if(value?.id!==item.job_id||value.queued!==true||value.execution_started!==false||value.owner_review_required!==true)throw Error('assignment_intake_unconfirmed');
    if(destroyed||assignCtrl!==ctl)return;
    assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent=item.employee+' · '+item.title+' queued. The cloud worker will check available free routes.';
-   assignReview.href='/workforce-review.html#job-'+item.job_id;assignReview.hidden=false;void refresh();
+   assignReview.href='/workforce-review.html#job-'+item.job_id;assignReview.hidden=false;
+   if(project){
+    // An accepted queue acknowledgment is not enough to claim a project
+    // link. Independently read the exact saved project and job reference.
+    if(value.project_link?.id!==project.id||value.project_link.revision!==project.revision)
+     assignStatus.textContent='Task queued; project link not confirmed. Check the project before retrying.';
+    else try{
+     const d=await readProjects(new URLSearchParams({id:project.id}),ctl.signal),rows=projectAssignments(d?.assignments,now());
+     if(destroyed||assignCtrl!==ctl)return;
+     if(d?.source!=='private_d1_project_library'||d.project?.id!==project.id||d.project.revision!==project.revision||!rows?.some(x=>x.id===item.job_id))
+      throw Error('project_link_readback_unconfirmed');
+     if(projectCurrent?.id===project.id&&projectCurrent.revision===project.revision){paintAssignments(rows);assignmentNotice.textContent='Task queued and linked. No private project context sent.';}
+     assignStatus.textContent=item.employee+' · '+item.title+' queued and linked to '+project.title+'. The cloud worker will check free routes.';
+    }catch{if(!destroyed&&assignCtrl===ctl)assignStatus.textContent='Task queued; project link readback unavailable. Check the project before retrying.';}
+   }
+   void refresh();
   }catch{if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent='Assignment not confirmed. Check the task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
- function openAssignment(role=''){
+ function openAssignment(role='',project=null){
   if(typeof readCanonicalAssignments!=='function'||typeof queueCanonicalAssignment!=='function'){win.location.assign('/workforce-review.html#canonical-assignment');return;}
-  if(assignDialog.open)return;assignRole=typeof role==='string'&&role.length<=50?role:'';assignTitle.textContent=assignRole?'Assign '+assignRole:'Assign a task';assignReturn=doc.activeElement;assignDialog.showModal();void loadAssignments();
+  if(assignDialog.open)return;assignRole=typeof role==='string'&&role.length<=50?role:'';
+  assignProject=project&&projectId(project.id)&&Number.isSafeInteger(project.revision)&&project.revision>0&&typeof project.title==='string'?{...project}:null;
+  assignTitle.textContent=assignProject?'Assign to project':assignRole?'Assign '+assignRole:'Assign a task';
+  assignProjectNote.hidden=!assignProject;assignProjectNote.textContent=assignProject?'Project: '+assignProject.title+' · The link stays private; no project notes or context are sent to the model.':'';
+  assignConsentText.textContent=assignProject?'I reviewed this exact public task. Queue it and link it to this saved project.':'I reviewed this exact public task. Queue it through the free hosted workforce.';
+  assignSubmit.textContent=assignProject?'Queue and link task':'Queue task';
+  assignReturn=doc.activeElement;assignDialog.showModal();void loadAssignments();
  }
  function closeAssignment(){
   if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;selectAssignment(null);
-  if(assignDialog.open)assignDialog.close();
+  if(assignDialog.open)assignDialog.close();assignProject=null;
   if(assignReturn?.isConnected)assignReturn.focus({preventScroll:true});assignReturn=null;
  }
  assignDialog.addEventListener('cancel',event=>{event.preventDefault();closeAssignment();});

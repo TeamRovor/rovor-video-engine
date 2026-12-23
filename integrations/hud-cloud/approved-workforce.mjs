@@ -42,7 +42,11 @@ const priorOwnerPassSql=`j.state='needs_review' AND j.human_review='passed'
 const digest=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),
  b=>b.toString(16).padStart(2,'0')).join('');
 
-export async function intake(db,body,now=Date.now(),ownerPacketDigest=null){
+const PROJECT_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const validOwnerAssignmentProject=p=>!!p&&typeof p==='object'&&!Array.isArray(p)&&
+ Object.keys(p).sort().join(',')==='id,revision'&&typeof p.id==='string'&&PROJECT_ID.test(p.id)&&
+ Number.isSafeInteger(p.revision)&&p.revision>0;
+export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,project=null){
  let job;
  try{
   if(!body||Object.keys(body).sort().join(',')!=='approval,job,revision'||
@@ -52,14 +56,15 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null){
   job=validateJob(body.job);
   if(!job.id.startsWith('gc-')||job.id.startsWith('gc-patch-src-')||job.prompt.length>4000||
      !Number.isSafeInteger(now)||now<=0||
-     (ownerPacketDigest!==null&&!/^[a-f0-9]{64}$/.test(ownerPacketDigest)))throw Error('invalid');
+     (ownerPacketDigest!==null&&!/^[a-f0-9]{64}$/.test(ownerPacketDigest))||
+     (project!==null&&(ownerPacketDigest===null||!validOwnerAssignmentProject(project))))throw Error('invalid');
  }catch{return {status:400,body:{error:'canonical_approval_required'}};}
  try{
   const old=await db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first();
   if(old){
    const unchanged=['employee','task_id','kind','title','prompt','source_commit']
      .every(k=>old[k]===job[k])&&old.revision===body.revision;
-   return unchanged?{status:200,body:{id:job.id,duplicate:true,queued:false}}:
+   return unchanged&&project===null?{status:200,body:{id:job.id,duplicate:true,queued:false}}:
      {status:409,body:{error:'immutable_job_conflict'}};
   }
   const args=[job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,body.revision,now];
@@ -74,17 +79,27 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null){
      AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
      AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN('queued','running','uncertain'))
+     AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
+       AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
+       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+       AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
       AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})<?
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
-    .bind(...args,now,now-120000,now,MAX_PENDING_REVIEWS,now-DAY,now-DAY,MAX_HOSTED_DAILY);
+    .bind(...args,now,now-120000,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,MAX_PENDING_REVIEWS,now-DAY,now-DAY,MAX_HOSTED_DAILY);
    const audit=db.prepare(`INSERT INTO hud_owner_canonical_assignments(job_id,packet_sha256,approved_at)
       SELECT ?,?,? WHERE changes()=1`).bind(job.id,ownerPacketDigest,now);
-   const done=await db.batch([store,audit]);result=done[0];
-   if(result.meta?.changes!==1)return {status:409,body:{error:'hosted_queue_or_capacity_unavailable'}};
-   if(done[1].meta?.changes!==1)throw Error('owner_assignment_receipt_unconfirmed');
+   // The project ID stays inside this private transaction. It is not part
+   // of the validated public inference packet or its immutable digest.
+   const statements=[store,audit];
+   if(project)statements.push(db.prepare(`INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at)
+    SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_owner_canonical_assignments WHERE job_id=? AND packet_sha256=? AND approved_at=?)`)
+    .bind(project.id,job.id,now,job.id,ownerPacketDigest,now));
+   const done=await db.batch(statements);result=done[0];
+   if(result.meta?.changes!==1)return {status:409,body:{error:project?'project_revision_closed_capacity_or_queue':'hosted_queue_or_capacity_unavailable'}};
+   if(done.slice(1).some(r=>r.meta?.changes!==1))throw Error('owner_assignment_receipt_unconfirmed');
   }else{
    result=await db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
     (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
@@ -92,7 +107,7 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null){
    if(result.meta?.changes!==1)return {status:409,body:{error:'immutable_job_conflict'}};
   }
   return {status:201,body:{id:job.id,queued:true,mac_required:false,execution_started:false,
-    owner_review_required:true}};
+    owner_review_required:true,...(project?{project_link:{id:project.id,revision:project.revision}}:{})}};
  }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}
 }
 
