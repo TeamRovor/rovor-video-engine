@@ -24,6 +24,16 @@ function start(){
    readHostedUsage:signal=>read('/api/hud/omniroute/hosted-usage',signal),
    readWorkforce:signal=>read('/api/hud/workforce/status',signal),
    readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),
+   readOwnerDocuments:async signal=>{
+    const r=await fetch('/api/hud/owner/documents',{credentials:'same-origin',cache:'no-store',signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(!r.ok)throw Error('document_library_unavailable');return r.json();
+   },
+   changeOwnerDocument:async(data,signal)=>{
+    const r=await fetch('/api/hud/owner/documents',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    const value=await r.json();if(!r.ok)throw Error(value.error||'document_change_unconfirmed');return value;
+   },
    readArtifact:async(path,digest,signal)=>{
     if(!/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid file reference');
     const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});

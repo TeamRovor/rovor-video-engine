@@ -51,6 +51,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery} from './project-library.mjs';";
   if(core.split(projectImport).length!==2)throw Error('Unexpected project library import');
   const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce;\n';
+  const documentsImport="import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile} from './owner-documents.mjs';";
+  if(core.split(documentsImport).length!==2)throw Error('Unexpected owner documents import');
+  const documentsUnavailable='const ownerDocumentIndex=__cloudflareOnlyWorkforce,saveOwnerDocument=__cloudflareOnlyWorkforce,removeOwnerDocument=__cloudflareOnlyWorkforce,ownerDocumentFile=__cloudflareOnlyWorkforce;\n';
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';
@@ -130,9 +133,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    workforceUnavailable + bootstrapUnavailable + searchUnavailable + conceptUnavailable + projectUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    workforceUnavailable + bootstrapUnavailable + searchUnavailable + conceptUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(bootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(projectImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(bootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +
