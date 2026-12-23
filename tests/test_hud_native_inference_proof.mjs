@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyWorkforce,scopedHeaderPatchProjection,scopedDrawerPatchProjection} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
+import {verifyWorkforce,scopedHeaderPatchProjection,scopedDrawerPatchProjection,scopedFootnotePatchProjection,reviewFormat} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
 
 const now=1796461800000,model='gemini-3.5-flash-lite',token='r'.repeat(48);
 const job={id:'gc-native-test',state:'needs_review',human_review:'not_recorded',
@@ -240,4 +240,14 @@ test('actual drawer artifact projection exposes only the exact approved public d
  assert(!JSON.stringify(result).includes('PRIVATE MODEL'));
  assert.equal(scopedDrawerPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,after:'padding:0!important;'}}),source).state,'not_exact_safe_declaration');
  assert.equal(scopedDrawerPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,path:'.github/workflows/x.yml'}}),source).state,'schema_or_source_mismatch');
+});
+
+test('footer evidence permits only exact scoped public CSS and fixed Walter diagnostic',()=>{
+ const source='a'.repeat(40),path='dashboard/command-center/native-v8-9/hud-mobile.css',before='padding:9px 14px calc(11px + env(safe-area-inset-bottom,0px))!important;',after='padding:9px max(14px, env(safe-area-inset-right,0px)) calc(11px + env(safe-area-inset-bottom,0px)) max(14px, env(safe-area-inset-left,0px))!important;';
+ const raw=JSON.stringify({version:1,base_commit:source,title:'PRIVATE TITLE',summary:'PRIVATE SUMMARY',change:{path,blob_sha:'b'.repeat(40),before,after}});
+ const result=scopedFootnotePatchProjection(raw,source);assert.deepEqual(result,{state:'exact_public_footnote_declaration',source_commit:source,blob_sha:'b'.repeat(40),before,after});
+ assert(!JSON.stringify(result).includes('PRIVATE'));
+ assert.equal(reviewFormat('ESCALATE\nConcrete reason that is not logged.'),'explicit_escalation');
+ assert.equal(reviewFormat('ACCEPT\nReason text.\nAdditional line'),'accept_format_invalid');
+ assert.equal(reviewFormat('other private content'),'noncanonical');
 });
