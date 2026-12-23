@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary} from '../native-v8-9/operator-workspace.mjs';
+import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -197,4 +197,12 @@ test('defined employee roles do not imply activity',()=>{
  assert.equal(roleWorkSummary({rows:[]},'Jane'),'No recent assignment recorded');
  assert.equal(roleWorkSummary({rows:[{employee:'Mike',category:'active'},{employee:'Mike',category:'review'}]},'Mike'),'1 active or queued');
  assert.equal(roleWorkSummary({rows:[{employee:'Mike',category:'result',label:'Applied on main'}]},'Mike'),'Applied on main · latest recorded');
+});
+
+test('public plan chat context is pinned, bounded and excludes unrequested private project fields',()=>{
+ const sha='a'.repeat(40),m={sha,source:'https://github.com/TeamRovor/rovor-video-engine/blob/'+sha+'/coordination/tasks.json',title:'Public mission',revision:'r16',nextAction:'Fix the real issue',acceptance:'Exact receipt',privateNote:'not public at all',roadmap:[{features:Array.from({length:80},(_,i)=>({id:'feature-'+i,goal:'Public objective '+('x'.repeat(200)),recordedState:'Not live evidence'}))}]};
+ const result=publicMissionPrompt(m);assert(result&&result.length<=5200);
+ assert(result.includes(sha)&&result.includes('Fix the real issue')&&result.includes('preserve STOP')&&result.includes('additional criteria'));
+ assert(!result.includes(m.privateNote));
+ assert.equal(publicMissionPrompt({...m,source:'https://example.org/private'}),null);
 });

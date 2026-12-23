@@ -703,6 +703,19 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'shared roadmap and handoff fit '+width);
     await evaluate('document.querySelector(".rw-shared-register").open=false;document.querySelector(".rw-shared-handoff").open=false;return true');
     assert.equal(submits,0,'reading shared engineering plan never invokes inference');
+    if(width===320){
+      await evaluate('[...document.querySelectorAll(".rw-shared-mission button")].find(x=>x.textContent==="Ask AI about this plan").click();return true');
+      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send','never overwrite an existing unsent chat');
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
+      await evaluate('[...document.querySelectorAll(".rw-shared-mission button")].find(x=>x.textContent==="Ask AI about this plan").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc textarea").value.includes("Fixture shared engineering objective")'),'actual pinned public plan staged');
+      const text=await evaluate('return document.querySelector("#rvc textarea").value');
+      assert(text.includes("Prove exact free route before a real assignment")&&text.includes(missionSha)&&text.includes("Independent account entitlement"));
+      assert(!text.includes("Owner draft, do not send"));assert.equal(submits,0);
+      assert.equal(await evaluate('return document.querySelectorAll("#rvc-log .rvc-msg").length'),0,'no prior conversation context in fresh public plan');
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
+    }
+
     await evaluate('document.querySelector(".rw-source-review").open=true;[...document.querySelectorAll(".rw-source-review button")].find(b=>b.textContent==="Compare source revisions").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-source-compare-results")?.textContent.includes("Identical")||document.querySelector(".rw-source-review [role=status]")?.textContent.includes("Identical full-file digest")'),'actual pinned source comparison');
     assert.equal(await evaluate('return document.querySelectorAll(".rw-source-compare-file").length'),2);

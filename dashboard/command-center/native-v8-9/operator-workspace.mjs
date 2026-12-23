@@ -122,6 +122,29 @@ export function engineeringHandoff(m){
   'Before changing anything, read current main and the canonical task; coordinate claims, do not duplicate work. Verify live results independently. Keep the existing STOP, $0 policy and Mac-free architecture.',
   ...m.roadmap.flatMap(g=>['',g.gate,...g.features.map(f=>'- '+f.id+': '+f.goal+'\n  Recorded plan state: '+f.recordedState+'\n  Acceptance: '+f.acceptance)])].join('\n');
 }
+/** Prepare only the reviewed public task context. This is editable unsent
+ *  text in a new conversation, never an inference or a private-project export. */
+export function publicMissionPrompt(m){
+ if(!m||!(/^[a-f0-9]{40}$/.test(m.sha||''))||m.source!=='https://github.com/TeamRovor/rovor-video-engine/blob/'+m.sha+'/coordination/tasks.json')return null;
+ const bounded=(value,n)=>typeof value==='string'?(value.length>n?value.slice(0,n-15)+' [truncated]':value):'';
+ const parts=[
+  'ROVOR Digital — current shared public engineering mission (not live execution evidence).',
+  'Pinned public source: '+m.source+' · roadmap '+bounded(m.revision,80),
+  'Objective: '+bounded(m.title,240),
+  'Next action: '+bounded(m.nextAction,1000),
+  'Acceptance: '+bounded(m.acceptance,700),
+  'Constraints: Mac-free cloud runtime, hard $0 AI inference, preserve STOP, exact receipts and scoped owner-approved changes. Never imply an action or provider is working from a catalog or a draft.',
+  'Scope of the operating system:'
+ ];
+ let omitted=0;
+ for(const g of m.roadmap||[])for(const f of g.features||[]){
+  const line='- '+bounded(f.id,50)+': '+bounded(f.goal,100);
+  if(parts.join('\n').length+line.length<=4700)parts.push(line);else omitted++;
+ }
+ if(omitted)parts.push(omitted+' additional criteria are in the pinned public plan.');
+ parts.push('Use this public context to help with my next request. Distinguish proposed work from executed work; do not claim access to private files, provider credentials or production tools. What concrete useful next step can we take?');
+ const result=parts.join('\n');return result.length<=5200?result:null;
+}
 // Only known public tracked files, never arbitrary URL or private workspace data.
 export const SOURCE_REVIEW_FILES=Object.freeze([
  ['dashboard/command-center/native-v8-9/hud-mobile.css','Mobile HUD styling'],
@@ -441,7 +464,7 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -1138,7 +1161,18 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    try{await win.navigator.clipboard.writeText(handoffField.value);copyState.textContent='Copied the exact public plan. Paste it into your other engineering chat.';}
    catch{handoffField.focus();handoffField.select();copyState.textContent='Select and copy the handoff text below.';}
   },'rw-button rw-primary');
-  actions.append(copy,source,linked(doc,'Review actual workforce','/workforce-review.html'));
+  actions.append(copy);
+  if(typeof stageChatContext==='function'){
+   const askPlan=button(doc,'Ask AI about this plan',()=>{
+    if(currentMission?.sha!==m.sha)return;
+    const prompt=publicMissionPrompt(m);
+    if(!prompt){copyState.textContent='The pinned plan could not be verified.';return;}
+    navigate('ai');
+    if(!stageChatContext(prompt)){copyState.textContent='Your existing conversation draft was preserved. Finish it before opening a new plan conversation.';}
+   },'rw-button rw-primary');
+   actions.append(askPlan);
+  }
+  actions.append(source,linked(doc,'Review actual workforce','/workforce-review.html'));
   handoff.append(make(doc,'summary','','Read or select shared handoff'),make(doc,'p','rw-muted','Public repository plan only. No private project notes, chat or credentials. Nothing is sent automatically.'),handoffField,copyState);
   const register=make(doc,'details','rw-shared-register');
   const total=m.roadmap.reduce((n,g)=>n+g.features.length,0);
