@@ -299,7 +299,7 @@ async function main(){
     await evaluate('document.querySelector("#screen .close").click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=system]").dataset.level==="management"'));
-    assert(await evaluate('return document.querySelector("[data-app=drive]").textContent.includes("Not verified") && document.querySelector("[data-app=drive]").querySelector("button,a")===null'));
+    assert(await evaluate('return document.querySelector("[data-app=drive]").textContent.includes("Private Files") && document.querySelector("[data-app=drive] button").textContent==="Find files" && document.querySelector("[data-app=creative] button").textContent==="Open studio"'));
     assert(await evaluate('return document.querySelector("[data-app=google]").querySelector("button,a")===null'));
     await evaluate('document.querySelector(".rw-workspace-switch button:last-child").click();return true');
     assert(await evaluate('return document.querySelector(".rw [data-view-section=system]").dataset.level==="developer" && document.querySelector("[data-app=gateway]").textContent.includes("Hosted contact")'));
