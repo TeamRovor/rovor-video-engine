@@ -1328,6 +1328,24 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "walter-pages-artifact-visibility-20261223": {
+      "lane": "coordination",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "mike-copy-exact-model-id-20261223": {
+      "lane": "integration",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "hank-expired-route-selection-feedback-20261223": {
+      "lane": "integration",
+      "requires": [
+        "github-read"
+      ]
     }
   }
 }

@@ -5987,6 +5987,78 @@
       ]
     },
     {
+      "id": "mike-copy-exact-model-id-20261223",
+      "title": "Make exact model IDs copyable from the provider directory",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor — explicit owner review required",
+      "branch": "main",
+      "scopes": [
+        "subsystem:mike-copy-exact-model-id-20261223-review-only"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-23T16:24:00Z",
+      "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
+      "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
+      "acceptance": "Concrete exact-ID copy control for the real model directory, with truthful failure handling and no call to any provider.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "code_review",
+        "prompt": "You are Mike. Produce a concrete JavaScript improvement for the public ROVOR model directory (mission-atlas.mjs). Each result currently creates a div.ma-model-item with a strong containing m.id and a small description; it then appends the item to details.modelList. Add a keyboard-accessible Copy ID button for each visible result so a user can copy the exact identifier on phone or desktop without navigating away. Provide a small copyable replacement for the item.append(id,element(doc,'small','',desc));details.modelList.append(item); portion, using the existing DOM element helper and navigator.clipboard.writeText, handling denied/unavailable clipboard honestly without claiming success or sending anything. Keep the literal model ID and unverified/free-tagged status unchanged, avoid innerHTML and any inference. Explain how the action behaves when clipboard access fails. Do not claim deployment."
+      }
+    },
+    {
+      "id": "hank-expired-route-selection-feedback-20261223",
+      "title": "Explain when an available model selection expires",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor — explicit owner review required",
+      "branch": "main",
+      "scopes": [
+        "subsystem:hank-expired-route-selection-feedback-20261223-review-only"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-23T16:24:00Z",
+      "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
+      "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
+      "acceptance": "A concrete exact route-selection feedback improvement that remains fail-closed without a silent click.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "code_review",
+        "prompt": "You are Hank. Fix a real usability gap in the public provider directory: current live-model buttons only call onUseModel(model) if groupLiveProviderRoutes(liveResult,now()) still contains that exact model. The caller does nothing when the 45-second route evidence goes stale, leaving the user with a silent click. In mission-atlas.mjs, propose a small copyable JS replacement for the live button onclick handler that visibly and accessibly explains stale evidence and directs the user to refresh/reopen Ask AI instead of attempting inference or guessing another model. Keep the existing exact route freshness guard and onUseModel(model) success callback; use plain text and a local role=status element, no external calls or provider fallback. Return exact code and one sentence explaining the user experience. Do not claim changes applied."
+      }
+    },
+    {
+      "id": "walter-pages-artifact-visibility-20261223",
+      "title": "Prevent GitHub Pages deploy failures from artifact visibility lag",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor — explicit owner review required",
+      "branch": "main",
+      "scopes": [
+        "subsystem:github-pages-deploy-reliability"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-23T16:24:00Z",
+      "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
+      "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
+      "acceptance": "One concrete reviewable YAML change and precise readiness condition; no automatic GitHub API or deployment changes.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "You are Walter. Solve an actual deploy reliability issue in a GitHub Pages workflow: an artifact uploaded successfully can be temporarily absent when the immediately following deploy-pages step queries metadata. The existing public pattern names each artifact github-pages-<run_id>-<run_attempt> to avoid stale rerun artifacts. Produce a small copyable GitHub Actions YAML insertion between artifact upload and deploy that polls for the exact current-attempt artifact metadata with bounded retries, fails closed on timeout or ambiguity, and avoids exposing tokens or changing permissions. The workflow already runs in GitHub Actions; use existing read-only repository metadata access if available, not new secrets. Explain the one condition that permits deployment. Do not create a workflow, call an API, or require a new product."
+      }
+    },
+    {
       "id": "cloud-gemini-website-offer-pilot-20261110",
       "title": "Draft an owner-reviewed ROVOR Digital website offer and discovery call script",
       "priority": 1,
