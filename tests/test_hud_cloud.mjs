@@ -498,8 +498,9 @@ test('existing cloud cron reads pinned hosted usage automatically, deduplicates,
  const gate=consoleServer({PRIVATE_HUD_ORIGIN:origin,RAILWAY_PUBLIC_DOMAIN:domain,CONSOLE_SERVICE_SECRET:credential,
   CONSOLE_INITIAL_PASSWORD:'b'.repeat(64)},send,()=>now);
  const call=async(url,opts)=>{
-  refreshes++;assert.equal(url,'https://'+domain+'/usage-refresh');assert.equal(opts.redirect,'error');assert.match(opts.body,/^[a-f0-9]{64}$/);
+  refreshes++;assert.equal(url,'https://'+domain+'/usage-refresh');assert.equal(opts.redirect,'manual');assert.match(opts.body,/^[a-f0-9]{64}$/);
   if(mode==='fail')return new Response(null,{status:503});
+  if(mode==='redirect')return new Response(null,{status:307,headers:{Location:'https://unregistered.invalid/receive'}});
   if(mode==='false_success')return new Response(null,{status:204});
   return gate.fetch(new Request(url,{...opts,headers:{...opts.headers,'Content-Length':'64'}}));
  };
@@ -514,15 +515,19 @@ test('existing cloud cron reads pinned hosted usage automatically, deduplicates,
  remaining=17;now+=5*60000+1;mode='false_success';
  assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'unconfirmed');assert.equal(refreshes,2);
  assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,first.observed_at);
- mode='fail';now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');
+ mode='redirect';now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');
  now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'unconfirmed');assert.equal(refreshes,3);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,first.observed_at,'redirect must not advance saved reading');
  now+=20*60000;mode='ok';assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'refreshed');assert.equal(refreshes,4);
  const latest=await hostedUsageSnapshot(env.DB,now);assert.equal(latest.observed_at,now);assert.equal(latest.providers[0].limits[0].left,17);
  await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
  now+=30*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,4);
  const req=new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Origin:origin}});
  assert.equal((await requestCounts(req,env.DB,false,now,call)).status,403);assert.equal(refreshes,4);
- assert.equal((await requestCounts(req,env.DB,true,now,call)).status,303);assert.equal(refreshes,5);
+ mode='redirect';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,503);assert.equal(refreshes,5);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,latest.observed_at);
+ mode='fail';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,503);assert.equal(refreshes,6);
+ mode='ok';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,303);assert.equal(refreshes,7);
  assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);
 });
 
