@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Read-only production proof for the EXISTING owner-private Cloudflare D1.
 // No model calls, task submissions, STOP changes or review decisions.
+import {walterReviewFormat} from './walter-review-format.mjs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
@@ -37,13 +38,9 @@ export function scopedFootnotePatchProjection(raw,sourceCommit){
 // worker response. Distinguish substantive escalation from formatting.
 export function reviewFormat(raw){
  if(typeof raw!=='string'||!raw.length||raw.length>2000)return null;
- const value=raw.trim();
- if(/^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(value))return 'exact_accept';
- if(/^ESCALATE\r?\n[^\r\n]{8,800}$/u.test(value))return 'explicit_escalation';
- if(/^ACCEPT\b/u.test(value))return 'accept_format_invalid';
- if(/^ESCALATE\b/u.test(value))return 'escalation_format_invalid';
- return 'noncanonical';
+ return walterReviewFormat(raw);
 }
+
 async function inspectScopedArtifact(job,request,projection){
  try{
   const resource='/api/hud/workforce/artifact/'+job.id+'/'+job.output_sha256;

@@ -1,3 +1,4 @@
+import {walterVerdict} from './walter-review-format.mjs';
 // ROVOR's first real independent write tool. A model may propose an exact
 // one-file text replacement; only separately authorized, human-PASS'd output
 // can be queued. Native cron never merges, deploys, executes code, or retries.
@@ -715,7 +716,7 @@ async function acceptedCuratedCss(env,job){
  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
  WHERE j.id=? AND j.output_sha256=? AND j.employee='Mike' AND w.employee='Walter'
  AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'`).bind(c.path,job.id,job.output_sha256).first();
- if(!row||!row.output.startsWith('ACCEPT')||await digest(row.output)!==row.output_sha256)return false;
+ if(!row||walterVerdict(row.output)!=='walter_accepted'||await digest(row.output)!==row.output_sha256)return false;
  // The additional safe CSS replacement can auto-queue a draft only when
  // this precise objective was actually authorized with the exact source.
  if(chatAccepted){

@@ -1,3 +1,4 @@
+import {walterVerdict} from './walter-review-format.mjs';
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {prepareWalterReview,patchResolvedSql} from './github-patch-gateway.mjs';
 // Bounded, Mac-independent Gemini workforce lane in the existing Cloudflare HUD.
@@ -530,7 +531,7 @@ export async function tick(env,now=Date.now(),send=fetch){
     if(!combined.trim()||combined.length>MAX_OUTPUT)throw Error('invalid_reply');
     output=combined;actual_model=MODEL;output_sha256=await digest(output);
     state='needs_review';error_code=null;
-    if(claim.id.startsWith('wr-'))error_code=/^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(output.trim())?'walter_accepted':'walter_escalated';
+    if(claim.id.startsWith('wr-'))error_code=walterVerdict(output);
    }
   }catch{state='uncertain';error_code='response_or_receipt_uncertain';}
   const finishedAt=Date.now();

@@ -249,5 +249,9 @@ test('footer evidence permits only exact scoped public CSS and fixed Walter diag
  assert(!JSON.stringify(result).includes('PRIVATE'));
  assert.equal(reviewFormat('ESCALATE\nConcrete reason that is not logged.'),'explicit_escalation');
  assert.equal(reviewFormat('ACCEPT\nReason text.\nAdditional line'),'accept_format_invalid');
+ assert.equal(reviewFormat('ACCEPT\n\nConcrete reason.'),'accept_normalizable');
+ assert.equal(reviewFormat('ACCEPT: Concrete reason.'),'accept_normalizable');
+ assert.equal(reviewFormat('ACCEPT with reservations: concrete reason.'),'accept_format_invalid');
+ assert.equal(reviewFormat('ACCEPT\nESCALATE due to unsafe change.'),'accept_format_invalid');
  assert.equal(reviewFormat('other private content'),'noncanonical');
 });
