@@ -288,7 +288,35 @@ test('MCP discovery adds cloud actions but no human-review writer',async()=>{
  assert.equal(doc.result.tools.length,8);assert.ok(doc.result.tools.some(t=>t.name==='rovor_cloud_tick'));assert.ok(doc.result.tools.some(t=>t.name==='rovor_provider_catalog_refresh'));
  assert.ok(!doc.result.tools.some(t=>/review|pass|fail/.test(t.name)));
  const legacy=await ops.fetch(request('/mcp',{body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'rovor_workforce_status',arguments:{period:'24h'}}}}),env);
- assert.equal((await legacy.json()).result.content.length,2);
+ const items=(await legacy.json()).result.content;
+ assert.equal(items.length,2);
+ assert.equal(JSON.parse(items[0].text).production_status,'not_read');
+ assert.ok(doc.result.tools.filter(t=>t.name.endsWith('workforce_status')).every(t=>t.description.includes('Legacy')));
+});
+test('legacy status suppresses stale local counts and points to production',async()=>{
+ const base=async()=>Response.json({jsonrpc:'2.0',id:1,result:{content:[{type:'text',text:JSON.stringify({
+  connection:'stale',received_at:'2026-10-28T00:38:25.840Z',snapshot:{request_count:49}
+ })}]}});
+ const ops=createCloudOperations(base,runtime);
+ const res=await ops.fetch(request('/mcp',{body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'rovor_workforce_status',arguments:{}}}}),setup().env);
+ const items=(await res.json()).result.content;
+ assert.match(JSON.parse(items[0].text).production_url,/workers\.dev\/workforce-review\.html$/);
+ assert.equal(JSON.parse(items[1].text).snapshot,null);
+ assert.doesNotMatch(JSON.stringify(items),/request_count/);
+});
+test('site receipts retain their scope and omit stale gateway totals',async()=>{
+ const {env,ops,cloud}=setup();
+ const data=await ops.status(env);
+ data.omniroute={connection:'stale',request_count:49,snapshot_at:'2026-10-28'};
+ data.providers[0].gateway={telemetry_state:'stale',requests:49};
+ data.providers[1].gateway={telemetry_state:'fresh',requests:2};
+ cloud.worker={fetch:async()=>Response.json(data)};
+ const record=await rpc(ops,env,'rovor_cloud_workforce_status');
+ assert.equal(record.production_status,'not_read');
+ assert.equal(record.omniroute.request_count,undefined);
+ assert.equal(record.providers[0].gateway,null);
+ assert.equal(record.providers[1].gateway.requests,2);
+ assert.match(await (await ops.fetch(request('/'),env)).text(),/Open production workforce and reviews/);
 });
 test('actual module sources compile into executable ESM and preserve private base auth',async()=>{
  const code=compileOperations(baseSource,read('runtime.mjs'),read('worker.mjs'),read('canary-preflight.mjs'),read('site-operations.mjs'));

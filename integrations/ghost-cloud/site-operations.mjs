@@ -108,6 +108,14 @@ export function classifyCatalogReadFailure(error) {
 
 // Bound to the existing owner-private Site; model eligibility remains in runtime.mjs.
 export function createCloudOperations(base, cloud) {
+ const production='https://rovor-hud-telemetry.rovordigital.workers.dev/workforce-review.html';
+ const scope={source_scope:'legacy_chatgpt_site',production_status:'not_read',production_url:production};
+ const description='Legacy ChatGPT Site only. For current Railway jobs and reviews use '+production;
+ function currentSiteStatus(data){
+  const stale=data.omniroute?.connection==='stale';
+  return {...scope,...data,...(stale?{omniroute:{connection:'stale',snapshot_at:data.omniroute.snapshot_at??null}}:{}),
+   providers:data.providers.map(p=>p.gateway?.telemetry_state==='stale'?{...p,gateway:null}:p)};
+ }
  // Register the immutable, bundled canonical feeder once. No browser or service caller
  // can supply feeder code or job prompts; all task admission remains in approved-feed.mjs.
  let canonicalFeeder = null;
@@ -238,7 +246,7 @@ export function createCloudOperations(base, cloud) {
   try{
    ownerChatRows=(await sql(env,"SELECT provider,COUNT(*) attempts,SUM(CASE WHEN status='complete' THEN 1 ELSE 0 END) completed,SUM(tokens_input) tokens_input,SUM(tokens_output) tokens_output,MAX(finished_at) last_finished_at FROM ghost_cloud_owner_chat WHERE started_at>? GROUP BY provider",now-86400000).all()).results;
   }catch{/* Site has not yet applied the forward-only owner-chat migration. */}
-  return {...data,providers:providers.map(p=>({...p,last_check:checks.find(c=>c.provider===p.provider)||null,
+  return {...data,...scope,providers:providers.map(p=>({...p,last_check:checks.find(c=>c.provider===p.provider)||null,
     catalog_connection:catalogConnection(p.provider),
     owner_chat_24h:ownerChatRows?ownerChatRows.find(row=>row.provider===p.provider)||
       {provider:p.provider,attempts:0,completed:0,tokens_input:0,tokens_output:0,last_finished_at:null}:null,
@@ -481,7 +489,7 @@ export function createCloudOperations(base, cloud) {
  }
 
  const tools=[
-  {name:'rovor_cloud_workforce_status',description:'Read actual private cloud job/model/token receipts. Missing or disabled providers are explicit.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
+  {name:'rovor_cloud_workforce_status',description,inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
   {name:'rovor_provider_inventory',description:'Read a fixed provider models endpoint without inference. Does not establish account billing, remaining quota or successful inference.',inputSchema:{type:'object',properties:{provider:{type:'string',enum:Object.keys(cloud.PROVIDERS)}},required:['provider'],additionalProperties:false},annotations:{readOnlyHint:true}},
   {name:'rovor_provider_catalog_refresh',description:'Refresh stale authenticated provider catalogs inside the existing private Site and verify D1 readback. No chat inference, billing authorization, or task dispatch.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
   {name:'rovor_cloud_control',description:'Pause or resume the existing cloud job ledger. Provider eligibility and private approvals still apply.',inputSchema:{type:'object',properties:{enabled:{type:'boolean'}},required:['enabled'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false}},
@@ -492,7 +500,10 @@ export function createCloudOperations(base, cloud) {
  async function call(name,args,env) {
   const allowed={rovor_cloud_workforce_status:[],rovor_provider_inventory:['provider'],rovor_provider_catalog_refresh:[],rovor_cloud_control:['enabled'],rovor_cloud_replenish:[],rovor_cloud_tick:[],rovor_cloud_canary:['canary_id']};
   if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!allowed[name].includes(k)))throw Error('invalid_arguments');
-  if(name==='rovor_cloud_workforce_status')return status(env);
+  if(name==='rovor_cloud_workforce_status'){
+   const data=await status(env);
+   return currentSiteStatus(data);
+  }
   if(name==='rovor_provider_inventory'){
    // A successful read of an external catalog is operational monitoring
    // evidence, not proof of billing, free eligibility or a live model call.
@@ -843,7 +854,10 @@ export function createCloudOperations(base, cloud) {
    if(url.pathname==='/mcp'&&request.method==='POST'&&actor){
     let rpc;try{rpc=await bounded(request.clone());}catch{return json({error:'invalid_rpc'},400);}
     if(rpc.method==='tools/list'){
-     const response=await base(request,env),data=await response.json();if(Array.isArray(data.result?.tools))data.result.tools.push(...tools);return json(data,response.status);
+     const response=await base(request,env),data=await response.json();if(Array.isArray(data.result?.tools)){
+      for(const tool of data.result.tools)if(tool.name==='rovor_workforce_status')tool.description=description;
+      data.result.tools.push(...tools);
+     }return json(data,response.status);
     }
     if(rpc.method==='tools/call'&&tools.some(t=>t.name===rpc.params?.name)){
      try{return json({jsonrpc:'2.0',id:rpc.id??null,result:{content:[{type:'text',text:JSON.stringify(await call(rpc.params.name,rpc.params.arguments||{},env))}]}});}
@@ -851,13 +865,22 @@ export function createCloudOperations(base, cloud) {
     }
     if(rpc.method==='tools/call'&&rpc.params?.name==='rovor_workforce_status'){
      const response=await base(request,env),data=await response.json();
-     try{data.result.content.push({type:'text',text:JSON.stringify({cloud:await status(env)})});}catch{}
+     if(response.ok&&Array.isArray(data.result?.content)&&!data.result.isError){
+      data.result.content=data.result.content.map(item=>{
+       if(item.type!=='text')return item;
+       let record;try{record=JSON.parse(item.text);}catch{return item;}
+       const summary=record?.connection==='stale'
+        ?{connection:'stale',received_at:record.received_at??null,snapshot:null}:record;
+       return {...item,text:JSON.stringify({...scope,...summary})};
+      });
+      data.result.content.unshift({type:'text',text:JSON.stringify(scope)});
+     }
      return json(data,response.status);
     }
    }
    const response=await base(request,env);
    if(actor&&request.method==='GET'&&['/','/index.html'].includes(url.pathname)&&response.ok&&(response.headers.get('Content-Type')||'').includes('text/html')){
-    const html=await response.text();return new Response(html.replace('</body>',script+'</body>'),{status:response.status,headers:response.headers});
+    const html=await response.text();return new Response(html.replace(/<body\b[^>]*>/i,tag=>tag+'<aside style="background:#122233;color:white;padding:12px">Legacy Site · <a style="color:#7ef" href="'+production+'">Open production workforce and reviews</a></aside>').replace('</body>',script+'</body>'),{status:response.status,headers:response.headers});
    }
    return response;
   }
