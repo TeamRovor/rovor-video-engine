@@ -282,6 +282,21 @@ async function main(){
     assert.equal(layout.count,6,'HUD panel count');
     assert(layout.fits&&layout.width<=width+2,'HUD home overflow at '+width+'x'+height+' '+JSON.stringify(layout));
     if(width<=780 || (mobile && height<=560))assert(layout.touch,'HUD expand targets at '+width);
+    if(width===844&&height===390){
+      // Exercise actual CSS with synthetic non-zero landscape cutout insets
+      // when the installed Chromium exposes the documented CDP override.
+      let insetSupport=true;
+      try{await cmd('Emulation.setSafeAreaInsetsOverride',{insets:{left:47,right:35,top:0,bottom:21}});}
+      catch(e){if(!String(e.message).includes('-32601'))throw e;insetSupport=false;}
+      if(insetSupport){
+        await evaluate('document.querySelector("#screen").hidden=false;return true');
+        const notch=await evaluate('const header=document.querySelector("#screen .drawer header"),style=getComputedStyle(header),close=header.querySelector(".close").getBoundingClientRect();return {left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),closeRight:close.right,closeWidth:close.width,viewport:innerWidth}');
+        assert(notch.left>=47&&notch.right>=35&&notch.closeRight<=notch.viewport-35+1&&notch.closeWidth>=44,'landscape close control outside cutout '+JSON.stringify(notch));
+        await evaluate('document.querySelector("#screen").hidden=true;return true');
+        await cmd('Emulation.setSafeAreaInsetsOverride',{insets:{left:0,right:0,top:0,bottom:0}});
+        console.log('PASS simulated landscape cutout safe header');
+      }else console.log('SKIP synthetic cutout: installed Chromium lacks safe-area override');
+    }
     console.log('PASS actual HUD home layout '+width+'x'+height);
   }
   for(const [width,height] of [[320,667],[390,844],[820,1180],[1440,900]]){
