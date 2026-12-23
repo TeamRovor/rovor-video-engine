@@ -1,4 +1,4 @@
-// Explicit owner-submitted conversations only. Never imports historical Mac
+// Explicit private-browser-submitted conversations only. Never imports historical Mac
 // queued requests, files, telemetry, private projects, or employee prompts.
 // Registered Railway worker receives one selected-model job under an expiring
 // lease, never the general writer token or arbitrary conversation history.
@@ -21,7 +21,8 @@ const containsCredential=s=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_
 export async function expireHostedChat(db,now){
  await sql(db,`UPDATE hud_hosted_chat_jobs SET state='failed',error='relay_timeout',request_body=NULL,finished_at=?
   WHERE (state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?)`,now,now-TTL,now).run();
- await sql(db,'DELETE FROM hud_hosted_chat_jobs WHERE finished_at IS NOT NULL AND finished_at<?',now-RETAIN).run();
+ await db.batch([sql(db,'DELETE FROM hud_hosted_chat_jobs WHERE finished_at IS NOT NULL AND finished_at<?',now-RETAIN),
+  sql(db,'DELETE FROM hud_hosted_chat_access WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE id=hud_hosted_chat_access.job_id)')]);
  await sql(db,'DELETE FROM hud_hosted_chat_holds WHERE cooldown_until<=?',now).run();
 }
 export async function hostedChatDemand(db,now){
@@ -54,7 +55,8 @@ export async function publishHostedChat(db,routes,now){
   ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,models=excluded.models`,now,JSON.stringify(models)).run();
  return ret(200,{accepted:true,count:models.length});
 }
-export async function enqueueHostedChat(db,b,now,newId=()=>crypto.randomUUID()){
+export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.randomUUID()){
+ if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
  if(!b||Array.isArray(b)||Object.keys(b).sort().join(',')!=='confirm_send,context,messages,model'||
     b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
  await expireHostedChat(db,now);
@@ -65,13 +67,16 @@ export async function enqueueHostedChat(db,b,now,newId=()=>crypto.randomUUID()){
  if(request.messages.some(m=>containsCredential(m.content)))return ret(400,{error:'credential_in_prompt'});
  const id=newId();
  if(!ID.test(id))throw Error('invalid_hosted_chat_id');
- // Only the owner-supplied text is saved. No arbitrary attached private data.
- const r=await sql(db,`INSERT INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at)
+ // Only the explicitly supplied text is saved. No attached private data.
+ const job=sql(db,`INSERT INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at)
   SELECT ?,'queued',?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))<?
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE created_at>=?)<12`,
-  id,request.model,JSON.stringify(request),now,MAX_QUEUE,now-60000).run();
+  id,request.model,JSON.stringify(request),now,MAX_QUEUE,now-60000);
+ const access=sql(db,`INSERT INTO hud_hosted_chat_access(job_id,session_sha256) SELECT ?,? WHERE changes()=1`,id,session);
+ const [r,a]=await db.batch([job,access]);
  if(r.meta?.changes!==1)return ret(429,{error:'chat_busy'});
+ if(a.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
  return ret(202,{job_id:id,state:'queued',requested_model:request.model});
 }
 export async function claimHostedChat(db,routes,now){
@@ -136,19 +141,22 @@ export async function finishHostedChat(db,b,now){
  }
  const result=await db.batch(statements);return result[0]?.meta?.changes===1?ret(200,{accepted:true}):ret(409,{error:'chat_lease_changed'});
 }
-export async function statusHostedChat(db,id,now){
+export async function statusHostedChat(db,id,now,session){
+ if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
  if(!ID.test(id))return ret(400,{error:'invalid_job_id'});
  await expireHostedChat(db,now);
- const j=await sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error FROM hud_hosted_chat_jobs WHERE id=?',id).first();
+ const j=await sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
  if(!j)return ret(404,{error:'job_not_found'});
  const completed=j.state==='complete';
  return ret(200,{state:j.state,requested_model:j.model,output:completed?j.output:null,error:j.error??null,
   ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt'}:{})});
 }
-export async function cancelHostedChat(db,id,now){
+export async function cancelHostedChat(db,id,now,session){
+ if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
  if(!ID.test(id))return ret(400,{error:'invalid_job_id'});
  await expireHostedChat(db,now);
- const r=await sql(db,"UPDATE hud_hosted_chat_jobs SET state='failed',error='user_cancelled',request_body=NULL,finished_at=? WHERE id=? AND state='queued'",now,id).run();
+ if(!await sql(db,'SELECT job_id FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?',id,session).first())return ret(404,{error:'job_not_found'});
+ const r=await sql(db,"UPDATE hud_hosted_chat_jobs SET state='failed',error='user_cancelled',request_body=NULL,finished_at=? WHERE id=? AND state='queued' AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)",now,id,id,session).run();
  if(r.meta?.changes===1)return ret(200,{cancelled:true,before_claim:true});
  return ret(409,{error:'request_already_claimed',cancelled:false});
 }

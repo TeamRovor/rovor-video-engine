@@ -1021,18 +1021,19 @@
       try{
         const omni=requestedSource==='omniroute';
         const catalogPath=omni?'/api/hud/chat/models':requestedSource==='gemini'?'/api/hud/gemini/models':'/api/chat/models';
-        // Native owner presence is an expiring read-only demand hint,
+        // Native signed-in browser presence is an expiring read-only demand hint,
         // never a model request. It wakes the existing Railway worker only
         // while the conversation workspace is actually open.
         if(reviewHost&&omni){
           const connected=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
-          if(connected.status===403)throw Error('owner_access_required');
+          if(connected.status===401||connected.status===403)throw Error('signed_in_browser_required');
+          if(!connected.ok)throw Error('catalog_unavailable');
         }
         let info=null,models=[];
         for(let attempt=0;attempt<(reviewHost&&omni?10:1);attempt++){
           if(epoch!==loadEpoch||busy||(reviewHost&&panel.dataset.open!=='true'))return;
           const r=await fetch(catalogPath,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-          if(r.status===403)throw Error('owner_access_required');
+          if(r.status===401||r.status===403)throw Error('signed_in_browser_required');
           if(!r.ok)throw Error('catalog_unavailable');
           info=await r.json();models=catalogRoutes(info,requestedSource);
           if(!reviewHost||!omni||info.transport!=='hosted_omniroute'||info.mac_required!==false||info.stopped||info.online&&models.length)break;
@@ -1100,7 +1101,7 @@
         modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
         stateLabel.textContent=sourceSelect.value==='omniroute'?
-          (reviewHost?(error?.message==='owner_access_required'?'Sign in with your existing owner access to use hosted chat.':error?.message==='workforce_stopped'?'STOP is active. Start the workforce to enable hosted chat.':'No hosted chat routes currently available. You can save an idea without inference.'):'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.'):
+          (reviewHost?(error?.message==='signed_in_browser_required'?'Sign in with your existing private HUD login to use hosted chat.':error?.message==='workforce_stopped'?'STOP is active. Start the workforce to enable hosted chat.':'No hosted chat routes currently available. You can save an idea without inference.'):'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.'):
           sourceSelect.value==='gemini'?'Cloud Gemini unavailable · cloud key/free-tier configuration required.':
           sourceSelect.value==='groq'?'Groq cloud model may be connected, but chat is paused until owner-approved Free-plan admission. Check Groq details; Mac not needed.':
           'Cloudflare AI unavailable · no hosted model routes confirmed.';
@@ -1305,7 +1306,7 @@
           if(reviewHost){
             payload.context=false;payload.confirm_send='selected_hosted_provider_v1';
             const start=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal});
-            if(start.status===403)throw Error('owner_access_required');
+            if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
             if(!start.ok)throw Error('omniroute_offline');
             let available=await start.json().catch(()=>({}));
             for(let i=0;i<10&&!(available.online===true&&Array.isArray(available.models)&&available.models.includes(target));i++){
@@ -1382,7 +1383,7 @@
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
       }catch(e){
         const messages={
-          credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',owner_access_required:'Sign in with your existing owner access first.',
+          credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',signed_in_browser_required:'Sign in with your existing private HUD login first.',chat_session_required:'Reopen this conversation to reconnect the private browser session.',
           omniroute_offline:reviewHost?'Hosted chat unavailable. No model call was confirmed.':'The Mac bridge is offline. No model call was confirmed.',
           relay_timeout:reviewHost?'No hosted receipt. A completed model call was not verified.':'No receipt from Mac. A completed model call was not verified.',
           stopped_waiting:reviewHost?'You stopped waiting. A request claimed by Railway might still finish.':'You stopped waiting. If the Mac already claimed the request, it might still finish.',

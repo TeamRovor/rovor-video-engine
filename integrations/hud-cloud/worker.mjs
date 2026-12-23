@@ -290,16 +290,16 @@ function cookieValue(request,name){
   if(matches.length!==1)return null;
   try{return decodeURIComponent(matches[0].slice(name.length+1));}catch{return null;}
 }
-async function ownerSignature(env,payload){
+async function privateSignature(secret,payload){
   const enc=new TextEncoder();
-  const key=await crypto.subtle.importKey('raw',enc.encode(env.HUD_OWNER_TOKEN),
+  const key=await crypto.subtle.importKey('raw',enc.encode(secret),
     {name:'HMAC',hash:'SHA-256'},false,['sign']);
   return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode(payload))),
     b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function newOwnerSession(env,now){
   const payload='v1.'+(now+OWNER_SESSION_MS)+'.'+crypto.randomUUID();
-  return payload+'.'+await ownerSignature(env,payload);
+  return payload+'.'+await privateSignature(env.HUD_OWNER_TOKEN,payload);
 }
 async function ownerSession(request,env,now){
   if(!ownerConfigured(env))return false;
@@ -307,9 +307,36 @@ async function ownerSession(request,env,now){
   if(typeof raw!=='string'||raw.length>160)return false;
   const match=/^(v1\.([0-9]{13})\.[a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(raw);
   if(!match||Number(match[2])<=now||Number(match[2])>now+OWNER_SESSION_MS)return false;
-  const expected=await ownerSignature(env,match[1]);let difference=0;
+  const expected=await privateSignature(env.HUD_OWNER_TOKEN,match[1]);let difference=0;
   for(let i=0;i<64;i++)difference|=expected.charCodeAt(i)^match[3].charCodeAt(i);
   return difference===0;
+}
+
+// The existing browser login now permits explicit hosted chat, not any
+// owner operation. Separate signed random cookies isolate each browser's
+// short-lived job receipts even when both browsers know the reader login.
+const CHAT_COOKIE='__Host-rovor_chat',CHAT_SESSION_MS=7*86400000;
+async function chatSignature(env,payload){return privateSignature(env.HUD_WRITER_TOKEN,'hosted-chat:'+payload);}
+async function chatSession(request,env,now){
+  const raw=cookieValue(request,CHAT_COOKIE);
+  if(typeof raw!=='string'||raw.length>160)return null;
+  const match=/^(v1\.([0-9]{13})\.[a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(raw);
+  if(!match||Number(match[2])<=now||Number(match[2])>now+CHAT_SESSION_MS)return null;
+  const expected=await chatSignature(env,match[1]);let difference=0;
+  for(let i=0;i<64;i++)difference|=expected.charCodeAt(i)^match[3].charCodeAt(i);
+  if(difference!==0)return null;
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function newChatSession(env,now){
+  const payload='v1.'+(now+CHAT_SESSION_MS)+'.'+crypto.randomUUID();
+  return CHAT_COOKIE+'='+payload+'.'+await chatSignature(env,payload)+'; Path=/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict';
+}
+async function chatBrowser(request,env){
+  if(request.headers.has('Authorization'))return false;
+  const fetchSite=request.headers.get('Sec-Fetch-Site');
+  if(fetchSite&&fetchSite!=='same-origin')return false;
+  const raw=cookieValue(request,'rovor_hud_reader');
+  return typeof raw==='string'&&await authorized({headers:new Headers({Authorization:'Bearer '+raw})},env.HUD_READER_TOKEN);
 }
 
 async function boundedJSON(request) {
@@ -717,11 +744,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     headers.append('Set-Cookie','rovor_hud_reader='+encodeURIComponent(env.HUD_READER_TOKEN)+
       '; Path=/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict');
     // A viewer login explicitly revokes the browser's prior owner session.
-    // Only a signed, expiring session reaches the cookie, never the owner key.
+    // Only a signed, expiring owner session reaches the cookie, never the owner key.
     if(owner)headers.append('Set-Cookie',OWNER_COOKIE+'='+encodeURIComponent(await newOwnerSession(env,now))+
       '; Path=/api/hud/; Max-Age=86400; Secure; HttpOnly; SameSite=Strict');
     else if(env.HUD_OWNER_TOKEN)headers.append('Set-Cookie',OWNER_COOKIE+
       '=; Path=/api/hud/; Max-Age=0; Secure; HttpOnly; SameSite=Strict');
+    headers.append('Set-Cookie',CHAT_COOKIE+'=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict');
     return new Response(null,{status:204,headers});
   }
   if(url.pathname.startsWith('/api/hud/hosted-worker/')){
@@ -739,7 +767,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         const result=op==='bootstrap'?await prepareBootstrap(env,body,now,fetcher):await activateBootstrap(env,body,now);
         return response(result.status,result.body);
       }
-      // Only opted-in owner chat messages under dedicated short-lived leases.
+      // Only explicitly sent browser chat messages under dedicated short-lived leases.
       // This does not grant arbitrary reader/writer access to private records.
       if(['chat-bridge','chat-claim','chat-authorize','chat-result'].includes(op)){
         if(!await bootstrapMode(env.DB))return response(409,{error:'hosted_chat_unavailable'});
@@ -897,16 +925,24 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     // Existing Mac bridge cannot see or claim native owner-hosted chat jobs.
     if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&url.pathname.startsWith('/api/hud/chat/')&&await bootstrapMode(env.DB)){
       if(chatWriter)return response(409,{error:'legacy_chat_bridge_disabled'});
-      if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(typeof env.HUD_WRITER_TOKEN!=='string'||env.HUD_WRITER_TOKEN.length<32)return response(503,{error:'service_not_configured'});
+      if(!await chatBrowser(request,env))return response(403,{error:'signed_in_browser_required'});
+      if(url.search)return response(400,{error:'invalid_chat_reference'});
       if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
+      const session=await chatSession(request,env,now);
+      if(url.pathname==='/api/hud/chat/ready'&&request.method==='POST'){
+        const result=await readyHostedChat(env.DB,now),reply=response(result.status,result.body);
+        if(!session&&reply.ok)reply.headers.append('Set-Cookie',await newChatSession(env,now));
+        return reply;
+      }
+      if(!session)return response(403,{error:'chat_session_required'});
       if(url.pathname==='/api/hud/chat/models'&&request.method==='GET')return response(200,await hostedChatCatalog(env.DB,now));
       let result;
-      if(url.pathname==='/api/hud/chat/ready'&&request.method==='POST')result=await readyHostedChat(env.DB,now);
-      else if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){
+      if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_chat'});}
-        result=await enqueueHostedChat(env.DB,data,now);
-      }else if(url.pathname.startsWith('/api/hud/chat/status/')&&request.method==='GET')result=await statusHostedChat(env.DB,url.pathname.slice('/api/hud/chat/status/'.length),now);
-      else if(url.pathname.startsWith('/api/hud/chat/cancel/')&&request.method==='POST')result=await cancelHostedChat(env.DB,url.pathname.slice('/api/hud/chat/cancel/'.length),now);
+        result=await enqueueHostedChat(env.DB,data,now,session);
+      }else if(url.pathname.startsWith('/api/hud/chat/status/')&&request.method==='GET')result=await statusHostedChat(env.DB,url.pathname.slice('/api/hud/chat/status/'.length),now,session);
+      else if(url.pathname.startsWith('/api/hud/chat/cancel/')&&request.method==='POST')result=await cancelHostedChat(env.DB,url.pathname.slice('/api/hud/chat/cancel/'.length),now,session);
       else return response(404,{error:'unknown_hosted_chat_operation'});
       return response(result.status,result.body);
     }
