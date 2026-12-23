@@ -178,6 +178,14 @@ CREATE INDEX IF NOT EXISTS hud_cloud_workforce_artifacts
 CREATE INDEX IF NOT EXISTS hud_cloud_workforce_attempts
  ON hud_cloud_workforce_jobs(started_at);
 
+-- Exact native owner confirmation for a single public canonical packet.
+-- Kept separate so STOP can retire unstarted native one-shot assignments.
+CREATE TABLE IF NOT EXISTS hud_owner_canonical_assignments (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ packet_sha256 TEXT NOT NULL CHECK(length(packet_sha256)=64),
+ approved_at INTEGER NOT NULL
+);
+
 -- Explicit, time-limited standing owner authorization for fresh discovery triage.
 -- Never inferred from a one-shot pilot. STOP disarms this independently.
 CREATE TABLE IF NOT EXISTS hud_cloud_workforce_series (

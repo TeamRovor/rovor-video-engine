@@ -56,7 +56,7 @@ export function workforceNext(model){
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
  if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
  if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
- return {title:'No work running',detail:'The workforce is authorized, but nothing is queued. Prepare a task; free-route checks will still apply.',action:'Prepare a task',href:'/workforce-review.html#first-pr'};
+ return {title:'No work running',detail:'The workforce is authorized, but nothing is queued. Prepare a task; free-route checks will still apply.',action:'Assign one task',href:'/workforce-review.html#canonical-assignment'};
 }
 export function engineeringEvidence(state){
  if(state?.mode!=='verified'||!Array.isArray(state.tasks)||typeof state.sha!=='string'||!/^[a-f0-9]{7,64}$/i.test(state.sha))return null;
@@ -411,7 +411,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  command.classList.add('rw-command');const askMain=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary');
  const commandActions=make(doc,'div','rw-actions');const quickItems=[
   [askMain,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Open model conversations'],
-  [linked(doc,'Assign a task','/workforce-review.html#first-pr'),'M12 4v16M4 12h16','Prepare repository work'],
+  [linked(doc,'Assign a task','/workforce-review.html#canonical-assignment'),'M12 4v16M4 12h16','Choose an employee task'],
   [linked(doc,'Review output','/workforce-review.html'),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
   [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Manage existing connections'],
   [button(doc,'Files',()=>navigate('files')),'M3 5h7l2 3h9v12H3z','Find saved deliverables']
@@ -1391,7 +1391,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  let latestLedger=null,latestUsage=null,latestEngineering=null;
  const appNodes=new Map();
  const actions={chat:()=>mountChat?navigate('ai'):openAsk(),tasks:()=>openNative('tasks'),projects:()=>navigate('projects'),files:()=>navigate('files'),creative:()=>navigate('creative'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
- const links={assign:'/workforce-review.html#first-pr',review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
+ const links={assign:'/workforce-review.html#canonical-assignment',review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
  const actionTitles={chat:'Open AI',assign:'Prepare task',review:'Open inbox',tasks:'Open task queue',projects:'Open projects',files:'Find files',creative:'Open studio',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
  function renderCapabilities(){
   for(const app of workspaceCapabilities({workforce:latestLedger,usage:latestUsage,engineering:latestEngineering})){

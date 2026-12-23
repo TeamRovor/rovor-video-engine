@@ -1,0 +1,67 @@
+// Native version of the existing protected hosted_once owner selection.
+// No arbitrary prompt, credential sharing, paid call, or new execution path.
+import {fetchCanonicalQueue} from '../ghost-cloud/approved-feed.mjs';
+import {planOwnerSelectedJob} from '../ghost-cloud/owner-selected-job.mjs';
+import {getRepoSource} from './repo-source.mjs';
+import {intake,status as workforceStatus} from './approved-workforce.mjs';
+import {bootstrapMode} from './hosted-bootstrap.mjs';
+const SHA=/^[a-f0-9]{40}$/,HASH=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,REV=/^v(?:[2-9]|[1-9][0-9]+)$/;
+const ret=(status,body)=>({status,body});
+const digest=async job=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit])))),v=>v.toString(16).padStart(2,'0')).join('');
+async function pinnedQueue(env,request,send){
+ const source=await getRepoSource(env,request,'coordination/TASK-INTAKE.md');
+ const commit=source.body?.commit;
+ if(source.status!==200||source.body?.source!=='reviewed_github_checkout'||!SHA.test(commit||''))
+  throw Error('reviewed_source_unavailable');
+ const docs=await fetchCanonicalQueue(commit,send);
+ return {...docs,commit};
+}
+async function readiness(env,now){
+ if(!await bootstrapMode(env.DB))return false;
+ const before=await workforceStatus(env.DB,now,true),s=before.body;
+ return before.status===200&&s.enabled===true&&s.recurring_execution_authorized===true&&
+  s.standing_plan?.active===true&&s.hosted_presence?.contact_fresh===true&&
+  s.start_readiness?.queue_clear===true&&s.start_readiness?.attempt_slot_available===true&&s.start_readiness?.review_slot_available===true;
+}
+async function preview(job,revision){
+ return {task_id:job.task_id,revision,title:job.title,employee:job.employee,kind:job.kind,prompt:job.prompt,
+  source_commit:job.source_commit,job_id:job.id,packet_sha256:await digest(job)};
+}
+export async function listOwnerCanonicalAssignments(env,request,now,send=fetch){
+ const started=Date.now();
+ try{
+  const {tasks,routing,commit}=await pinnedQueue(env,request,send);
+  if(!Array.isArray(tasks?.tasks))throw Error('canonical_queue_invalid');
+  const candidates=[];
+  // Expose only reviewed public, currently unapproved v2+ packets compatible
+  // with the exact existing cloud planner, never a raw task list or private data.
+  for(const t of tasks.tasks.filter(t=>t?.status==='active'&&t.cloud_inference?.approved_for_cloud===false&&
+    t.cloud_inference.data_class==='public_repository'&&REV.test(t.cloud_inference.revision||'')).slice(0,20)){
+   let job;try{job=await planOwnerSelectedJob(tasks,routing,commit,t.id,t.cloud_inference.revision);}catch{continue;}
+   if(await env.DB.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first())continue;
+   candidates.push(await preview(job,t.cloud_inference.revision));if(candidates.length>=8)break;
+  }
+  return ret(200,{source:'pinned_public_owner_assignments',source_commit:commit,ready:await readiness(env,now+Math.max(0,Date.now()-started)),
+   candidates,model_call_started:false,mac_required:false});
+ }catch{return ret(503,{error:'canonical_assignment_readback_unavailable'});}
+}
+export async function queueOwnerCanonicalAssignment(env,request,body,now,send=fetch){
+ const started=Date.now();
+ if(!body||Array.isArray(body)||Object.keys(body).sort().join(',')!=='confirm,packet_sha256,revision,source_commit,task_id'||
+    body.confirm!=='queue_one_public_canonical_assignment'||!ID.test(body.task_id||'')||!REV.test(body.revision||'')||
+    !SHA.test(body.source_commit||'')||!HASH.test(body.packet_sha256||''))
+  return ret(400,{error:'explicit_canonical_selection_required'});
+ try{
+  if(!await readiness(env,now))return ret(409,{error:'hosted_queue_or_capacity_unavailable'});
+  const {tasks,routing,commit}=await pinnedQueue(env,request,send);
+  if(commit!==body.source_commit)return ret(409,{error:'canonical_assignment_source_changed'});
+  let job;try{job=await planOwnerSelectedJob(tasks,routing,commit,body.task_id,body.revision);}
+  catch{return ret(409,{error:'canonical_assignment_candidate_changed'});}
+  if(await digest(job)!==body.packet_sha256)return ret(409,{error:'canonical_assignment_candidate_changed'});
+  if(await env.DB.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first())
+   return ret(409,{error:'existing_immutable_assignment'});
+  // Same immutable job identity as hosted_once. The atomic intake also
+  // rechecks STOP, queue, worker contact, authorization and attempt/review caps.
+  return intake(env.DB,{approval:'trusted_canonical_owner_approval_v1',job,revision:body.revision},now+Math.max(0,Date.now()-started),body.packet_sha256);
+ }catch{return ret(503,{error:'canonical_assignment_intake_unavailable'});}
+}

@@ -120,7 +120,7 @@ test('protected verifier checks anonymous denial and exact saved file bytes with
 test('protected project index exposes no private plan and rejects reader mutation',async()=>{
  const id='abcde123-1234-4123-8123-123456789abc',title='Private fixture project';
  const reply=({anon=false,write=false,content=false}={})=>verifyWorkforce({now,token,verifyProjects:true,send:async(url,init)=>{
-  if(url.includes('/api/hud/owner/document'))return new Response(null,{status:init.headers.Authorization?403:401});
+  if(url.includes('/api/hud/owner/document')||url.endsWith('/api/hud/owner/canonical-assignments'))return new Response(null,{status:init.headers.Authorization?403:401});
   if(url.includes('/api/hud/projects/reports')){
    if(!init.headers.Authorization)return new Response(null,{status:401});
    if(init.method==='POST')return new Response(null,{status:403});
@@ -138,7 +138,7 @@ test('protected project index exposes no private plan and rejects reader mutatio
   if(init.method==='POST'||!init.headers.Authorization)return new Response(null,{status:401});
   return Response.json(base);
  }});
- const value=await reply();assert.equal(value.private_project_library_verified,true);assert.equal(value.private_project_count,1);
+ const value=await reply();assert.equal(value.private_project_library_verified,true);assert.equal(value.private_owner_canonical_assignment_boundary_verified,true);assert.equal(value.private_project_count,1);
  assert(!JSON.stringify(value).includes(title));assert(!JSON.stringify(value).includes(id));
  await assert.rejects(()=>reply({anon:true}),/anonymous_project_library_exposed/);
  await assert.rejects(()=>reply({write:true}),/reader_project_write_not_denied/);

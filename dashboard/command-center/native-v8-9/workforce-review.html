@@ -11,7 +11,7 @@
 :root{color-scheme:dark;--cyan:#71cfff;--ink:#d6eefe;--quiet:#92b5d0;--edge:#315f83;--surface:#0b2139;--back:#040d1a}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 74% 0%,#113a5b 0%,#061b30 29%,var(--back) 75%);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100dvh}
 a{color:var(--cyan)}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}
-button:disabled{opacity:.5;cursor:not-allowed}#patch-preparation input,#patch-preparation select,#patch-preparation textarea{font:16px system-ui;width:100%;color:var(--ink);background:#07192d;border:1px solid var(--edge);border-radius:8px;padding:9px}#patch-preparation label{display:block;margin:10px 0;font-size:13px}#patch-preparation input[type=checkbox]{width:auto}#patch-preparation pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}#patch-preparation .line-range{display:flex;gap:12px}#patch-preparation .line-range label{flex:1}main{max-width:1130px;margin:auto;padding:26px clamp(16px,4vw,40px) 80px}
+button:disabled{opacity:.5;cursor:not-allowed}#canonical-chooser select{font:16px system-ui;width:100%;min-height:44px;background:#07192d;color:var(--ink);border:1px solid var(--edge);border-radius:8px;padding:9px;margin:8px 0}#canonical-chooser label{display:block;margin:10px 0;font-size:13px}#canonical-prompt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;font-size:13px}#canonical-preview summary{cursor:pointer;min-height:44px}#patch-preparation input,#patch-preparation select,#patch-preparation textarea{font:16px system-ui;width:100%;color:var(--ink);background:#07192d;border:1px solid var(--edge);border-radius:8px;padding:9px}#patch-preparation label{display:block;margin:10px 0;font-size:13px}#patch-preparation input[type=checkbox]{width:auto}#patch-preparation pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}#patch-preparation .line-range{display:flex;gap:12px}#patch-preparation .line-range label{flex:1}main{max-width:1130px;margin:auto;padding:26px clamp(16px,4vw,40px) 80px}
 .top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px;border-bottom:1px solid var(--edge);padding:3px 0 22px}
 .brand{font-size:14px;font-weight:850;letter-spacing:.27em;color:#e8f7ff}.brand small{display:block;letter-spacing:.16em;color:var(--quiet);font-size:10px;margin-top:8px;font-weight:600}
 nav{display:flex;gap:10px;flex-wrap:wrap}nav a{text-decoration:none;border:1px solid var(--edge);background:#102a47;padding:10px 14px;border-radius:10px;font-size:13px;font-weight:700}
@@ -130,7 +130,7 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
 .technical-panel>summary,.receipt-details>summary,.draft-full>summary{min-height:44px}
 .first-pr-card{background:linear-gradient(150deg,#142a40,#101e2e);border-color:#3f5e78}
 .catalog-grid{grid-template-columns:1fr}
-#first-pr,#workforce-control,#patch-preparation,.job[id^=job-],#history-panel{scroll-margin-top:105px}
+#canonical-assignment,#first-pr,#workforce-control,#patch-preparation,.job[id^=job-],#history-panel{scroll-margin-top:105px}
 #patch-preparation{overflow-wrap:anywhere}
 #patch-preparation input:not([type=checkbox]),#patch-preparation select,#patch-preparation textarea{min-height:44px}
 #patch-preparation .line-range label{min-width:0}
@@ -148,7 +148,7 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
  .job{padding:14px}
  h1{margin:20px 0 6px}
  .section-head{gap:8px}.refresh{padding:9px 11px}
- #first-pr,#workforce-control,#patch-preparation,.job[id^=job-],#history-panel,#inbox{scroll-margin-top:120px}
+ #canonical-assignment,#first-pr,#workforce-control,#patch-preparation,.job[id^=job-],#history-panel,#inbox{scroll-margin-top:120px}
 }
 </style>
 <script type="module" src="/workforce-review.js"></script>
@@ -197,6 +197,20 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
 <p class="metadata">These are real catalog observations, not verified Free-tier inference or quotas. Checks run on the existing Cloudflare clock without a Mac.</p>
 <div id="cloud-provider-grid" class="catalog-grid" role="list" aria-live="off"></div>
 </details>
+<section id="canonical-assignment" class="job first-pr-card" aria-label="Assign one employee task">
+<h2>Assign one employee task</h2>
+<p class="metadata">Choose a reviewed public task, inspect its exact instructions, then authorize one draft. Railway checks free routes and STOP before execution. Nothing is published automatically.</p>
+<p id="canonical-assignment-status" role="status" aria-live="polite">Checking owner access…</p>
+<div class="actions"><button id="canonical-load" type="button" disabled>Load available tasks</button></div>
+<div id="canonical-chooser" hidden>
+<label for="canonical-task">Employee task</label>
+<select id="canonical-task" aria-label="Select one canonical employee task"></select>
+<p id="canonical-meta" class="metadata"></p>
+<details id="canonical-preview"><summary>Review exact task instructions</summary><pre id="canonical-prompt"></pre></details>
+<label><input type="checkbox" id="canonical-consent"> I approve this exact public task for one draft through a verified free model.</label>
+<div class="actions"><button id="canonical-submit" type="button" disabled>Queue one assignment</button></div>
+</div>
+</section>
 <section id="first-pr" class="job first-pr-card" aria-label="First ROVOR autonomous draft pull request">
 <h2>First autonomous GitHub draft PR</h2>
 <div id="first-pr-state" role="status" aria-live="polite">Checking protected GitHub permissions and saved jobs…</div>

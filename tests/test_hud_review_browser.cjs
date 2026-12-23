@@ -41,6 +41,10 @@ const records=[
   actual_model:null,output_sha256:null}
 ];
 const writes=[];const closures=[];const sourceReads=[];const sourcePath='dashboard/command-center/native-v8-9/hud-mobile.css';const sourceLines=Array.from({length:25},(_,i)=>'.example-'+(i+1)+' { color: white; }');let corrupt=false,ownerMode=false,projectMode=false;const projectId='abcde123-1234-4123-8123-123456789abc',projectQueues=[];
+const canonicalJob={job_id:'gc-'+'e'.repeat(48),task_id:'fixture-owner-task',revision:'v2',employee:'Hank',kind:'plan',
+ title:'Review public FAQ information',prompt:'Review the public FAQ and recommend one testable improvement.',source_commit:'a'.repeat(40)};
+canonicalJob.packet_sha256=hash(JSON.stringify([canonicalJob.job_id,canonicalJob.task_id,canonicalJob.employee,canonicalJob.kind,canonicalJob.title,canonicalJob.prompt,canonicalJob.source_commit]));
+let canonicalReads=0;const canonicalQueues=[];
 async function main(){
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
@@ -49,6 +53,13 @@ async function main(){
   if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:projectMode||!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
    standing_plan:{max_pending_reviews:3,expires_at:now+600000},native_schedule:{source:'cloudflare_scheduled_event',last_tick:null}});
   if(route==='/api/hud/owner/session')return respond(res,{configured:ownerMode,owner_authenticated:ownerMode});
+  if(route==='/api/hud/owner/canonical-assignments'&&ownerMode){
+   if(req.method==='GET'){canonicalReads++;return respond(res,{source:'pinned_public_owner_assignments',source_commit:canonicalJob.source_commit,ready:true,candidates:canonicalQueues.length?[]:[canonicalJob],model_call_started:false,mac_required:false});}
+   let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);canonicalQueues.push(body);
+   assert.deepEqual(body,{confirm:'queue_one_public_canonical_assignment',task_id:canonicalJob.task_id,revision:'v2',source_commit:canonicalJob.source_commit,packet_sha256:canonicalJob.packet_sha256});
+   assert(!raw.includes(canonicalJob.prompt));
+   return respond(res,{id:canonicalJob.job_id,queued:true,execution_started:false,owner_review_required:true},201);
+  }
   if(route==='/api/hud/workforce/github-patch')return respond(res,ownerMode?{source:'rovor_independent_github_patch',configured:true,readiness:'write_scope_verified_at_deployment',allowed_paths:[sourcePath],items:[]}: {configured:false});
   if(route==='/api/hud/workforce/native-discovery')return respond(res,{source:'rovor_native_github_discovery',configured:true,enabled:true,mac_required:false,chatgpt_required:false,github_actions_required:false,last_check:null});
   if(route.startsWith('/api/hud/workforce/evidence/')){
@@ -248,6 +259,23 @@ async function main(){
  await cmd('Page.navigate',{url:origin+'/workforce-review.html?fixture=stale-project#project-assign/'+projectId+'/1'});
  await waitFor(()=>evaluate('return document.querySelector("#patch-project-context").textContent.includes("Project changed")'),'stale project refused');
  assert(await evaluate('return document.querySelector("#patch-task-button").disabled'));assert.equal(projectQueues.length,1);
+ assert.equal(canonicalReads,0,'owner candidate read is explicit, not automatic');
+ await cmd('Page.navigate',{url:origin+'/workforce-review.html#canonical-assignment'});
+ await waitFor(()=>evaluate('return !document.querySelector("#canonical-load").disabled'),'owner task picker available');
+ assert.equal(canonicalQueues.length,0);
+ await evaluate('document.querySelector("#canonical-load").click();return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#canonical-chooser").hidden && document.querySelector("#canonical-prompt").textContent.includes("public FAQ")'),'exact canonical packet preview');
+ assert.equal(canonicalReads,1);assert.equal(canonicalQueues.length,0);
+ assert(await evaluate('return document.querySelector("#canonical-submit").disabled'));
+ await evaluate('document.querySelector("#canonical-preview").open=true;return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#canonical-consent").disabled'),'prompt review enables consent');
+ await evaluate('const c=document.querySelector("#canonical-consent");c.checked=true;c.dispatchEvent(new Event("change"));return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#canonical-submit").disabled'),'explicit consent enables one selection');
+ assert.equal(canonicalQueues.length,0);
+ await evaluate('document.querySelector("#canonical-submit").click();return true');
+ await waitFor(()=>evaluate('return document.querySelector("#canonical-assignment-status").textContent.includes("Assignment queued")'),'actual canonical queue receipt');
+ assert.equal(canonicalQueues.length,1);assert(await evaluate('return document.querySelector("#canonical-submit").disabled'));
+ console.log('PASS native owner canonical task chooser: explicit read and exact packet preview, one queue receipt, no arbitrary prompt or automatic inference.');
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{
