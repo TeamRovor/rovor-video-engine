@@ -1456,6 +1456,9 @@ async function main(){
   assert.equal(fixtureOwnerDocs.size,0,'archive selection alone cannot write');
   const transcript=await evaluate('return document.querySelector("[aria-label=\'New private document text\']").value');
   assert(transcript.includes("Native explicit test prompt")&&transcript.includes("Confirmed mocked backend response. "+model));
+  assert(await evaluate('return document.querySelector("[aria-label=\'New private document text\']").hidden&&document.querySelector(".rw-owner-create").textContent.includes("Save conversation archive")&&!document.querySelector(".rw-owner-archive-preview").open'),'archive save does not expose technical JSON editor');
+  await evaluate('document.querySelector(".rw-owner-archive-preview").open=true;return true');
+  assert(await evaluate('return document.querySelector(".rw-owner-archive-preview pre").textContent.includes("Native explicit test prompt")&&document.querySelector(".rw-owner-archive-preview pre").textContent.includes("Saved reply:")'),'readable conversation preview before save');
   await evaluate('document.querySelector(".rw-owner-create form").requestSubmit();return true');
   await waitFor(()=>evaluate('return document.querySelector("[data-owner-document]")?.textContent.includes("rovor-conversation-")'),'conversation copy saved in D1 fixture');
   assert.equal([...fixtureOwnerDocs.values()][0].original.toString('utf8'),transcript);assert.equal(submits,4,'saving conversation never invokes provider');
@@ -1466,6 +1469,7 @@ async function main(){
   await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-spot-result")].some(b=>b.textContent.includes("rovor-conversation")&&b.closest(".rw-spot-group").textContent.includes("Private documents"))'),'private saved chat discoverable by filename');
   await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(b=>b.textContent.includes("rovor-conversation")).click();return true');
   await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-owner-documents button")].some(b=>b.textContent==="Resume in Ask AI"&&!b.hidden)'),'exact original resumed from Spotlight');
+  assert(await evaluate('return [...document.querySelectorAll(".rw-owner-documents pre")].some(p=>p.textContent.includes("Native explicit test prompt")&&p.textContent.includes("Saved reply:"))'),'saved conversation preview is readable rather than JSON');
   await evaluate('[...document.querySelectorAll(".rw-owner-documents button")].find(b=>b.textContent==="Resume in Ask AI").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc-log").textContent.includes("RESTORED TEXT")&&document.querySelector("#rvc-log").textContent.includes("Native explicit test prompt")'),'restore actual archived text into new chat');
   const after=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))');

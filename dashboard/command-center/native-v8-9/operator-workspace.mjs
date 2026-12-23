@@ -5,7 +5,7 @@ import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouter
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
-import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename} from './project-documents.mjs';
+import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions} from './project-revisions.mjs';
 import {canonicalAssignmentEvidence,assignmentReadinessMessage} from './assignment-readiness.mjs';
@@ -1476,8 +1476,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const ownerText=make(doc,'textarea','rw-project-input');ownerText.rows=6;ownerText.maxLength=16384;ownerText.placeholder='Type or paste text…';ownerText.setAttribute('aria-label','New private document text');
  const ownerTextSize=make(doc,'small','rw-source');ownerTextSize.setAttribute('role','status');
  const ownerSaveText=make(doc,'button','rw-button rw-primary','Save private text');ownerSaveText.type='submit';ownerSaveText.disabled=true;
- ownerCreateForm.append(make(doc,'p','rw-muted','Create a new text file directly. No upload, model or external service is involved.'),ownerTitle,ownerText,ownerTextSize,ownerSaveText);
- ownerCreate.append(make(doc,'summary','','Create a text document'),ownerCreateForm);ownerCreate.hidden=true;
+ const ownerCreateDesc=make(doc,'p','rw-muted','Create a new text file directly. No upload, model or external service is involved.'),ownerCreateSummary=make(doc,'summary','','Create a text document');
+ let archiveDraft=false;
+ const archiveUI=mountArchiveDraft({doc,make,button,field:ownerText,submit:ownerSaveText,description:ownerCreateDesc,summary:ownerCreateSummary,onDiscard:()=>{if(ownerMutation)return;archiveDraft=false;ownerTitle.value=ownerText.value='';pendingOwnerText=null;ownerFormState();}});
+ ownerCreateForm.append(ownerCreateDesc,ownerTitle,ownerText,archiveUI.box,ownerTextSize,ownerSaveText);
+ ownerCreate.append(ownerCreateSummary,ownerCreateForm);ownerCreate.hidden=true;
  const ownerPreview=group(doc,'PRIVATE ORIGINAL','Document preview'),ownerPreviewName=make(doc,'p','rw-source'),ownerPreviewBody=make(doc,'pre','rw-file-preview');
  const copyOwnerDocument=button(doc,'Edit a copy',()=>stageOwnerDocumentCopy(),'rw-button rw-primary');copyOwnerDocument.disabled=true;
  const resumeOwnerChat=button(doc,'Resume in Ask AI',()=>resumeArchivedChat(),'rw-button rw-primary');resumeOwnerChat.hidden=true;
@@ -1499,14 +1502,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
     ownerMutation||ownerTitle.value||ownerText.value)return false;
   const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
-  ownerTitle.value=kind==='conversation'?conversationArchiveFilename(text,stamp):'rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
+  ownerTitle.value=kind==='conversation'?conversationArchiveFilename(text,stamp):'rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):'response')+'-'+stamp+'.txt';ownerText.value=text;archiveDraft=kind==='conversation';pendingOwnerText=null;
   ownerCreate.open=true;if(current!=='files')navigate('files');ownerFormState();
   ownerNotice.textContent=kind==='conversation'?'Resumable chat archive ready to save. Open the saved file on another device and choose Resume in Ask AI.':(kind==='deliverable'?'Employee result':'Response')+' ready to edit and save as a separate document. Original unchanged.';
   return true;
  }
  function ownerFormState(){
   ownerForm.hidden=ownerCreate.hidden=!ownerReady;pickFile.disabled=ownerTitle.disabled=ownerText.disabled=!!ownerMutation;
-  const bytes=new TextEncoder().encode(ownerText.value).length;
+  archiveUI.paint(archiveDraft,!!ownerMutation);const bytes=new TextEncoder().encode(ownerText.value).length;
   ownerTextSize.textContent=bytes.toLocaleString()+' / 16,384 UTF-8 bytes'+(!ownerCapacity&&ownerReady?' · Storage limit reached':'');
   saveOwnerFile.disabled=!ownerReady||!ownerCapacity||!!ownerMutation||!pickFile.files?.[0]||typeof changeOwnerDocument!=='function';
   copyOwnerDocument.disabled=!ownerReady||!ownerCapacity||!!ownerMutation||!ownerPreviewOriginal||typeof changeOwnerDocument!=='function';
@@ -1519,7 +1522,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(ownerTitle.value||ownerText.value){ownerNotice.textContent='Finish or clear the current private document before editing a copy.';return;}
   const {file,text}=ownerPreviewOriginal,ext=file.name.match(/\.(?:txt|md|json)$/i)?.[0];
   if(!ext||new TextEncoder().encode(text).length!==file.bytes)return;
-  ownerTitle.value=file.name.slice(0,-ext.length).slice(0,65)+'-copy'+ext;ownerText.value=text;pendingOwnerText=null;
+  ownerTitle.value=file.name.slice(0,-ext.length).slice(0,65)+'-copy'+ext;ownerText.value=text;archiveDraft=false;pendingOwnerText=null;
   ownerCreate.open=true;ownerFormState();ownerNotice.textContent='Editable copy of '+file.name+'. The original stays unchanged; nothing is saved until you choose Save private text.';
   ownerTitle.focus({preventScroll:true});ownerCreate.scrollIntoView({block:'nearest'});
  }
@@ -1534,7 +1537,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const ctl=new AbortController();ownerPreviewCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
    const text=await readOwnerDocument(x.href,x.sha256,ctl.signal);
-   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewOriginal={file:x,text};resumeOwnerChat.hidden=resumeNotice.hidden=!(typeof restoreConversation==='function'&&isConversationArchive?.(text));ownerPreviewBody.textContent=text;ownerFormState();ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});}
+   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewOriginal={file:x,text};resumeOwnerChat.hidden=resumeNotice.hidden=!(typeof restoreConversation==='function'&&isConversationArchive?.(text));ownerPreviewBody.textContent=resumeOwnerChat.hidden?text:conversationArchiveTranscript(text)||text;ownerFormState();ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});}
   }catch{if(!destroyed&&ownerPreviewCtl===ctl)ownerPreviewBody.textContent='The original could not be verified.';}
   finally{win.clearTimeout(timer);}
  }
@@ -1595,7 +1598,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const data=pendingOwnerText.data,r=await changeOwnerDocument(data,ctl.signal);
    if(r?.source!=='private_d1_owner_documents'||!validDoc(r.item)||r.item.id!==data.id||r.item.name!==name||r.item.sha256!==data.sha256||r.item.bytes!==bytes.length)throw Error('document_save_unconfirmed');
    if(destroyed)return;
-   pendingOwnerText=null;ownerTitle.value='';ownerText.value='';ownerCreate.open=false;ownerNotice.textContent='Private text saved. No model call or external sharing.';
+   pendingOwnerText=null;archiveDraft=false;ownerTitle.value='';ownerText.value='';ownerCreate.open=false;ownerNotice.textContent='Private text saved. No model call or external sharing.';
   }catch(err){if(!destroyed)ownerNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is required.':'Save not confirmed. Refresh documents or retry the same text.';}
   finally{win.clearTimeout(timer);ownerMutation=null;if(!destroyed){ownerFormState();if(current==='files')void loadOwnerFiles();}}
  });

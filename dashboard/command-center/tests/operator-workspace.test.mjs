@@ -461,3 +461,11 @@ test('conversation archive default filename is searchable, bounded and always a 
  const id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',sha256='a'.repeat(64);
  assert(validOwnerDocument({id,name:n,sha256,bytes:10,created_at:now,href:'/api/hud/owner/document/'+id+'/'+sha256}));
 });
+
+test('readable archive preview preserves the exact stored transcript without suggesting verified execution',async()=>{
+ const {conversationArchiveTranscript}=await import('../native-v8-9/project-documents.mjs');
+ const raw=JSON.stringify({source:'rovor_private_conversation_v1',title:'Project',messages:[{role:'user',content:'Plan'},{role:'assistant',state:'reply',content:'Saved answer'},{role:'assistant',state:'pending',content:'Not confirmed'}]});
+ assert.equal(conversationArchiveTranscript(raw),'Project\n\nYou:\nPlan\n\nSaved reply:\nSaved answer\n\nSaved request status:\nNot confirmed');
+ assert.equal(conversationArchiveTranscript('not JSON'),null);
+ assert.equal(conversationArchiveTranscript(JSON.stringify({source:'wrong',messages:[]})),null);
+});
