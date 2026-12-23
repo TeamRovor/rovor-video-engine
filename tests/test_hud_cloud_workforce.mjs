@@ -907,6 +907,7 @@ test('Spotlight searches actual historical metadata beyond recent activity, late
 
  assert(!JSON.stringify(response).includes('SECRET PRIVATE PROMPT'));assert(!JSON.stringify(response).includes('PRIVATE PROJECT BODY'));assert(!JSON.stringify(response).includes('Private deliverable content'));
  const models=await(await read('?q=spotlight-fixture')).json();assert.equal(models.models.items[0].model,'gr/spotlight-fixture');assert.equal(models.models.items[0].source,'catalog');assert.equal(models.model_observed_at,stamp);
+ s.db.exec('DELETE FROM hud_omni_models');const noModels=await(await read('?q=spotlight-fixture')).json();assert.equal(noModels.model_observed_at,null);assert.equal(noModels.models.items.length,0);
  const employee=await(await read('?q=Mike')).json();assert.equal(employee.jobs.items.length,8);assert.equal(employee.jobs.more,true);assert.equal(employee.employees.items[0].recorded_jobs,62);
  const injection=await(await read('?q='+encodeURIComponent("%' OR 1=1 --"))).json();assert.equal(injection.jobs.items.length,0);assert.equal(injection.knowledge.items.length,0);
  for(const suffix of ['', '?q=a','?q=one&q=two','?q='+ 'x'.repeat(81),'?x=y'])assert.equal((await read(suffix)).status,400);
@@ -931,6 +932,11 @@ test('Spotlight indexes only owner document names and exact references, never re
  const f=data.documents.items[0];assert.deepEqual(f,{id,name:'rovor-conversation-Website-Plan.json',bytes:raw.length,sha256:sha,created_at:stamp-10,href:'/api/hud/owner/document/'+id+'/'+sha});
  assert(!JSON.stringify(data).includes(raw.toString()));assert(!JSON.stringify(data).includes(raw.toString('base64')));
  assert.equal((await owned('UnsearchablePrivateContent')).documents.items.length,0);assert.equal((await owned('Removed')).documents.items.length,0);
+ // Simulate a failure of the optional hosted summary read, not a general DB
+ // outage. The exact owner document stays discoverable without a fake catalog.
+ const prepare=s.DB.prepare;s.DB.prepare=function(q){if(q.includes('SELECT report FROM hud_omni_hosted'))throw Error('optional hosted reading unavailable');return prepare.call(this,q);};
+ const partial=await owned('conversation');assert.equal(partial.documents.items[0]?.id,id);assert.equal(partial.model_observed_at,null);assert.deepEqual(partial.models,{items:[],more:false});
+ s.DB.prepare=prepare;
  const {workspaceSearch}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
  assert(workspaceSearch(data,'conversation',stamp));
  assert.equal(workspaceSearch({...data,documents:{items:[{...f,content_b64:raw.toString('base64')}],more:false}},'conversation',stamp),null);
