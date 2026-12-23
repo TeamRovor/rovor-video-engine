@@ -1,4 +1,5 @@
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
+import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof} from './hosted-cloudflare-proof.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
  * PRIVATE_HUD_ORIGIN, HUD_WRITER_TOKEN, OMNIROUTE_API_KEY (restricted),
@@ -45,7 +46,9 @@ export function readConfig(env) {
  const routes=usePolicy?[]:(env.ALLOWED_ROUTES||'').split(',').map(s=>s.trim()).filter(Boolean);
  if(!usePolicy&&(!routes.length||routes.length>100||new Set(routes).size!==routes.length||routes.some(r=>!ID.test(r)||!PROVIDERS.has(r.split('/')[0])||!r.includes('/')||/(?:^|\/)auto(?:\/|$)/i.test(r))))throw Error('exact_allowed_routes_required');
  if(!['0','1',undefined].includes(env.AUTO_FALLBACK))throw Error('invalid_fallback_setting');
- return {hud:u.origin,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId:env.RAILWAY_SERVICE_ID};
+ const cfAccount=env.ROVOR_CF_ACCOUNT_ID,cfBilling=env.ROVOR_CF_BILLING_READ_TOKEN;
+ if((cfAccount!==undefined||cfBilling!==undefined)&&(!bootstrap||! /^[a-f0-9]{32}$/i.test(cfAccount||'')||! /^[A-Za-z0-9_-]{20,512}$/.test(cfBilling||'')))throw Error('invalid_cloudflare_billing_config');
+ return {cfAccount,cfBilling,hud:u.origin,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId:env.RAILWAY_SERVICE_ID};
 }
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');
@@ -76,6 +79,7 @@ export function completionReceipt(doc,headers,route){
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
+ let cfBootstrapVerified=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
@@ -115,7 +119,22 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    k.allowAutoCombos===false&&k.autoResolve===false&&Array.isArray(k.allowedCombos)&&!k.allowedCombos.length&&!k.forcedModel&&
    (!Array.isArray(k.scopes)||!k.scopes.some(x=>x==='manage'||x==='admin'))?k:null;
  }
+ async function freshCloudflare(connectionId=null){
+  if(!config.bootstrap||!config.cfAccount||!config.cfBilling)return null;
+  const p=await cloudflareProof({account:config.cfAccount,token:config.cfBilling,management,send,clock,connectionId});
+  if(!p)return null;
+  try{
+   const result=await rpc(PRIVATE+'cf-bootstrap',p),r=result?.route;
+   if(r?.route!==CF_ROUTE||r.provider!=='cloudflare-ai'||r.actual_model!==CF_MODEL||r.connection_id!==p.connection_id||r.connection_key_marker_sha256!==p.connection_key_marker_sha256||r.account_sha256!==p.account_sha256||!count(r.verified_at)||r.verified_at>p.observed_at||p.observed_at-r.verified_at>5000)return null;
+   return {...p,observed_at:r.verified_at};
+  }catch{return null;}
+ }
  async function connectionProof(route,connections=null){
+  if(route.route===CF_ROUTE&&config.bootstrap){
+   const p=await freshCloudflare(route.connection_id);
+   if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256)return null;
+   return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:p.observed_at,account_sha256:p.account_sha256,evidence:CF_EVIDENCE};
+  }
   if(!await boundConnection(route,connections))return null;
   return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:clock()};
  }
@@ -145,7 +164,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const now=clock();
   if(!config.bootstrap)return;
   if(lastBootstrapAttempt&&now-lastBootstrapAttempt<60000&&(!config.key||now-bootstrapAt>=240000))throw Error('bootstrap_backoff');
-  if(config.key&&now-bootstrapAt<240000&&now<keyExpires-600000)return;
+  if(config.key&&now-bootstrapAt<(config.cfAccount?60000:240000)&&now<keyExpires-600000)return;
   lastBootstrapAttempt=now;safeLog('bootstrap_begin');
   const {connections}=await management('/api/providers');
   if(!Array.isArray(connections))throw Error('invalid_inventory');
@@ -167,11 +186,16 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(r?.route!==BOOTSTRAP_ROUTE||r.provider!=='openrouter'||r.actual_model!==BOOTSTRAP_MODEL||r.connection_id!==c.id||r.connection_key_marker_sha256!==marker)throw Error('bootstrap_policy_mismatch');
    prepared=r;safeLog('bootstrap_price_verified');
   }catch(e){bootstrapFailure=e;}
+  let cfPrepared=null;
+  if(config.cfAccount){
+   cfPrepared=await freshCloudflare();
+   safeLog(cfPrepared?'cloudflare_account_bound_free':'cloudflare_account_not_verified');
+  }
   const policy=await rpc(PREFIX+'policy',{});
   if(!Array.isArray(policy.routes)||policy.routes.length>100)throw Error('invalid_inventory');
   // This private companion is public-task-only. For OpenRouter it may send
   // only the specific independently price-checked, upstream-pinned alias.
-  const proposed=[...(prepared?[prepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'):[])];
+  const proposed=[...(prepared?[prepared]:[]),...(cfPrepared?[cfPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE):[])];
   const pool=[],seen=new Set();
   for(const r of proposed){
    if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
@@ -208,6 +232,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(prepared&&seen.has(prepared.route)){
    const activated=await rpc(PRIVATE+'activate',{route:prepared.route,connection_id:prepared.connection_id,connection_key_marker_sha256:prepared.connection_key_marker_sha256,key_id:config.keyId,restricted_key_verified:true});
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('bootstrap_activation_unconfirmed');
+  }
+  if(cfPrepared&&seen.has(CF_ROUTE)){
+   const activated=await rpc(PRIVATE+'cf-activate',{route:CF_ROUTE,connection_id:cfPrepared.connection_id,connection_key_marker_sha256:cfPrepared.connection_key_marker_sha256,account_sha256:cfPrepared.account_sha256,key_id:config.keyId,restricted_key_verified:true});
+   if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('cloudflare_activation_unconfirmed');
+   cfBootstrapVerified=true;safeLog('cloudflare_route_activated');
   }
   bootstrapAt=clock();safeLog('bootstrap_restricted_key_verified');
  }
@@ -357,6 +386,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
        if(result?.job!==null)throw Error('cleanup_unconfirmed');
        safeLog('worker_claim_reconciled');return {state:result.state};
       }catch{heldUntil=clock()+120000;return {state:'employee_claim_unconfirmed'};}
+     }
+     if(config.cfAccount&&!cfBootstrapVerified&&(!lastBootstrapAttempt||clock()-lastBootstrapAttempt>=60000)){
+      await refresh(false);
+      routes.clear();lastRefresh=0;
      }
      if(!demandIdle)safeLog('worker_idle_no_demand');
      demandIdle=true;return {state:'idle_no_demand'};

@@ -1,3 +1,5 @@
+import {cloudflareMode,cloudflarePolicy} from './hosted-cloudflare-bootstrap.mjs';
+import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 // One bounded public-source pilot candidate. Never generalize a free-tagged
 // catalog, trial-only API or user-controlled URL into an approved production route.
 // https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints
@@ -22,12 +24,13 @@ async function checkPrice(send){
 }
 export async function bootstrapPolicy(db,now=Date.now()){
  const r=await db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first();
- if(!r||!r.activated_at||r.verified_at>now||now-r.verified_at>FRESH)return [];
- return [{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker}];
+ const cf=await cloudflarePolicy(db,now);
+ if(!r||!r.activated_at||r.verified_at>now||now-r.verified_at>FRESH)return cf;
+ return [{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker},...cf];
 }
 export async function bootstrapMode(db){
  const row=await db.prepare('SELECT activated_at FROM hud_hosted_bootstrap_route WHERE id=1').first();
- return Number.isSafeInteger(row?.activated_at)&&row.activated_at>0;
+ return (Number.isSafeInteger(row?.activated_at)&&row.activated_at>0)||await cloudflareMode(db);
 }
 const GROQ_MODEL='openai/gpt-oss-20b', GROQ_ROUTE='groq/'+GROQ_MODEL;
 export function groqConfigured(env){
@@ -107,8 +110,12 @@ export async function hostedPresence(db,now=Date.now()){
  const row=await db.prepare('SELECT observed_at FROM hud_hosted_worker_contact WHERE id=1').first();
  const bootstrap=await db.prepare('SELECT activated_at,verified_at FROM hud_hosted_bootstrap_route WHERE id=1').first();
  const observed=Number.isSafeInteger(row?.observed_at)&&row.observed_at>0&&row.observed_at<=now?row.observed_at:null;
- const verified=Number.isSafeInteger(bootstrap?.activated_at)&&bootstrap.activated_at>0&&Number.isSafeInteger(bootstrap?.verified_at)&&bootstrap.verified_at>0&&bootstrap.verified_at<=now?bootstrap.verified_at:null;
+ const cf=await db.prepare('SELECT activated_at,verified_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').first();
+ const orVerified=Number.isSafeInteger(bootstrap?.activated_at)&&bootstrap.activated_at>0&&Number.isSafeInteger(bootstrap?.verified_at)&&bootstrap.verified_at>0&&bootstrap.verified_at<=now?bootstrap.verified_at:null;
+ const cfVerified=Number.isSafeInteger(cf?.activated_at)&&cf.activated_at>0&&Number.isSafeInteger(cf?.verified_at)&&cf.verified_at>0&&cf.verified_at<=now?cf.verified_at:null;
+ const useCF=cfVerified!==null&&(orVerified===null||cfVerified>=orVerified);
+ const verified=useCF?cfVerified:orVerified;
  return {source:'authenticated_private_hosted_policy',last_contact_at:observed,contact_fresh:observed!==null&&now-observed<=120000,
-   last_route_verified_at:verified,route_proof_fresh:verified!==null&&now-verified<=FRESH,
-   route:verified===null?null:BOOTSTRAP_ROUTE,inference_proven:false};
+   last_route_verified_at:verified,route_proof_fresh:verified!==null&&now-verified<=(useCF?CF_FRESH_MS:FRESH),
+   route:verified===null?null:useCF?CF_ROUTE:BOOTSTRAP_ROUTE,inference_proven:false};
 }
