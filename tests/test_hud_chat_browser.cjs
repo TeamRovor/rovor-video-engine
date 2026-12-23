@@ -934,6 +934,21 @@ async function main(){
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'));
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("add the primary language") && document.querySelector("[data-view-section=website]").textContent.includes("zoom limit below 200%") && document.querySelector("[data-view-section=website]").textContent.includes("Not a rendered accessibility")'),'static accessibility evidence actionable and limited');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'website receipt overflow '+width);
+    if(width===320){
+      await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Ask AI about this inspection").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc textarea")?.value.includes("Static HTML language: missing")'),'actual public inspection evidence staged');
+      const draft=await evaluate('return document.querySelector("#rvc textarea").value');
+      assert(draft.includes("sampled HTML prefix")&&!draft.includes("Test website")&&!draft.includes("fixture-website"));
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("website");return true');
+      await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Ask AI about these results").click();return true');
+      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),draft,'discovery must not overwrite existing unsent inspection');
+      assert(await evaluate('return !document.querySelector(".rw-context-notice").hidden'));
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("website");return true');
+      await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Ask AI about these results").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc textarea")?.value.includes("https://www.rovordigital.com/sitemap.xml")'),'exact public search discovery staged');
+      assert.equal(submits,0,'opening actual report context does not invoke inference');
+      await evaluate('const t=document.querySelector("#rvc textarea");t.value="";t.dispatchEvent(new Event("input",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("website");return true');
+    }
     await evaluate('[...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Open saved website reports").click();return true');
     await waitFor(()=>evaluate('return document.querySelectorAll("[data-tool-report=true]").length===2'),'two actual saved fixture reports linked from Files');
     assert(await evaluate('return [...document.querySelectorAll("[data-tool-report=true]")].every(a=>a.hasAttribute("download")&&a.pathname.startsWith("/api/hud/tools/report/"))'));

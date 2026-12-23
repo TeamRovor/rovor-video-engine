@@ -163,7 +163,7 @@ function start(){
    refreshEngineering:()=>native.refresh(),
    mountChat:(slot,route,prepareText)=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot,route,prepareText)===true,
    unmountChat:()=>window.ROVOR_HUD_CHAT?.unmountWorkspace?.(),
-   stageChatContext:text=>window.ROVOR_HUD_CHAT?.stagePublicContext?.(text)===true,
+   stageChatContext:(text,kind)=>window.ROVOR_HUD_CHAT?.stagePublicContext?.(text,kind)===true,
    openAsk:()=>{if(panel?.dataset.open==='true')return;lastAsk=document.activeElement;chat.click();},
    openNative:view=>native.open(view,document.activeElement)
   });
