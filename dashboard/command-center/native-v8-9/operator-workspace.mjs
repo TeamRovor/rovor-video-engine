@@ -197,9 +197,23 @@ const activityId=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const activityHash=/^[a-f0-9]{64}$/;
 const observedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+5000;
 const activityStates=new Set(['queued','running','uncertain','failed','needs_review']);
+const exactHostedProviders=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+// The hosted usage view joins on the persisted job output digest and actual
+// model. Its underlying hosted receipt table enforces cost_usd = 0; a provider
+// catalog or mere worker heartbeat cannot qualify.
+export function verifiedHostedWorkforceReceipt(row,now=Date.now()){
+ return !!row&&row.state==='needs_review'&&row.transport==='hosted_omniroute'&&
+  typeof row.id==='string'&&activityId.test(row.id)&&exactHostedProviders.has(row.provider)&&
+  typeof row.actual_model==='string'&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(row.actual_model)&&
+  row.requested_model===row.provider+'/'+row.actual_model&&row.requested_model.length<=200&&
+  typeof row.output_sha256==='string'&&activityHash.test(row.output_sha256)&&
+  numeric(row.tokens_input)&&row.tokens_input>0&&numeric(row.tokens_output)&&row.tokens_output>0&&
+  observedTime(row.created_at,now)&&observedTime(row.started_at,now)&&observedTime(row.finished_at,now)&&
+  row.created_at<=row.started_at&&row.started_at<=row.finished_at;
+}
 export function workforceTimeline(doc,now=Date.now()){
  if(!workforceEvidence(doc,now)||!observedTime(doc.admission.observed_at,now)||!Array.isArray(doc.items)||doc.items.length>50)return null;
- const seen=new Set(),rows=[];
+ const seen=new Set(),rows=[];let hostedCount=0,hostedApplied=0;
  for(const x of doc.items){
   if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.title!=='string'||!x.title.trim()||x.title.length>180||
    typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||!activityStates.has(x.state)||
@@ -210,7 +224,10 @@ export function workforceTimeline(doc,now=Date.now()){
   if(x.reviewed_at!=null&&x.finished_at!=null&&x.reviewed_at<x.finished_at)return null;
   seen.add(x.id);
   const saved=x.state==='needs_review'&&typeof x.output_sha256==='string'&&activityHash.test(x.output_sha256);
-  const sourceApplied=saved&&/^[a-f0-9]{40}$/.test(x.applied_commit||'')&&observedTime(x.applied_at,now);
+  const sourceApplied=saved&&/^[a-f0-9]{40}$/.test(x.applied_commit||'')&&observedTime(x.applied_at,now)&&
+   observedTime(x.finished_at,now)&&x.applied_at>=x.finished_at;
+  const verifiedHosted=verifiedHostedWorkforceReceipt(x,now);
+  if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
   const needsDecision=saved&&!sourceApplied&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
   const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
@@ -230,10 +247,10 @@ export function workforceTimeline(doc,now=Date.now()){
   const usage=saved&&typeof x.actual_model==='string'&&x.actual_model.length<=200&&typeof x.provider==='string'&&x.provider.length<=60&&
    numeric(x.tokens_input)&&x.tokens_input>0&&numeric(x.tokens_output)&&x.tokens_output>0?
    {model:x.actual_model,provider:x.provider,input:x.tokens_input,output:x.tokens_output}:null;
-  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,
+  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,verifiedHosted,
    at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
  }
- return {observedAt:doc.admission.observed_at,rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
+ return {observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
 }
 
 // Validate only the dedicated authenticated artifact index. File paths are
@@ -442,8 +459,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  actionPanel.append(head,overviewLedger);attention.append(actionPanel);
  const mission=make(doc,'div','rw-mission');mission.append(attention,command);overview.append(mission);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
- const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Account limits verified'),readSuccess=metric(doc,'Successful calls logged');
- const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Only measured allowances'),readSuccessSub=make(doc,'small','rw-readout-note','Not employee completions');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Account limits verified'),readSuccess=metric(doc,'Hosted employee outputs');
+ const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Only measured allowances'),readSuccessSub=make(doc,'small','rw-readout-note','Waiting for workforce ledger');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
  readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,mission);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
@@ -1189,7 +1206,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
    const link=linked(doc,'','/workforce-review.html#job-'+j.id,'rw-job-row');link.dataset.jobId=j.id;
    const desc=make(doc,'div','rw-job-desc'),header=make(doc,'strong','',j.title);
    desc.append(header,make(doc,'small','',j.employee+' · '+time(j.at)));
-   if(j.usage)desc.append(make(doc,'small','rw-job-usage',j.usage.provider+' / '+j.usage.model+' · '+j.usage.input+' in / '+j.usage.output+' out'));
+   if(j.usage)desc.append(make(doc,'small','rw-job-usage',j.usage.provider+' / '+j.usage.model+' · '+j.usage.input+' in / '+j.usage.output+' out'+(j.verifiedHosted?' · $0':'')));
    const state=make(doc,'span','rw-job-state',j.label);state.dataset.category=j.category;link.append(desc,state);return link;
   });
   target.replaceChildren(...(children.length?children:[make(doc,'p','rw-muted',empty)]));
@@ -1197,6 +1214,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
  }
  function updateTimeline(model=lastTimeline){
   lastTimeline=model;
+  const outputs=model?.hostedOutputs;
+  readSuccess.value.textContent=showCount(outputs?.count??null);
+  readSuccessSub.textContent=outputs?outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
   const rows=model?.rows||[],selected=filter.value;
   recentMeta.textContent=model?'Latest ledger snapshot · '+time(model.observedAt):'Private workforce activity unavailable';
   jobMeta.textContent=model?'Showing the latest '+rows.length+' recorded jobs · '+time(model.observedAt):'Private workforce activity unavailable';
@@ -1600,7 +1620,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
   coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
   const measured=measuredHostedLimits(m,now());
-  readAI.value.textContent=measured.length?String(measured.length):'None';readSuccess.value.textContent=ok.value.textContent;
+  readAI.value.textContent=measured.length?String(measured.length):'None';
   readAISub.textContent=measured.length?'Current account readings':'No exact hosted reading';
   allowanceRows.replaceChildren(...measured.map(q=>{
    const tile=make(doc,'article','rw-measured'),title=make(doc,'h3','',q.name+' · '+q.label);
@@ -1610,7 +1630,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readC
   }));
   allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Cloud refreshes automatically when dispatch is enabled.';
   networkSummary.hidden=m.attempts===null;
-  readSuccessSub.textContent=m.observedAt?(m.fresh?'Provider activity, not employee output':'Saved reading · '+time(m.observedAt)):'No hosted reading';networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
+  networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
   status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;renderCapabilities();
  }

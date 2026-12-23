@@ -177,3 +177,21 @@ test('protected universal search is private and returns bounded metadata, not pr
  await assert.rejects(()=>answer({invalid:true}),/private_workspace_search_invalid_jobs/);
  const recovered=await answer({mixed:true});assert.equal(recovered.private_workspace_search_verified,true);assert.equal(searchReads,2);
 });
+
+test('protected verifier distinguishes exact hosted employee receipts from native ticks and provider contact',async()=>{
+ const header={...job,id:'gc-header-fixture',employee:'Mike',title:'Make mobile panel close control notch-safe',created_at:now-2000,
+  transport:'hosted_omniroute',provider:'groq',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b'};
+ const result=await verify({...base,items:[header],execution_transport:'hosted_omniroute'});
+ assert.equal(result.native_inference_receipts_matched,0);
+ assert.equal(result.hosted_visible_job_receipts_verified,1);
+ assert.equal(result.hosted_visible_applied_sources,0);
+ assert.equal(result.scoped_mobile_header_task_state,'needs_review');
+ assert.equal(result.scoped_mobile_header_receipt_verified,true);
+ assert(!JSON.stringify(result).includes(header.id));
+ assert(!JSON.stringify(result).includes(header.title));
+ const bad=await verify({...base,items:[{...header,requested_model:'groq/other'}],execution_transport:'hosted_omniroute'});
+ assert.equal(bad.hosted_visible_job_receipts_verified,0);
+ assert.equal(bad.scoped_mobile_header_receipt_verified,false);
+ const applied=await verify({...base,items:[{...header,applied_commit:'b'.repeat(40),applied_at:now-100}],execution_transport:'hosted_omniroute'});
+ assert.equal(applied.hosted_visible_applied_sources,1);
+});
