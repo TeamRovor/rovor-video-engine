@@ -517,7 +517,7 @@ async function main(){
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project for report link');
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-reports").textContent.includes("No reports linked")'),'private project report list loaded');
+    await waitFor(()=>evaluate('const box=document.querySelector(".rw-project-reports");return !box.hidden && box.textContent.includes("No reports linked") && ![...box.querySelectorAll("button")].find(b=>b.textContent==="Find saved reports").disabled'),'private project report list loaded');
     await evaluate('[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Find saved reports").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose saved website report\']").options.length===3'),'actual saved reports selectable');
     await evaluate('document.querySelector("[aria-label=\'Choose saved website report\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-reports button")].find(b=>b.textContent==="Attach selected report").click();return true');
