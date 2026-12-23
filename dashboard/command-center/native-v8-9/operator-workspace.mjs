@@ -590,7 +590,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const view=make(doc,'section','rw-view');view.dataset.viewSection=id;view.hidden=id!=='overview';views.set(id,view);content.append(view);
  }
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);paintDock();
- let controlsOwner=false,controlBusy=false,controlArmed=false,controlNote='',controlConfirmed=null,controlEpoch=0,controlCtl=null;
+ let controlsOwner=false,ownerSessionKnown=false,ownerAccessConfigured=false,controlBusy=false,controlArmed=false,controlNote='',controlConfirmed=null,controlEpoch=0,controlCtl=null;
  const controlSurfaces=[];
  // Keep common owner actions inside the workspace. The original links remain
  // usable through modified clicks or when the native result reader is unavailable.
@@ -626,6 +626,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    ['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>latestLedger.readiness[k]===true);
  }
  function paintControls(){
+  ownerAccessLink.hidden=!ownerSessionKnown||!ownerAccessConfigured||controlsOwner;
   const canStart=canStartWorkforce();
   if(!canStart&&controlArmed){controlArmed=false;controlNote='';}
   for(const {start,stop,cancel,note} of controlSurfaces){
@@ -712,8 +713,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions'),usageRefreshStatus=make(doc,'p','rw-source');usageRefreshStatus.setAttribute('role','status');usageRefreshStatus.hidden=true;
  const refreshProviderButton=button(doc,'Refresh provider readings',()=>void refreshProviderReadings(),'rw-button');
+ const ownerAccessLink=linked(doc,'Use existing owner access','/login#workspace=network','rw-button');ownerAccessLink.hidden=true;
  hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),
-  typeof refreshHostedUsage==='function'?refreshProviderButton:linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions,usageRefreshStatus);
+  typeof refreshHostedUsage==='function'?refreshProviderButton:linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions,usageRefreshStatus,ownerAccessLink);
  let usageRefreshCtl=null,usageEpoch=0;
  async function refreshProviderReadings(){
   if(typeof refreshHostedUsage!=='function'||usageRefreshCtl||destroyed||current!=='network')return;
@@ -2418,7 +2420,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     Promise.resolve().then(()=>readWorkforce(signal)).then(
      value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(workforceEvidence(value,now()));renderRuntime(runtimeEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
      ()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
-    typeof readWorkforceOwner==='function'?Promise.resolve().then(()=>readWorkforceOwner(signal)).then(value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=value?.owner_authenticated===true;paintControls();resultControls();}},()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=false;paintControls();resultControls();}}):Promise.resolve(),
+    typeof readWorkforceOwner==='function'?Promise.resolve().then(()=>readWorkforceOwner(signal)).then(value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=value?.owner_authenticated===true;ownerSessionKnown=typeof value?.owner_authenticated==='boolean'&&typeof value?.configured==='boolean';ownerAccessConfigured=value?.configured===true;paintControls();resultControls();}},()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=false;ownerSessionKnown=false;ownerAccessConfigured=false;paintControls();resultControls();}}):Promise.resolve(),
     Promise.resolve().then(()=>readHostedUsage(signal)).then(
      value=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(value);},
      ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(null);})
