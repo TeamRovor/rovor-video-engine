@@ -556,3 +556,5 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 @media(max-width:620px){.rw-dock-settings-fields{grid-template-columns:minmax(0,1fr)}}
 
 .rw-context-notice{padding:12px 16px;color:#d6e6f0;background:#243343;border:1px solid #516a78;border-radius:12px;font-size:13px;line-height:1.4;margin:0 0 8px!important}
+
+.rw-connection-admission .rw-provider-output{grid-column:1/-1;grid-row:auto;color:#abe2c8;font-size:11px;font-weight:550;line-height:1.5}

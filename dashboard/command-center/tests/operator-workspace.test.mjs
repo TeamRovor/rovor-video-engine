@@ -228,13 +228,14 @@ test('public plan chat context is pinned, bounded and excludes unrequested priva
 
 test('provider admission visibility never invents quota or makes stale proof selectable',()=>{
  const ids=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'],at=now;
- const providers=ids.map(provider=>provider==='groq'?{provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable'}:
- provider==='openrouter'?{provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+10000,state:'cooldown'}:
- {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy'});
+ const providers=ids.map(provider=>provider==='groq'?{provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:1,last_output_at:at-1000}:
+ provider==='openrouter'?{provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+10000,state:'cooldown',output_count_30d:0,last_output_at:null}:
+ {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null});
  const data={source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers};
- const result=hostedAdmissionEvidence(data,at);assert.equal(result.rows.length,9);assert.equal(result.rows.find(x=>x.provider==='groq').selectable,1);
+ const result=hostedAdmissionEvidence(data,at);assert.equal(result.rows.length,9);assert.equal(result.rows.find(x=>x.provider==='groq').selectable,1);assert.equal(result.rows.find(x=>x.provider==='groq').outputCount,1);assert.equal(result.rows.find(x=>x.provider==='groq').lastOutputAt,at-1000);
  assert.equal(hostedAdmissionEvidence(data,at+10001),null,'expired active cooldown triggers a new authoritative read');
  assert.equal(hostedAdmissionEvidence({...data,catalog_observed_at:at-45001},at),null);
+ assert.equal(hostedAdmissionEvidence({...data,providers:providers.map(x=>x.provider==='groq'?{...x,last_output_at:null}:x)},at),null);
  assert.equal(hostedAdmissionEvidence({...data,providers:providers.map(x=>x.provider==='groq'?{...x,selectable_routes:2}:x)},at),null);
  const paused={...data,stop_open:false,catalog_observed_at:null,providers:providers.map(x=>({...x,selectable_routes:null,state:'stopped'}))};assert(hostedAdmissionEvidence(paused,at));
 });

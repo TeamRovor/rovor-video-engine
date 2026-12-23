@@ -108,7 +108,20 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
     FROM (SELECT connection_id,route,cooldown_until FROM hud_hosted_workforce_rejections WHERE cooldown_until>?
       UNION ALL SELECT connection_id,route,cooldown_until FROM hud_hosted_chat_holds WHERE cooldown_until>?)
     GROUP BY connection_id,route`).bind(now,now).all()).results||[];
+  // Durable successful employee receipts stay useful even when idle
+  // route proof expires. Count exact recorded outputs, not catalog entries,
+  // history imported from another gateway, or human acceptance.
+  const completed=(await env.DB.prepare(`SELECT u.provider,COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at
+    FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
+      AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model
+    WHERE j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+      AND u.requested_model=u.provider||'/'||u.actual_model
+      AND j.created_at>0 AND j.started_at>=j.created_at AND j.finished_at>=j.started_at
+      AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
+      AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
+    GROUP BY u.provider`).bind(now-30*86400000,now).all()).results||[];
   const providers=[...PROVIDERS].map(provider=>{
+   const history=completed.find(x=>x.provider===provider);
    const policies=routes.filter(p=>p.provider===provider);
    const matched=policies.map(p=>({route:p.route,until:rows.filter(r=>r.connection_id===p.connection_id||r.route===p.route)
     .reduce((latest,r)=>n(r.cooldown_until)?Math.max(latest,r.cooldown_until):latest,0)}));
@@ -118,7 +131,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now()){
    const state=!open?'stopped':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state};
+    cooldown_retry_at:retry,state,output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null};
   });
   return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}
