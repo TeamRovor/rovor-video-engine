@@ -393,8 +393,20 @@ export async function status(db,now=Date.now(),hosted=false){
   if(!hosted&&counts.pending_review>=MAX_PENDING_REVIEWS)observed.push('pending_review_limit');
   if(counts.queued===0)observed.push('no_queued_job');
   if(fresh.n===0)observed.push('no_fresh_unattempted_discovery');
-  const nextSlot=counts.rolling_attempts>=daily&&Number.isSafeInteger(counts.oldest_attempt)
-    ?counts.oldest_attempt+DAY:null;
+  let nextSlot=null;
+  if(counts.rolling_attempts>=daily&&Number.isSafeInteger(counts.oldest_attempt)){
+   // The admission predicate includes the exact lower boundary. When
+   // over the limit, enough events must age out to be strictly below it.
+   let at=counts.oldest_attempt;
+   if(counts.rolling_attempts>daily){
+    const row=await db.prepare(`SELECT at FROM (SELECT started_at AS at FROM hud_cloud_workforce_jobs WHERE started_at>=?
+     UNION ALL SELECT rejected_at AS at FROM hud_hosted_workforce_rejections WHERE rerouted=1 AND rejected_at>=?
+     UNION ALL SELECT rejected_at AS at FROM hud_hosted_retry_history WHERE rejected_at>=?)
+     ORDER BY at LIMIT 1 OFFSET ?`).bind(now-DAY,now-DAY,now-DAY,counts.rolling_attempts-daily).first();
+    at=row?.at;
+   }
+   if(Number.isSafeInteger(at)&&at<=now)nextSlot=at+DAY+1;
+  }
   const rows=await db.prepare(`SELECT j.id,j.task_id,j.employee,j.kind,j.title,j.source_commit,j.created_at,
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
     CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,

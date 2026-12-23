@@ -486,7 +486,7 @@ test('read-only private workforce admission shows exact D1 limits, reset and fre
  assert.equal(result.admission.rolling_day_attempts,3);
  assert.equal(result.admission.queued_jobs,0);
  assert.equal(result.admission.fresh_unattempted_discoveries,0);
- assert.equal(result.admission.earliest_rolling_slot_at,now-5000+86400000);
+ assert.equal(result.admission.earliest_rolling_slot_at,now-5000+86400001);
  assert.deepEqual(result.admission.observed_constraints,[
   'standing_authorization_inactive','rolling_day_attempt_limit','no_queued_job','no_fresh_unattempted_discovery']);
  assert.equal(result.admission.provider_admission_verified_by_this_read,false);
@@ -502,6 +502,20 @@ test('read-only private workforce admission shows exact D1 limits, reset and fre
  assert.equal(result.admission.rolling_day_attempts,0);
  assert.equal(result.admission.earliest_rolling_slot_at,null);
  assert(!result.admission.observed_constraints.includes('rolling_day_attempt_limit'));
+});
+
+test('rolling slot is the first moment below the cap even with extra retry history',async()=>{
+ const s=setup();await control(s.DB,true);
+ for(let i=0;i<3;i++){
+  const item={...job,id:'gc-slot-'+i,task_id:'slot-'+i};
+  assert.equal((await intake(s.DB,{...packet,job:item},now)).status,201);
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',started_at=?,finished_at=? WHERE id=?").run(now-5000+i*1000,now-4900+i*1000,item.id);
+ }
+ s.db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run('gc-slot-0','route','provider','connection',now-4500,now-4400);
+ const v=(await status(s.DB,now)).body.admission;assert.equal(v.rolling_day_attempts,4);
+ assert.equal(v.earliest_rolling_slot_at,now-4500+86400001);
+ const at2=(await status(s.DB,v.earliest_rolling_slot_at-1)).body.admission;assert.equal(at2.rolling_day_attempts,3);assert.equal(at2.earliest_rolling_slot_at,v.earliest_rolling_slot_at);
+ const at3=(await status(s.DB,v.earliest_rolling_slot_at)).body.admission;assert.equal(at3.rolling_day_attempts,2);assert.equal(at3.earliest_rolling_slot_at,null);
 });
 
 test('stale GitHub issue is discarded before any Gemini tokens, remains consumed after START',async()=>{

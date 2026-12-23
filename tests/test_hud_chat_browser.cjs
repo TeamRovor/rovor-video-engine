@@ -297,7 +297,7 @@ async function main(){
       start_readiness:{source:'read_only_private_D1',observed_at:observed,prior_owner_pass:true,stopped:!canonicalEnabled,standing_inactive:!canonicalEnabled,queue_clear:true,review_slot_available:controlReady||canonicalEnabled,attempt_slot_available:true},
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
-      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:(cancelFixture?.state==='queued'?1:0)+(batchFixtureMode&&batchSubmissions?batchFixtureItems.length:0),running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
+      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:(cancelFixture?.state==='queued'?1:0)+(batchFixtureMode&&batchSubmissions?batchFixtureItems.length:0),running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3,rolling_day_attempts:7,rolling_day_limit:24,earliest_rolling_slot_at:null},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:nativeReviewVerdict,created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,reviewed_at:nativeReviewVerdict==='passed'?Date.now()-500:null,output_sha256:fileDigest,actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7,...(nativeReviewApplied?{applied_commit:'c'.repeat(40),applied_at:Date.now()-500}:{})},
        {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,started_at:Date.now()-6000,finished_at:Date.now()-4000,error_code:'chat_rate_limited',hosted_429_receipts:3,hosted_requeues:2,hosted_latest_429_at:Date.now()-4500,rate_retry_not_before:Date.now()+60000},
        ...(cancelFixture?[cancelFixture]:[]),
@@ -467,6 +467,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
     assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Prepare repository task"))'));
     assert(await evaluate('return document.querySelector(".rw-attention .rw-contact").textContent.includes("Hosted worker connected")'));
+    assert(await evaluate('return document.querySelector(".rw-attention").textContent.includes("7 / 24 workforce attempts in the last 24 hours")'),'native attempt budget is measured, separate from provider quota');
     assert.equal(await evaluate('return document.querySelector("#hud").hidden'),true);
     assert.equal(await evaluate('return document.querySelector("#hud").inert'),true);
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'workspace overflow at '+width);

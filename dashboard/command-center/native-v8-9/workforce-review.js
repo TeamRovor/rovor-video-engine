@@ -139,7 +139,7 @@ function admissionGuidance(admission,now=Date.now()){
  parts.push(...admission.observed_constraints.map(k=>reasons[k]));
  if(admission.observed_constraints.includes('rolling_day_attempt_limit')){
   const slot=admission.earliest_rolling_slot_at;
-  parts.push(Number.isSafeInteger(slot)&&slot>admission.observed_at&&slot<=admission.observed_at+86400000?
+  parts.push(Number.isSafeInteger(slot)&&slot>admission.observed_at&&slot<=admission.observed_at+86400001?
    'Earliest daily slot: '+formatTime(slot)+'.':'The next daily slot is not verified.');
  }
  parts.push('These are observed queue limits. Provider checks still apply; a free slot does not guarantee execution.');

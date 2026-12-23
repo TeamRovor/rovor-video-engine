@@ -445,3 +445,10 @@ test('saved report library validates exact references, cursor and tool-specific 
  assert.throws(()=>toolReportPage({...packet,next:{...packet.next,id:'invalid'}}));
  assert.throws(()=>toolReportPage({...packet,more:false}));
 });
+
+test('native workforce explains the actual rolling attempt cap rather than suggesting a provider fault',()=>{
+ const data={...hosted,enabled:true,recurring_execution_authorized:true,start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false,review_slot_available:true,attempt_slot_available:false},
+  admission:{...hosted.admission,queued_jobs:1,pending_reviews:0,rolling_day_attempts:24,rolling_day_limit:24,earliest_rolling_slot_at:now+1}};
+ const m=workforceEvidence(data,now);assert.deepEqual(m.attempts,{used:24,limit:24,nextAt:now+1});assert.equal(workforceNext(m).title,'Workforce attempt limit reached');assert.match(workforceNext(m).detail,/provider checks still apply/);
+ const malformed=workforceEvidence({...data,admission:{...data.admission,earliest_rolling_slot_at:now-1}},now);assert.equal(malformed.attempts,undefined);assert.equal(workforceNext(malformed).title,'Tasks queued');
+});

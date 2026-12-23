@@ -47,7 +47,7 @@ test('missing, stale, future, malformed and untrusted snapshots cannot imply rea
   {...snapshot,observed_constraints:null}])assert.match(guidance(value,now),/unavailable or stale/);
 });
 test('invalid slot stays unknown and an empty list of constraints never claims provider readiness',()=>{
- for(const slot of [null,now-1,now+86400001,'tomorrow'])
+ for(const slot of [null,now-1,now+86400002,'tomorrow'])
   assert.match(guidance({...snapshot,earliest_rolling_slot_at:slot},now),/next daily slot is not verified/);
  const text=guidance({...snapshot,observed_constraints:[],rolling_day_attempts:0},now);
  assert.match(text,/Provider checks still apply/);
