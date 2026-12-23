@@ -356,6 +356,12 @@ const navItems=[
  ['network','AI network','M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Infrastructure'],
  ['system','System','M4 7h16M4 12h16M4 17h16M8 4v6m7-1v6m-5-1v6','Infrastructure']
 ];
+const dockDefaults=Object.freeze(['ai','work','network']);
+const mobileTabLabels=Object.freeze({overview:'Home',ai:'AI',projects:'Projects',work:'Work',files:'Files',activity:'Activity',creative:'Studio',website:'Web',google:'Google',network:'Models',system:'More'});
+export function workspaceDockPreference(value){
+ const selectable=new Set(navItems.filter(x=>x[0]!=='overview'&&x[0]!=='system').map(x=>x[0]));
+ return Array.isArray(value)&&value.length===3&&value.every(x=>selectable.has(x))&&new Set(value).size===3?value.slice():dockDefaults.slice();
+}
 function make(doc,tag,cls='',text=''){
  const e=doc.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e;
 }
@@ -496,6 +502,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  brand.append(make(doc,'span','rw-mark','R'),make(doc,'div','rw-brand-text','ROVOR DIGITAL'));brand.lastChild.append(make(doc,'small','','Business operating system'));
  const nav=make(doc,'nav','rw-nav');nav.setAttribute('aria-label','Workspace navigation');
  const navButtons=new Map(),views=new Map();
+ const dockKey='rovor.workspace.dock.v1';let dockPins=workspaceDockPreference(null);
+ try{dockPins=workspaceDockPreference(JSON.parse(win.localStorage.getItem(dockKey)));}catch{}
+ function paintDock(){
+  const dock=['overview',...dockPins,'system'],active=root.dataset.rwView;
+  for(const [id,b] of navButtons){
+   const index=dock.indexOf(id);b.dataset.dock=index<0?'false':'true';b.style.setProperty('--rw-dock-order',String(index));
+   b.classList.toggle('rw-dock-nested',id==='system'&&index>=0&&!dock.includes(active));
+  }
+ }
+
  const sidebarFoot=make(doc,'div','rw-sidebar-foot');
  sidebarFoot.append(make(doc,'i','rw-dot'),make(doc,'span','','Private cloud workspace'));
  sidebar.append(brand,nav,sidebarFoot);
@@ -523,10 +539,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  let lastGroup='';
  for(const [id,label,path,category] of navItems){
   if(category!==lastGroup){nav.append(make(doc,'p','rw-nav-group',category));lastGroup=category;}
-  const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.prepend(icon(doc,path));nav.append(b);navButtons.set(id,b);
+  const b=button(doc,label,()=>navigate(id),'rw-nav-button');b.dataset.nav=id;b.setAttribute('aria-label',label);
+  b.replaceChildren(icon(doc,path),make(doc,'span','rw-nav-desktop-label',label),make(doc,'span','rw-nav-mobile-label',mobileTabLabels[id]));nav.append(b);navButtons.set(id,b);
   const view=make(doc,'section','rw-view');view.dataset.viewSection=id;view.hidden=id!=='overview';views.set(id,view);content.append(view);
  }
- main.append(content);root.append(sidebar,main);host.replaceChildren(root);
+ main.append(content);root.append(sidebar,main);host.replaceChildren(root);paintDock();
  let controlsOwner=false,controlBusy=false,controlArmed=false,controlNote='',controlConfirmed=null,controlEpoch=0,controlCtl=null;
  const controlSurfaces=[];
  // Keep common owner actions inside the workspace. The original links remain
@@ -1624,6 +1641,23 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const item=button(doc,label,()=>navigate(id),'rw-launch');item.prepend(icon(doc,path));item.append(make(doc,'small','',category));launchList.append(item);
  }
  launch.append(launchList);
+ const dockSettings=make(doc,'details','rw-dock-settings'),dockSummary=make(doc,'summary','','Customize phone navigation'),dockFields=make(doc,'div','rw-dock-settings-fields'),dockStatus=make(doc,'p','rw-source');
+ dockStatus.setAttribute('role','status');
+ const dockSelects=dockPins.map((selected,i)=>{
+  const label=make(doc,'label','rw-project-field','Shortcut '+(i+1)),select=make(doc,'select','rw-project-input');
+  for(const [id,name] of navItems.filter(x=>x[0]!=='overview'&&x[0]!=='system')){const option=make(doc,'option','',name);option.value=id;select.append(option);}
+  select.value=selected;label.append(select);dockFields.append(label);return select;
+ });
+ const saveDock=button(doc,'Save shortcuts',()=>{
+  const value=dockSelects.map(x=>x.value);if(new Set(value).size!==3){dockStatus.textContent='Choose three different workspaces.';return;}
+  dockPins=workspaceDockPreference(value);paintDock();
+  try{win.localStorage.setItem(dockKey,JSON.stringify(dockPins));dockStatus.textContent='Saved for this browser. Home and More always remain available.';}
+  catch{dockStatus.textContent='Shortcuts updated for this session; browser storage is unavailable.';}
+ },'rw-button rw-primary');
+ const resetDock=button(doc,'Reset defaults',()=>{dockSelects.forEach((x,i)=>x.value=dockDefaults[i]);saveDock.click();});
+ const dockActions=make(doc,'div','rw-actions');dockActions.append(saveDock,resetDock);
+ dockSettings.append(dockSummary,make(doc,'p','rw-muted','Pin three tools you use most. Home and More stay available. This changes navigation only.'),dockFields,dockActions,dockStatus);
+ launch.append(dockSettings);
  const creative=views.get('creative');
  const concept=group(doc,'CONCEPT STUDIO','Generate a visual concept','Free Pollinations Classic / SANA · no API key, account or paid fallback. Draft imagery only; includes the provider watermark.');
  const conceptLayout=make(doc,'div','rw-concept-layout'),conceptForm=make(doc,'form','rw-concept-form'),conceptPreview=make(doc,'div','rw-concept-preview');
@@ -2122,7 +2156,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
   if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
-  for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}
+  for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){

@@ -169,7 +169,7 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 @media(max-width:880px){
  .rw{grid-template-columns:minmax(0,1fr)}
  .rw-nav{padding:5px;grid-template-columns:repeat(5,minmax(0,1fr));background:#14283deF;border-color:#42627d}
- .rw-nav-group,.rw-nav-button:not([data-nav=overview]):not([data-nav=work]):not([data-nav=activity]):not([data-nav=network]):not([data-nav=system]){display:none}
+ .rw-nav-group,.rw-nav-button[data-dock=false]{display:none}
  .rw-nav-button{flex-direction:column;gap:3px;font-size:10px!important;padding:4px 2px;min-height:50px;justify-content:center;line-height:1.15;text-align:center}
  .rw-nav-button.selected{box-shadow:none;border-color:#4c7192;border-radius:15px}
  .rw-content{padding:22px 15px calc(105px + env(safe-area-inset-bottom))}
@@ -540,3 +540,17 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-connection-admission .rw-tool-row{grid-template-columns:minmax(80px,.6fr) minmax(0,1.4fr)}
 .rw .rw-connection-admission .rw-tool-row[data-provider-state=selectable] span{color:#a7e5cf}
 .rw .rw-connection-admission .rw-tool-row[data-provider-state=cooldown] span{color:#ffc691}
+
+/* The same full desktop sidebar adapts into five stable, user-selectable phone destinations. */
+.rw-nav-mobile-label{display:none}
+.rw-dock-settings{margin-top:8px;border-top:1px solid var(--rw-line);padding-top:10px}
+.rw-dock-settings summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}
+.rw-dock-settings-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+.rw-dock-settings-fields .rw-project-field{min-width:0}
+@media(max-width:880px){
+ .rw-nav-button[data-dock=true]{order:var(--rw-dock-order)}
+ .rw-nav-desktop-label{display:none}.rw-nav-mobile-label{display:block}
+ .rw-nav-button.rw-dock-nested{box-shadow:none;border-color:#4c7192;border-radius:15px;background:#1d3c56;color:#eff6f9}
+ .rw-nav-button.rw-dock-nested svg{color:var(--rw-accent)}
+}
+@media(max-width:620px){.rw-dock-settings-fields{grid-template-columns:minmax(0,1fr)}}

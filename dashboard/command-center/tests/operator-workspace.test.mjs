@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence} from '../native-v8-9/operator-workspace.mjs';
+import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -8,6 +8,12 @@ const snapshot={
  source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,
  admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:1,pending_reviews:3}
 };
+test('phone shortcuts preserve stable home and more with exactly three distinct valid workspaces',()=>{
+ assert.deepEqual(workspaceDockPreference(null),['ai','work','network']);
+ assert.deepEqual(workspaceDockPreference(['projects','files','creative']),['projects','files','creative']);
+ for(const invalid of [['ai','ai','network'],['overview','work','network'],['ai','work','system'],['ai','work','bad'],['ai','work'],{}])assert.deepEqual(workspaceDockPreference(invalid),['ai','work','network']);
+ const a=workspaceDockPreference(null);a[0]='bad';assert.equal(workspaceDockPreference(null)[0],'ai');
+});
 test('operator status uses actual D1 STOP, pending review and uncertain running count',()=>{
  assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
  for(const bad of [{...snapshot,mac_required:true},{...snapshot,source:'legacy'},{...snapshot,enabled:'false'},
