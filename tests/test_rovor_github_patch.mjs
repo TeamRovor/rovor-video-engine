@@ -348,8 +348,19 @@ test('mobile draft requires independent zero-cost receipts and retains unrecorde
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });
 
+// The standing-task fixtures deliberately recreate the original defect. The
+// deployed CSS has been repaired; tests for historical jobs must not depend
+// on that defect remaining present in the current production stylesheet.
+function mobileCssWithHistoricalHeaderDefect(){
+ const css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ const original='padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;';
+ const header=/(#screen \.drawer header\{[^}]*?)(padding:[^;]+;)/g;
+ assert.equal([...css.matchAll(header)].length,1,'fixture must identify the mobile header');
+ return css.replace(header,(_,prefix)=>prefix+original);
+}
+
 test('fresh authorized UI maintenance queues a real distinct narrow-phone issue, not stale repaired matrix or repeated job',async()=>{
- const s=setup(),calls=[],css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ const s=setup(),calls=[],css=mobileCssWithHistoricalHeaderDefect();
  const send=upstream(s,calls,{source:css});enable(s);
  const active=()=>s.sqlite.prepare('SELECT active FROM hud_cloud_workforce_series WHERE id=1').get();
  assert.equal(active().active,0);
@@ -383,7 +394,7 @@ test('fresh authorized UI maintenance queues a real distinct narrow-phone issue,
  assert.equal(resolved.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
 });
 test('new scoped readability draft requires exact task excerpt, Walter and two real zero-cost receipts; arbitrary CSS edits refused',async()=>{
- const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ const s=setup(),css=mobileCssWithHistoricalHeaderDefect();
  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const intake=await maintainMobileDraft(s.env,NOW,upstream(s,[],{source:css}));assert.equal(intake.status,202);
  const id=intake.body.job_id,before='#rovor-workload-popup .wl-button{font-size:11px!important}',after='#rovor-workload-popup .wl-button{font-size:13px!important}';
@@ -403,7 +414,7 @@ test('new scoped readability draft requires exact task excerpt, Walter and two r
 
 test('standing real source task can queue beside one report-only discovery but not explicit owner work',async()=>{
  for(const reportOnly of [true,false]){
-  const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+  const s=setup(),css=mobileCssWithHistoricalHeaderDefect();
   enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
   const id=reportOnly?'gc-rec-report-only':'gc-explicit-owner';
   s.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
@@ -415,7 +426,7 @@ test('standing real source task can queue beside one report-only discovery but n
 });
 
 test('owner revocation during async public source read prevents standing CSS job creation',async()=>{
- const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+ const s=setup(),css=mobileCssWithHistoricalHeaderDefect()
   .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const read=upstream(s,[],{source:css});let revoked=false;
@@ -431,7 +442,7 @@ test('owner revocation during async public source read prevents standing CSS job
 });
 
 test('standing notch-safe header draft is exact, existing-scope, independently reviewed and zero-cost',async()=>{
- const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+ const s=setup(),css=mobileCssWithHistoricalHeaderDefect()
   .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const intake=await maintainMobileDraft(s.env,NOW,upstream(s,[],{source:css}));assert.equal(intake.status,202);
@@ -560,7 +571,7 @@ test('exact independently applied main source closes source backlog without a fa
 });
 
 test('actual standing header output already applied on main clears backlog only after exact public replacement proof',async()=>{
- const s=setup(),source=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+ const s=setup(),source=mobileCssWithHistoricalHeaderDefect()
   .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}'),calls=[];
  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const id=(await maintainMobileDraft(s.env,NOW,upstream(s,[],{source}))).body.job_id;
