@@ -98,12 +98,17 @@ jobs:
           I=$(gh api "repos/${{ github.repository }}/issues?state=open&per_page=8" || echo '[]')
           printf '{"commits":%s,"issues":%s}' "$C" "$I" > "$ROVOR_PAGES_DIR/native-v8-9/github-snapshot.json"
 
+      # One artifact name per run attempt. A rerun uploads a new artifact;
+      # deploy-pages must never resolve two older attempts with the same name.
       - name: Upload static Command Center
         uses: actions/upload-pages-artifact@v3
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rovor-command-center-pages
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
