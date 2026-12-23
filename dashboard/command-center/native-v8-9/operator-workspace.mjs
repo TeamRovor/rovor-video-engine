@@ -65,6 +65,44 @@ export function engineeringEvidence(state){
  return {counts,sha:state.sha.slice(0,8)};
 }
 
+// The existing GitHub loader supplies one exact canonical public coordination
+// record. No private project, credentials, prompts, or evidence log is copied.
+// The roadmap is a dated engineering plan, never execution telemetry.
+export function engineeringMission(state,now=Date.now()){
+ const m=state?.mission,reg=m?.register,sha=state?.sha;
+ const text=(v,max)=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
+ if(state?.mode!=='verified'||!(/^[a-f0-9]{40}$/i.test(sha||''))||
+  !Number.isSafeInteger(state.updated)||state.updated>now+5000||now-state.updated>600000||
+  m?.id!=='hud-hosted-worker-employee-dispatch-20261222'||
+  !['ready','active','blocked','done'].includes(m.status)||
+  !text(m.title,240)||!text(m.next_action,4000)||!text(m.acceptance,3000)||
+  !text(m.updated_at,40)||!Number.isFinite(Date.parse(m.updated_at))||
+  !text(reg?.revision,80)||!text(reg?.scope,2000)||!Array.isArray(reg?.roadmap)||
+  reg.roadmap.length<1||reg.roadmap.length>8)return null;
+ const seen=new Set(),gates=new Set(),roadmap=[];
+ for(const g of reg.roadmap){
+  if(!text(g?.gate,150)||gates.has(g.gate)||!Array.isArray(g.features)||!g.features.length||g.features.length>40)return null;
+  gates.add(g.gate);const features=[];
+  for(const f of g.features){
+   if(!Array.isArray(f)||f.length!==4||!(/^[a-z0-9-]{1,80}$/.test(f[0]||''))||seen.has(f[0])||
+    !text(f[1],1200)||!text(f[2],3000)||!text(f[3],3000)||seen.size>=100)return null;
+   seen.add(f[0]);features.push({id:f[0],goal:f[1],recordedState:f[2],acceptance:f[3]});
+  }
+  roadmap.push({gate:g.gate,features});
+ }
+ return {id:m.id,title:m.title,status:m.status,updatedAt:m.updated_at,sha,
+  source:'https://github.com/TeamRovor/rovor-video-engine/blob/'+sha+'/coordination/tasks.json',
+  nextAction:m.next_action,acceptance:m.acceptance,revision:reg.revision,scope:reg.scope,roadmap};
+}
+export function engineeringHandoff(m){
+ if(!m)return '';
+ return ['ROVOR / Shared engineering handoff (public repository plan; not live inference evidence)',
+  'Source: '+m.source,'Record: '+m.id,'Updated: '+m.updatedAt,'Roadmap: '+m.revision,
+  'Objective: '+m.title,'Scope: '+m.scope,'Recorded task status: '+m.status,
+  'Next unfinished action: '+m.nextAction,'Acceptance: '+m.acceptance,
+  'Before changing anything, read current main and the canonical task; coordinate claims, do not duplicate work. Verify live results independently. Keep the existing STOP, $0 policy and Mac-free architecture.',
+  ...m.roadmap.flatMap(g=>['',g.gate,...g.features.map(f=>'- '+f.id+': '+f.goal+'\n  Recorded plan state: '+f.recordedState+'\n  Acceptance: '+f.acceptance)])].join('\n');
+}
 /** Availability is about the exact action, never a blanket claim that an
  * integration or an employee can execute. Missing evidence stays unknown.
  * Planned integrations have no action target until real APIs are connected.
@@ -275,7 +313,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readConcepts,generateConcept,readConceptImage,readSearch,readWebsite,inspectWebsite,openAsk,openNative,getEngineering,refreshEngineering,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -647,7 +685,54 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  });
  const newProjectButton=button(doc,'New project',newProject,'rw-button rw-primary');newProjectButton.disabled=typeof saveProject!=='function';
  projectActions.append(newProjectButton,button(doc,'Refresh',()=>void loadProjects()));
- projectLibrary.append(projectActions,projectStatus,projectRows,projectEdit);projects.append(projectLibrary,projectStart);
+ projectLibrary.append(projectActions,projectStatus,projectRows,projectEdit);
+ const sharedMission=group(doc,'SHARED ROVOR PLAN','Current engineering mission','The same repository task used by engineering agents. The recorded roadmap is not proof of workforce execution.');
+ sharedMission.classList.add('rw-shared-mission');
+ const missionStatus=make(doc,'p','rw-source','Loading the pinned repository plan…');missionStatus.setAttribute('role','status');
+ const missionBody=make(doc,'div','rw-shared-mission-body'),missionRefresh=button(doc,'Refresh shared plan',async()=>{
+  missionRefresh.disabled=true;try{await refreshEngineering?.();}finally{missionRefresh.disabled=false;renderEngineering();}
+ });
+ missionRefresh.disabled=typeof refreshEngineering!=='function';
+ const missionTools=make(doc,'div','rw-actions');missionTools.append(missionRefresh);
+ sharedMission.append(missionStatus,missionBody,missionTools);projects.append(sharedMission,projectLibrary,projectStart);
+ let currentMission=null;
+ function renderMission(m){
+  if(!m){
+   currentMission=null;missionBody.replaceChildren();missionStatus.textContent='Pinned plan unavailable. Refresh to verify the current source; no cached goal is assumed.';return;
+  }
+  if(currentMission?.sha===m.sha)return;
+  currentMission=m;missionBody.replaceChildren();
+  missionStatus.textContent='GitHub revision '+m.sha.slice(0,10)+' · ledger updated '+time(Date.parse(m.updatedAt))+' · '+m.status;
+  const objective=make(doc,'h3','rw-shared-goal',m.title),next=make(doc,'section','rw-shared-next');
+  next.append(make(doc,'p','rw-kicker','NEXT UNFINISHED ACTION'),make(doc,'p','',m.nextAction));
+  const acceptance=make(doc,'details','rw-shared-acceptance'),acceptSummary=make(doc,'summary','','What must be true before this is complete');
+  acceptance.append(acceptSummary,make(doc,'p','rw-muted',m.acceptance));
+  const actions=make(doc,'div','rw-actions'),source=linked(doc,'Open exact source ↗',m.source);
+  source.target='_blank';source.rel='noopener noreferrer';
+  const handoff=make(doc,'details','rw-shared-handoff'),handoffField=make(doc,'textarea','rw-project-input');
+  handoffField.readOnly=true;handoffField.rows=9;handoffField.value=engineeringHandoff(m);handoffField.setAttribute('aria-label','Public engineering handoff');
+  const copyState=make(doc,'p','rw-source');copyState.setAttribute('role','status');
+  const copy=button(doc,'Copy handoff',async()=>{
+   if(currentMission?.sha!==m.sha)return;
+   handoff.open=true;
+   try{await win.navigator.clipboard.writeText(handoffField.value);copyState.textContent='Copied the exact public plan. Paste it into your other engineering chat.';}
+   catch{handoffField.focus();handoffField.select();copyState.textContent='Select and copy the handoff text below.';}
+  },'rw-button rw-primary');
+  actions.append(copy,source,linked(doc,'Review actual workforce','/workforce-review.html'));
+  handoff.append(make(doc,'summary','','Read or select shared handoff'),make(doc,'p','rw-muted','Public repository plan only. No private project notes, chat or credentials. Nothing is sent automatically.'),handoffField,copyState);
+  const register=make(doc,'details','rw-shared-register');
+  const total=m.roadmap.reduce((n,g)=>n+g.features.length,0);
+  register.append(make(doc,'summary','','Product roadmap · '+total+' acceptance criteria'),make(doc,'p','rw-muted',m.scope),make(doc,'p','rw-source','Recorded source plan '+m.revision+'; check live evidence separately.'));
+  for(const g of m.roadmap){
+   const phase=make(doc,'details','rw-shared-phase');phase.append(make(doc,'summary','',g.gate+' · '+g.features.length));
+   for(const f of g.features){
+    const entry=make(doc,'article','rw-shared-feature');
+    entry.append(make(doc,'h4','',f.goal),make(doc,'p','rw-source','Recorded state: '+f.recordedState),make(doc,'p','rw-muted','Acceptance: '+f.acceptance));phase.append(entry);
+   }register.append(phase);
+  }
+  missionBody.append(objective,next,acceptance,actions,handoff,register);
+ }
+
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary');
  workCard.append(workLedger,workReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr'));
@@ -1064,7 +1149,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    aiFallback.hidden=mounted;
   }
   if(id==='website')void loadWebsite();
-  if(id==='projects')void loadProjects();
+  if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
   if(id==='files'){fileStack=[null];void loadFiles();}
  }
@@ -1098,7 +1183,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;renderCapabilities();
  }
  function renderEngineering(){
-  let e=null;try{e=engineeringEvidence(getEngineering());}catch{}
+  let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}
+  renderMission(m);
   for(const [key,m] of engMetrics)m.value.textContent=showCount(e?.counts[key]??null);latestEngineering=e;renderCapabilities();
  }
  function updateUsage(report){
