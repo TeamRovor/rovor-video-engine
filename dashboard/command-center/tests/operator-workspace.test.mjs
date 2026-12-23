@@ -1,3 +1,4 @@
+import {mountLazyMedia} from '../native-v8-9/studio-media-loader.mjs';
 import {savedResultProof} from '../native-v8-9/workforce-job-detail.mjs';
 import {assignmentReadinessMessage} from '../native-v8-9/assignment-readiness.mjs';
 import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
@@ -403,4 +404,17 @@ test('deadline agenda is limited to exact open current project revisions, ordere
  assert.equal(projectAgenda({...d,items:[{...p,stage:'closed'}]}),null);
  assert.equal(projectAgenda({...d,deadline_agenda:{total:2,items:[row,row]}}),null);
  assert.equal(projectAgenda({...d,deadline_agenda:{total:2,items:[{...row,due_date:'2026-12-24'}, {...row,index:1}]}}),null);
+});
+
+test('local media loader imports and mounts only on an active creative view, never after destruction',async()=>{
+ const node=()=>({style:{},children:[],setAttribute(){},append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;}});
+ let active=false,destroyed=false,imports=0,mounts=0,clears=0,resolve;
+ const creative=node(),make=()=>node(),module={mountLocalMediaTools({creative}){mounts++;creative.append(node());return {clear(){clears++;}};}};
+ const lazy=mountLazyMedia({doc:{},creative,make,isActive:()=>active,isDestroyed:()=>destroyed},()=>{imports++;return new Promise(r=>{resolve=r;});});
+ assert.equal(imports,0);assert.equal(lazy.load(),undefined);
+ active=true;const p=lazy.load();assert.equal(lazy.load(),p);await Promise.resolve();assert.equal(imports,1);
+ active=false;lazy.clear();resolve(module);await p;assert.equal(mounts,0);
+ active=true;const q=lazy.load();await Promise.resolve();resolve(module);await q;assert.equal(mounts,1);assert.equal(lazy.load(),undefined);
+ lazy.clear();assert.equal(clears,1);
+ destroyed=true;assert.equal(lazy.load(),undefined);
 });

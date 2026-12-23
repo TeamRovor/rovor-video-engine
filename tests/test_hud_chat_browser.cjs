@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -426,6 +426,8 @@ async function main(){
     await waitFor(()=>evaluate('return document.body.classList.contains("rw-active") && document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'native workspace ledger '+width);
     await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
+    assert(await evaluate('performance.setResourceTimingBufferSize(2000);return !document.querySelector(".rw-local-video")&&!document.querySelector(".rw-audio-tool")&&!["image","audio","video"].some(m=>performance.getEntriesByType("resource").some(e=>e.name.endsWith("studio-"+m+".mjs")))'),'local media modules are absent from initial owner workspace');
+
     if(width===320){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("system");return true');
       assert.equal(await evaluate('return location.hash'),"#workspace=system");
@@ -1074,6 +1076,11 @@ async function main(){
     for(const app of ["ai","projects","creative","website","google"]){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate('+JSON.stringify(app)+');return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),app);
+      if(app==='creative'){
+       await waitFor(()=>evaluate('return !!document.querySelector(".rw-local-video")&&!!document.querySelector(".rw-audio-tool")'),'on-demand local media modules');
+       assert(await evaluate('return ["image","audio","video"].every(m=>performance.getEntriesByType("resource").some(e=>e.name.endsWith("studio-"+m+".mjs")))'));
+      }
+
       assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'app overflow '+app+' '+width);
       assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'app touch targets '+app+' '+width);
     }

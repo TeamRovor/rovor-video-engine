@@ -4,7 +4,7 @@
 import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,employeeModelUsage,appendEmployeeUsage} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
-import {mountLocalMediaTools} from './studio-image.mjs';
+import {mountLazyMedia} from './studio-media-loader.mjs';
 import {mountProjectDocumentLinks} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions} from './project-revisions.mjs';
@@ -1974,7 +1974,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch(err){if(!destroyed)conceptNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed to generate.':err?.message==='concept_hold_or_limit'?'A local safety limit or wait period is active.':err?.message==='stopped'?'STOP blocked this request.':err?.message==='invalid_or_sensitive_public_prompt'?'Use a public description with no credentials or personal details.':'Request outcome unconfirmed. No automatic retry; refresh the library.';}
   finally{win.clearTimeout(timer);conceptBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;conceptDoc=null;conceptControl();conceptStack=[null];void loadConcepts();}
  });
- const mediaTools=mountLocalMediaTools({doc,win,creative,group,make,button,linked,isActive:()=>current==='creative',isDestroyed:()=>destroyed});
+ const mediaTools=mountLazyMedia({doc,win,creative,group,make,button,linked,isActive:()=>current==='creative',isDestroyed:()=>destroyed});
  const creativeTools=group(doc,'OTHER MEDIA','Video, audio and rendering','These still require verified cloud tools. No paid providers or simulated generation.');
  const toolRows=make(doc,'div','rw-tool-list');
  for(const [label,detail] of [['Video Studio','Generation, FFmpeg editing and exports'],['Cloud audio automation','Voice and unattended audio production'],['3D & Render','Cloud Blender and render jobs']]){
@@ -2493,7 +2493,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
-  if(id==='creative'){conceptStack=[null];void loadConcepts();}
+  if(id==='creative'){mediaTools.load();conceptStack=[null];void loadConcepts();}
   if(id==='files'){fileStack=[null];void loadFiles();void loadToolReports();void loadOwnerFiles();}
  }
  function renderLedger(box,model){
