@@ -584,7 +584,7 @@
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
-        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:'Send shares the typed conversation with the selected model through Railway. No files or HUD data are attached. Save idea stays private.'}),form)));
+        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares the typed conversation with the selected model through Railway. No files or HUD data are attached. Save idea stays private.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),form)));
     panel.setAttribute('aria-label','ROVOR chat');
     panel.dataset.open='false';
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
