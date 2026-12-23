@@ -306,6 +306,24 @@ async function main(){
     await evaluate('document.querySelector(".rw-ask").focus();document.querySelector(".rw-ask").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector(".rw-ai-mount #rvc").dataset.open==="true"'),'real inline AI workspace '+width);
     assert.equal(submits,0,'opening composer must not invoke any model');
+    // The native host moves the live controls to a focused composition surface.
+    // No duplicate composer or hidden-only actions, and history is opt-in on
+    // desktop as well as phones.
+    assert(await evaluate('return document.querySelector("#rvc").classList.contains("rw-chat-focused")'));
+    assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
+    assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-model-slot").length'),1);
+    assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false);
+    assert.equal(await evaluate('return document.querySelector("#rvc .rvc-sidebar").inert'),true);
+    assert(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").contains(document.querySelector("#rvc .rvc-provider-inspect")) && document.querySelector("#rvc .rvc-workspace-options").contains(document.querySelector("#rvc .rvc-routing-note")) && document.querySelector("#rvc .rvc-workspace-options").contains(document.querySelector("#rvc-source"))'));
+    assert(await evaluate(`return document.querySelector("#rvc .rvc-sidebar").contains(document.querySelector('#rvc button[title="Clear this conversation"]'))`));
+    assert(await evaluate('return !document.querySelector(".rw-ask").getClientRects().length && !!document.querySelector(".rw-review-mini").getClientRects().length'));
+    await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="true" && !document.querySelector("#rvc .rvc-sidebar").inert'),'open conversation history '+width);
+    assert(await evaluate('return !!document.querySelector("#rvc .rvc-new").getClientRects().length && !!document.querySelector("#rvc .rvc-export").getClientRects().length'));
+    await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
+    assert.equal(submits,0,'history and tool navigation never sends inference');
+
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
     assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'omniroute');
     assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),width===320?'':'openrouter/example:free');
@@ -320,9 +338,15 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-export").textContent'),'Export');
     assert(await evaluate('return !document.querySelector("#rvc .rvc-workspace-options").hidden'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'AI workspace width '+width);
+    assert(await evaluate('const m=document.querySelector("#rvc form");const r=m.getBoundingClientRect();const dock=document.querySelector(".rw-nav");return r.height>0&&r.bottom<=innerHeight+1&&(innerWidth>880||r.bottom<=dock.getBoundingClientRect().top+1)'),'composer remains above phone navigation at '+width);
+    assert(await evaluate('const m=document.querySelector("#rvc-model");const r=m.getBoundingClientRect();return r.width>90&&r.height>=44'),'usable model selector at '+width);
+
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'ai-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
     assert.equal(await evaluate('return document.querySelector("#rvc").dataset.open'),'false');
+    assert(await evaluate(`return !document.querySelector("#rvc").classList.contains("rw-chat-focused") && document.querySelector("#rvc header").contains(document.querySelector("#rvc-source")) && document.querySelector("#rvc header").contains(document.querySelector('#rvc button[title="Clear this conversation"]'))`));
+    assert.equal(await evaluate('return document.querySelectorAll("#rvc .rw-chat-history-head").length'),0,'native host restores the original chat DOM when leaving');
+
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
     assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send');
     assert.equal(submits,0,'navigation and draft preservation must never send');

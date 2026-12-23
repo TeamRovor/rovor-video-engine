@@ -387,7 +387,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const findButton=button(doc,'Find',()=>openSearch(),'rw-find');findButton.setAttribute('aria-label','Find in ROVOR');findButton.prepend(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'));findButton.append(make(doc,'kbd','rw-find-shortcut','⌘K'));toolbar.append(breadcrumb,statusWrap,appFinder,findButton,ask);main.append(toolbar);
  const content=make(doc,'div','rw-content');
  const titles={overview:['Command Center',''],
-  ai:['AI Workspace',''],
+  ai:['Ask ROVOR',''],
   projects:['Projects','Plan the work, track milestones and connect saved deliverables.'],
   files:['Files','Find and retrieve exact saved employee deliverables.'],
   creative:['Creative Studio','Image, audio, video and rendering tools.'],
@@ -461,14 +461,77 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  setMode('list');atlasRoot.prepend(modes);
  atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
  const ai=views.get('ai'),aiShell=make(doc,'div','rw-ai-shell'),aiMount=make(doc,'div','rw-ai-mount');
- const aiTop=make(doc,'div','rw-ai-top'),aiTitle=make(doc,'div','rw-ai-title');
- aiTitle.append(make(doc,'span','rw-ai-overline','PRIVATE CLOUD INTELLIGENCE'),make(doc,'h2','','Ask ROVOR'),make(doc,'p','','Choose an available model, start a conversation, or save an idea for review.'));
- const aiActions=make(doc,'div','rw-ai-actions');
- aiActions.append(button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),linked(doc,'Provider usage','/usage?view=cloud'));
- aiTop.append(aiTitle,aiActions);
- const aiFallback=make(doc,'div','rw-ai-fallback');
- aiFallback.append(make(doc,'p','','The conversation workspace is unavailable.'),button(doc,'Open existing composer',()=>openAsk(),'rw-button rw-primary'));
- aiMount.append(aiFallback);aiShell.append(aiTop,aiMount);ai.append(aiShell);
+ const aiResources=make(doc,'div','rw-ai-resources');
+ aiResources.append(button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),linked(doc,'Provider usage','/usage?view=cloud'));
+ const aiFallback=make(doc,'div','rw-ai-fallback'),aiFallbackCopy=make(doc,'div','');
+ aiFallbackCopy.append(make(doc,'h2','','Ask ROVOR'),make(doc,'p','rw-muted','The conversation workspace is unavailable.'));
+ aiFallback.append(aiFallbackCopy,button(doc,'Open existing composer',()=>openAsk(),'rw-button rw-primary'));
+ aiMount.append(aiFallback);aiShell.append(aiMount);ai.append(aiShell);
+ // The existing private chat controller remains authoritative. Reuse its live
+ // controls (not clones), move secondary actions out of the main conversation,
+ // and restore their original positions before returning to the classic drawer.
+ let aiFocusCleanup=null;
+ function focusMountedChat(){
+  if(aiFocusCleanup)return;
+  const panel=aiMount.querySelector('#rvc[data-workspace=true]'),q=selector=>panel?.querySelector(selector);
+  const header=q('header'),sidebar=q('.rvc-sidebar'),menu=q('.rvc-mobile-menu'),advanced=q('.rvc-workspace-options'),
+   summary=advanced?.querySelector('summary'),state=q('.rvc-state'),source=q('#rvc-source'),form=q('form'),
+   feedback=q('.rvc-idea-feedback'),context=q('.rvc-context-note'),clear=q('button[title="Clear this conversation"]');
+  if(!panel||!header||!sidebar||!menu||!advanced||!summary||!state||!source||!form||!feedback||!context||!clear)return;
+  const restores=[];
+  const move=(node,target,before=null)=>{
+   if(!node||!target)return;
+   const parent=node.parentNode,next=node.nextSibling;target.insertBefore(node,before);
+   restores.push(()=>{if(parent)parent.insertBefore(node,next?.parentNode===parent?next:null);else node.remove();});
+  };
+  const relabel=(node,value)=>{const previous=node.textContent;node.textContent=value;restores.push(()=>{node.textContent=previous;});};
+  const attr=(node,name,value)=>{const old=node.getAttribute(name);node.setAttribute(name,value);
+   restores.push(()=>old===null?node.removeAttribute(name):node.setAttribute(name,old));};
+  panel.classList.add('rw-chat-focused');
+  restores.push(()=>panel.classList.remove('rw-chat-focused'));
+  relabel(menu,'Chats');attr(menu,'aria-label','Conversation history');attr(menu,'title','Open conversation history');
+  attr(sidebar,'id','rw-chat-history');attr(menu,'aria-controls','rw-chat-history');
+  const historyHeading=make(doc,'div','rw-chat-history-head');
+  historyHeading.append(make(doc,'strong','','Conversations'),button(doc,'Done',()=>{panel.dataset.sideOpen='false';},'rw-chat-history-done'));
+  sidebar.prepend(historyHeading);restores.push(()=>historyHeading.remove());
+  move(clear,sidebar,q('.rvc-export')?.nextSibling||null);
+  relabel(summary,'Tools & saved ideas');
+  const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
+  advanced.append(safetyCopy);restores.push(()=>safetyCopy.remove());
+  relabel(context,'Send asks a model. Save idea only stores a private review draft.');
+  const defaultFeedback=feedback.textContent;
+  if(defaultFeedback.startsWith('Ideas are private and need owner approval')){
+   advanced.append(make(doc,'p','rw-chat-safety rw-chat-inbox-note',defaultFeedback));
+   feedback.textContent='';
+   restores.push(()=>{if(!feedback.textContent)feedback.textContent=defaultFeedback;advanced.querySelector('.rw-chat-inbox-note')?.remove();});
+  }
+  // An exact single source cannot be switched. Keep its actual value
+  // discoverable in Tools, without occupying the model selection bar.
+  if(source.options.length===1){
+   const sourceLabel=make(doc,'label','rw-chat-source-label','Inference source');
+   sourceLabel.htmlFor=source.id;advanced.append(sourceLabel);restores.push(()=>sourceLabel.remove());
+   move(source,sourceLabel);
+  }
+  const provider=q('.rvc-provider-inspect');if(provider){provider.open=false;move(provider,advanced);}
+  move(q('.rvc-review-link'),advanced);move(q('.rvc-routing-note'),advanced);move(aiResources,advanced);
+  advanced.open=false;
+  panel.dataset.sideOpen='false';
+  const oldInert=sidebar.inert;
+  const syncHistory=()=>{
+   const opened=panel.dataset.sideOpen==='true',wasOpen=menu.getAttribute('aria-expanded')==='true',focusedInside=sidebar.contains(doc.activeElement);
+   sidebar.inert=!opened;menu.setAttribute('aria-expanded',String(opened));
+   if(opened&&!wasOpen)historyHeading.querySelector('button')?.focus({preventScroll:true});
+   if(!opened&&wasOpen&&focusedInside)menu.focus({preventScroll:true});
+  };
+  const observer=new win.MutationObserver(syncHistory);observer.observe(panel,{attributes:true,attributeFilter:['data-side-open']});syncHistory();
+  aiFocusCleanup=()=>{
+   observer.disconnect();sidebar.inert=oldInert;menu.removeAttribute('aria-expanded');
+   panel.dataset.sideOpen='false';advanced.open=false;
+   for(const restore of restores.reverse())restore();
+   aiFocusCleanup=null;
+  };
+ }
+ function leaveFocusedChat(){aiFocusCleanup?.();unmountChat?.();}
  const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Preparing a project does not dispatch an employee or publish a result. Use the approved assignment process separately.');
  projectStart.append(linked(doc,'Prepare assignment','/workforce-review.html#first-pr','rw-button rw-primary'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
  const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Your plans are saved in the cloud, available on the phone or desktop. Status and milestones are your own decisions.');
@@ -1415,7 +1478,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  let current='overview',pending=null,destroyed=false;
  function navigate(id){
   if(!views.has(id))return;
-  if(current==='ai'&&id!=='ai')unmountChat?.();
+  if(current==='ai'&&id!=='ai')leaveFocusedChat();
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
   if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
@@ -1425,7 +1488,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){
    let mounted=false;try{mounted=mountChat?.(aiMount)===true;}catch{}
-   aiFallback.hidden=mounted;
+   aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
   if(id==='website'){void loadWebsite();void loadDiscovery();}
   if(id==='projects'){renderEngineering();void loadProjects();}
@@ -1507,6 +1570,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();unmountChat?.();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }
