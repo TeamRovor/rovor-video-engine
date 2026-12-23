@@ -391,6 +391,67 @@ const WEBSITE_TOOL_INTERVAL=15*60000,WEBSITE_TOOL_MAX_BYTES=512*1024;
 const websiteTarget=u=>u.protocol==='https:'&&WEBSITE_TOOL_HOSTS.has(u.hostname)&&!u.port&&
  !u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash;
 const textOne=(v,max=180)=>String(v||'').replace(/<[^>]*>/g,' ').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,max);
+// Static markup observations only, not a DOM, language-tag validation, ACT
+// verdict, or proof of actual browser zoom. Suppress template/raw-text content
+// and distinguish incomplete or ambiguous markup from a missing declaration.
+function webAttributes(tag,name){
+ if(tag.length>16384)return null;
+ const attrs=new Map(),tail=tag.slice(name.length+1,-1),pattern=/\s+([^\s=/>"'<`]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gy;
+ let offset=0;
+ while(offset<tail.length){
+  if(/^\s*\/?\s*$/.test(tail.slice(offset)))break;
+  pattern.lastIndex=offset;const match=pattern.exec(tail);if(!match)return null;
+  const key=match[1].toLowerCase();if(attrs.has(key)||attrs.size>=128)return null;
+  attrs.set(key,match[2]??match[3]??match[4]??'');offset=pattern.lastIndex;
+ }
+ return attrs;
+}
+export function staticWebsiteAccessibility(markup){
+ const source=markup.replace(/^\s*(?:<!doctype\s+[^>]*>\s*)?/i,'');
+ const tagPattern=/<\/?([a-z][a-z0-9:-]*)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/gi;
+ const root=tagPattern.exec(source),rootSeen=root?.index===0&&root[1].toLowerCase()==='html'&&!root[0].startsWith('</');
+ let language='unobserved',offset=0;
+ if(rootSeen){
+  const attrs=webAttributes(root[0],root[1]);offset=tagPattern.lastIndex;
+  if(attrs){const lang=attrs.get('lang');language=lang===undefined?'missing':!lang.trim()?'empty':lang.includes('&')?'ambiguous':'declared';}
+  else language='ambiguous';
+ }
+ const rest=source.slice(offset).trimStart();tagPattern.lastIndex=0;
+ const head=tagPattern.exec(rest);
+ if(head?.index!==0||head[1].toLowerCase()!=='head'||head[0].startsWith('</'))return {language,viewport_zoom:'unobserved'};
+ const viewports=[];let depth=0,closed=false,ambiguous=false;
+ for(let tag; (tag=tagPattern.exec(rest));){
+  const name=tag[1].toLowerCase(),closing=tag[0].startsWith('</');
+  if(name==='template'){depth=closing?Math.max(0,depth-1):depth+1;continue;}
+  if(!closing&&['title','textarea','noscript','iframe','xmp','script','style','noembed','noframes'].includes(name)){
+   const end=new RegExp('</'+name+'\\s*>','ig');end.lastIndex=tagPattern.lastIndex;const match=end.exec(rest);
+   if(!match)break;tagPattern.lastIndex=end.lastIndex;continue;
+  }
+  if(depth)continue;
+  if(name==='head'&&closing){closed=true;break;}
+  if(name==='body'&&!closing)break;
+  if(name!=='meta'||closing)continue;
+  const attrs=webAttributes(tag[0],tag[1]);
+  if(!attrs){ambiguous=true;continue;}
+  if(attrs.get('name')?.trim().toLowerCase()!=='viewport')continue;
+  const content=attrs.get('content');
+  if(typeof content!=='string'||!content.trim()||content.includes('&')){viewports.push('ambiguous');continue;}
+  const directives=new Map();let invalid=false;
+  for(const part of content.split(/[,;]/)){
+   const entry=/^\s*([a-z-]+)\s*=\s*([^\s,;]+)\s*$/i.exec(part);
+   if(!entry||directives.has(entry[1].toLowerCase())){invalid=true;break;}
+   directives.set(entry[1].toLowerCase(),entry[2].toLowerCase());
+  }
+  const scaling=directives.get('user-scalable'),max=directives.get('maximum-scale');
+  if(invalid||(scaling!==undefined&&!['yes','no','1','0'].includes(scaling))||(max!==undefined&&!/^\d+(?:\.\d+)?$/.test(max))){viewports.push('ambiguous');continue;}
+  const maximum=max===undefined?null:Number(max);
+  if(maximum!==null&&(!Number.isFinite(maximum)||maximum<=0)){viewports.push('ambiguous');continue;}
+  viewports.push(scaling==='no'||scaling==='0'||(maximum!==null&&maximum<2)?'restriction_declared':'no_restriction_observed');
+ }
+ const viewport_zoom=viewports.length>1||ambiguous||viewports.includes('ambiguous')?'ambiguous':
+   viewports[0]==='restriction_declared'?'restriction_declared':!closed?'unobserved':viewports[0]||'missing';
+ return {language,viewport_zoom};
+}
 /** Read the fixed public home, without transmitting company secrets or running HTML.
  *  Metadata is observable HTML evidence only, not a rendered-browser QA verdict. */
 export async function inspectPublicWebsite(send=fetch,now=Date.now()){
@@ -400,7 +461,7 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
  const finish=(fields)=>({...base,final_url:url.href,...fields});
  try{
   for(let i=0;i<2;i++){
-   const r=await send(url.href,{method:'GET',redirect:'manual',headers:{Accept:'text/html,application/xhtml+xml'},
+   const r=await send(url.href,{method:'GET',redirect:'manual',credentials:'omit',headers:{Accept:'text/html,application/xhtml+xml'},
     signal:AbortSignal.timeout(8000)});
    if(r.redirected){await r.body?.cancel().catch(()=>{});return finish({state:'redirect_rejected',http_status:r.status});}
    if([301,302,303,307,308].includes(r.status)){
@@ -439,7 +500,8 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
    const observed=(found)=>found?true:(complete||headComplete?false:null);
    const meta=(name)=>observed(new RegExp('<meta\\b[^>]*\\bname\\s*=\\s*["\']?'+name+'(?:["\'\\s/>])','i').test(metaSource));
    const metadata={title:title||null,head_complete:headComplete,description_tag:meta('description'),viewport_tag:meta('viewport'),
-    canonical_tag:observed(/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(metaSource))};
+    canonical_tag:observed(/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(metaSource)),
+    static_accessibility:kind==='text/html'?staticWebsiteAccessibility(html):{language:'unobserved',viewport_zoom:'unobserved'}};
    if(!complete)return finish({state:'inspected_prefix',http_status:r.status,sample_bytes:size,sample_sha256:digest,...metadata});
    return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,...metadata,
     anchor_elements:(html.match(/<a(?:\s|>)/gi)||[]).length});

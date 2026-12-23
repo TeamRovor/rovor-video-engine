@@ -1187,6 +1187,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
     const partial=r.state==='inspected_prefix';
     if(typeof r.title==='string'&&r.title)rows.push(['Page title',r.title]);
     for(const [key,label] of [['description_tag','Description tag'],['viewport_tag','Mobile viewport tag'],['canonical_tag','Canonical link']])if(typeof r[key]==='boolean')rows.push([label,r[key]?'Present':'Not found']);
+    const language={declared:'Language declared · check it matches the content',missing:'Missing · add the primary language to the HTML element',empty:'Empty · set the primary language',ambiguous:'Ambiguous markup · inspect the HTML element',unobserved:'Not observed in sampled header'};
+    const zoom={restriction_declared:'Review needed · viewport declares a zoom limit below 200% or disables scaling',no_restriction_observed:'No restriction observed in static viewport declaration',missing:'No viewport declaration observed in the completed head',ambiguous:'Ambiguous viewport metadata · inspect the declaration',unobserved:'Not observed in sampled header'};
+    const access=r.static_accessibility;
+    if(access&&Object.hasOwn(language,access.language)&&Object.hasOwn(zoom,access.viewport_zoom)){
+      rows.push(['Page language (static)',language[access.language]],['Mobile zoom (static)',zoom[access.viewport_zoom]]);
+    }else rows.push(['Accessibility checks','Run a fresh website inspection to collect static language and zoom evidence.']);
     if(partial&&Number.isSafeInteger(r.sample_bytes))rows.push(['HTML sampled',r.sample_bytes.toLocaleString()+' bytes · not whole page']);
     if(partial&&typeof r.sample_sha256==='string'&&/^[a-f0-9]{64}$/.test(r.sample_sha256))rows.push(['Sample fingerprint',r.sample_sha256]);
     if(!partial&&Number.isSafeInteger(r.anchor_elements))rows.push(['Link elements',String(r.anchor_elements)+' · not link validation']);
@@ -1209,7 +1215,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   finally{win.clearTimeout(timer);websitePending=false;websiteController=null;websiteButton.disabled=typeof inspectWebsite!=='function';}
  }
  const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
- websiteTool.append(websiteButton,websiteState,websiteFacts,make(doc,'small','rw-source','Checks returned HTML metadata; it is not a visual rendering, link crawl or deployment verification.'));
+ websiteTool.append(websiteButton,websiteState,websiteFacts,make(doc,'small','rw-source','Checks sampled HTML, including language and zoom declarations. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
  website.append(websiteTool);
  const discoveryTool=group(doc,'SEARCH DISCOVERY','Check robots & sitemap','Read the two public discovery files, with exact response evidence. Does not submit URLs, crawl pages, or prove Google indexing.');
  const discoveryState=make(doc,'p','rw-source','No saved audit yet.'),discoveryRows=make(doc,'div','rw-discovery-results');discoveryState.setAttribute('role','status');
