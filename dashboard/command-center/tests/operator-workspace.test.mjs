@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {parsePcmWav,trimPcmWav} from '../native-v8-9/studio-audio.mjs';
+import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
 import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -275,4 +275,14 @@ test('local WAV trimmer preserves exact PCM samples, boundaries and original byt
  const t=new DataView(trimmed.buffer);assert.equal(t.getInt16(44,true),-200);assert.equal(t.getInt16(46,true),32767);assert.deepEqual(raw,original);
  assert.equal(trimPcmWav(raw,-1,1),null);assert.equal(trimPcmWav(raw,0,1),null);assert.equal(parsePcmWav(raw.subarray(0,50)),null);
  const unsupported=raw.slice();new DataView(unsupported.buffer).setUint16(20,3,true);assert.equal(parsePcmWav(unsupported),null);
+});
+
+test('bounded MP3 frame scan accepts synthetic encoded audio and rejects truncation; decode conversion is explicit PCM16',()=>{
+ const bytes=Uint8Array.from(Buffer.from("SUQzAwAAAAAAIlRTU0UAAAAOAAAATGF2ZjYxLjcuMTAzAAAAAAAAAAAAAAD/80DEABRohnAXWBgAf+SgJjpjpjpDpFqbwO6CpC2ZhObYnOp1mbUgoam7ju5GIYfx/IxGKSw7gYGBiwfeIAQBDLh/o3cv4Y4Dfwxy/uDEQAmD+TBB2Az/d+XD4IBjSmxEUMIGAwIBAP/zQsQJFslynZ+aaAIAABgSYWk/cl4lkhFFhg0hBswEtAtMWyJrUgAT6MieiYiW/hbgWoFa/JEeo9TL/HMMMTR6j1/8yLxeMS6XUv/8vEkYl0umReLx3/KhIGhKEgaK1R9t5Lrrh+6Wq//zQMQJEsBWSH/eAADQBQADABBwMBsFAwVQEjA5CyMQsN42UySTEWDPKAlEijADAIV+xF2pXO7LVoF1RXkbtbv/Ff+vK//Z+/Yv/Z///e43oiqj/3rcFGMNKtFrSYRgCgAWakMNCBqk//NCxBkRIEokVOf0QHgTeyKitiynMV55DzOp6uj6NB9T/5VVZP9e2Xt2EKTjzDN6LrEUbnfV2vm1gNmEqY/et1npMj95NJhqAEwBsAWNc5IYQfGGhLNoTR2AjIhJNmo3fv66Gd+qu938//NAxDASAEog9Of0QFSd57Np2aR7G2r0MeOIewenMN/9Fj00m/1jqZYUZCWWFgDROMAFAADANgDc4hA3COeBw4qTNb6TT9cV3qrL2UUVHU4p6e7J6vZfv6uWunO5tLNZ2Ls2XYg/fdr/80LEQxFAThQA7/ZAimhhPx/dAz0x/mouckKAgAEwCsAyN2dNMThQQSGVJPLIrARZapbt9D/XyNVNPDoqyjsqQ3O9LCnq/Jbbupdwpc2tdXIu6GUKDL9fldZ8YEUExlzUhgEABGAVAHL/80DEWhFYShgi7/ZAbqYchHCA4cNK9eaQ21S7U7f+z7d6t/49nuqaNc1v0pqt4ruFqAHPN0bNnTd7f6+uzMXAARpZE1mioFTBBEsZU5KpTAJASPw9+8JuUjA07aGNj52/RV9dt/92j//zQsRvEWj6GCL+xGT2Df/9v9mr9rrH//6tan/kbAEeDACgAoGgEpgMgNGMggZgyoKiYQgFpGFoADhqXhSUYW2BqmCQAnxgYQD4YDoAeGAJgGZMAHKyiQAWsSWf//z//3f6/7f1f/bVEP/zQMSFDZhGLbQ/siSSSjjaEcCBjAVBYQiEEA4TBA1M+6A0uXTG8xMLEMwYLToQYCAmd0CJjkLiwsMFgaKV+h9JsnsuWk36Xuf+CpxEEHCNxaa3Lv/xPRfqYbBbkNW63//+ruUM3cCB//NCxKkTCFogAV8AACu/spnYl////7WIZZfDL9xiD61Nd1jZx//////fyihyhi9DRyye5WETSTfzgRC4EAiGnl//j0IQdJBMARGdBpIECUfM0TpFX5kidpmwLNC9xZItsrp6kExaZH6F//NAxLgk+aJoUZzIALKV2sRfmEQQIiKpaMjI+5pc99azabWtb9ZW+ytW1mzT3A0HfrOiUNKBpQNVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEfxPZAcgB2GAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=","base64"));
+ const m=inspectMp3Frames(bytes);assert.deepEqual(m,{frames:12,rate:22050,channels:1,duration:12*576/22050});
+ assert.equal(inspectMp3Frames(bytes.subarray(0,bytes.length-1)),null);assert.equal(inspectMp3Frames(new Uint8Array(100)),null);
+ const pcm=decodedPcmWav([new Float32Array([-1,0,1]),new Float32Array([.5,-.5,0])],48000);
+ const info=parsePcmWav(pcm),v=new DataView(pcm.buffer);assert.equal(info.channels,2);assert.equal(info.frames,3);
+ assert.equal(v.getInt16(44,true),-32768);assert.equal(v.getInt16(46,true),16384);assert.equal(v.getInt16(54,true),0);
+ assert.equal(decodedPcmWav([new Float32Array(2),new Float32Array(3)],48000),null);
 });
