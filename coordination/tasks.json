@@ -6855,9 +6855,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T21:47:13Z",
+      "updated_at": "2026-12-23T22:22:00Z",
       "next_update": "After verified canonical packet release, exact hosted employee output or independently deployed useful workspace tool.",
-      "next_action": "Use native Workforce Assign a task for the three reviewed public candidate packets (Mike exact model ID copy, Hank expired route selection feedback, Walter Pages artifact visibility); explicit owner selection and verified free route required. Existing single Railway #695 pin remains. Web Studio shows the actual bounded next website observation window; the private report history is browsable and previewable with original digest and older reports may be attached to an owner project. The native workforce view shows actual 24h attempt capacity separately from provider quota; the existing worker waits without waking the gateway when capped and resumes queued work as capacity frees. Preserve exact $0, source, owner approval and STOP boundaries. Continue actual scoped ROVOR functionality and company tool work.",
+      "next_action": "Use native Workforce Assign a task for the three reviewed public candidate packets (Mike exact model ID copy, Hank expired route selection feedback, Walter Pages artifact visibility); explicit owner selection and verified free route required. Existing single Railway #695 pin remains. Ask AI can save a bounded resumable owner-private conversation archive to Files, find its filename via owner-only Spotlight, and restore text as a separate local conversation on another signed-in device. Imported text is not a verified model receipt and no call occurs on restore. Web Studio maintains its existing bounded 12h homepage inspection and private report history. Native workforce shows actual attempt headroom and idle-cap scheduling. Keep exact $0, source, owner approval and STOP boundaries; continue actual scoped ROVOR functionality.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -7641,6 +7641,16 @@
             703
           ],
           "proof": "#700 protected 51443306903 /158966748800 success; shared actual maintenance lease eligibility and plan/STOP state in Web Studio, no new schedule. #701 protected 51444033093 /158969271707 success; exact private report keyset and digest-verified original preview, older report project attachment. #702 protected 51444618998 /158971370390 success; same existing worker idle hint avoids gateway wakes at rolling cap while preserving separate chat demand and claim reconciliation; queued job remains and resumes when attempt capacity frees. #703 protected 51445127547 /158973468036 success; corrected inclusive rolling boundary and actual over-cap event offset, measured attempt capacity distinct from provider quota in native Overview/Workforce. Authenticated readback previously confirmed exact original scheduled website report 21:10:50.610 UTC HTTP 200, six verified $0 hosted model outputs across two providers, three applied, nine configured/enabled, one current idle policy provider, 15 rolling attempts and zero queued/running/reviews. No new model call, provider admission, credential scope, owner assignment, or website write. Existing single Railway worker pin unchanged."
+        },
+        "native_owner_chat_archive_20261223_2213": {
+          "release_prs": [
+            704,
+            705,
+            706,
+            707,
+            708
+          ],
+          "proof": "#704 protected 51449204257 /158986778543 success; existing explicit private document save stages a bounded structured chat archive without job IDs or route/receipt metadata. Restore as new local conversation, mark imported replies unverified, exclude noncompleted archived statuses from model context, preserve unsent draft and nonempty existing chats. #705 protected 51449733599 /158988717271 success; owner-only metadata search adds exact saved document filename and digest reference, reader response unchanged and file contents not searched. #706 exact same-main protected rerun 51450236856 /158991886783 success; readable transcript and explicit Save conversation, exact original bytes kept for restore or download.  #707 protected 51451178990 /158993557637 success; optional hosted model metadata read failure no longer breaks exact private document, project or job search; no model reading timestamp if model details missing. #708 protected 51451697683 /158995576416 success; overlapping native refresh requests coalesce into one fresh read instead of dropping the requested owner status refresh. Public GitHub Pages #708 51451697655 first artifact visibility failure; the single rerun found the distinct artifact and created deployment, but GitHub Pages reported deployment failed. Private Cloudflare release verified; do not conflate public Pages with owner HUD or independently implement the unapproved Walter packet. All releases use existing private owner scope, no new credentials, provider calls, source permission, model output or actual owner archive fabricated. Authenticated previous live read: 6 genuine $0 hosted model outputs across two providers, 3 applied, one current idle policy provider, 15 rolling day attempts, queue and pending reviews zero. Existing single Railway worker pin unchanged."
         }
       },
       "groq_binding_claim": {
