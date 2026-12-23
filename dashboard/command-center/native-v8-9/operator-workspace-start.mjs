@@ -41,6 +41,24 @@ function start(){
     if(r.status===401||r.status===403)throw Error('owner_access_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'save_unconfirmed');return value;
    },
+   readConcepts:(params,signal)=>read('/api/hud/tools/concept-images'+(params.size?'?'+params.toString():''),signal),
+   generateConcept:async(data,signal)=>{
+    const r=await fetch('/api/hud/owner/concept-image',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    const value=await r.json();if(!r.ok)throw Error(value.error||'unconfirmed');return value;
+   },
+   readConceptImage:async(path,digest,signal)=>{
+    if(!/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid image reference');
+    const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
+    if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||r.headers.get('Content-Type')!=='image/jpeg')throw Error('image unavailable');
+    const reader=r.body?.getReader(),chunks=[];if(!reader)throw Error('image missing');let size=0;
+    try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>512000)throw Error('image too large');chunks.push(next.value);}}
+    finally{await reader.cancel().catch(()=>{});}
+    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+    if(actual!==digest)throw Error('image fingerprint mismatch');
+    return new Blob([bytes],{type:'image/jpeg'});
+   },
    readWebsite:signal=>read('/api/hud/tools/website',signal),
    inspectWebsite:async signal=>{
     const r=await fetch('/api/hud/owner/website-inspect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});
