@@ -67,14 +67,31 @@ export function validatedRequest(job){
  return {model:job.model,messages:[{role:'system',content:SYSTEM},...messages],stream:false,max_tokens:1024};
 }
 const numericHeader=(h,name)=>{const s=h.get(name);return /^[1-9][0-9]{0,10}$/.test(s||'')?Number(s):null;};
-export function completionReceipt(doc,headers,route){
+// OmniRoute v3.8.55 emits the public provider alias in its metadata
+// (Cloudflare Workers AI uses cf), and may echo the exact requested route in
+// the JSON model field when the echo setting is enabled. The actual resolved
+// header still must match the approved model. Preserve every cost, cache,
+// fallback and raw token equality check; emit only fixed rejection reasons.
+export function completionReceiptProblem(doc,headers,route){
+ const provider=headers.get('X-OmniRoute-Provider');
+ if(provider!==route.provider&&!(route.provider==='cloudflare-ai'&&provider==='cf'))return 'provider_identity_mismatch';
+ if(headers.get('X-OmniRoute-Model')!==route.actual_model)return 'resolved_model_mismatch';
+ if(doc?.model!==route.actual_model&&doc?.model!==route.route)return 'body_model_mismatch';
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
- const text=doc?.choices?.[0]?.message?.content,requestId=headers.get('X-OmniRoute-Request-Id');
- if(headers.get('X-OmniRoute-Provider')!==route.provider||headers.get('X-OmniRoute-Model')!==route.actual_model||
-  doc?.model!==route.actual_model||!input||!output||doc.usage?.prompt_tokens!==input||doc.usage?.completion_tokens!==output||
-  headers.get('X-OmniRoute-Response-Cost')!=='0.0000000000'||headers.get('X-OmniRoute-Cache-Hit')==='true'||headers.get('X-OmniRoute-Cache')==='HIT'||
-  Number(headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0||!requestId||! /^[A-Za-z0-9._:-]{1,160}$/.test(requestId)||
-  typeof text!=='string'||!text.trim())return failure('invalid_receipt');
+ if(!input||!output)return 'positive_tokens_missing';
+ if(doc.usage?.prompt_tokens!==input||doc.usage?.completion_tokens!==output)return 'usage_token_mismatch';
+ if(headers.get('X-OmniRoute-Response-Cost')!=='0.0000000000')return 'zero_cost_not_attested';
+ if(headers.get('X-OmniRoute-Cache-Hit')==='true'||headers.get('X-OmniRoute-Cache')==='HIT')return 'cached_result';
+ if(Number(headers.get('X-OmniRoute-Fallback-Attempts')||'0')!==0)return 'fallback_detected';
+ const requestId=headers.get('X-OmniRoute-Request-Id'),text=doc?.choices?.[0]?.message?.content;
+ if(!requestId||! /^[A-Za-z0-9._:-]{1,160}$/.test(requestId))return 'request_id_missing';
+ if(typeof text!=='string'||!text.trim())return 'response_text_missing';
+ return null;
+}
+export function completionReceipt(doc,headers,route){
+ if(completionReceiptProblem(doc,headers,route))return failure('invalid_receipt');
+ const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
+ const text=doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
@@ -291,7 +308,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     }
     await r.body?.cancel();return failure('chat_upstream_failed');
    }
-   return completionReceipt(await json(r,512*1024),r.headers,route);
+   const doc=await json(r,512*1024),answer=completionReceipt(doc,r.headers,route);
+   if(answer.error==='invalid_receipt')log({event:'receipt_contract_rejected',provider:route.provider,reason:completionReceiptProblem(doc,r.headers,route)});
+   return answer;
   }catch{return {state:'uncertain',error:'chat_upstream_unavailable'};}
  }
  async function employee(){
