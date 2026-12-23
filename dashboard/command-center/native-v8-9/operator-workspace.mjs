@@ -870,7 +870,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
  const ai=views.get('ai'),aiShell=make(doc,'div','rw-ai-shell'),aiMount=make(doc,'div','rw-ai-mount');
  const aiResources=make(doc,'div','rw-ai-resources');
- aiResources.append(button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),linked(doc,'Provider usage','/usage?view=cloud'));
+ aiResources.append(button(doc,'Assign employee jobs',()=>openAssignment()),button(doc,'Projects & shared plan',()=>navigate('projects')),
+  button(doc,'Private Files',()=>navigate('files')),button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),button(doc,'Provider controls',()=>navigate('network')));
+
  const aiFallback=make(doc,'div','rw-ai-fallback'),aiFallbackCopy=make(doc,'div','');
  aiFallbackCopy.append(make(doc,'h2','','Ask ROVOR'),make(doc,'p','rw-muted','The conversation workspace is unavailable.'));
  aiFallback.append(aiFallbackCopy,button(doc,'Open existing composer',()=>openAsk(),'rw-button rw-primary'));
@@ -928,7 +930,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    move(source,sourceLabel);
   }
   const provider=q('.rvc-provider-inspect');if(provider){provider.open=false;move(provider,advanced);}
-  move(q('.rvc-review-link'),advanced);move(q('.rvc-routing-note'),advanced);move(aiResources,advanced);
+  const reviewLink=q('.rvc-review-link');move(reviewLink,advanced);
+  if(reviewLink){const inWorkspace=event=>{
+   if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
+   if(openWorkforceInbox())event.preventDefault();
+  };reviewLink.addEventListener('click',inWorkspace);restores.push(()=>reviewLink.removeEventListener('click',inWorkspace));}
+  move(q('.rvc-routing-note'),advanced);move(aiResources,advanced);
   advanced.open=false;
   panel.dataset.sideOpen='false';
   const oldInert=sidebar.inert;
