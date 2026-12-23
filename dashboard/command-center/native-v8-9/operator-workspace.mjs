@@ -1980,6 +1980,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(!Object.hasOwn(descriptions,r.state)){websiteState.textContent='Inspection receipt unavailable.';return;}
   websiteState.textContent=descriptions[r.state]+' · '+time(r.observed_at)+(doc.reused?' · recent receipt reused':'');
   const rows=[['Checked URL',r.final_url],['HTTP status',Number.isInteger(r.http_status)?String(r.http_status):'No response']];
+  if(['owner','worker'].includes(receipt.actor))rows.push(['Inspected by',receipt.actor==='worker'?'Cloud worker':'Owner-requested inspection']);
+  const comparison=doc.comparison,changes={same_full:'Same complete response bytes',changed_full:'Complete response bytes changed',same_prefix:'Same sampled prefix (not whole site)',changed_prefix:'Sampled prefix changed',uncomparable:'Response contents not comparable'};
+  if(comparison?.source==='private_saved_website_comparison'&&Object.hasOwn(changes,comparison.content)&&Number.isSafeInteger(comparison.previous_observed_at)&&comparison.previous_observed_at>0&&comparison.previous_observed_at<r.observed_at)
+   rows.push(['Previous inspection',time(comparison.previous_observed_at)+' · '+(Number.isInteger(comparison.previous_http_status)&&comparison.previous_http_status>=100&&comparison.previous_http_status<=599?'HTTP '+comparison.previous_http_status:'No response')+' · '+changes[comparison.content]]);
+
   if(r.state==='inspected'||r.state==='inspected_prefix'){
     const partial=r.state==='inspected_prefix';
     if(typeof r.title==='string'&&r.title)rows.push(['Page title',r.title]);
