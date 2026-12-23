@@ -99,3 +99,9 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
  paid=true;now+=61000;
  assert.deepEqual(await w.listEligible(),[]);assert.equal(inferences,1);
 });
+
+test('Railway Dockerfile includes the exact local entry-point imports',()=>{
+ const docker=fs.readFileSync(new URL('../integrations/hud-cloud/Dockerfile.railway-worker',import.meta.url),'utf8');
+ const entry=fs.readFileSync(new URL('../integrations/hud-cloud/railway-worker.mjs',import.meta.url),'utf8');
+ for(const [,name] of entry.matchAll(/from '\.\/([A-Za-z0-9._-]+)'/g))assert(docker.includes('COPY integrations/hud-cloud/'+name+' /app/integrations/hud-cloud/'+name),name);
+});
