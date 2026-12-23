@@ -78,10 +78,11 @@ async function main(){
     if(route==='/api/hud/search'){
       const query=new URL(req.url,'http://127.0.0.1').searchParams.get('q'),q=query.toLowerCase(),match=v=>v.toLowerCase().includes(q),group=items=>({items,more:false}),at=Date.now();
       const projects=[...fixtureProjects.values()].map(rows=>rows[0]).filter(x=>match(x.title)).map(({id,title,stage,updated_at})=>({id,title,stage,updated_at}));
+      const knowledge=[...fixtureKnowledge.entries()].flatMap(([project_id,notes])=>notes.filter(n=>match(n.title)||match(n.body)||match(n.kind)).map(n=>({id:n.id,project_id,kind:n.kind,title:n.title,updated_at:n.updated_at,project_title:fixtureProjects.get(project_id)[0].title})));
       const job={id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',at:fileStamp,file_sha:fileDigest,file_bytes:Buffer.byteLength(fixtureFile)};
       const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
       const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
-      return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
+      return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
     }
     if(route==='/api/hud/projects/knowledge'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),project=fixtureProjects.get(b.project_id)?.[0];
@@ -368,7 +369,12 @@ async function main(){
     await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="New knowledge entry").click();document.querySelector("[aria-label=\'Knowledge title\']").value="Fixture decision";document.querySelector("[aria-label=\'Knowledge note\']").value="Private fixture context <script>inert</script>";document.querySelector(".rw-project-knowledge form").requestSubmit();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("Fixture decision")'),'knowledge save confirmation');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-knowledge a")].some(a=>a.href.includes("/api/hud/projects/handoff?id=")&&a.hasAttribute("download"))'));
-    await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="Read / edit").click();return true');
+    await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="Private fixture context";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Fixture decision")'),'Spotlight finds note by body without exposing body');
+    assert(await evaluate('return !document.querySelector(".rw-spot-results").textContent.includes("inert")'));
+    await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes("Fixture decision")).click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-project-knowledge form").hidden && document.querySelector("[aria-label=\'Knowledge note\']").value.includes("Private fixture context")'),'exact private knowledge opens');
+
     assert(await evaluate('return document.querySelector("[aria-label=\'Knowledge note\']").value.includes("<script>inert</script>")&&!document.querySelector(".rw-project-knowledge script")'));
     await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="Remove note").click();return true');
     assert(await evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("Fixture decision")'));

@@ -154,7 +154,7 @@ test('protected universal search is private and returns bounded metadata, not pr
  const answer=({anon=false,invalid=false}={})=>verifyWorkforce({now,token,verifySearch:true,send:async(url,init)=>{
    if(url.includes('/api/hud/search?')){
     if(!init.headers.Authorization)return new Response(null,{status:anon?200:401});
-    return Response.json({source:'private_d1_workspace_search',observed_at:now,query:'ROVOR',projects:empty,jobs:invalid?{items:[{id:'gc-x',title:'Private fixture',employee:'Mike',state:'queued',human_review:'not_recorded',at:now,file_sha:null,file_bytes:null,prompt:'SECRET'}],more:false}:empty,employees:empty,images:empty,models:empty,model_observed_at:null});
+    return Response.json({source:'private_d1_workspace_search',observed_at:now,query:'ROVOR',projects:empty,knowledge:empty,jobs:invalid?{items:[{id:'gc-x',title:'Private fixture',employee:'Mike',state:'queued',human_review:'not_recorded',at:now,file_sha:null,file_bytes:null,prompt:'SECRET'}],more:false}:empty,employees:empty,images:empty,models:empty,model_observed_at:null});
    }
    if(init.method==='POST'||!init.headers.Authorization)return new Response(null,{status:401});
    return Response.json(base);

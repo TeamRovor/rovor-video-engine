@@ -253,6 +253,9 @@ export function workspaceSearch(data,query,now=Date.now()){
  ![null].includes(data.model_observed_at)&&!observedTime(data.model_observed_at,now))return null;
  const checks={
   projects:x=>projectId(x?.id)&&projectText(x.title,120)&&x.title.trim()&&Object.hasOwn(PROJECT_STAGES,x.stage)&&observedTime(x.updated_at,now),
+  knowledge:x=>x&&Object.keys(x).sort().join(',')==='id,kind,project_id,project_title,title,updated_at'&&
+   projectId(x.id)&&projectId(x.project_id)&&Object.hasOwn(KNOWLEDGE_KINDS,x.kind)&&
+   projectText(x.title,100)&&x.title.trim()&&projectText(x.project_title,120)&&x.project_title.trim()&&observedTime(x.updated_at,now),
   jobs:x=>x&&typeof x.id==='string'&&activityId.test(x.id)&&projectText(x.title,180)&&x.title.trim()&&projectText(x.employee,50)&&x.employee.trim()&&['queued','running','uncertain','failed','needs_review'].includes(x.state)&&['not_recorded','passed','failed'].includes(x.human_review)&&observedTime(x.at,now)&&((x.file_sha===null&&x.file_bytes===null)||typeof x.file_sha==='string'&&activityHash.test(x.file_sha)&&Number.isSafeInteger(x.file_bytes)&&x.file_bytes>0&&x.file_bytes<=120000),
   employees:x=>projectText(x?.name,50)&&x.name.trim()&&numeric(x.recorded_jobs),
   images:x=>conceptItem(x,now)&&x.state==='saved',
@@ -585,7 +588,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   if(!canSwitch())return;projectRead?.abort();projectRead=null;
   renderProject({id:win.crypto.randomUUID(),revision:0,title:'',objective:'',next_action:'',stage:'draft',priority:'normal',milestones:[],artifact:null});projectDirty=true;projectTitle.focus();
  }
- async function showProject(id,force=false){
+ async function showProject(id,force=false,noteId=null){
   if(!force&&!canSwitch())return;projectRead?.abort();const ctl=new AbortController();projectRead=ctl;
   projectStatus.textContent='Reading project…';const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
@@ -593,7 +596,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
    if(projectRead!==ctl||destroyed)return;
    if(d?.source!=='private_d1_project_library'||!projectDetails(d.project)||d.project.id!==id||!Array.isArray(d.history)||d.history.length>12||d.history.some(x=>!Number.isSafeInteger(x.revision)||!Object.hasOwn(PROJECT_STAGES,x.stage)||!Number.isSafeInteger(x.updated_at)))throw Error('invalid project');
    const rows=projectAssignments(d.assignments,now()),notes=projectKnowledge(d.knowledge,now());if(!rows||!notes)throw Error('invalid project context');
-   renderProject(d.project,d.history,rows,notes);projectStatus.textContent='Project loaded from private cloud.';projectTitle.focus({preventScroll:true});
+   renderProject(d.project,d.history,rows,notes);projectStatus.textContent='Project loaded from private cloud.';
+   if(noteId){const note=notes.find(n=>n.id===noteId);if(note){editKnowledge(note);knowledgeBox.scrollIntoView({block:'start'});}
+    else{knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
+   else projectTitle.focus({preventScroll:true});
   }catch{if(projectRead===ctl&&!destroyed)projectStatus.textContent='Project unavailable. Try opening it again.';}
   finally{win.clearTimeout(timer);}
  }
@@ -1002,12 +1008,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   add('Workspaces',navItems.filter(([id,label])=>!query||id.includes(lower)||label.toLowerCase().includes(lower)).map(([id,label])=>searchResult(label,'Open workspace',()=>navigate(id))));
   if(data){
    add('Projects',data.projects.items.map(p=>searchResult(p.title,PROJECT_STAGES[p.stage]+' · '+time(p.updated_at),()=>{navigate('projects');void showProject(p.id);})),data.projects.more);
+   add('Project knowledge',data.knowledge.items.map(n=>searchResult(n.title,KNOWLEDGE_KINDS[n.kind]+' · '+n.project_title+' · '+time(n.updated_at),()=>{navigate('projects');void showProject(n.project_id,false,n.id);})),data.knowledge.more);
    add('Jobs & saved deliverables',data.jobs.items.map(j=>searchResult(j.title,j.employee+' · '+(j.state==='needs_review'?(j.human_review==='passed'?'Accepted':j.human_review==='failed'?'Rejected':'Saved draft'):j.state)+' · '+time(j.at),
      ()=>{win.location.assign('/workforce-review.html#job-'+j.id);},j.file_sha?{label:'File',action:()=>{fileSearch.value=j.id.slice(0,80);navigate('files');void openPreview({id:j.id,title:j.title,bytes:j.file_bytes,digest:j.file_sha,href:'/api/hud/workforce/artifact/'+j.id+'/'+j.file_sha},null);}}:null)),data.jobs.more);
    add('Employee records',data.employees.items.map(e=>searchResult(e.name,e.recorded_jobs+' recorded jobs · not active status',()=>{navigate('work');if(![...employeeSelect.options].some(x=>x.value===e.name)){const option=make(doc,'option','',e.name);option.value=e.name;employeeSelect.append(option);}employeeSelect.value=e.name;updateTimeline();})),data.employees.more);
    add('Saved images',data.images.items.map(x=>searchResult(x.prompt,x.width+' × '+x.height+' · '+time(x.finished_at),()=>{selectedConcept=x.id;navigate('creative');void showConcept(x);})),data.images.more);
    add('Hosted model records',data.models.items.map(x=>searchResult(x.model,x.provider+' · '+(x.source==='catalog'?'Saved catalog':'Recorded usage')+' · not eligibility',()=>{navigate('network');directory.open=true;atlas.select(x.provider==='cloudflare-ai'?'cloudflare':x.provider);atlas.openModels(x.model,x.source==='logged'?'logged':'catalog');void refresh();})),data.models.more);
-   const total=['projects','jobs','employees','images','models'].reduce((n,k)=>n+data[k].items.length,0);
+   const total=['projects','knowledge','jobs','employees','images','models'].reduce((n,k)=>n+data[k].items.length,0);
    findStatus.textContent=total?total+' private matches'+(data.model_observed_at?' · catalog read '+time(data.model_observed_at):' · no hosted model catalog reading'):'No matching private records'+(data.model_observed_at===null?' · no hosted model catalog reading':'')+'.';
   }
   findRows.replaceChildren(...(sections.length?sections:[make(doc,'p','rw-muted',query?'No matching workspace or record.':'Type to find records.')]));
