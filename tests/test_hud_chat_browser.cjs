@@ -108,7 +108,7 @@ async function main(){
     }
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
-      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
+      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/owner/omniroute-provider'){
@@ -1014,6 +1014,11 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'),'owner actual website inspection UI');
     await waitFor(()=>websiteInspections===beforeWebsite+1,'new website inspection request received');
     assert.equal(websiteInspections,beforeWebsite+1);
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-website-navigation").hidden'),'actual navigation receipt shown');
+    await evaluate('document.querySelector(".rw-website-navigation").open=true;return true');
+    assert(await evaluate('const d=document.querySelector(".rw-website-navigation");return d.textContent.includes("not a link-health check")&&[...d.querySelectorAll("a")].map(a=>a.href).join(",")==="https://rovordigital.com/services,https://rovordigital.com/about"'));
+    await evaluate('document.querySelector(".rw-website-navigation").open=false;return true');
+
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'new website inspection complete');
     const beforeAudit=discoveryAudits;
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Audit search discovery").disabled'),'search discovery readback loaded');

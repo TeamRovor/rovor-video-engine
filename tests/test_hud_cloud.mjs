@@ -649,6 +649,7 @@ test('fixed public website tool retrieves real HTML metadata without executing s
  const r=await inspectPublicWebsite(send,NOW);
  assert.deepEqual(calls,['https://rovordigital.com/']);
  assert.equal(r.state,'inspected');assert.equal(r.title,'Company Site');assert.equal(r.viewport_tag,true);assert.equal(r.description_tag,true);assert.equal(r.canonical_tag,true);assert.equal(r.anchor_elements,1);
+ assert.deepEqual(r.navigation,{source:'sampled_html_navigation',coverage:'complete',paths:['/a'],more:false,fragment_refs:0,relative_suppressed:false});
  assert.match(r.sha256,/^[a-f0-9]{64}$/);assert.doesNotMatch(JSON.stringify(r),/credential-stealing-payload/);
  let redirects=0;
  assert.equal((await inspectPublicWebsite(async()=>{redirects++;return new Response(null,{status:302,headers:{Location:'https://example.org/private'}});},NOW)).state,'redirect_rejected');
@@ -773,4 +774,16 @@ test('static accessibility evidence distinguishes declared language, zoom restri
  await check('<html lang="en"><head><meta name="viewport" content="maximum-scale=0"></head>','declared','ambiguous');
  const r=await send('<html lang="en"><head><meta name="viewport" content="width=device-width"><meta name="description" content="private fictional raw markup"></head>');
  assert(!JSON.stringify(r.static_accessibility).includes('private fictional raw markup'));
+});
+
+test('public homepage navigation inventory is same-domain, bounded, private-path and raw-text safe; no crawl',async()=>{
+ const html=`<html><head></head><body><a href="/services/web-design">Services</a><a href="https://www.rovordigital.com/about">About</a><a href="/services/web-design">Duplicate</a><a href="#contact">Contact</a><a href="/login">Blocked</a><a href="/customer?token=sensitive">Blocked</a><a href="https://outside.example/secret">Blocked</a><a href="//outside.example/path">Blocked</a><a href="/a/../admin">Blocked</a><template><a href="/fake">Fake</a></template><script>const x='<a href="/bad">Bad</a>'</script></body></html>`;
+ let calls=0;const inspect=source=>inspectPublicWebsite(async()=>{calls++;return new Response(source,{headers:{'content-type':'text/html'}});},NOW);
+ const result=await inspect(html);
+ assert.deepEqual(result.navigation,{source:'sampled_html_navigation',coverage:'complete',paths:['/about','/services/web-design'],more:false,fragment_refs:1,relative_suppressed:false});
+ assert.equal(calls,1);assert.doesNotMatch(JSON.stringify(result.navigation),/sensitive|outside|fake|blocked/i);
+ const relative=await inspect('<html><head><base href="https://external.example/"></head><body><a href="/relative">relative</a><a href="https://rovordigital.com/absolute">absolute</a></body></html>');
+ assert.deepEqual(relative.navigation.paths,['/absolute']);assert.equal(relative.navigation.relative_suppressed,true);
+ const capped=await inspect('<html><body>'+Array.from({length:20},(_,i)=>'<a href="/page-'+i+'">page</a>').join('')+'</body></html>');
+ assert.equal(capped.navigation.paths.length,12);assert.equal(capped.navigation.more,true);
 });
