@@ -20,7 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
-let routeCatalogStale=false;
+let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0,cancelFixture=null,cancelWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
@@ -116,6 +116,10 @@ async function main(){
         return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null};
       });
       return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers});
+    }
+    if(route==='/api/hud/owner/omniroute-usage'){
+      assert.equal(req.method,'POST');assert.equal(req.headers.accept,'application/json');usageRefreshes++;usageRefreshAt=Date.now();
+      return respond(res,{source:'hosted_omniroute_owner_refresh',state:'refreshed',observed_at:usageRefreshAt,model_call_started:false});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
       const at=Date.now();
@@ -583,6 +587,13 @@ async function main(){
     const provider='.rw .ma-row';
     assert(await evaluate('return document.querySelector("[data-view-section=network] h2").textContent.includes("Manage your AI providers")'));
     assert(await evaluate('return document.querySelector("[data-view-section=network]").textContent.includes("2/9 providers configured · 1 with enabled connections")'));
+    if(width===320){
+      const before=usageRefreshes;
+      await evaluate('[...document.querySelectorAll("[data-view-section=network] button")].find(b=>b.textContent==="Refresh provider readings").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[data-view-section=network]").textContent.includes("Provider readings updated")'),'inline actual usage receipt');
+      assert.equal(usageRefreshes,before+1);assert.equal(submits,0,'provider refresh cannot invoke inference');
+      assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"network");
+    }
     assert(await evaluate('return document.querySelector(".rw-connection-directory summary").textContent.includes("2/9 configured")'));
     assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
     assert(await evaluate('return document.querySelector(".rw-measured-value").textContent.includes("16 / 20")'));

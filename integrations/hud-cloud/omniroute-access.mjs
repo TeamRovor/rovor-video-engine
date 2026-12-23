@@ -159,10 +159,20 @@ async function refreshCounts(db,origin,now,send){
 export async function requestCounts(request,db,owner,now,send=fetch){
  const url=new URL(request.url);
  if(!owner||request.method!=='POST'||request.headers.get('origin')!==url.origin||url.search)return deny();
+ const wantsJson=request.headers.get('Accept')==='application/json';
+ const reply=(status,body)=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json; charset=utf-8'}});
  const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
- if(!trusted(row?.origin))return screen(503,'<p>The gateway is unavailable.</p><a href="/usage">Saved usage</a>');
- if(await refreshCounts(db,row.origin,now,send))return Response.redirect(url.origin+'/usage?view=cloud',303);
- return screen(503,'<p>The cloud reading could not refresh. Your saved totals are intact.</p><a href="/usage?view=cloud">Last cloud reading</a>');
+ if(!trusted(row?.origin))return wantsJson?reply(503,{error:'hosted_reading_unavailable'}):screen(503,'<p>The gateway is unavailable.</p><a href="/usage">Saved usage</a>');
+ const before=wantsJson?(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at:null;
+ if(await refreshCounts(db,row.origin,now,send)){
+  if(!wantsJson)return Response.redirect(url.origin+'/usage?view=cloud',303);
+  // The gateway may reuse a reading from its 60-second cache. Confirm
+  // the matching D1 observation rather than treating HTTP 204 as proof.
+  const after=(await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first())?.observed_at;
+  if(Number.isSafeInteger(after)&&after>=now-60000&&after<=now+60000&&(!Number.isSafeInteger(before)||after>=before))
+   return reply(200,{source:'hosted_omniroute_owner_refresh',state:Number.isSafeInteger(before)&&before===after?'reused':'refreshed',observed_at:after,model_call_started:false});
+ }
+ return wantsJson?reply(503,{error:'hosted_reading_unconfirmed'}):screen(503,'<p>The cloud reading could not refresh. Your saved totals are intact.</p><a href="/usage?view=cloud">Last cloud reading</a>');
 }
 const USAGE_ACTIVE_INTERVAL=10*60_000,USAGE_ACTIVE_FRESH=9*60_000,
  USAGE_IDLE_INTERVAL=30*60_000,USAGE_IDLE_FRESH=29*60_000,USAGE_BACKOFF=20*60_000;
