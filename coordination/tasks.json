@@ -7395,6 +7395,26 @@
         "next_update": "After CI and private D1 readback",
         "binding_commit": "fe9949575451d813286fbf3dc0560b4fe1640f86"
       }
+    },
+    {
+      "id": "discovery-current-failure-20261223",
+      "title": "Prevent superseded automatic checks from consuming employee discovery capacity",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Codex production intake 20261223",
+      "branch": "fix/verify-discovery-before-intake-20261223",
+      "scopes": [
+        "integrations/hud-cloud/discovery-candidates.mjs",
+        "integrations/hud-cloud/native-github-discovery.mjs",
+        "tools/rovor_auto_discovery.mjs",
+        "tests/test_rovor_auto_discovery.mjs",
+        "tests/test_rovor_native_discovery.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-23T09:31:45Z",
+      "next_update": "After both production intake suites and protected release",
+      "next_action": "Check latest workflow result before recording a push failure in D1",
+      "acceptance": "No stale push submission, preserve manual cases, STOP, daily cap and immutable IDs."
     }
   ]
 }
