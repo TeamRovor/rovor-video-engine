@@ -40,7 +40,7 @@ test('existing reader login enables explicit native chat, not general API or own
  assert.equal((await req('ready','POST',{Cookie:login,Origin:'https://example.invalid'})).status,403);
  assert.equal((await req('ready','POST',{Cookie:login,Origin:origin,'Sec-Fetch-Site':'cross-site'})).status,403);
  assert.equal((await req('models','GET',{Cookie:login})).status,403);
- for(const operation of ['edit-options','edit-status/gc-patch-src-'+'f'.repeat(40)]){
+ for(const operation of ['edit-options','edit-history','edit-status/gc-patch-src-'+'f'.repeat(40)]){
   assert.equal((await req(operation,'GET',{Authorization:'Bearer '+reader})).status,403);
   assert.equal((await req(operation,'GET',{Cookie:login})).status,403);
  }
@@ -48,6 +48,10 @@ test('existing reader login enables explicit native chat, not general API or own
  assert.equal(await hostedChatDemand(f.DB,NOW),false);
  const cookie=await connectBrowser(f,login),second=await connectBrowser(f,login);
  assert.equal((await (await req('edit-options','GET',{Cookie:cookie})).json()).configured,false);
+ assert.deepEqual((await (await req('edit-history','GET',{Cookie:cookie})).json()).items,[]);
+ assert.deepEqual((await (await req('edit-history','GET',{Cookie:second})).json()).items,[]);
+ assert.equal((await req('edit-history?session=other','GET',{Cookie:cookie})).status,400);
+
  assert.equal((await req('edit-preview','POST',{Cookie:cookie,Origin:'https://example.invalid'},{area:'header'})).status,403);
  assert.equal((await req('edit-queue','POST',{Cookie:cookie,Origin:origin,'Sec-Fetch-Site':'cross-site'},{})).status,403);
  assert.notEqual(cookie,second);assert(!cookie.includes('rovor_hud_owner'));
@@ -85,6 +89,24 @@ test('existing reader login enables explicit native chat, not general API or own
  assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
  assert.equal((await req('status/'+id,'GET',{Cookie:cookie},{},NOW+600001)).status,404);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_access').get().n,0);
+});
+test('HUD edit history is bounded to the exact signed browser, preserving STOP and original job state',async()=>{
+ const f=await enrolled(),login=await loginCookie(f),first=await connectBrowser(f,login),second=await connectBrowser(f,login);
+ const cookie=first.split('; ').find(x=>x.startsWith('__Host-rovor_chat=')).split('=').slice(1).join('=');
+ const scope=createHash('sha256').update(cookie).digest('hex');
+ const addJob=f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Mike','code_review','Private fixture title','Do not expose raw prompt',?,'v1',?,'queued')`);
+ const addEdit=f.sqlite.prepare('INSERT INTO hud_github_patch_chat_edits(job_id,request_sha256,session_sha256,area,authorized_at,cancelled_at) VALUES(?,?,?,?,?,?)');
+ for(let i=0;i<14;i++){
+  const id='gc-patch-src-'+String(i).padStart(40,'0');addJob.run(id,'task-'+i,'a'.repeat(40),NOW+i);
+  addEdit.run(id,String(i).padStart(64,'0'),scope,'header',NOW+i,i===13?NOW+20:null);
+ }
+ const call=await browserReq(f,'edit-history','GET',{Cookie:first});assert.equal(call.status,200);const result=await call.json();
+ assert.equal(result.items.length,12);assert.equal(result.more,true);assert.equal(result.items[0].id,'gc-patch-src-'+String(13).padStart(40,'0'));assert.equal(result.items[0].cancelled,true);
+ assert(!JSON.stringify(result).includes('Do not expose raw prompt'));assert(!JSON.stringify(result).includes(scope));
+ assert.deepEqual((await (await browserReq(f,'edit-history','GET',{Cookie:second})).json()).items,[]);
+ assert.equal((await browserReq(f,'edit-history','GET',{Cookie:login})).status,403);
+ assert.equal((await browserReq(f,'edit-history','GET',{Authorization:'Bearer '+reader})).status,403);
+ assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,14);
 });
 test('same-login browsers cannot read each other’s completed replies, including an owner browser',async()=>{
  const f=await enrolled(),viewer=await connectBrowser(f,await loginCookie(f)),another=await connectBrowser(f,await loginCookie(f)),admin=await connectBrowser(f,await loginCookie(f,owner));

@@ -294,6 +294,22 @@ export async function queueHudChatEdit(env,body,now,send,session){
  if(queued.status!==202)return queued;
  const {model,...receipt}=queued.body;return result(202,{...receipt,route_policy:'hosted_verified_free',actual_model:null});
 }
+// Recover this browser's existing editing history, even when localStorage
+// was cleared. Other signed-in browsers do not inherit its receipts.
+export async function hudChatEditHistory(env,session){
+ if(!DIGEST.test(session||''))return result(400,{error:'invalid_hud_edit_reference'});
+ const rows=(await env.DB.prepare(`SELECT j.id,a.area,a.authorized_at,a.cancelled_at,j.state,
+  CASE WHEN r.job_id IS NOT NULL THEN 'applied_in_main' ELSE p.state END AS patch_state
+  FROM hud_github_patch_chat_edits a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+  LEFT JOIN hud_github_patch_applied_sources r ON r.job_id=j.id AND r.output_sha256=j.output_sha256
+  LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id
+  WHERE a.session_sha256=? ORDER BY a.authorized_at DESC,j.id DESC LIMIT 13`).bind(session).all()).results||[];
+ const items=rows.slice(0,12).map(x=>({
+  id:x.id,area:x.area,label:HUD_EDIT_AREAS[x.area]?.label||'Previous HUD change',
+  authorized_at:x.authorized_at,state:x.state,patch_state:x.patch_state??null,cancelled:x.cancelled_at!==null
+ }));
+ return result(200,{source:'rovor_hud_css_edit_history',items,more:rows.length>12,draft_only:true});
+}
 export async function hudChatEditStatus(env,id,session){
  if(!ID.test(id||'')||!DIGEST.test(session||''))return result(400,{error:'invalid_hud_edit_reference'});
  const row=await env.DB.prepare(`SELECT j.id,j.state,j.error_code,j.human_review,j.actual_model,j.finished_at,a.cancelled_at,

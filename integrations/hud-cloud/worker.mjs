@@ -17,7 +17,7 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus} from './github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce}
@@ -953,6 +953,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       // Explicit browser-directed visual drafts, no owner privileges or
       // arbitrary source access. The same worker, D1 and Github PR pipeline.
       if(url.pathname==='/api/hud/chat/edit-options'&&request.method==='GET')return response(200,hudChatEditOptions(env));
+      if(url.pathname==='/api/hud/chat/edit-history'&&request.method==='GET'){
+        const history=await hudChatEditHistory(env,session);return response(history.status,history.body);
+      }
       if(url.pathname.startsWith('/api/hud/chat/edit-status/')&&request.method==='GET'){
         const edit=await hudChatEditStatus(env,url.pathname.slice('/api/hud/chat/edit-status/'.length),session);
         return response(edit.status,edit.body);
