@@ -280,6 +280,16 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_chat_edits (
  area TEXT NOT NULL, authorized_at INTEGER NOT NULL, cancelled_at INTEGER
 );
 
+-- Exact already-applied source observed on main, not a human decision,
+-- provider receipt, draft creation or deployment claim.
+CREATE TABLE IF NOT EXISTS hud_github_patch_applied_sources (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ commit_sha TEXT NOT NULL CHECK(length(commit_sha)=40),
+ blob_sha TEXT NOT NULL CHECK(length(blob_sha)=40),
+ observed_at INTEGER NOT NULL
+);
+
 -- Cached private current GitHub evidence, never an approval or inference.
 CREATE TABLE IF NOT EXISTS hud_workforce_review_evidence (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),

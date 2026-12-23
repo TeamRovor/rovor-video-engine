@@ -1,5 +1,5 @@
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
-import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
+import {prepareWalterReview,patchResolvedSql} from './github-patch-gateway.mjs';
 // Bounded, Mac-independent Gemini workforce lane in the existing Cloudflare HUD.
 // This does NOT replace the original private Site or its separate D1/reviews.
 // Only a trusted writer can submit GitHub-validated canonical public tasks.
@@ -74,7 +74,7 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null){
      AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN('queued','running','uncertain'))
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})<?
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
@@ -226,7 +226,7 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
-      AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
+      AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})<?
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
    series.approved_at,series.source_commit,now,job.task_id,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
@@ -266,7 +266,7 @@ export async function status(db,now=Date.now(),hosted=false){
   const counts=await db.prepare(`SELECT
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql} THEN 1 ELSE 0 END),0) pending_review,
+    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} THEN 1 ELSE 0 END),0) pending_review,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();

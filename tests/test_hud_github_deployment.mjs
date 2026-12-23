@@ -8,6 +8,7 @@ import {
 } from '../integrations/hud-cloud/prepare-github-deploy.mjs';
 import {verifyGithubHud, verifyPrivateWorkspaceAssets, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
+import {verifyMobileHud} from '../integrations/hud-cloud/verify-mobile-hud.mjs';
 
 const dir = new URL('../integrations/hud-cloud/', import.meta.url);
 const template = readFileSync(new URL('wrangler.jsonc', dir), 'utf8');
@@ -134,7 +135,12 @@ test('private Worker serves tracked nine-meter script, but only to authenticated
   assert.equal((await send('/',env.HUD_READER_TOKEN)).status,200);
   const html = await (await send('/',env.HUD_READER_TOKEN)).text();
   assert.match(html, /<script src="\/hud-quota\.js"><\/script>/);
-  assert.equal((await send('/hud-quota.js',env.HUD_READER_TOKEN)).status,200);
+  const js=await send('/hud-quota.js',env.HUD_READER_TOKEN);
+  assert.equal(js.status,200);
+  assert.equal(js.headers.get('Cache-Control'),'private, no-store');
+  assert.match(js.headers.get('Vary'),/Authorization, Cookie/);
+  const css=await send('/hud-mobile.css',env.HUD_READER_TOKEN);
+  assert.equal(css.headers.get('Cache-Control'),'private, no-store');
 });
 
 test('readback requires actual auth and live assets, not mere deploy success', async () => {
@@ -520,4 +526,15 @@ test('checkout fingerprint readback rechecks complete snapshot after a valid old
  assert.equal(files,2);assert.equal(anonymous,4);assert.equal(waits,1);
  files=0;
  await assert.rejects(()=>verifyPinnedRepoSource(read,sha,{expectedFingerprints,attempts:1,pause:async()=>{}}),/private_repo_fingerprint_commit_mismatch/);
+});
+
+test('mobile asset propagation is bounded and still requires the exact source bytes',async()=>{
+ const token='r'.repeat(40),expectedCss='exact source',html='function applySearchFilter() function paintPopup(force=false) lastLiveInteractionAt <link rel="stylesheet" href="/hud-mobile.css">';
+ let reads=0;const delays=[];
+ const send=async(url,opts)=>opts.headers.Authorization?new Response(url.endsWith('/')?html:++reads>=3?expectedCss:'old source'):new Response('',{status:401});
+ assert.equal((await verifyMobileHud({token,expectedCss,send,wait:async ms=>delays.push(ms)})).css_matches_source,true);
+ assert.deepEqual(delays,[3000,6000]);
+ let stale=0;
+ await assert.rejects(()=>verifyMobileHud({token,expectedCss,send:async(url,opts)=>opts.headers.Authorization?(stale++,new Response('old')):new Response('',{status:401}),wait:async()=>{}}),/deployed_mobile_css_differs_from_source/);
+ assert.equal(stale,5);
 });
