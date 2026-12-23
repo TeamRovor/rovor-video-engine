@@ -32,7 +32,7 @@ async function login(s,token=O){
 }
 test('owner login uses signed expiring HttpOnly cookie; viewer session has no owner authority',async()=>{
  const s=setup(),owner=await login(s);
- assert.equal(owner.parts.length,2);assert(!owner.cookie.includes(O));assert(!owner.cookie.includes(W));
+ assert.equal(owner.parts.length,3);assert.match(owner.parts[2],/^__Host-rovor_chat=; Path=\/; Max-Age=0; Secure; HttpOnly; SameSite=Strict$/);assert(!owner.cookie.includes(O));assert(!owner.cookie.includes(W));
  assert.match(owner.parts[1],/Path=\/api\/hud\/; Max-Age=86400; Secure; HttpOnly; SameSite=Strict/);
  assert.equal((await (await handle(s.req('/api/hud/owner/session',{cookie:owner.cookie}),s.env,now)).json()).owner_authenticated,true);
  assert.equal((await (await handle(s.req('/api/hud/owner/session',{cookie:owner.cookie}),s.env,now+86400001)).json()).owner_authenticated,false);

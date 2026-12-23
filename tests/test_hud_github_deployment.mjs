@@ -295,7 +295,7 @@ test('deployment readback validates the exact Ask ROVOR release even while Mac t
   const report={source:'cloud_hud_telemetry',connection:'stale',received_at:'2026-10-28T00:38:25.840Z',
     snapshot:{snapshot_at:'2026-10-28T00:38:25.577Z',
       connections:Array.from({length:9},(_,i)=>({provider:String(i),connection_count:1}))}};
-  function createSend({publicChat=false,oldChat=false,oldBackend=false,publicCatalog=false,nativeOwnerGate=false,denialBody={error:'owner_access_required'},publicIdeas=false,oldIdeas=false,publicRepo=false,oldRepo=false}={}){
+  function createSend({publicChat=false,oldChat=false,oldBackend=false,publicCatalog=false,nativeBrowserGate=false,denialBody={error:'signed_in_browser_required'},publicIdeas=false,oldIdeas=false,publicRepo=false,oldRepo=false}={}){
     return async(url,opts)=>{
       const resource=new URL(url).pathname;
       const authenticated=opts.headers.Authorization==='Bearer '+token;
@@ -310,7 +310,7 @@ test('deployment readback validates the exact Ask ROVOR release even while Mac t
       if(resource==='/')return new Response('<html><body>ROVOR_START_OMNIROUTE<script src="/hud-quota.js"></script></body></html>');
       if(resource==='/hud-quota.js')return new Response(actualNineMeterAsset);
       if(resource==='/hud-chat.js')return new Response(oldChat?'old-release':currentChat);
-      if(resource==='/api/hud/chat/models'&&nativeOwnerGate)return Response.json(denialBody,{status:403});
+      if(resource==='/api/hud/chat/models'&&nativeBrowserGate)return Response.json(denialBody,{status:403});
       if(resource==='/api/hud/chat/models')return oldBackend?Response.json({error:'not_found'},{status:404}):Response.json({source:'omniroute_outbound_bridge',online:false,models:[]});
       if(resource==='/api/chat/groq/status')return Response.json({source:'cloud_direct_groq',
         mac_required:false,credentials_present:true,ready:false,
@@ -346,11 +346,11 @@ test('deployment readback validates the exact Ask ROVOR release even while Mac t
   assert.equal(result.chat_model_endpoint_verified,true);
   assert.equal(result.chat_catalog_readback_verified,true);
   const nativeInput={...input,origin:'https://rovor-hud-telemetry.rovordigital.workers.dev'};
-  const gated=await verifyGithubHud({...nativeInput,send:createSend({nativeOwnerGate:true})});
-  assert.equal(gated.chat_owner_gate_verified,true);
+  const gated=await verifyGithubHud({...nativeInput,send:createSend({nativeBrowserGate:true})});
+  assert.equal(gated.chat_browser_gate_verified,true);
   assert.equal(gated.chat_catalog_readback_verified,false);
-  await assert.rejects(()=>verifyGithubHud({...nativeInput,send:createSend({nativeOwnerGate:true,denialBody:{error:'owner_access_required',models:['leaked']}})}),/private_chat_model_endpoint_invalid/);
-  await assert.rejects(()=>verifyGithubHud({...input,send:createSend({nativeOwnerGate:true})}),/private_chat_model_endpoint_unavailable/);
+  await assert.rejects(()=>verifyGithubHud({...nativeInput,send:createSend({nativeBrowserGate:true,denialBody:{error:'signed_in_browser_required',models:['leaked']}})}),/private_chat_model_endpoint_invalid/);
+  await assert.rejects(()=>verifyGithubHud({...input,send:createSend({nativeBrowserGate:true})}),/private_chat_model_endpoint_unavailable/);
   assert.equal(result.mac_telemetry_verified,false);
   assert.equal(result.successive_reports_verified,false);
   assert.equal(result.telemetry_connection,'stale');

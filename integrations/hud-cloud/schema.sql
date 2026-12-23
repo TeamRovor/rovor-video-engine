@@ -576,6 +576,11 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_jobs (
  request_id TEXT,error TEXT,finished_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS hud_hosted_chat_queue ON hud_hosted_chat_jobs(state,created_at);
+-- Browser-specific secret digest; never a reader key, raw cookie, or prompt.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_access (
+ job_id TEXT PRIMARY KEY, session_sha256 TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_holds (
  connection_id TEXT PRIMARY KEY,route TEXT NOT NULL,provider TEXT NOT NULL,cooldown_until INTEGER NOT NULL
 );

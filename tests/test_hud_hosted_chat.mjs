@@ -10,24 +10,48 @@ import {control} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.parse('2026-12-23T08:40Z'),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',reader='r'.repeat(48),writer='w'.repeat(48),owner='o'.repeat(48),model='google/gemma-4-31b-it:free',conn='fixture-or',mask='12345678****abcd',key='k'.repeat(48),keyID='fixture-id';
+const session='e'.repeat(64);
 const marker=createHash('sha256').update(mask).digest('hex');
 const route={route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,connection_id:conn,connection_key_marker_sha256:marker},proof={...route,observed_at:NOW,catalog_listed:true};
 const prompt={model:BOOTSTRAP_ROUTE,context:false,messages:[{role:'user',content:'Public example question.'}],confirm_send:HOSTED_CHAT_CONSENT};
 const price=async()=>Response.json({data:{id:model,endpoints:[{model_id:model,provider_name:'Google AI Studio',tag:'google-ai-studio',status:0,pricing:{prompt:'0',completion:'0',discount:0}}]}});
 function setup(){const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:{changes:stmt.run(...args).changes}})};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await s.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};return {sqlite,DB,env:{DB,HUD_READER_TOKEN:reader,HUD_WRITER_TOKEN:writer,HUD_OWNER_TOKEN:owner}};}
 async function enrolled(){const f=setup();assert.equal((await prepareBootstrap(f.env,proof,NOW,price)).status,200);assert.equal((await activateBootstrap(f.env,{...proof,key_id:keyID,restricted_key_verified:true},NOW)).status,200);await control(f.DB,true,null,NOW);return f;}
-async function ownerCookie(f){const r=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:owner})}),f.env,NOW);assert.equal(r.status,204);return r.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');}
-test('explicit owner presence only wakes the registered worker; old Mac relay cannot claim native chat',async()=>{
- const f=await enrolled(),cookie=await ownerCookie(f),path='/api/hud/chat/';
- const req=(suffix,method='GET',headers={},b={})=>handle(new Request(origin+path+suffix,{method,headers,...(method==='POST'?{body:JSON.stringify(b)}:{})}),f.env,NOW);
+async function loginCookie(f,token=reader,now=NOW){
+ const r=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token})}),f.env,now);
+ assert.equal(r.status,204);
+ return r.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+}
+function browserReq(f,suffix,method='GET',headers={},b={},now=NOW){
+ return handle(new Request(origin+'/api/hud/chat/'+suffix,{method,headers,...(method==='POST'?{body:JSON.stringify(b)}:{})}),f.env,now);
+}
+async function connectBrowser(f,readerCookie,now=NOW){
+ const ready=await browserReq(f,'ready','POST',{Cookie:readerCookie,Origin:origin,'Sec-Fetch-Site':'same-origin'},{},now);
+ assert.equal(ready.status,200);
+ const issued=ready.headers.getSetCookie();assert.equal(issued.length,1);
+ assert.match(issued[0],/^__Host-rovor_chat=v1\.[0-9]{13}\.[a-f0-9-]{36}\.[a-f0-9]{64}; Path=\/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict$/);
+ return readerCookie+'; '+issued[0].split(';')[0];
+}
+test('existing reader login enables explicit native chat, not general API or owner controls',async()=>{
+ const f=await enrolled(),login=await loginCookie(f),req=(...a)=>browserReq(f,...a);
  assert.equal((await req('models')).status,401);
  assert.equal((await req('models','GET',{Authorization:'Bearer '+reader})).status,403);
- assert.equal((await req('ready','POST',{Cookie:cookie,Origin:'https://example.invalid'})).status,403);
- assert.equal((await req('ready','POST',{Cookie:cookie,Origin:origin})).status,200);
+ assert.equal((await req('ready','POST',{Authorization:'Bearer '+reader,Origin:origin})).status,403);
+ assert.equal((await req('ready','POST',{Cookie:login,Origin:'https://example.invalid'})).status,403);
+ assert.equal((await req('ready','POST',{Cookie:login,Origin:origin,'Sec-Fetch-Site':'cross-site'})).status,403);
+ assert.equal((await req('models','GET',{Cookie:login})).status,403);
+ assert.equal(await hostedChatDemand(f.DB,NOW),false);
+ const cookie=await connectBrowser(f,login),second=await connectBrowser(f,login);
+ assert.notEqual(cookie,second);assert(!cookie.includes('rovor_hud_owner'));
+ const repeat=await req('ready','POST',{Cookie:cookie,Origin:origin});assert.equal(repeat.status,200);assert.equal(repeat.headers.getSetCookie().length,0);
  assert(await hostedChatDemand(f.DB,NOW));assert.equal((await hostedChatCatalog(f.DB,NOW)).online,false);
  assert.equal((await req('claim','POST',{Authorization:'Bearer '+writer})).status,409);
  assert.equal((await req('bridge','POST',{Authorization:'Bearer '+writer},{models:[BOOTSTRAP_ROUTE]})).status,409);
  const anon=await handle(new Request(origin+'/api/hud/hosted-worker/chat-claim',{method:'POST',body:'{}'}),f.env,NOW);assert.equal(anon.status,401);
+ for(const path of ['/api/hud/owner/documents','/api/hud/owner/canonical-assignments']){
+  assert.equal((await handle(new Request(origin+path,{headers:{Cookie:cookie}}),f.env,NOW)).status,403);
+ }
+ assert.equal((await handle(new Request(origin+'/api/hud/workforce/control',{method:'POST',headers:{Cookie:cookie,Origin:origin},body:'{}'}),f.env,NOW)).status,401);
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_chat_jobs').get().n,0);
  const rows=await verifiedHostedChatRoutes(f.env,[proof],NOW);
  assert.equal((await publishHostedChat(f.DB,rows,NOW)).body.count,1);
@@ -35,17 +59,39 @@ test('explicit owner presence only wakes the registered worker; old Mac relay ca
  for(const unsafe of [{...prompt,confirm_send:undefined},{...prompt,context:true},{...prompt,repo_file:'coordination/TASK-INTAKE.md'},{...prompt,messages:[{role:'user',content:'gsk_'+'a'.repeat(32)}]}]){
   assert.equal((await req('submit','POST',{Cookie:cookie,Origin:origin},unsafe)).status,400);
  }
+ assert.equal((await req('submit','POST',{Cookie:login,Origin:origin},prompt)).status,403);
  const added=await req('submit','POST',{Cookie:cookie,Origin:origin},prompt);assert.equal(added.status,202);
  const id=(await added.json()).job_id;
  assert.equal((await req('status/'+id,'GET',{Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await req('status/'+id,'GET',{Cookie:second})).status,404);
+ assert.equal((await req('cancel/'+id,'POST',{Cookie:second,Origin:origin})).status,404);
+ assert.equal((await req('status/'+id,'GET',{Cookie:cookie+'; '+second.split('; ').at(-1)})).status,403);
+ assert.equal((await req('status/'+id,'GET',{Cookie:cookie.replace(/.$/,x=>x==='a'?'b':'a')})).status,403);
+ assert.equal((await req('status/'+id,'GET',{Cookie:cookie,'Sec-Fetch-Site':'cross-site'})).status,403);
+ assert.equal((await req('status/'+id,'GET',{Cookie:cookie}, {},NOW+7*86400000)).status,403);
+ assert.equal((await req('status/'+id,'GET',{Cookie:cookie})).status,200);
+ const bound=f.sqlite.prepare('SELECT session_sha256 FROM hud_hosted_chat_access WHERE job_id=?').get(id);
+ assert.match(bound.session_sha256,/^[a-f0-9]{64}$/);assert(!cookie.includes(bound.session_sha256));
  assert.equal((await req('cancel/'+id,'POST',{Cookie:cookie,Origin:origin})).status,200);
- assert.equal((await statusHostedChat(f.DB,id,NOW)).body.error,'user_cancelled');
+ assert.equal((await (await req('status/'+id,'GET',{Cookie:cookie})).json()).error,'user_cancelled');
  assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ assert.equal((await req('status/'+id,'GET',{Cookie:cookie},{},NOW+600001)).status,404);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_access').get().n,0);
+});
+test('same-login browsers cannot read each other’s completed replies, including an owner browser',async()=>{
+ const f=await enrolled(),viewer=await connectBrowser(f,await loginCookie(f)),another=await connectBrowser(f,await loginCookie(f)),admin=await connectBrowser(f,await loginCookie(f,owner));
+ const routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);await publishHostedChat(f.DB,routes,NOW);
+ const accepted=await browserReq(f,'submit','POST',{Cookie:viewer,Origin:origin},prompt);assert.equal(accepted.status,202);
+ const id=(await accepted.json()).job_id,j=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+ const lease={job_id:j.id,lease_token:j.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease,routes,NOW)).body.authorized,true);
+ assert.equal((await finishHostedChat(f.DB,{...lease,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'fixture-private-chat',output:'Exact fixture reply'},NOW)).status,200);
+ for(const cookie of [another,admin]){const other=await browserReq(f,'status/'+id,'GET',{Cookie:cookie});assert.equal(other.status,404);assert.deepEqual(await other.json(),{error:'job_not_found'});}
+ const mine=await browserReq(f,'status/'+id,'GET',{Cookie:viewer});assert.equal(mine.status,200);assert.equal((await mine.json()).output,'Exact fixture reply');
 });
 test('one exact lease and receipt, no extractable prompt after success, no STOP resurrection',async()=>{
  const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
  await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
- const a=await enqueueHostedChat(f.DB,prompt,NOW),id=a.body.job_id;assert.equal(a.status,202);
+ const a=await enqueueHostedChat(f.DB,prompt,NOW,session),id=a.body.job_id;assert.equal(a.status,202);
  assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
  const j=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(j.id,id);
  assert.equal((await claimHostedChat(f.DB,routes,NOW)).body.job,null);
@@ -55,21 +101,21 @@ test('one exact lease and receipt, no extractable prompt after success, no STOP 
  for(const v of [{...receipt,tokens_input:0},{...receipt,cost_usd:0.01},{...receipt,actual_model:'wrong'},{...receipt,provider:'groq'}])assert.equal((await finishHostedChat(f.DB,v,NOW)).status,400);
  assert.equal((await finishHostedChat(f.DB,receipt,NOW)).body.accepted,true);
  assert.equal((await finishHostedChat(f.DB,receipt,NOW)).status,409);
- const out=(await statusHostedChat(f.DB,id,NOW)).body;assert.equal(out.model_attribution,'exact_hosted_receipt');assert.equal(out.actual_model,model);assert.equal(out.tokens_input,7);assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ const out=(await statusHostedChat(f.DB,id,NOW,session)).body;assert.equal(out.model_attribution,'exact_hosted_receipt');assert.equal(out.actual_model,model);assert.equal(out.tokens_input,7);assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
  await publishHostedChat(f.DB,routes,NOW);
- const a2=await enqueueHostedChat(f.DB,prompt,NOW);assert.equal(a2.status,202);
+ const a2=await enqueueHostedChat(f.DB,prompt,NOW,session);assert.equal(a2.status,202);
  const j2=(await claimHostedChat(f.DB,routes,NOW)).body.job;
  await control(f.DB,false,null,NOW+1);await control(f.DB,true,null,NOW+2);
  assert.equal((await authorizeHostedChat(f.DB,{job_id:j2.id,lease_token:j2.lease_token},routes,NOW+2)).status,409);
- assert.equal((await statusHostedChat(f.DB,j2.id,NOW+2)).body.error,'workforce_stopped');
+ assert.equal((await statusHostedChat(f.DB,j2.id,NOW+2,session)).body.error,'workforce_stopped');
 });
 test('definitive chat rate limit durably blocks that account for employee and chat dispatch, with no replay',async()=>{
  const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
  await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
- const a=await enqueueHostedChat(f.DB,prompt,NOW),j=(await claimHostedChat(f.DB,routes,NOW)).body.job,b={job_id:j.id,lease_token:j.lease_token};
+ const a=await enqueueHostedChat(f.DB,prompt,NOW,session),j=(await claimHostedChat(f.DB,routes,NOW)).body.job,b={job_id:j.id,lease_token:j.lease_token};
  assert.equal((await authorizeHostedChat(f.DB,b,routes,NOW)).body.authorized,true);
  assert.equal((await finishHostedChat(f.DB,{...b,state:'failed',error:'chat_rate_limited',http_status:429},NOW)).body.accepted,true);
- assert.equal((await statusHostedChat(f.DB,a.body.job_id,NOW)).body.error,'chat_rate_limited');
+ assert.equal((await statusHostedChat(f.DB,a.body.job_id,NOW,session)).body.error,'chat_rate_limited');
  assert.deepEqual(await verifiedHostedChatRoutes(f.env,[proof],NOW),[]);
  assert.deepEqual((await policyResponse(f.env,NOW)).body.blocked_connections,[conn]);
  assert.equal((await claimHosted(f.env,{proofs:[proof]},NOW)).body.job,null);
@@ -107,14 +153,14 @@ test('actual Railway loop with SQLite: owner opens chat then explicitly sends; e
  };
  const worker=createWorker(cfg,{send,clock:()=>now});assert.equal((await worker.runOnce()).state,'idle_no_demand');
  await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);
- assert.equal((await hostedChatCatalog(f.DB,now)).online,true);const a=await enqueueHostedChat(f.DB,prompt,now);assert.equal(a.status,202);
+ assert.equal((await hostedChatCatalog(f.DB,now)).online,true);const a=await enqueueHostedChat(f.DB,prompt,now,session);assert.equal(a.status,202);
  assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);
- assert.equal((await statusHostedChat(f.DB,a.body.job_id,now)).body.output,'Fixture response');
+ assert.equal((await statusHostedChat(f.DB,a.body.job_id,now,session)).body.output,'Fixture response');
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
 
 test('native owner can preview and queue exactly one reviewed public canonical assignment, never raw prompts or replay',async()=>{
- const f=await enrolled(),cookie=await ownerCookie(f),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
+ const f=await enrolled(),cookie=await loginCookie(f,owner),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
  f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,NOW-1000,NOW+86400000);
  f.sqlite.prepare('INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(NOW);
  const packet=(id,employee='Hank',revision='v2',approved_for_cloud=false,data_class='public_repository')=>({
