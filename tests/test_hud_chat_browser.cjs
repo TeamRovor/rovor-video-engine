@@ -17,7 +17,7 @@ const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad lands
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
-const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
+const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
 let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true;
@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -167,6 +167,15 @@ async function main(){
       const jobs=[job].filter(x=>match(x.title)||match(x.employee)||match(x.id));
       const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
       return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
+    }
+    if(route==='/api/hud/projects/documents'){
+      const q=new URL(req.url,'http://127.0.0.1').searchParams;let id=q.get('id'),revision=Number(q.get('revision')),b=null;
+      if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();b=JSON.parse(raw);id=b.project_id;revision=b.project_revision;}
+      if(fixtureProjects.get(id)?.[0]?.revision!==revision)return respond(res,{error:'project_revision_conflict'},409);
+      const links=fixtureDocLinks.get(id)||new Map();
+      if(b){const doc=fixtureOwnerDocs.get(b.document_id);if(b.action==='link'){assert.equal(doc?.sha256,b.sha256);links.set(doc.id,doc.sha256);}else if(b.action==='unlink'){assert.equal(links.get(b.document_id),b.sha256);links.delete(b.document_id);}else throw Error('unexpected document link action');fixtureDocLinks.set(id,links);}
+      const items=[...links].filter(([key,sha])=>fixtureOwnerDocs.get(key)?.sha256===sha).map(([key])=>{const {original,...x}=fixtureOwnerDocs.get(key);return {...x,linked_at:Date.now()};});
+      return respond(res,{source:'private_d1_project_documents',project_id:id,project_revision:revision,items});
     }
     if(route==='/api/hud/projects/reports'){
       const q=new URL(req.url,'http://127.0.0.1').searchParams;
@@ -923,6 +932,20 @@ async function main(){
     await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
     assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
+    if(width===320){
+      const original=Buffer.from('Private attachment fixture'),id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaab',sha256=createHash('sha256').update(original).digest('hex');
+      fixtureOwnerDocs.set(id,{id,name:'Owner-attachment.txt',bytes:original.length,created_at:Date.now(),sha256,href:'/api/hud/owner/document/'+id+'/'+sha256,original});
+      await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-documents button")].some(b=>b.textContent==="Find private documents"&&!b.disabled)'),'project private references loaded');
+      await evaluate('[...document.querySelectorAll(".rw-project-documents button")].find(b=>b.textContent==="Find private documents").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Document to attach\']").options.length===2'),'owner document picker');
+      await evaluate('const s=document.querySelector("[aria-label=\'Document to attach\']");s.selectedIndex=1;s.dispatchEvent(new Event("change"));[...document.querySelectorAll(".rw-project-documents button")].find(b=>b.textContent==="Attach document").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-documents .rw-project-rows").textContent.includes("Owner-attachment.txt")'),'attached exact private file');
+      assert.equal(await evaluate('return document.querySelector(".rw-project-documents a").pathname'),'/api/hud/owner/document/'+id+'/'+sha256);
+      await evaluate('[...document.querySelectorAll(".rw-project-documents button")].find(b=>b.textContent==="Unlink document").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-documents .rw-project-rows").textContent.includes("No private documents attached")'),'explicit unlink confirmation');
+      assert.equal(fixtureOwnerDocs.get(id).original.toString(),original.toString());fixtureOwnerDocs.delete(id);
+    }
+
     await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="New knowledge entry").click();document.querySelector("[aria-label=\'Knowledge title\']").value="Fixture decision";document.querySelector("[aria-label=\'Knowledge note\']").value="Private fixture context <script>inert</script>";document.querySelector(".rw-project-knowledge form").requestSubmit();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("Fixture decision")'),'knowledge save confirmation');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-knowledge a")].some(a=>a.href.includes("/api/hud/projects/handoff?id=")&&a.hasAttribute("download"))'));

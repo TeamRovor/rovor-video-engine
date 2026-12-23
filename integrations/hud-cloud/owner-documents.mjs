@@ -59,3 +59,41 @@ export async function ownerDocumentFile(db,id,sha){
  return new Response(bytes,{headers:{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="'+r.name+'"',
   'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-ROVOR-Output-SHA256':sha}});
 }
+
+// Owner-only project attachments refer to an immutable document digest.
+// No contents or filenames are duplicated into the project ledger/handoff.
+const projectDocSource='private_d1_project_documents';
+const projectRevision=(db,id)=>db.prepare('SELECT MAX(revision) AS revision FROM hud_project_revisions WHERE id=?').bind(id);
+const projectDocs=(db,id)=>db.prepare(`SELECT d.id,d.name,d.bytes,d.sha256,d.created_at,l.linked_at FROM hud_project_document_links l
+ JOIN hud_owner_documents d ON d.id=l.document_id AND d.sha256=l.sha256 AND d.deleted_at IS NULL
+ WHERE l.project_id=? ORDER BY l.linked_at DESC,d.id LIMIT 12`).bind(id);
+export async function readProjectDocuments(db,id,revision){
+ if(!UUID.test(id)||!Number.isSafeInteger(revision)||revision<1||revision>10000)return ret(400,{error:'invalid_project_query'});
+ const [p,d]=await db.batch([projectRevision(db,id),projectDocs(db,id)]);
+ if(p.results?.[0]?.revision!==revision)return ret(409,{error:'project_revision_conflict'});
+ return ret(200,{source:projectDocSource,project_id:id,project_revision:revision,items:d.results.map(r=>({...item(r),linked_at:r.linked_at}))});
+}
+export async function changeProjectDocument(db,b,now){
+ if(!keys(b,'action,document_id,project_id,project_revision,sha256')||!['link','unlink'].includes(b.action)||
+    typeof b.project_id!=='string'||!UUID.test(b.project_id)||typeof b.document_id!=='string'||!UUID.test(b.document_id)||typeof b.sha256!=='string'||!SHA.test(b.sha256)||!Number.isSafeInteger(b.project_revision)||b.project_revision<1||b.project_revision>10000)
+  return ret(400,{error:'invalid_project_document_link'});
+ if((await projectRevision(db,b.project_id).first())?.revision!==b.project_revision)return ret(409,{error:'project_revision_conflict'});
+ if(b.action==='link'){
+  const row=await db.prepare('SELECT * FROM hud_owner_documents WHERE id=? AND sha256=? AND deleted_at IS NULL').bind(b.document_id,b.sha256).first();
+  const bytes=decode(row?.content_b64);
+  if(!row||!NAME.test(row.name)||!bytes||bytes.length!==row.bytes||await digest(bytes)!==b.sha256)return ret(409,{error:'document_unavailable_or_changed'});
+  await db.prepare(`INSERT INTO hud_project_document_links(project_id,document_id,sha256,linked_at)
+   SELECT ?,?,?,? WHERE (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?
+   AND EXISTS(SELECT 1 FROM hud_owner_documents WHERE id=? AND sha256=? AND deleted_at IS NULL AND content_b64=?)
+   AND (SELECT COUNT(*) FROM hud_project_document_links l JOIN hud_owner_documents d ON d.id=l.document_id AND d.sha256=l.sha256 AND d.deleted_at IS NULL WHERE l.project_id=?)<12
+   ON CONFLICT DO NOTHING`).bind(b.project_id,b.document_id,b.sha256,now,b.project_id,b.project_revision,b.document_id,b.sha256,row.content_b64,b.project_id).run();
+ }else{
+  await db.prepare(`DELETE FROM hud_project_document_links WHERE project_id=? AND document_id=? AND sha256=?
+    AND (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?`).bind(b.project_id,b.document_id,b.sha256,b.project_id,b.project_revision).run();
+ }
+ const result=await readProjectDocuments(db,b.project_id,b.project_revision);
+ if(result.status!==200)return result;
+ const linked=result.body.items.find(x=>x.id===b.document_id);
+ if(b.action==='link'?linked?.sha256!==b.sha256:!!linked)return ret(409,{error:'document_link_conflict_or_capacity'});
+ return result;
+}
