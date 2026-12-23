@@ -231,6 +231,7 @@ test('sign-in preserves only allowlisted native workspace deep links with the sa
  assert.equal((await redirect('','#workspace=projects')).target,'/#workspace=projects');
  assert.equal((await redirect('?next=https://evil.invalid','#workspace=network&x=private')).target,'/');
  assert.equal((await redirect('?next=%2Fusage%3Fview%3Dcloud','#workspace=network')).target,'/usage?view=cloud');
+ assert.equal((await redirect('?next=%2Fworkforce-review.html','#workspace=network')).target,'/workforce-review.html');
  const failed=await redirect('','#workspace=ai',false);assert.equal(failed.target,null);assert.match(failed.status,/Sign-in failed/);
 });
 test('original HUD is served behind authentication with automatic same-origin telemetry', async () => {

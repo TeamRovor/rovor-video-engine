@@ -41,8 +41,9 @@ test('Gus review desk is private, anonymous deep links redirect to same-origin s
  const login=await handle(req('/login?next=%2Fworkforce-review.html'),env);
  const markup=await login.text();
  assert.equal(login.status,200);
- assert.match(markup,/get\('next'\)==='\/workforce-review\.html'/);
- assert.match(markup,/\?\'\/workforce-review\.html\':\'\/\'/);
+ assert.match(markup,/const allowed=\[[^\]]*'\/workforce-review\.html'/);
+ assert.match(markup,/location\.replace\(allowed\.includes\(next\)\?next:/);
+ assert.match(markup,/location\.replace\(allowed\.includes\(next\)\?next:'\/'\+workspace\)/);
 });
 
 test('Authenticated private reader cookie serves standalone review, with no injected chat code',async()=>{
