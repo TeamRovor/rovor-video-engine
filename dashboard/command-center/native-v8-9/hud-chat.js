@@ -650,7 +650,9 @@
       area.onchange=brief.oninput=()=>{resetEditPreview();editControls();};consent.onchange=editControls;
       async function resultCheck(){if(!editJob||editBusy||!dialog.open||displayed||brief.value.trim())return;
         try{const r=await rpc('edit-status/'+encodeURIComponent(editJob));if(r.id!==editJob||r.draft_only!==true)throw Error('receipt_mismatch');
-          if(r.draft_url&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/pull\/[1-9][0-9]*$/.test(r.draft_url)){draftLink.href=r.draft_url;draftLink.hidden=false;}
+          draftLink.hidden=true;
+          if(r.patch_state==='applied_in_main'&&/^[a-f0-9]{40}$/.test(r.applied_commit||'')){draftLink.href='https://github.com/TeamRovor/rovor-video-engine/commit/'+r.applied_commit;draftLink.textContent='Open applied change';draftLink.hidden=false;}
+          else if(r.draft_url&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/pull\/[1-9][0-9]*$/.test(r.draft_url)){draftLink.href=r.draft_url;draftLink.textContent='Open reviewed change';draftLink.hidden=false;}
           const next=r.cancelled_at?'STOP cancelled automatic editing for this assignment.':r.patch_state==='applied_in_main'?'The exact edit is already on the main branch. Live release is checked separately.':r.patch_state==='opened'?'A real change was committed to GitHub and is awaiting release review.':r.patch_state==='running'?'The reviewed change is being committed.':r.patch_state==='queued'?'The reviewed change is queued for the GitHub writer.':r.patch_state==='failed'||r.patch_state==='uncertain'?'GitHub did not confirm the change. Review its recorded result.':r.state==='queued'?'Assignment queued. Waiting for free cloud execution.':r.state==='running'?'An employee is working on the change through Railway.':r.state==='needs_review'?(r.review_state==='queued'||r.review_state==='running'?'Change produced; independent review is underway.':'Change produced. Check its review and release status.'):r.state==='failed'||r.state==='uncertain'?'The assignment did not complete. No change is claimed.':'Assignment recorded.';
           state.textContent=next;reviewLink.hidden=false;refreshEdit.hidden=false;
         }catch{state.textContent='Could not read the latest assignment from this browser. Check workforce review.';reviewLink.hidden=false;}
@@ -659,7 +661,11 @@
       refreshEdit.onclick=resultCheck;
       editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;resetEditPreview();brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
         try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
-          area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string')area.append(el('option',{value:option.id,textContent:option.label}));
+          area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));const groups=new Map();for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string'){
+            const [prefix,...rest]=option.label.split(' · '),label=rest.length?rest.join(' · '):prefix,group=rest.length?prefix:'Mobile layout';
+            if(!groups.has(group)){const node=el('optgroup',{label:group});groups.set(group,node);area.append(node);}
+            groups.get(group).append(el('option',{value:option.id,textContent:label}));
+          }
           area.disabled=false;state.textContent='Choose the affected area and describe the improvement.';
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
         if(dialog.open){if(editJob)await resultCheck();editTimer=setInterval(resultCheck,10000);}

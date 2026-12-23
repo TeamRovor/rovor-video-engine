@@ -27,7 +27,7 @@ function setup(p=proposal){
  return {env,sqlite,body:{job_id:job,output_sha256:hash}};
 }
 function enable(s){s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');}
-function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeWrite=false,stopOnBranch=false,failPr=false,source=original,expectedSource='.x { color: white; }'}={}){
+function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeWrite=false,stopOnBranch=false,failPr=false,source=original,expectedSource='.x { color: white; }',sourcePath=path}={}){
  let branch=null,mainReads=0;
  const moved=stale||rebase||divergent||shiftBeforeWrite;
  return async(url,init)=>{
@@ -46,18 +46,18 @@ function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeW
   return Response.json({object:{sha:shiftBeforeWrite&&mainReads>1?movedAgain:moved?ahead:base}});
  }
  if(route==='/git/commits/'+base)return Response.json({sha:base,tree:{sha:tree}});
- if(route==='/git/trees/'+tree+'?recursive=1')return Response.json({sha:tree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:blob}]});
+ if(route==='/git/trees/'+tree+'?recursive=1')return Response.json({sha:tree,truncated:false,tree:[{path:sourcePath,mode:'100644',type:'blob',sha:blob}]});
  if(route==='/compare/'+base+'...'+ahead+'?per_page=1')return Response.json({
   status:'ahead',base_commit:{sha:base},merge_base_commit:{sha:divergent?changedBlob:base}
  });
  if(route==='/git/commits/'+ahead)return Response.json({sha:ahead,tree:{sha:aheadTree}});
  if(route==='/git/trees/'+aheadTree+'?recursive=1')return Response.json({
-  sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:stale?changedBlob:blob}]
+  sha:aheadTree,truncated:false,tree:[{path:sourcePath,mode:'100644',type:'blob',sha:stale?changedBlob:blob}]
  });
  if(route==='/git/blobs/'+blob)return Response.json({sha:blob,encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')});
  if(route==='/git/trees'){
   assert.deepEqual(JSON.parse(init.body),{base_tree:moved?aheadTree:tree,
-   tree:[{path,mode:'100644',type:'blob',content:expectedSource}]});
+   tree:[{path:sourcePath,mode:'100644',type:'blob',content:expectedSource}]});
   return Response.json({sha:newTree},{status:201});
  }
  if(route==='/git/commits'){
@@ -485,4 +485,38 @@ test('exact independently applied main source closes source backlog without a fa
  assert.equal(workforce.items.find(j=>j.id===id).applied_commit,ahead);
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
+});
+
+test('native workspace edit scope previews only explicit public rules and preserves the full large stylesheet',async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css';
+ const source=readFileSync(new URL('../'+nativePath,import.meta.url),'utf8');
+ const before=source.split('\n').find(x=>x.startsWith('body.rw-active #rvc[data-workspace=true] .rvc-msg{'));
+ const after=before.replace('font-size:15px','font-size:16px'),s=setup(),calls=[];
+ const send=upstream(s,calls,{source,expectedSource:source.replace(before,after),sourcePath:nativePath});
+ enable(s);
+ assert(!hudChatEditOptions(s.env).areas.some(x=>x.id==='chat_messages'));
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path,nativePath]);
+ const nativeAreas=hudChatEditOptions(s.env).areas.filter(x=>x.label.includes(' · '));
+ assert.equal(nativeAreas.length,10);
+ for(const a of nativeAreas){let p=await previewHudChatEdit(s.env,{area:a.id},NOW,send);assert.equal(p.status,200,a.id);assert.equal(p.body.path,nativePath);assert.equal(p.body.end_line,p.body.start_line);}
+ const scope=(await previewHudChatEdit(s.env,{area:'chat_messages'},NOW,send)).body;
+ assert.equal(scope.snippet,before);
+ const change={path:nativePath,blob_sha:blob,before,after};
+ assert(safeChatCssChange(change));
+ for(const bad of [after.replace('font-size:16px','font-size:16px;display:none'),after.replace('font-size:16px','font-size:url(https://evil.invalid)'),after.replace('line-height:1.65','line-height:1.8'),after.replace('.rvc-msg{','.rvc-msg, #secret{'),after+'x'])assert(!safeChatCssChange({...change,after:bad}));
+ assert.throws(()=>replaceExact(source,before,after),'ordinary files remain bounded to 16 KiB');
+ assert.equal(replaceExact(source,before,after,nativePath),source.replace(before,after));
+ const body={area:'chat_messages',base_commit:scope.base_commit,blob_sha:scope.blob_sha,snippet_sha256:scope.snippet_sha256,brief:'Increase conversation text size for readability.',confirm:'authorize_public_hud_css_draft'};
+ const id=(await queueHudChatEdit(s.env,body,NOW,send,'a'.repeat(64))).body.job_id;
+ assert(id);
+ const out=JSON.stringify({...proposal,change}),hash=digest(out),verdict='ACCEPT\nThe larger conversation text is readable.',whash=digest(verdict),db=s.sqlite;
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',actual_model='model',output=?,output_sha256=? WHERE id=?").run(out,hash,id);
+ const r=await prepareWalterReview(s.env,id,out,hash,NOW);assert.equal((await r.run()).meta.changes,1);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ usage.run(id,hash,NOW,'native-mike');usage.run('wr-'+id,whash,NOW,'native-walter');
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
+ const opened=await githubPatchTick(s.env,NOW,send);assert.equal(opened.state,'opened');
+ assert.equal(calls.filter(c=>c.method==='POST'&&c.url.endsWith('/pulls')).length,1);
+ assert(!calls.some(c=>/merge|deploy/.test(c.url)));
 });
