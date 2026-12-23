@@ -750,8 +750,9 @@ async function refresh(clearNotice=true){
    const live=observed&&h.contact_fresh===true&&now-h.last_contact_at<=120000;
    nativeClock.textContent=live?(data.enabled?'RAILWAY ONLINE':'RAILWAY ONLINE · STOP'):observed?'CONTACT STALE':'WAITING FOR HOST';
    nativeDetail.textContent=observed?'Private policy contact '+formatTime(h.last_contact_at)+(live?' · worker polling':' · not current'):'No authenticated hosted contact recorded';
-   if(h?.route==='openrouter/google/gemma-4-31b-it:free'&&Number.isSafeInteger(h.last_route_verified_at)&&h.last_route_verified_at>0&&h.last_route_verified_at<=now)
-    nativeDetail.textContent+=' · free route proof '+formatTime(h.last_route_verified_at)+(h.route_proof_fresh===true&&now-h.last_route_verified_at<=300000?'':' (refreshes when work resumes)');
+   const cf=h?.route==='cloudflare-ai/@cf/zai-org/glm-4.7-flash',or=h?.route==='openrouter/google/gemma-4-31b-it:free';
+   if((cf||or)&&Number.isSafeInteger(h.last_route_verified_at)&&h.last_route_verified_at>0&&h.last_route_verified_at<=now)
+    nativeDetail.textContent+=' · '+(cf?'Cloudflare':'OpenRouter')+' free route proof '+formatTime(h.last_route_verified_at)+(h.route_proof_fresh===true&&now-h.last_route_verified_at<=(cf?90000:300000)?'':' (refreshes when work resumes)');
    nativeDetail.textContent+=' · contact is not inference';
   }
   standing.textContent=data.recurring_execution_authorized===true?'ARMED':'NOT ARMED';

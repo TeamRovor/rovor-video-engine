@@ -3,6 +3,7 @@
 // No model calls, task submissions, STOP changes or review decisions.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {workforceTimeline,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
@@ -110,11 +111,13 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  let contactAt=null,routeAt=null,contactFresh=false,routeFresh=false;
  if(transport==='hosted_omniroute'&&h!==null&&h!==undefined){
   const validAt=t=>t===null||(Number.isSafeInteger(t)&&t>0&&t<=admission.observed_at);
+  const allowedRoute=h.route==='openrouter/google/gemma-4-31b-it:free'||h.route===CF_ROUTE;
+  const routeFreshMs=h.route===CF_ROUTE?CF_FRESH_MS:300000;
   if(h.source!=='authenticated_private_hosted_policy'||h.inference_proven!==false||
     !validAt(h.last_contact_at)||!validAt(h.last_route_verified_at)||
     h.contact_fresh!==(h.last_contact_at!==null&&admission.observed_at-h.last_contact_at<=120000)||
-    h.route_proof_fresh!==(h.last_route_verified_at!==null&&admission.observed_at-h.last_route_verified_at<=300000)||
-    h.route!==(h.last_route_verified_at===null?null:'openrouter/google/gemma-4-31b-it:free'))
+    h.route_proof_fresh!==(h.last_route_verified_at!==null&&admission.observed_at-h.last_route_verified_at<=routeFreshMs)||
+    (h.last_route_verified_at===null?h.route!==null:!allowedRoute))
     throw Error('hosted_contact_readback_invalid');
   contactAt=h.last_contact_at;routeAt=h.last_route_verified_at;
   contactFresh=h.contact_fresh;routeFresh=h.route_proof_fresh;
