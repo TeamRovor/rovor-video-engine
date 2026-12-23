@@ -293,11 +293,14 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const headerState=headerJob&&['queued','running','needs_review','failed','uncertain'].includes(headerJob.state)?headerJob.state:null;
  const headerReceipt=timeline&&headerJob?verifiedHostedWorkforceReceipt(headerJob,admission.observed_at):null;
  const headerPatch=verifyArtifact&&headerReceipt?await inspectScopedHeaderArtifact(headerJob,request):null;
+ const headerIndependentlyRepaired=!!headerReceipt&&headerJob?.superseded_reason==='independent_header_repair'&&
+  /^[a-f0-9]{40}$/.test(headerJob.superseded_commit||'')&&Number.isSafeInteger(headerJob.superseded_at)&&
+  headerJob.superseded_at>=headerJob.finished_at&&headerJob.superseded_at<=admission.observed_at;
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
   writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
-  scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,
+  scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,scoped_mobile_header_independently_repaired:headerIndependentlyRepaired,
   model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,

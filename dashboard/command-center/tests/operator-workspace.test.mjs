@@ -158,3 +158,11 @@ test('hosted employee output counts require actual matching receipts and separat
  assert.equal(t.rows.find(x=>x.id==='gc-wrong').verifiedHosted,false);
  assert.deepEqual(workforceTimeline(timelineDoc([]),now).hostedOutputs,{count:0,applied:0,visibleJobs:0});
 });
+
+test('independent source repair never counts a nonconforming model output as applied',()=>{
+ const result={...draftJob,provider:'groq',transport:'hosted_omniroute',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b',superseded_commit:'a'.repeat(40),superseded_at:now-300,superseded_reason:'independent_header_repair'};
+ const view=workforceTimeline(timelineDoc([result]),now);
+ assert.deepEqual(view.hostedOutputs,{count:1,applied:0,visibleJobs:1});
+ assert.equal(view.rows[0].label,'Independent fix · model output not applied');
+ assert.equal(workforceTimeline(timelineDoc([{...result,superseded_at:now-1200}]),now).rows[0].label,'Needs your decision');
+});

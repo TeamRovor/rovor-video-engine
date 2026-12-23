@@ -599,6 +599,45 @@ test('actual standing header output already applied on main clears backlog only 
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
 
+test('nonconforming standing header output is superseded only after independent exact source repair',async()=>{
+ const s=setup(),source=mobileCssWithHistoricalHeaderDefect()
+  .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}'),calls=[];
+ enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const id=(await maintainMobileDraft(s.env,NOW,upstream(s,[],{source}))).body.job_id;
+ const before='padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;',
+  after='padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 11px max(16px,env(safe-area-inset-left,0px))!important;';
+ const snippet=s.sqlite.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(id).snippet;
+ const raw='```json\n'+JSON.stringify({proposal:'not a valid exact before/after edit'})+'\n```',hash=digest(raw);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(raw,hash,id);
+ s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','model','model',4,5,?,?,0)").run(id,hash,NOW,'standing-header-recovery');
+ let unrelated=true;
+ const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/git/trees/'+aheadTree+'?recursive=1')return Response.json({sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:changedBlob}]});
+  if(route==='/git/blobs/'+changedBlob){const text=source.replace(before,after)+(unrelated?'/* unrelated */':'');return Response.json({sha:changedBlob,encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')});}
+  return upstream(s,calls,{source,rebase:true})(url,init);
+ };
+ await maintainStandingHeaderApplied(s.env,NOW,send);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_github_patch_superseded_sources').get().n,0,'unrelated changes cannot supersede');
+ unrelated=false;s.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ await maintainStandingHeaderApplied(s.env,NOW,send);assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_github_patch_superseded_sources').get().n,0,'STOP preserved');
+ s.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await maintainStandingHeaderApplied(s.env,NOW,send);await maintainStandingHeaderApplied(s.env,NOW,send);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_github_patch_applied_sources').get().n,0,'no model-applied claim');
+ const receipt=s.sqlite.prepare('SELECT * FROM hud_github_patch_superseded_sources WHERE job_id=?').get(id);
+ assert.equal(receipt.reason,'independent_header_repair');
+ assert.equal(s.sqlite.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output,raw,'preserve immutable output');
+ assert.equal(receipt.commit_sha,ahead);assert.equal(receipt.output_sha256,hash);
+ assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).n,0);
+ const status=(await workforceStatus(s.env.DB,NOW,true)).body;
+ assert.equal(status.admission.pending_reviews,0);
+ assert.equal(status.items.find(j=>j.id===id).superseded_commit,ahead);
+ assert.equal(status.items.find(j=>j.id===id).applied_commit,null);
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
+ assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
+});
+
 test('native workspace edit scope previews only explicit public rules and preserves the full large stylesheet',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css';
  const source=readFileSync(new URL('../'+nativePath,import.meta.url),'utf8');
