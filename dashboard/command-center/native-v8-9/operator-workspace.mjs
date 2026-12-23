@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,showCount} from './mission-atlas.mjs';
+import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount} from './mission-atlas.mjs';
 import {mountLocalWavTool} from './studio-audio.mjs';
 import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountLocalVideoTool} from './studio-video.mjs';
@@ -571,7 +571,7 @@ export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.
  return matches;
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -732,11 +732,32 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  for(const [,m] of engMetrics)engineeringRows.append(m.root);
  engineering.append(engineeringRows,button(doc,'Open engineering tasks →',()=>openNative('tasks')));
  const network=views.get('network'),allowancePanel=group(doc,'ACCOUNT CAPACITY','Verified usage','Only recent and consistent provider-reported allowances. No estimates or blank gauges.'),
- allowanceRows=make(doc,'div','rw-measured-list'),allowanceMeta=make(doc,'p','rw-source','No current hosted allowance.'),
- accountSource=linked(doc,'OpenRouter account reading','https://rovor-private-hud.mm98z652cq.chatgpt.site','rw-button');
- let measuredSignature=null;
- accountSource.rel='noreferrer';allowancePanel.append(allowanceRows,allowanceMeta,accountSource,make(doc,'small','rw-source','The separate private account report is not proof of hosted route access.'));
+ allowanceRows=make(doc,'div','rw-measured-list'),allowanceMeta=make(doc,'p','rw-source','No current hosted allowance.');
+ const directAllowanceRows=make(doc,'div','rw-measured-list rw-direct-allowance');directAllowanceRows.hidden=true;
+ let measuredSignature=null,directDoc=null,directCtl=null,directTimer=null,hostedOpenRouterRead=false;
+ allowancePanel.append(allowanceRows,directAllowanceRows,allowanceMeta);
  network.append(allowancePanel);
+ function paintDirectAllowance(){
+  win.clearTimeout(directTimer);directTimer=null;
+  const q=directOpenRouterAllowance(directDoc,now());directAllowanceRows.replaceChildren();directAllowanceRows.hidden=!q||hostedOpenRouterRead;
+  if(q&&!hostedOpenRouterRead){
+   const tile=make(doc,'article','rw-measured'),value=make(doc,'strong','rw-measured-value',q.left.toLocaleString()+' / '+q.total.toLocaleString()+' free requests left');
+   const meter=make(doc,'meter','rw-direct-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label','OpenRouter direct account free requests remaining');
+   tile.append(make(doc,'h3','','OpenRouter · direct account'),value,meter,make(doc,'small','rw-source',q.used+' used · Reset '+time(q.reset)+' · Read '+time(q.observedAt)+' · Separate account reading; not proof of hosted model access.'));
+   directAllowanceRows.append(tile);
+   directTimer=win.setTimeout(()=>paintDirectAllowance(),Math.max(100,Math.min(q.reset,q.observedAt+900001)-now()));
+  }
+ }
+ function clearDirectAllowance(){directCtl?.abort();directCtl=null;win.clearTimeout(directTimer);directTimer=null;directDoc=null;directAllowanceRows.hidden=true;directAllowanceRows.replaceChildren();}
+ async function loadDirectAllowance(force=false){
+  if(destroyed||current!=='network'||typeof readDirectCatalog!=='function'||directCtl&&!force)return;
+  if(force)directCtl?.abort();
+  const ctl=new AbortController();directCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
+  try{const report=await readDirectCatalog(ctl.signal);if(!destroyed&&directCtl===ctl&&current==='network'){directDoc=report;paintDirectAllowance();}}
+  catch{if(!destroyed&&directCtl===ctl&&current==='network'){directDoc=null;paintDirectAllowance();}}
+  finally{win.clearTimeout(timer);if(directCtl===ctl)directCtl=null;}
+ }
+
  const atlasLayout=make(doc,'div','rw-atlas-layout'),atlasRoot=make(doc,'section','rw-card rw-atlas'),inspector=make(doc,'aside','rw-card rw-inspector');
  const networkSummary=make(doc,'div','rw-net-summary'),networkCalls=metric(doc,'Logged calls'),networkSuccess=metric(doc,'Logged successes'),networkCoverage=metric(doc,'Reported providers');
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
@@ -762,7 +783,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    // A simultaneous automatic read may be newer; never overwrite it with
    // a dated acknowledgement. The actual report timestamp must confirm.
    if(report?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(report.observed_at)||report.observed_at<r.observed_at||report.observed_at>now()+60000)throw Error('hosted_reading_unconfirmed');
-   const rendered=updateUsage(report);
+   const rendered=updateUsage(report);void loadDirectAllowance(true);
    if(rendered?.observedAt!==report.observed_at)throw Error('hosted_reading_unconfirmed');
    usageRefreshStatus.textContent=(r.state==='reused'&&report.observed_at===r.observed_at?'Recent reading reused':'Provider readings updated')+' · '+time(report.observed_at)+'. No inference.';
   }catch(e){if(!destroyed&&usageRefreshCtl===ctl&&current==='network')usageRefreshStatus.textContent=e?.message==='owner_access_required'?'Existing owner access is required to refresh. Saved readings remain available.':'Could not confirm a fresh reading. Saved readings remain available.';}
@@ -2463,7 +2484,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(!views.has(id))return;
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
-  if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();if(usageRefreshCtl){usageRefreshCtl.abort();usageRefreshCtl=null;usageEpoch++;refreshProviderButton.disabled=false;}usageRefreshStatus.hidden=true;}
+  if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();clearDirectAllowance();if(usageRefreshCtl){usageRefreshCtl.abort();usageRefreshCtl=null;usageEpoch++;refreshProviderButton.disabled=false;}usageRefreshStatus.hidden=true;}
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='website'&&id!=='website')websiteLink.clear();
@@ -2477,7 +2498,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='network'){void loadLiveRoutes();void loadAdmission();}
+  if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
@@ -2527,7 +2548,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   directorySummary.textContent=inventory?'Connections & model catalog · '+inventory.configured+'/9 configured':'Connections & model catalog · 9 planned';
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
   coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
-  const measured=measuredHostedLimits(m,now());
+  const measured=measuredHostedLimits(m,now());hostedOpenRouterRead=measured.some(q=>q.provider==='openrouter'&&q.label==='Requests / day');paintDirectAllowance();
   readAI.value.textContent=measured.length?String(measured.length):'None';
   readAISub.textContent=measured.length?'Current account readings':'No exact hosted reading';
   const signature=JSON.stringify(measured);
@@ -2558,7 +2579,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      value=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(value);},
      ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(null);})
    ]);
-   if(!destroyed){renderEngineering();if(current==='network')void loadAdmission();}
+   if(!destroyed){renderEngineering();if(current==='network'){void loadAdmission();void loadDirectAllowance();}}
   }finally{win.clearTimeout(timer);pending=null;}
  }
  updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);
@@ -2576,6 +2597,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }

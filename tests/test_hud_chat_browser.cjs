@@ -137,6 +137,10 @@ async function main(){
       assert.equal(req.method,'POST');assert.equal(req.headers.accept,'application/json');usageRefreshes++;usageRefreshAt=Date.now();
       return respond(res,{source:'hosted_omniroute_owner_refresh',state:'refreshed',observed_at:usageRefreshAt,model_call_started:false});
     }
+    if(route==='/api/hud/provider-catalogs'){
+      const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>provider==='openrouter'?{provider,catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,free_model_daily_requests:{source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:12,limit:50,remaining:38,observed_at:at,resets_at:(Math.floor(at/86400000)+1)*86400000}}:{provider});
+      return respond(res,{source:'cloudflare_site_catalog_bridge',mac_required:false,providers});
+    }
     if(route==='/api/hud/omniroute/hosted-usage'){
       const at=Date.now();
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
@@ -644,10 +648,17 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-connection-directory summary").textContent.includes("2/9 configured")'));
     assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
     assert(await evaluate('return document.querySelector(".rw-measured-value").textContent.includes("16 / 20")'));
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-direct-allowance").hidden&&document.querySelector(".rw-direct-allowance").textContent.includes("38 / 50 free requests left")'),'fresh direct account counter in same native HUD');
+    assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.href.includes("chatgpt.site"))&&document.querySelector(".rw-direct-allowance").textContent.includes("not proof of hosted model access")'));
+
     assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),false);
     await evaluate('document.querySelector(".rw-connection-directory summary").click();return true');
     await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
+    await evaluate('document.querySelector(".ma-provider-guidance").open=true;return true');
+    assert(await evaluate('const d=document.querySelector(".ma-provider-guidance");return d.textContent.includes("not an account-specific verification")&&d.querySelector("a").href==="https://console.groq.com/docs/rate-limits"'));
+    await evaluate('document.querySelector(".ma-provider-guidance").open=false;return true');
+
     await waitFor(()=>evaluate('return document.querySelector(".ma-inspector-body").textContent.includes("No selectable model in this live check")'),'configured provider with no selectable route shown separately');
     await evaluate('const b=[...document.querySelectorAll(".ma-row")].find(x=>x.textContent.includes("Mistral"));b.click();return true');
     assert(await evaluate('return [...document.querySelectorAll(".ma-inspector-body button")].some(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI")'));
