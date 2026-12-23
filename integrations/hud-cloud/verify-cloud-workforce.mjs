@@ -3,7 +3,7 @@
 // No model calls, task submissions, STOP changes or review decisions.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {workforceTimeline} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {workforceTimeline,artifactPage} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
 export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false}={}){
@@ -118,10 +118,19 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   contactAt=h.last_contact_at;routeAt=h.last_route_verified_at;
   contactFresh=h.contact_fresh;routeFresh=h.route_proof_fresh;
  }
- let artifactVerified=false;
+ let artifactVerified=false,artifactIndexVerified=false,artifactIndexPageCount=null;
  if(verifyArtifact){
-  const selected=data.items.find(x=>x.state==='needs_review'&&typeof x.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(x.id)&&
-    typeof x.output_sha256==='string'&&/^[a-f0-9]{64}$/.test(x.output_sha256));
+  const anonymousIndex=await request('/api/hud/workforce/artifacts',false);
+  if(anonymousIndex.status!==401)throw Error('anonymous_artifact_index_exposed');
+  await anonymousIndex.body?.cancel().catch(()=>{});
+  const privateIndex=await request('/api/hud/workforce/artifacts',true);
+  if(privateIndex.status!==200)throw Error('private_artifact_index_unavailable');
+  const rawIndex=await privateIndex.text();
+  if(rawIndex.length>30000)throw Error('private_artifact_index_too_large');
+  const index=JSON.parse(rawIndex),projection=artifactPage(index,'',Date.now());
+  if(!projection||index.items.some(x=>Object.hasOwn(x,'output')||Object.hasOwn(x,'prompt')))throw Error('private_artifact_index_invalid');
+  artifactIndexVerified=true;artifactIndexPageCount=index.items.length;
+  const selected=index.items[0];
   if(selected){
    const resource='/api/hud/workforce/artifact/'+selected.id+'/'+selected.output_sha256;
    const anonymous=await request(resource,false);if(anonymous.status!==401)throw Error('anonymous_artifact_exposed');
@@ -145,7 +154,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,private_saved_artifact_verified:artifactVerified,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),

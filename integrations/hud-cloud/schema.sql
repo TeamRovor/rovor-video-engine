@@ -173,6 +173,8 @@ CREATE TABLE IF NOT EXISTS hud_cloud_workforce_jobs (
 );
 CREATE INDEX IF NOT EXISTS hud_cloud_workforce_queue
  ON hud_cloud_workforce_jobs(state,created_at,id);
+CREATE INDEX IF NOT EXISTS hud_cloud_workforce_artifacts
+ ON hud_cloud_workforce_jobs(finished_at DESC,id DESC) WHERE state='needs_review';
 CREATE INDEX IF NOT EXISTS hud_cloud_workforce_attempts
  ON hud_cloud_workforce_jobs(started_at);
 
