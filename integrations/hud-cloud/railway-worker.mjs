@@ -107,7 +107,7 @@ export function completionReceipt(doc,headers,route){
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
- let cfBootstrapVerified=false,chatDemand=false,workDemand=null;
+ let cfBootstrapVerified=false,chatDemand=false,workDemand=null,preferChat=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
@@ -514,10 +514,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }
    if(!lastRefresh||clock()-lastRefresh>=25000)await refresh();
    if(config.bootstrap&&workDemand==='idle'&&chatDemand)return {state:await chat()};
-   // Alternate priority to avoid starving either queue. Cloudflare STOP is
-   // checked by claim + immediate authorization; chat is an explicit user request.
-   if(rotation%2===0){const a=await employee();if(a.startsWith('employee_'))return {state:a};return {state:await chat()};}
-   const a=await chat();if(a!=='idle'){rotation++;return {state:a};}return {state:await employee()};
+   // Queue priority must not depend on the number of provider attempts:
+   // an employee can rotate after 429 and chat can finish repeatedly. Toggle
+   // once per shared dispatch turn, even when the preferred queue has no job.
+   // Exact STOP, lease authorization and receipt rules remain in each lane.
+   const chatFirst=preferChat;preferChat=!preferChat;
+   if(!chatFirst){const a=await employee();if(a.startsWith('employee_'))return {state:a};return {state:await chat()};}
+   const a=await chat();if(a!=='idle')return {state:a};return {state:await employee()};
   }finally{busy=false;}
  }
  return {runOnce,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
