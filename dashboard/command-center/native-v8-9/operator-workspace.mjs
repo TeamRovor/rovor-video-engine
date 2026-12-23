@@ -77,13 +77,14 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
  const seen=new Set(),rows=[];
  for(const r of doc.providers){
   const n=r?.verified_policy_routes,h=r?.held_routes,q=r?.selectable_routes,retry=r?.cooldown_retry_at;
-  if(!ADMISSION_PROVIDERS.includes(r?.provider)||Object.keys(r).sort().join(',')!=='cooldown_retry_at,held_routes,provider,selectable_routes,state,verified_policy_routes'||seen.has(r.provider)||!numeric(n)||n>100||!numeric(h)||h>n||
+  if(!ADMISSION_PROVIDERS.includes(r?.provider)||Object.keys(r).sort().join(',')!=='cooldown_retry_at,held_routes,last_output_at,output_count_30d,provider,selectable_routes,state,verified_policy_routes'||seen.has(r.provider)||!numeric(n)||n>100||!numeric(h)||h>n||
    (at===null?q!==null:!numeric(q)||q>n-h)||
-   (h===0?retry!==null:!Number.isSafeInteger(retry)||retry<=doc.observed_at||retry<=now))return null;
+   (h===0?retry!==null:!Number.isSafeInteger(retry)||retry<=doc.observed_at||retry<=now)||
+   !numeric(r.output_count_30d)||r.output_count_30d>100000||(r.output_count_30d===0?r.last_output_at!==null:!Number.isSafeInteger(r.last_output_at)||r.last_output_at<doc.observed_at-30*86400000||r.last_output_at>doc.observed_at))return null;
   const expected=!doc.stop_open?'stopped':n===0?'no_current_free_policy':h===n?'cooldown':
    q>0?'selectable':at===null?'awaiting_live_check':'not_advertised';
   if(r.state!==expected)return null;
-  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry});
+  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at});
  }
  // A live catalog cannot remain advertised after the underlying proof expires.
  if(at!==null&&now-at>45000)return null;
@@ -728,7 +729,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   for(const r of model.rows){
    const row=make(doc,'div','rw-tool-row'),detail=labels[r.state]+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
     (r.retry!==null?' · cooldown until '+time(r.retry):'');
-   row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'span','',detail));row.dataset.providerState=r.state;admissionRows.append(row);
+   row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'span','',detail));
+   if(r.outputCount>0)row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)));
+   row.dataset.providerState=r.state;admissionRows.append(row);
   }
   const next=[model.catalogAt===null?null:model.catalogAt+45001,...model.rows.map(r=>r.retry)].filter(t=>Number.isSafeInteger(t)&&t>now()).sort((a,b)=>a-b)[0];
   if(next)admissionTimer=win.setTimeout(()=>{if(current==='network')void loadAdmission();},Math.max(100,next-now()));

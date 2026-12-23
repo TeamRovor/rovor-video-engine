@@ -293,4 +293,10 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  doc=await(await req(null,login,NOW+1)).json();assert(doc.providers.every(x=>x.state==='stopped'&&x.selectable_routes===null));
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ const add=f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output_sha256) VALUES(?,?,'Mike','code_review','Private output','Private prompt',?,'v1',?,?,?,'needs_review',?,?)`);
+ const usage=f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?, ?,?,0)');
+ add.run('gc-proof','task-1','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-proof','a'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'actual-fixture');
+ add.run('gc-mismatch','task-2','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-mismatch','b'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'mismatch-fixture');
+ doc=await(await req(null,login,NOW+1)).json();assert.equal(by('openrouter').output_count_30d,1);assert.equal(by('openrouter').last_output_at,NOW-1000);
+ assert.equal(by('mistral').output_count_30d,0);assert.equal(by('mistral').last_output_at,null);assert(!JSON.stringify(doc).includes('gc-proof'));assert(!JSON.stringify(doc).includes('Private prompt'));
 });

@@ -111,9 +111,9 @@ async function main(){
     }
     if(route==='/api/hud/omniroute/route-admission'){
       const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>{
-        if(provider==='openrouter'||provider==='mistral')return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable'};
-        if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown'};
-        return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy'};
+        if(provider==='openrouter'||provider==='mistral')return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:0,last_output_at:null};
+        if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown',output_count_30d:1,last_output_at:at-1000};
+        return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null};
       });
       return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers});
     }
@@ -605,6 +605,7 @@ async function main(){
       await evaluate('document.querySelector(".rw-connection-admission").open=true;return true');
       assert.equal(await evaluate('return document.querySelectorAll(".rw-connection-admission .rw-tool-row").length'),9);
       assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=cooldown]")].some(x=>x.textContent.includes("Groq")&&x.textContent.includes("cooldown until"))'));
+      assert(await evaluate('return document.querySelector(".rw-connection-admission [data-provider-state=cooldown] .rw-provider-output").textContent.includes("1 verified $0 employee output in 30d")'));
       assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=no_current_free_policy]")].some(x=>x.textContent.includes("Gemini"))'));
       await evaluate('document.querySelector(".rw-connection-admission").open=false;return true');
     }
