@@ -1,3 +1,4 @@
+import {validMilestoneDate,milestoneTiming} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
 import {websiteLinkEvidence} from '../native-v8-9/studio-web-links.mjs';
@@ -325,4 +326,14 @@ test('local photo editor fits and crops without upscaling, validates PNG header 
  assert.equal(photoHeader(png.subarray(0,png.length-1)),null);
  const anim=png.slice();new DataView(anim.buffer).setUint32(37,0x6163544c);assert.equal(photoHeader(anim),null);
  const huge=png.slice();new DataView(huge.buffer).setUint32(16,99999);assert.equal(photoHeader(huge),null);
+});
+
+test('milestone due dates are validated calendar days, not ambiguous timestamps',()=>{
+ assert.equal(validMilestoneDate('2028-02-29'),true);
+ for(const x of ['2027-02-29','2026-02-30','2026-13-01','2026-4-01','2026-12-01T00:00:00Z',null])assert.equal(validMilestoneDate(x),false);
+ const now=new Date(2026,11,23,15).getTime();
+ assert.equal(milestoneTiming('2026-12-23',false,now),'Due today');
+ assert.equal(milestoneTiming('2026-12-22',false,now),'1 day overdue');
+ assert.equal(milestoneTiming('2026-12-24',false,now),'Due tomorrow');
+ assert.equal(milestoneTiming('2026-12-22',true,now),'Completed');
 });

@@ -6,6 +6,7 @@ import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector} from './workforce-job-detail.mjs';
 import {mountLocalMediaTools} from './studio-image.mjs';
 import {mountProjectDocumentLinks} from './project-documents.mjs';
+import {mountProjectMilestones,validMilestoneDate} from './project-milestones.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -450,7 +451,7 @@ export function projectIndex(data,now=Date.now()){
 }
 function projectDetails(p){
  return projectSummary(p)&&projectText(p.objective,1200)&&p.objective.trim()&&projectText(p.next_action,400)&&
- Array.isArray(p.milestones)&&p.milestones.length<=8&&p.milestones.every(m=>projectText(m?.title,180)&&m.title.trim()&&typeof m.done==='boolean')&&
+ Array.isArray(p.milestones)&&p.milestones.length<=8&&p.milestones.every(m=>projectText(m?.title,180)&&m.title.trim()&&typeof m.done==='boolean'&&(!Object.hasOwn(m,'due_date')||validMilestoneDate(m.due_date)))&&
  (p.artifact===null||(p.artifact&&typeof p.artifact.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(p.artifact.id)&&typeof p.artifact.sha256==='string'&&/^[a-f0-9]{64}$/.test(p.artifact.sha256)));
 }
 export function projectAssignments(rows,now=Date.now()){
@@ -1036,16 +1037,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   for(const [value,name] of Object.entries(entries)){const o=make(doc,'option','',name);o.value=value;input.append(o);}wrap.append(input);projectFields.append(wrap);return input;
  }
  const projectPriority=projectSelect('Priority',PROJECT_PRIORITIES),projectStage=projectSelect('Stage',PROJECT_STAGES);
- const milestonesBox=make(doc,'div','rw-project-milestones'),milestonesList=make(doc,'div','rw-project-milestone-list'),milestoneAdd=button(doc,'Add milestone',()=>{addMilestone('',false);projectDirty=true;});
- milestonesBox.append(make(doc,'h3','','Milestones'),milestonesList,milestoneAdd);
  let projectCurrent=null,projectDirty=false,projectBusy=false,projectRead=null,projectArtifactRead=null,projectRequest=null;
- function addMilestone(title,done){
-  if(milestonesList.children.length>=8)return;
-  const row=make(doc,'div','rw-project-milestone'),check=make(doc,'input');check.type='checkbox';check.checked=done;check.setAttribute('aria-label','Milestone done');
-  const name=make(doc,'input','rw-project-input');name.value=title;name.required=true;name.maxLength=180;name.setAttribute('aria-label','Milestone name');
-  const remove=button(doc,'Remove',()=>{row.remove();milestoneAdd.disabled=false;projectDirty=true;});
-  row.append(check,name,remove);milestonesList.append(row);milestoneAdd.disabled=milestonesList.children.length>=8;
- }
+ const milestones=mountProjectMilestones({doc,make,button,now,dirty:()=>{projectDirty=true;}});
+ const {box:milestonesBox,list:milestonesList,add:milestoneAdd}=milestones;
  let artifactDisplay=null;
  const artifactLabel=make(doc,'p','rw-source','No saved deliverable linked.'),artifactPicker=make(doc,'select','rw-project-input');artifactPicker.setAttribute('aria-label','Choose saved deliverable');
  artifactPicker.hidden=true;
@@ -1308,7 +1302,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
   projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectStage.disabled=p.revision===0;projectPriority.value=p.priority;
-  milestonesList.replaceChildren();milestoneAdd.disabled=false;for(const m of p.milestones)addMilestone(m.title,m.done);
+  milestones.load(p.milestones);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
   projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
   assignmentCtl?.abort();assignmentCtl=null;assignmentPicker.hidden=true;assignmentQuery.value='';
@@ -1362,14 +1356,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   event.preventDefault();if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy||!projectCurrent||typeof saveProject!=='function')return;
   if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before saving the project.';return;}
   const data={id:projectCurrent.id,base_revision:projectCurrent.revision,title:projectTitle.value.trim(),objective:projectObjective.value.trim(),next_action:projectNext.value.trim(),priority:projectPriority.value,stage:projectStage.value,
-   milestones:[...milestonesList.children].map(row=>({title:row.querySelector('input[type=text],input:not([type])').value.trim(),done:row.querySelector('input[type=checkbox]').checked})),artifact:projectCurrent.artifact};
+   milestones:milestones.read(),artifact:projectCurrent.artifact};
   const signature=JSON.stringify(data);
   if(projectRequest?.signature!==signature)projectRequest={signature,id:win.crypto.randomUUID()};
   projectBusy=true;const controls=[...projectForm.elements].map(x=>[x,x.disabled]);for(const [x] of controls)x.disabled=true;
   projectNotice.textContent='Saving private project revision…';const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
    const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
-   if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1)throw Error('save_unconfirmed');
+   if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1||JSON.stringify(r.project.milestones)!==JSON.stringify(data.milestones))throw Error('save_unconfirmed');
    const rows=projectAssignments(r.assignments,now()),notes=projectKnowledge(r.knowledge,now());if(!rows||!notes)throw Error('save_unconfirmed');
    if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}],rows,notes);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
   }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='owner_access_required'?'Sign in with your existing owner access to save projects.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}

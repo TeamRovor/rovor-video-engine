@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/project-milestones.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -929,6 +929,8 @@ async function main(){
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="New project").click();return true');
     const fixtureTitle='Project fixture '+width;
     await evaluate('document.querySelector("[aria-label=\'Project name\']").value='+JSON.stringify(fixtureTitle)+';document.querySelector("[aria-label=Objective]").value="A legitimate fixture objective <script>inert</script>";document.querySelector("[aria-label=\'Next action\']").value="Review source";[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Add milestone").click();document.querySelector("[aria-label=\'Milestone name\']").value="Plan source";return true');
+    await evaluate('const d=document.querySelector("[aria-label=\'Milestone due date\']");d.value="2050-12-31";d.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert(await evaluate('return document.querySelector(".rw-project-milestone [role=status]").textContent.includes("Due in")'));
     await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
     assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
@@ -970,9 +972,11 @@ async function main(){
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");window.ROVOR_OPERATOR_WORKSPACE.navigate("projects");return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("1/1 milestones"))'),'project revision readback');
     await evaluate('[...document.querySelectorAll(".rw-project-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor .rw-source:last-child").textContent.includes("#1")'),'project history readback');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-form > .rw-source:last-child").textContent.includes("#1")'),'project history readback');
     assert(await evaluate('return document.querySelector("[aria-label=Objective]").value.includes("<script>inert</script>") && !document.querySelector(".rw-project-editor script")'));
     assert(await evaluate('return document.querySelector("[aria-label=\'Milestone done\']").checked && document.querySelector("[aria-label=Stage]").value==="review"'));
+    assert(await evaluate('return document.querySelector("[aria-label=\'Milestone due date\']").value==="2050-12-31"&&document.querySelector(".rw-project-milestone [role=status]").textContent==="Completed"'));
+
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-editor a")].some(a=>a.href.endsWith('+JSON.stringify('/gc-timeline-draft/'+fileDigest)+'))'));
     await evaluate('document.querySelector("[aria-label=\'Find existing assignment\']").value="Mike";[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Find assignment").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose existing assignment\']").options.length>1'),'assignment search result');

@@ -163,7 +163,7 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
 // must still prove anonymous denial; do not accept stale or malformed assets.
 export async function verifyPrivateWorkspaceAssets(read,expectedAssets,{attempts=9,pause=delay,intervalMs=3000}={}){
  if(!Number.isSafeInteger(attempts)||attempts<1||attempts>20)throw Error('invalid_workspace_verification_attempts');
- const known=new Set(['/operator-workspace-start.mjs','/operator-workspace.mjs','/operator-workspace.css','/mission-atlas.mjs','/studio-audio.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs']);
+ const known=new Set(['/operator-workspace-start.mjs','/operator-workspace.mjs','/operator-workspace.css','/mission-atlas.mjs','/studio-audio.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/project-milestones.mjs']);
  for(const [resource,expected] of Object.entries(expectedAssets)){
   if(!known.has(resource)||typeof expected!=='string'||!expected.length)throw Error('invalid_workspace_verification_asset');
   let matched=false;
@@ -447,7 +447,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     expectedQuotaAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/live-quota-board.js', import.meta.url), 'utf8'),
     expectedChatAsset: readFileSync(new URL('../../dashboard/command-center/native-v8-9/hud-chat.js', import.meta.url), 'utf8'),
     requireLiveTelemetry: false,verifyHostedHome:true,
-    expectedWorkspaceAssets:Object.fromEntries(['operator-workspace-start.mjs','operator-workspace.mjs','operator-workspace.css','mission-atlas.mjs','studio-audio.mjs','studio-web-links.mjs','workforce-job-detail.mjs','studio-video.mjs','studio-image.mjs','project-documents.mjs'].map(file=>['/'+file,readFileSync(new URL('../../dashboard/command-center/native-v8-9/'+file, import.meta.url),'utf8')])),
+    expectedWorkspaceAssets:Object.fromEntries(['operator-workspace-start.mjs','operator-workspace.mjs','operator-workspace.css','mission-atlas.mjs','studio-audio.mjs','studio-web-links.mjs','workforce-job-detail.mjs','studio-video.mjs','studio-image.mjs','project-documents.mjs','project-milestones.mjs'].map(file=>['/'+file,readFileSync(new URL('../../dashboard/command-center/native-v8-9/'+file, import.meta.url),'utf8')])),
 
     expectedRepoCommit: process.env.GITHUB_SHA,
     expectedFingerprints:Object.fromEntries(['dashboard/command-center/native-v8-9/hud-mobile.css','dashboard/command-center/native-v8-9/operator-workspace.mjs'].map(file=>{const bytes=readFileSync(new URL('../../'+file,import.meta.url));return [file,{sha256:createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length}];})),

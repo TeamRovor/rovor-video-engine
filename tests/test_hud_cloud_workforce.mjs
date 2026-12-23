@@ -717,6 +717,7 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal((await write({...plan,stage:'active'})).status,400);
  assert.equal((await write({...plan,title:'x'.repeat(121)})).status,400);
  assert.equal((await write({...plan,unknown:true})).status,400);
+ for(const due_date of ['2027-02-29','2026-13-01','2026-12-01T00:00:00Z',null])assert.equal((await write({...plan,milestones:[{title:'Plan',done:false,due_date}]})).status,400);
  assert.equal((await write({...plan,artifact:{id:job.id,sha256:'a'.repeat(64)}})).status,409);
  assert.equal((await write(plan)).status,201);
  const duplicate=await write(plan);assert.equal(duplicate.status,200);assert.equal((await duplicate.json()).duplicate,true);
@@ -746,10 +747,10 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  const {projectAssignments}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
  assert(projectAssignments(linkedData.assignments,now));
  assert.equal(projectAssignments([{...linkedData.assignments[0],output_sha256:'bad'}],now),null);
- const next={...plan,base_revision:1,request_id:crypto.randomUUID(),stage:'review',milestones:[{title:'Plan',done:true}],artifact:{id:job.id,sha256:sha}};
+ const next={...plan,base_revision:1,request_id:crypto.randomUUID(),stage:'review',milestones:[{title:'Plan',done:true,due_date:'2028-02-29'}],artifact:{id:job.id,sha256:sha}};
  assert.equal((await write(next)).status,201);
  assert.equal((await write({...next,request_id:crypto.randomUUID(),stage:'quality'})).status,409);
- const updated=await(await read(route+'?id='+id)).json();assert.equal(updated.project.revision,2);assert.deepEqual(updated.project.artifact,next.artifact);assert.equal(updated.history.length,2);
+ const updated=await(await read(route+'?id='+id)).json();assert.equal(updated.project.revision,2);assert.deepEqual(updated.project.artifact,next.artifact);assert.deepEqual(updated.project.milestones,next.milestones);assert.equal(updated.history.length,2);
  assert.equal(updated.assignments[0].id,job.id);
  assert.equal((await linkWrite({...link,action:'unlink'})).status,409);
  const unlinked=await linkWrite({...link,action:'unlink',base_revision:2});assert.equal(unlinked.status,200);
@@ -757,6 +758,7 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id).state,'needs_review');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions').get().n,2);
  assert.equal(s.db.prepare('SELECT objective FROM hud_project_revisions WHERE id=? AND revision=1').get(id).objective,plan.objective);
+ assert.deepEqual(JSON.parse(s.db.prepare('SELECT milestones FROM hud_project_revisions WHERE id=? AND revision=1').get(id).milestones),plan.milestones);
  s.db.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run('tampered',job.id);
  assert.equal((await write({...next,base_revision:2,request_id:crypto.randomUUID()})).status,409);
  assert.equal((await read(route+'?id='+id+'&id='+id)).status,400);
