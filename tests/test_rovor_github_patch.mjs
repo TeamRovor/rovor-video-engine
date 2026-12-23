@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -351,8 +351,14 @@ test('mobile draft requires independent zero-cost receipts and retains unrecorde
 // The standing-task fixtures deliberately recreate the original defect. The
 // deployed CSS has been repaired; tests for historical jobs must not depend
 // on that defect remaining present in the current production stylesheet.
-function mobileCssWithHistoricalHeaderDefect(){
+function mobileCssWithHistoricalDrawerDefect(){
  const css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ const drawer=/(#screen \.drawer-inner\{[^}]*?)(padding:[^;]+;)/g;
+ assert.equal([...css.matchAll(drawer)].length,1,'fixture must identify the scrolling content');
+ return css.replace(drawer,(_,prefix)=>prefix+'padding:16px 14px 32px!important;');
+}
+function mobileCssWithHistoricalHeaderDefect(){
+ const css=mobileCssWithHistoricalDrawerDefect();
  const original='padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;';
  const header=/(#screen \.drawer header\{[^}]*?)(padding:[^;]+;)/g;
  assert.equal([...css.matchAll(header)].length,1,'fixture must identify the mobile header');
@@ -641,7 +647,7 @@ test('nonconforming standing header output is superseded only after independent 
 });
 
 test('real standing scrolling content repair accepts only a complete exact CSS JSON reply and two reviewed free receipts',async()=>{
- const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+ const s=setup(),css=mobileCssWithHistoricalDrawerDefect()
   .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const queued=await maintainMobileDraft(s.env,NOW,upstream(s,[],{source:css}));assert.equal(queued.status,202);
@@ -662,6 +668,36 @@ test('real standing scrolling content repair accepts only a complete exact CSS J
  receipt.run('wr-'+id,vhash,NOW,'drawer-walter');
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
  assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+});
+
+test('independently released exact drawer proposal retains Walter escalation and clears source lease only with matching proof',async()=>{
+ const s=setup(),source=mobileCssWithHistoricalDrawerDefect().replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}'),calls=[];
+ enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const id=(await maintainMobileDraft(s.env,NOW,upstream(s,[],{source}))).body.job_id;
+ const before='padding:16px 14px 32px!important;',after='padding:16px max(14px, env(safe-area-inset-right, 0px)) max(32px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px)) !important;';
+ const raw=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),hash=digest(raw),verdict='ESCALATE\nIndependent review required.',vhash=digest(verdict);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(raw,hash,NOW,id);
+ const review=await prepareWalterReview(s.env,id,raw,hash,NOW);assert(review);await review.run();
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_escalated' WHERE id=?").run(verdict,vhash,'wr-'+id);
+ const receipt=s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','model','model',4,5,?,?,0)");receipt.run(id,hash,NOW,'drawer-applied-mike');
+ let unrelated=true;
+ const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/git/trees/'+aheadTree+'?recursive=1')return Response.json({sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:changedBlob}]});
+  if(route==='/git/blobs/'+changedBlob){const text=source.replace(before,after)+(unrelated?'/* unrelated */':'');return Response.json({sha:changedBlob,encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')});}
+  return upstream(s,calls,{source,rebase:true})(url,init);
+ };
+ const applied=()=>s.sqlite.prepare('SELECT * FROM hud_github_patch_applied_sources WHERE job_id=?').get(id);
+ await maintainStandingDrawerApplied(s.env,NOW,send);assert.equal(applied(),undefined,'no worker reviewer receipt');
+ receipt.run('wr-'+id,vhash,NOW,'drawer-applied-walter');await maintainStandingDrawerApplied(s.env,NOW,send);assert.equal(applied(),undefined,'not exact source');
+ unrelated=false;s.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();await maintainStandingDrawerApplied(s.env,NOW,send);assert.equal(applied(),undefined,'STOP');
+ s.sqlite.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();await maintainStandingDrawerApplied(s.env,NOW,send);await maintainStandingDrawerApplied(s.env,NOW,send);
+ assert.equal(applied().commit_sha,ahead);assert.equal(applied().output_sha256,hash);
+ assert.equal(s.sqlite.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).error_code,'walter_escalated');
+ assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+ assert.equal((await workforceStatus(s.env.DB,NOW,true)).body.admission.pending_reviews,0);
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
+ assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
 
 test('native workspace edit scope previews only explicit public rules and preserves the full large stylesheet',async()=>{
