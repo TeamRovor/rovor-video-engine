@@ -76,7 +76,7 @@ export function completionReceipt(doc,headers,route){
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
- let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null;
+ let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const hud=(path,body)=>{
@@ -307,7 +307,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
      if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
     }catch{}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){
-     routes.clear();lastRefresh=0;stopIdle=null;
+     routes.clear();lastRefresh=0;stopIdle=null;demandIdle=false;
      if(contactState!=='unavailable')safeLog('worker_policy_unavailable');
      contactState='unavailable';return {state:'policy_unavailable'};
     }
@@ -318,10 +318,28 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     if(!open){
      routes.clear();lastRefresh=0;
      if(stopIdle!==true)safeLog('worker_idle_stop');
-     stopIdle=true;return {state:'stopped_or_disabled'};
+     stopIdle=true;demandIdle=false;return {state:'stopped_or_disabled'};
     }
     if(stopIdle!==false)safeLog('worker_dispatch_enabled');
     stopIdle=false;
+    // Idle means Cloudflare has no presently claimable work, not that the
+    // gateway or any provider is healthy. Continue contact/resource polling.
+    // Missing or unknown hints retain the existing conservative refresh path.
+    if(policy.work_demand==='idle'||policy.work_demand==='reconcile'){
+     routes.clear();lastRefresh=0;
+     if(policy.work_demand==='reconcile'){
+      demandIdle=false;
+      try{
+       const result=await rpc(PREFIX+'claim',{proofs:[]});
+       if(result?.job!==null)throw Error('cleanup_unconfirmed');
+       safeLog('worker_claim_reconciled');return {state:result.state};
+      }catch{heldUntil=clock()+120000;return {state:'employee_claim_unconfirmed'};}
+     }
+     if(!demandIdle)safeLog('worker_idle_no_demand');
+     demandIdle=true;return {state:'idle_no_demand'};
+    }
+    if(demandIdle)safeLog('worker_gateway_refresh_resumed');
+    demandIdle=false;
    }
    if(!lastRefresh||clock()-lastRefresh>=25000)await refresh();
    // Alternate priority to avoid starving either queue. Cloudflare STOP is

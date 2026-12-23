@@ -1,6 +1,6 @@
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
-import {control,selectPreflightJob} from './approved-workforce.mjs';
+import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from './approved-workforce.mjs';
 import {prepareWalterReview,walterAcceptedSql} from './github-patch-gateway.mjs';
 import {bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
@@ -52,10 +52,33 @@ async function availableRoutes(db,env,proofs,now,jobId=null){
  const rows=(await db.prepare('SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=?').bind(now,jobId||'').all()).results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
+// This hint is a read-only optimization, never proof of admission. Check the
+// canonical queue and the exact scoped retry/discovery selectors on each poll.
+// A lease cleanup must run even when every route is unavailable. The idle
+// decision never depends on provider pricing, key freshness or the catalog.
+export async function hostedDemand(db,now){
+ try{
+  const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  if(plan?.active===1&&plan.expires_at<=now)return 'reconcile';
+  const expired=await db.prepare(`SELECT 1 AS found FROM hud_hosted_workforce_claims c
+    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE j.state='running' AND c.expires_at<=? LIMIT 1`).bind(now).first();
+  if(expired)return 'reconcile';
+  const blocked=await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') LIMIT 1").first();
+  if(blocked)return 'idle';
+  if(await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first())return 'pending';
+  if(plan?.active===1&&plan.expires_at>now){
+   if(await findDueScopedRejection(db,now,plan.approved_at))return 'pending';
+   if(activeDiscoverySeries(plan,now)&&await freshDiscovery(db,now))return 'pending';
+  }
+  return 'idle';
+ }catch{return null;}
+}
 export async function policyResponse(env,now=Date.now()){
  const routes=await effectivePolicies(env,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>?').bind(now).all()).results||[]:[];
- return value(200,{enabled:env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(env.DB),routes,stop_open:await gate(env.DB),blocked_connections:blocked.map(r=>r.connection_id)});
+ const active=await bootstrapMode(env.DB),enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active,open=await gate(env.DB);
+ return value(200,{enabled,routes,stop_open:open,blocked_connections:blocked.map(r=>r.connection_id),
+  ...(active&&enabled&&open?{work_demand:await hostedDemand(env.DB,now)}:{})});
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
 export async function claimHosted(env,body,now=Date.now(),send=fetch){
@@ -253,9 +276,9 @@ export async function closeHostedUncertain(db,id,now=Date.now()){
  }catch{return value(503,{error:'uncertain_closure_unconfirmed'});}
 }
 
-export async function retryScopedRejection(db,now,approvedAt){
- if(!Number.isSafeInteger(approvedAt))return;
- const prior=await db.prepare(`SELECT j.id,c.lease_digest FROM hud_cloud_workforce_jobs j
+export async function findDueScopedRejection(db,now,approvedAt){
+ if(!Number.isSafeInteger(approvedAt))return null;
+ return db.prepare(`SELECT j.id,c.lease_digest FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
  JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route
  WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%') AND j.created_at>=? AND j.state='failed'
@@ -267,6 +290,9 @@ export async function retryScopedRejection(db,now,approvedAt){
  AND r.rejected_at + CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_retry_history WHERE job_id=j.id)
  THEN 900000 ELSE 300000 END<=?
  ORDER BY r.rejected_at LIMIT 1`).bind(approvedAt,now,now).first();
+}
+export async function retryScopedRejection(db,now,approvedAt){
+ const prior=await findDueScopedRejection(db,now,approvedAt);
  if(!prior)return;
  const {id,lease_digest:key}=prior;
  await db.batch([

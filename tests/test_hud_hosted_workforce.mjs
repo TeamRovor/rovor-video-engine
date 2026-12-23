@@ -245,7 +245,7 @@ test('an expired never-authorized claim is consumed without blocking the next jo
 });
 
 test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceiling',async()=>{
- const {retryScopedRejection}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {retryScopedRejection,hostedDemand}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const f=setup(),db=f.sqlite,id='gc-patch-src-retry';
  db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run('a'.repeat(40),NOW,NOW+86400000);
  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Mike','code_review','CSS','Edit',?,'v2',?,'queued')").run(id,id,'a'.repeat(40),NOW);
@@ -258,7 +258,9 @@ test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceil
   db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
   await retryScopedRejection(f.DB,n+950000,NOW);assert.equal(state(),'failed');
   db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+  assert.equal(await hostedDemand(f.DB,n+150000),'idle');
   await retryScopedRejection(f.DB,n+150000,NOW);assert.equal(state(),'failed');
+  assert.equal(await hostedDemand(f.DB,n+950000),i<2?'pending':'idle');
   await retryScopedRejection(f.DB,n+950000,NOW);assert.equal(state(),i<2?'queued':'failed');
  }
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,2);
