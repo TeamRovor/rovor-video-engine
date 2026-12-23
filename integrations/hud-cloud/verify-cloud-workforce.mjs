@@ -4,7 +4,7 @@
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
-import {workforceTimeline,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 
 export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false}={}){
@@ -258,8 +258,15 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  // Independently exercise the actual user-facing reducer on authenticated D1.
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
+ const headerJob=data.items.find(x=>x.title==='Make mobile panel close control notch-safe'&&x.employee==='Mike');
+ const headerState=headerJob&&['queued','running','needs_review','failed','uncertain'].includes(headerJob.state)?headerJob.state:null;
+ const headerReceipt=timeline&&headerJob?verifiedHostedWorkforceReceipt(headerJob,admission.observed_at):null;
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
+  hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
+  hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
+  scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,
+  model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence} from '../native-v8-9/operator-workspace.mjs';
+import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
 const now=Date.parse('2026-12-22T07:00:00Z');
 const snapshot={
  source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,
@@ -143,4 +143,18 @@ test('native connection center consumes only fresh registered hosted route evide
  assert.deepEqual(hostedRouteEvidence({...packet,online:false,models:[],stopped:true,last_seen_at:null},now),{state:'stopped',models:[]});
  for(const candidate of [{...packet,mac_required:true},{...packet,source:'legacy'},{...packet,stopped:true},{...packet,models:['bad model']},{...packet,models:['groq/example','groq/example']}])assert.equal(hostedRouteEvidence(candidate,now),null);
  for(const candidate of [{...packet,last_seen_at:now-45001},{...packet,last_seen_at:now+5001},{...packet,online:false}])assert.deepEqual(hostedRouteEvidence(candidate,now),{state:'unknown',models:[]});
+});
+
+test('hosted employee output counts require actual matching receipts and separate applied source evidence',()=>{
+ const exact={...draftJob,provider:'groq',transport:'hosted_omniroute',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b'};
+ assert.equal(verifiedHostedWorkforceReceipt(exact,now),true);
+ for(const bad of [{...exact,transport:'direct_gemini'},{...exact,requested_model:'groq/other'},{...exact,tokens_output:0},{...exact,output_sha256:null},{...exact,started_at:null},{...exact,provider:'unknown',requested_model:'unknown/openai/gpt-oss-20b'}])assert.equal(verifiedHostedWorkforceReceipt(bad,now),false);
+ const t=workforceTimeline(timelineDoc([exact,{...exact,id:'gc-applied',applied_commit:'b'.repeat(40),applied_at:now-300},
+  {...exact,id:'gc-bad-applied',applied_commit:'c'.repeat(40),applied_at:now-1200},
+  {...exact,id:'gc-direct',transport:'direct_gemini'},{...exact,id:'gc-wrong',requested_model:'groq/other'}]),now);
+ assert.deepEqual(t.hostedOutputs,{count:3,applied:1,visibleJobs:5});
+ assert.equal(t.rows.find(x=>x.id==='gc-applied').verifiedHosted,true);
+ assert.equal(t.rows.find(x=>x.id==='gc-bad-applied').label,'Needs your decision');
+ assert.equal(t.rows.find(x=>x.id==='gc-wrong').verifiedHosted,false);
+ assert.deepEqual(workforceTimeline(timelineDoc([]),now).hostedOutputs,{count:0,applied:0,visibleJobs:0});
 });
