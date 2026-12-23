@@ -7,6 +7,7 @@ import {mountWorkforceJobInspector} from './workforce-job-detail.mjs';
 import {mountLocalMediaTools} from './studio-image.mjs';
 import {mountProjectDocumentLinks} from './project-documents.mjs';
 import {mountProjectMilestones,validMilestoneDate} from './project-milestones.mjs';
+import {mountProjectRevisions} from './project-revisions.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -1037,7 +1038,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   for(const [value,name] of Object.entries(entries)){const o=make(doc,'option','',name);o.value=value;input.append(o);}wrap.append(input);projectFields.append(wrap);return input;
  }
  const projectPriority=projectSelect('Priority',PROJECT_PRIORITIES),projectStage=projectSelect('Stage',PROJECT_STAGES);
- let projectCurrent=null,projectDirty=false,projectBusy=false,projectRead=null,projectArtifactRead=null,projectRequest=null;
+ let projectHistoryRows=[],projectCurrent=null,projectDirty=false,projectBusy=false,projectRead=null,projectArtifactRead=null,projectRequest=null;
  const milestones=mountProjectMilestones({doc,make,button,now,dirty:()=>{projectDirty=true;}});
  const {box:milestonesBox,list:milestonesList,add:milestoneAdd}=milestones;
  let artifactDisplay=null;
@@ -1296,13 +1297,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
  const docLinks=mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerDocuments,canWrite:()=>!projectDirty&&!projectBusy&&!assignmentBusy&&!knowledgeDirty&&!knowledgeBusy&&!reportBusy});
- projectEdit.append(projectEditorTitle,projectForm,assignmentsBox,knowledgeBox,reportBox,docLinks.box);projectEdit.hidden=true;
+ const fillPlan=p=>{projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectPriority.value=p.priority;milestones.load(p.milestones);};
+ const revisions=mountProjectRevisions({doc,win,make,button,canStage:p=>projectCurrent?.id===p.id&&projectCurrent.revision===p.revision&&!projectDirty&&!projectBusy&&!knowledgeDirty&&!knowledgeBusy&&!assignmentBusy&&!reportBusy&&!docLinks.isBusy(),stagePlan:p=>{fillPlan(p);projectDirty=true;projectNotice.textContent='Earlier plan staged. Save as a new revision.';projectTitle.focus({preventScroll:true});}});
+ projectEdit.append(projectEditorTitle,projectForm,revisions.box,assignmentsBox,knowledgeBox,reportBox,docLinks.box);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
-  projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;
+  projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
-  projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectStage.disabled=p.revision===0;projectPriority.value=p.priority;
-  milestones.load(p.milestones);
+  fillPlan(p);projectStage.disabled=p.revision===0;revisions.load(p,history);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
   projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
   assignmentCtl?.abort();assignmentCtl=null;assignmentPicker.hidden=true;assignmentQuery.value='';
@@ -1365,7 +1367,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const r=await saveProject({...data,request_id:projectRequest.id},ctl.signal);
    if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1||JSON.stringify(r.project.milestones)!==JSON.stringify(data.milestones))throw Error('save_unconfirmed');
    const rows=projectAssignments(r.assignments,now()),notes=projectKnowledge(r.knowledge,now());if(!rows||!notes)throw Error('save_unconfirmed');
-   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at}],rows,notes);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
+   if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at},...projectHistoryRows.filter(x=>x.revision<r.project.revision)].slice(0,12),rows,notes);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
   }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='owner_access_required'?'Sign in with your existing owner access to save projects.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
   finally{win.clearTimeout(timer);projectBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;projectStage.disabled=projectCurrent?.revision===0;milestoneAdd.disabled=milestonesList.children.length>=8;}
  });
@@ -2595,6 +2597,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }
