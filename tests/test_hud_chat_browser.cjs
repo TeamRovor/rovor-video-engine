@@ -378,6 +378,17 @@ async function main(){
     await waitFor(()=>evaluate('return document.body.classList.contains("rw-active") && document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'native workspace ledger '+width);
     await waitFor(()=>evaluate('return document.querySelector(".rw-toolbar-status")?.textContent.includes("1/9")'),'hosted source '+width);
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"overview");
+    if(width===320){
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("system");return true');
+      assert.equal(await evaluate('return location.hash'),"#workspace=system");
+      await evaluate('history.back();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="overview"'),'native browser Back');
+      await evaluate('history.forward();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="system"'),'native browser Forward');
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+      assert.equal(await evaluate('return location.hash'),"#workspace=overview");
+      assert.equal(submits,0,'native browser navigation cannot send inference');
+    }
     assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
     assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
@@ -942,6 +953,9 @@ async function main(){
     assert.equal(submits,0,'read-only activity must never dispatch');
     console.log('PASS native private workspace '+width+'x'+height+' hosted evidence, actual Ask, task drawer and STOP link.');
   }
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=projects'});
+  await waitFor(()=>evaluate('return document.querySelector(".rw")?.dataset.rwView==="projects"'),'generic workspace deep link on reload');
+  assert.equal(submits,0,'direct workspace link cannot invoke a model');
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&layout=classic'});
   await waitFor(()=>evaluate('return document.readyState==="complete" && !!document.querySelector("#rvc-fab")'),'classic same-home fallback');
   assert.equal(await evaluate('return document.body.classList.contains("rw-active")'),false);
