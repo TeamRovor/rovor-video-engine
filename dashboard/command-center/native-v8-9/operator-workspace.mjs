@@ -540,7 +540,7 @@ export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.
  return matches;
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,isConversationArchive,restoreConversation,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -1478,7 +1478,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  ownerCreate.append(make(doc,'summary','','Create a text document'),ownerCreateForm);ownerCreate.hidden=true;
  const ownerPreview=group(doc,'PRIVATE ORIGINAL','Document preview'),ownerPreviewName=make(doc,'p','rw-source'),ownerPreviewBody=make(doc,'pre','rw-file-preview');
  const copyOwnerDocument=button(doc,'Edit a copy',()=>stageOwnerDocumentCopy(),'rw-button rw-primary');copyOwnerDocument.disabled=true;
- ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,copyOwnerDocument,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
+ const resumeOwnerChat=button(doc,'Resume in Ask AI',()=>resumeArchivedChat(),'rw-button rw-primary');resumeOwnerChat.hidden=true;
+ const resumeNotice=make(doc,'p','rw-source','Restores text into a new local chat. No model call until you choose Send; recent restored messages may be included.');resumeNotice.hidden=true;
+ function resumeArchivedChat(){
+  if(resumeOwnerChat.hidden||!ownerReady||ownerMutation||!ownerPreviewOriginal||!isConversationArchive?.(ownerPreviewOriginal.text))return;
+  if(!restoreConversation?.(ownerPreviewOriginal.text)){ownerNotice.textContent='Finish any unsent chat draft, or clear an unused conversation to free a slot. Nothing was replaced.';return;}
+  navigate('ai');
+ }
+ ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,copyOwnerDocument,resumeOwnerChat,resumeNotice,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
  ownerForm.append(pickFile,saveOwnerFile);ownerFiles.append(ownerMeta,ownerRows,ownerPreview,ownerCreate,ownerForm,ownerRefresh,ownerNotice);files.insertBefore(ownerFiles,storage);
  let ownerCtl=null,ownerMutation=null,ownerReady=false,ownerCapacity=false,pendingOwnerFile=null,pendingOwnerText=null,removeArmed=null,ownerPreviewCtl=null,ownerPreviewTrigger=null,ownerPreviewId=null,ownerPreviewOriginal=null;
  const docId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -1491,9 +1498,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)||
     ownerMutation||ownerTitle.value||ownerText.value)return false;
   const stamp=new Date(now()).toISOString().replace(/[^0-9]/g,'').slice(0,14);
-  ownerTitle.value='rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):kind==='conversation'?'conversation':'response')+'-'+stamp+'.txt';ownerText.value=text;pendingOwnerText=null;
+  ownerTitle.value='rovor-'+(kind==='deliverable'?'deliverable-'+(activityId.test(job)?job.slice(0,38):'result'):kind==='conversation'?'conversation':'response')+'-'+stamp+(kind==='conversation'?'.json':'.txt');ownerText.value=text;pendingOwnerText=null;
   ownerCreate.open=true;if(current!=='files')navigate('files');ownerFormState();
-  ownerNotice.textContent=(kind==='deliverable'?'Employee result':kind==='conversation'?'Conversation':'Response')+' ready to edit and save as a separate document. Original unchanged.';
+  ownerNotice.textContent=kind==='conversation'?'Resumable chat archive ready to save. Open the saved file on another device and choose Resume in Ask AI.':(kind==='deliverable'?'Employee result':'Response')+' ready to edit and save as a separate document. Original unchanged.';
   return true;
  }
  function ownerFormState(){
@@ -1516,7 +1523,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   ownerTitle.focus({preventScroll:true});ownerCreate.scrollIntoView({block:'nearest'});
  }
  function closeOwnerPreview(focus=false){
-  ownerPreviewCtl?.abort();ownerPreviewCtl=null;ownerPreviewId=null;ownerPreviewOriginal=null;copyOwnerDocument.disabled=true;ownerPreviewBody.textContent='';ownerPreviewName.textContent='';ownerPreview.hidden=true;
+  ownerPreviewCtl?.abort();ownerPreviewCtl=null;ownerPreviewId=null;ownerPreviewOriginal=null;copyOwnerDocument.disabled=true;resumeOwnerChat.hidden=resumeNotice.hidden=true;ownerPreviewBody.textContent='';ownerPreviewName.textContent='';ownerPreview.hidden=true;
   if(focus&&ownerPreviewTrigger?.isConnected)ownerPreviewTrigger.focus({preventScroll:true});ownerPreviewTrigger=null;
  }
  async function openOwnerPreview(x,trigger){
@@ -1526,7 +1533,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const ctl=new AbortController();ownerPreviewCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
    const text=await readOwnerDocument(x.href,x.sha256,ctl.signal);
-   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewOriginal={file:x,text};ownerPreviewBody.textContent=text;ownerFormState();ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});}
+   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewOriginal={file:x,text};resumeOwnerChat.hidden=resumeNotice.hidden=!(typeof restoreConversation==='function'&&isConversationArchive?.(text));ownerPreviewBody.textContent=text;ownerFormState();ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});}
   }catch{if(!destroyed&&ownerPreviewCtl===ctl)ownerPreviewBody.textContent='The original could not be verified.';}
   finally{win.clearTimeout(timer);}
  }

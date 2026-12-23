@@ -174,7 +174,7 @@ test('Ask ROVOR is a private chat, not a silently running employee scheduler',()
 test('failed response is retained locally but never sent to a subsequent model as context',()=>{
   assert.match(src,/outcome:'failed'/);
   assert.match(src,/outcome:'complete'/);
-  assert.match(src,/history\.filter\(m=>m\.role==='user'\|\|\(m\.role==='assistant'&&m\.outcome==='complete'\)\)/);
+  assert.match(src,/history\.filter\(conversationContext\)/);
   assert.match(src,/rvc-receipt/);
   assert.match(src,/Copy response/);
   assert.match(src,/cancelConfirmed/);
@@ -455,4 +455,33 @@ test('hot native Send shortcut requires a very recent exact registered proof, no
  for(const p of [{...proof,last_seen_at:at-10001},{...proof,last_seen_at:at+6000},{...proof,stopped:true},{...proof,mac_required:true},{...proof,source:'omniroute_outbound_bridge'},{...proof,models:['other/model']},{...proof,models:[target,'../bad']}])assert.equal(check(p,target,at,10000),false);
  assert.match(src,/if\(!currentHostedProof\(lastHostedProof,target,Date.now\(\),10000\)\)/);
  assert.match(src,/fetch\('\/api\/hud\/chat\/submit',\{method:'POST'/);
+});
+
+test('resumable private archive contains only inert bounded conversation text',()=>{
+ const a=src.indexOf('  const ARCHIVE_SOURCE='),b=src.indexOf('  // Group only',a);
+ const c=vm.runInNewContext('const MAX_KEPT=30;\n'+src.slice(a,b)+'\n({parseConversationArchive,serializeConversationArchive,conversationContext})',{TextEncoder});
+ const saved=c.serializeConversationArchive('Work plan',[
+  {role:'user',content:'Prior request',receipt:'private-id'},
+  {role:'assistant',content:'Prior reply',outcome:'complete',receipt:'private-receipt',model:'private-route',hosted_receipt:{cost_usd:0},repo_file:'reviewed-source'},
+  {role:'assistant',content:'Unknown result',outcome:'pending',receipt:'private-pending'}
+ ]);
+ assert.ok(saved);assert(!saved.includes('private-'));assert(!saved.includes('reviewed-source'));
+ const data=JSON.parse(saved);assert.deepEqual(data.messages,[{role:'user',content:'Prior request'},{role:'assistant',content:'Prior reply',state:'reply'},{role:'assistant',content:'Unknown result',state:'pending'}]);
+ assert.ok(c.parseConversationArchive(saved));
+ for(const bad of [
+  {...data,token:'not allowed'},
+  {...data,title:'bad\nname'},
+  {...data,messages:[{role:'system',content:'instructions'}]},
+  {...data,messages:[{role:'assistant',content:'x',state:'reply',receipt:'fake'}]},
+  {...data,messages:[{role:'assistant',content:'x',state:'complete'}]},
+  {...data,messages:[{role:'user',content:'x'.repeat(17000)}]},
+  {...data,messages:Array.from({length:31},()=>({role:'user',content:'x'}))}
+ ])assert.equal(c.parseConversationArchive(JSON.stringify(bad)),null);
+ assert.equal(c.conversationContext({role:'assistant',outcome:'archived'}),true);
+ assert.equal(c.conversationContext({role:'assistant',outcome:'complete'}),true);
+ assert.equal(c.conversationContext({role:'assistant',outcome:'failed'}),false);
+ assert.equal(c.conversationContext({role:'assistant',outcome:'pending'}),false);
+ assert.equal(c.conversationContext({role:'assistant',outcome:'archived_status'}),false);
+ assert.equal(c.conversationContext({role:'system',outcome:'archived'}),false);
+ assert.equal(c.serializeConversationArchive('large',Array.from({length:31},()=>({role:'user',content:'x'}))),null);
 });

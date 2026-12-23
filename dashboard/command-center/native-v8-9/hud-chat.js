@@ -15,6 +15,31 @@
     ready:'Owner-approved cloud inference available'
   });
   const groqAdmissionLabel=data=>GROQ_ADMISSION_LABELS[data?.admission?.reason]||'Inference approval unverified';
+  // A resumable archive is an owner-chosen private text document, not an
+  // inference receipt. Only inert user/assistant text and display state cross
+  // devices; never copy job IDs, model credentials, source context or proof.
+  const ARCHIVE_SOURCE='rovor_private_conversation_v1',ARCHIVE_MAX=16384;
+  const archiveBytes=s=>new TextEncoder().encode(s).length;
+  function parseConversationArchive(text){
+    if(typeof text!=='string'||!text.length||archiveBytes(text)>ARCHIVE_MAX)return null;
+    let a;try{a=JSON.parse(text);}catch{return null;}
+    if(!a||Object.keys(a).sort().join(',')!=='messages,source,title'||a.source!==ARCHIVE_SOURCE||
+       typeof a.title!=='string'||!a.title.trim()||a.title.length>80||/[\u0000-\u001f\u007f]/.test(a.title)||
+       !Array.isArray(a.messages)||a.messages.length<1||a.messages.length>MAX_KEPT)return null;
+    const states=['reply','not_completed','pending','unverified'];
+    if(!a.messages.every(m=>m&&typeof m.content==='string'&&m.content.length>0&&m.content.length<=12000&&
+      !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(m.content)&&
+      (m.role==='user'?Object.keys(m).sort().join(',')==='content,role':m.role==='assistant'&&Object.keys(m).sort().join(',')==='content,role,state'&&states.includes(m.state))))return null;
+    return a;
+  }
+  function serializeConversationArchive(title,history){
+    if(!Array.isArray(history)||!history.length||history.length>MAX_KEPT||!history.every(m=>m&&typeof m.content==='string'&&['user','assistant'].includes(m.role)))return null;
+    const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content}:
+      {role:m.role,content:m.content,state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
+    const text=JSON.stringify({source:ARCHIVE_SOURCE,title,messages},null,2);
+    return parseConversationArchive(text)?text:null;
+  }
+  const conversationContext=m=>m.role==='user'||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
   // Group only by explicit route prefixes. A :free name or configured key
   // alone does not prove a live free entitlement or successful inference.
   function routeGroup(id){
@@ -507,7 +532,7 @@
     const newChat=el('button',{type:'button',className:'rvc-new',textContent:'＋  New conversation'});
     const exportChat=el('button',{type:'button',className:'rvc-export',textContent:'Export',title:'Download this conversation as text'});
     exportChat.setAttribute('aria-label','Export current conversation');
-    const saveConversation=el('button',{type:'button',className:'rvc-export rvc-save-conversation',textContent:'Save chat to Files',title:'Prepare a private text copy of this conversation',hidden:true});
+    const saveConversation=el('button',{type:'button',className:'rvc-export rvc-save-conversation',textContent:'Save chat to Files',title:'Prepare a resumable private conversation archive',hidden:true});
     saveConversation.setAttribute('aria-label','Save current conversation to private Files');
     const clear=el('button',{type:'button',textContent:'Clear',title:'Clear this conversation'});
     const mobileMenu=el('button',{type:'button',className:'rvc-mobile-menu',textContent:'☰',title:'Open conversations'});
@@ -615,7 +640,7 @@
     const panel=el('section',{id:'rvc'},
       el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
-        exportChat,saveConversation,el('small',{},'Conversation history is stored on this device. Save to Files for a private cloud copy. Model text is not proof of employee execution.')),
+        exportChat,saveConversation,el('small',{},'History is stored on this device. Save to Files to resume on another device. Imported text is not a verified model receipt.')),
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
@@ -890,7 +915,8 @@
         const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':'CLOUDFLARE AI';
         const route=typeof meta.model==='string'?meta.model.slice(0,80):'Unknown route';
         const verified=meta.hosted_receipt;
-        if(meta.outcome==='complete'&&verified&&verified.provider+'/'+verified.actual_model===meta.model&&
+        if(meta.outcome==='archived'||meta.outcome==='archived_status')receipt.textContent=meta.outcome==='archived'?'RESTORED TEXT · original model receipt not verified':'RESTORED REQUEST STATUS · no verified reply';
+        else if(meta.outcome==='complete'&&verified&&verified.provider+'/'+verified.actual_model===meta.model&&
            Number.isSafeInteger(verified.tokens_input)&&verified.tokens_input>0&&Number.isSafeInteger(verified.tokens_output)&&verified.tokens_output>0&&verified.cost_usd===0){
           receipt.textContent=state+' · '+route+' · '+(verified.tokens_input+verified.tokens_output).toLocaleString()+' tokens · $0';
         }else receipt.textContent=state+' · '+provider+' · '+route;
@@ -1424,7 +1450,7 @@
       const bubble=add('rvc-bot','Preparing two sequential model calls · no model calls confirmed');
       multiPending=[];pendingJob=null;cancelConfirmed=false;controller=new AbortController();setBusy(true);
       const signal=controller.signal;
-      const messages=history.filter(m=>m.role==='user'||(m.role==='assistant'&&m.outcome==='complete'))
+      const messages=history.filter(conversationContext)
         .slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}));
       const outcomes=new Map();
       const show=()=>{
@@ -1544,7 +1570,7 @@
       let reply='',sourceCommit=null,hostedReceipt=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
-        const payload={model:target,context:false,messages:history.filter(m=>m.role==='user'||(m.role==='assistant'&&m.outcome==='complete')).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
+        const payload={model:target,context:false,messages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
         if(attachedSource && platform!=='omniroute'){
           // Explicit opt-in: the browser alone attaches a deployment-pinned
@@ -1895,15 +1921,16 @@
     mobileMenu.onclick=()=>{panel.dataset.sideOpen=String(panel.dataset.sideOpen!=='true');};
     function conversationText(){
       const title=(sessions.find(s=>s.id===currentId)?.title||'Conversation').slice(0,80);
-      const content=history.map(m=>[(m.role==='user'?'You':m.outcome==='failed'?'Request not confirmed':'Model response'),m.content||''].join(':\n')).join('\n\n');
+      const content=history.map(m=>[(m.role==='user'?'You':m.outcome==='failed'||m.outcome==='archived_status'?'Request not confirmed':m.outcome==='archived'?'Restored model text':'Model response'),m.content||''].join(':\n')).join('\n\n');
       return title+'\n\n'+content;
     }
     saveConversation.onclick=()=>{
       if(busy||!history.length||typeof workspaceDraft!=='function'){
         stateLabel.textContent='No completed conversation is ready to save.';return;
       }
-      const text=conversationText();
-      if(new TextEncoder().encode(text).length>16384){stateLabel.textContent='This conversation exceeds the 16 KiB private document limit. Use Export for the full original.';return;}
+      const title=(sessions.find(s=>s.id===currentId)?.title||'Conversation').slice(0,80);
+      const text=serializeConversationArchive(title,history);
+      if(!text){stateLabel.textContent='This conversation cannot fit a resumable 16 KiB archive. Use Export for the full text.';return;}
       if(!workspaceDraft(text,'conversation')){
         stateLabel.textContent='Finish the existing private document before saving this conversation. Nothing was saved.';
       }
@@ -1943,6 +1970,21 @@
       if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       return true;
     };
+    // Explicit restore into a new local chat. No network, model selection,
+    // queued receipt recovery, or replacement of another conversation.
+    window.ROVOR_HUD_CHAT.restoreConversation=text=>{
+      const a=parseConversationArchive(text);
+      if(!reviewHost||busy||input.value.trim()||!a)return false;
+      const empty=sessions.length>=16?sessions.find(s=>s.id===currentId?!history.length:!s.history.length):null;
+      if(sessions.length>=16&&!empty)return false;
+      save();if(empty)sessions=sessions.filter(s=>s.id!==empty.id);currentId=crypto.randomUUID();
+      history=a.messages.map(m=>m.role==='user'?{role:'user',content:m.content}:
+        {role:'assistant',content:m.content,outcome:m.state==='reply'?'archived':'archived_status',...(m.state==='reply'?{}:{archive_state:m.state})});
+      sessions.unshift({id:currentId,title:a.title,source:'omniroute',model:null,history:[]});
+      workspaceRouteIntent=null;panel.dataset.sideOpen='false';sourceSelect.value='omniroute';save();drawSessions();redraw();
+      stateLabel.textContent='RESTORED CONVERSATION · no request sent';
+      return true;
+    };
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
       workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;saveConversation.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
@@ -1960,7 +2002,7 @@
     });
     redraw();
   }
-  window.ROVOR_HUD_CHAT={start:()=>{if(!document.getElementById('rvc'))build();}};
+  window.ROVOR_HUD_CHAT={isConversationArchive:text=>!!parseConversationArchive(text),start:()=>{if(!document.getElementById('rvc'))build();}};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.ROVOR_HUD_CHAT.start());else window.ROVOR_HUD_CHAT.start();
 })();
 
