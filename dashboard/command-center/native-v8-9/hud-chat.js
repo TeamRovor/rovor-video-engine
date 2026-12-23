@@ -556,7 +556,11 @@
     const ideaFeedback=el('div',{className:'rvc-idea-feedback',textContent:'Ideas are private and need owner approval before any model or GitHub work. Do not include secrets.'});
     ideaFeedback.setAttribute('role','status');
     const ideaList=el('div',{className:'rvc-idea-list'});
-    const ideaInbox=el('details',{className:'rvc-idea-inbox'},el('summary',{textContent:'Cloud ideas & automatic findings · pending owner review'}),ideaList);
+    const ideaPageStatus=el('small',{textContent:''});ideaPageStatus.setAttribute('role','status');
+    const ideaNewer=el('button',{type:'button',textContent:'Newer ideas',disabled:true}),ideaOlder=el('button',{type:'button',textContent:'Older ideas',disabled:true});
+    const ideaPager=el('div',{className:'rvc-idea-pager',hidden:!reviewHost},ideaNewer,ideaOlder,ideaPageStatus);
+    const ideaInbox=el('details',{className:'rvc-idea-inbox'},el('summary',{textContent:reviewHost?'Saved ideas':'Cloud ideas & automatic findings · pending owner review'}),ideaList,ideaPager);
+    if(reviewHost)ideaInbox.append(el('a',{href:'/workforce-review.html#github-discovery-state',textContent:'Open automatic GitHub findings'}));
     // Separate Cloudflare pilot ledger. It does not replace or sync the
     // original owner-private ChatGPT Site review queue.
     const workforceList=el('div',{className:'rvc-workforce-list'});
@@ -576,7 +580,11 @@
 #rvc .rvc-idea-feedback{color:#96c1e2;font-size:11px;line-height:1.35;overflow-wrap:anywhere}
 #rvc .rvc-idea-inbox{border:1px solid #255174;background:#061a2f;border-radius:9px;padding:6px 10px;color:#b9ddf5}
 #rvc .rvc-idea-inbox summary{cursor:pointer;font-size:11px;padding:2px 0}
-#rvc .rvc-idea-list{max-height:145px;overflow:auto;padding:6px 0}
+#rvc .rvc-idea-list{max-height:min(40vh,420px);overflow:auto;padding:6px 0}
+#rvc .rvc-idea-pager{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#rvc .rvc-idea-pager[hidden]{display:none!important}
+#rvc .rvc-idea-pager button,#rvc .rvc-idea-inbox a{min-height:44px}
+#rvc .rvc-idea-inbox a{display:inline-flex;align-items:center;color:#9fddff}
 #rvc .rvc-idea-row{padding:6px 4px;border-top:1px solid #1f4568;font-size:11px;overflow-wrap:anywhere}
 #rvc .rvc-idea-row small{display:block;color:#8eb1cf;font-size:10px}
 @media(max-width:760px){#rvc .rvc-queue-idea{min-width:79px;padding:6px;font-size:11px}#rvc .rvc-idea-inbox{padding:5px 9px}}
@@ -1811,25 +1819,42 @@
     }
     workforceDetails.addEventListener('toggle',()=>{if(workforceDetails.open)void refreshCloudWorkforce();});
 
-    async function refreshIdeaInbox(){
+    let ideaStack=[null],ideaPage=null,ideaEpoch=0;
+    async function refreshIdeaInbox(reset=false){
       if(!ideaInbox.open)return;
-      ideaList.textContent='Reading the private cloud inbox…';
+      if(reset)ideaStack=[null];const epoch=++ideaEpoch;ideaPage=null;ideaNewer.disabled=ideaOlder.disabled=true;
+      ideaList.textContent='Reading the private cloud inbox…';ideaPageStatus.textContent='';
       try{
-        const reply=await fetch('/api/hud/ideas',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
+        const cursor=ideaStack.at(-1),params=new URLSearchParams({view:'saved'});
+        if(cursor){params.set('before_at',String(cursor.at));params.set('before_id',cursor.id);}
+        const reply=await fetch('/api/hud/ideas'+(reviewHost?'?'+params.toString():''),{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
+        if(epoch!==ideaEpoch||!ideaInbox.open)return;
+        if(reviewHost&&reply.status===403){ideaList.replaceChildren(el('a',{href:'/login#workspace=ai',textContent:'Use your existing owner access to read saved ideas.'}));return;}
         if(!reply.ok)throw Error('not_available');
-        const data=await reply.json();
-        if(data.source!=='private_rovor_idea_inbox'||!Array.isArray(data.items))throw Error('invalid_inbox');
+        const data=await reply.json();if(epoch!==ideaEpoch||!ideaInbox.open)return;
+        const expected=reviewHost?'private_rovor_saved_ideas':'private_rovor_idea_inbox';
+        if(data.source!==expected||!Array.isArray(data.items)||data.items.length>20)throw Error('invalid_inbox');
+        if(reviewHost){
+          if(data.execution_authorized!==false||data.mac_required!==false||typeof data.more!=='boolean'||!Number.isSafeInteger(data.unreadable)||data.unreadable<0||data.unreadable+data.items.length>20||
+            !(data.next===null||data.more&&Number.isSafeInteger(data.next?.at)&&data.next.at>0&&/^[a-f0-9-]{36}$/i.test(data.next.id))||
+            data.items.some(e=>e?.source!=='ask_rovor'||e.state!=='pending_review'||!/^[a-f0-9-]{36}$/i.test(e.id)||typeof e.text!=='string'||e.text.length<8||e.text.length>1600||!Number.isFinite(Date.parse(e.created_at))))throw Error('invalid_saved_inbox');
+          if(data.next&&ideaStack.some(x=>x&&x.at===data.next.at&&x.id===data.next.id))throw Error('repeated cursor');
+          ideaPage=data;ideaNewer.disabled=ideaStack.length<2;ideaOlder.disabled=!data.next;
+          ideaPageStatus.textContent='Page '+ideaStack.length+' · '+data.items.length+' saved'+(data.unreadable?' · '+data.unreadable+' unreadable':'')+(data.more&&!data.next?' · older records unavailable':'');
+        }
         ideaList.textContent='';
-        if(!data.items.length){ideaList.textContent='No ideas queued yet.';return;}
-        for(const entry of data.items.slice(0,20)){
+        if(!data.items.length){ideaList.textContent=reviewHost?'No saved ideas on this page.':'No ideas queued yet.';return;}
+        for(const entry of data.items){
           if(entry?.state!=='pending_review'||typeof entry.text!=='string')continue;
           ideaList.append(el('div',{className:'rvc-idea-row'},
             el('div',{textContent:entry.text.slice(0,1600)}),
             el('small',{textContent:(entry.source==='autonomous_discovery'?'AUTOMATIC GITHUB FINDING':'USER-SUBMITTED IDEA')+' · PENDING OWNER REVIEW · '+(entry.created_at?new Date(entry.created_at).toLocaleString():'time unknown')+' · no AI or GitHub job started'})));
         }
-      }catch{ideaList.textContent='Private idea inbox is unavailable. This does not mean cloud inference is offline.';}
+      }catch{if(epoch===ideaEpoch&&ideaInbox.open)ideaList.textContent='Private idea inbox is unavailable. This does not mean cloud inference is offline.';}
     }
-    ideaInbox.addEventListener('toggle',()=>{if(ideaInbox.open)void refreshIdeaInbox();});
+    ideaNewer.onclick=()=>{if(ideaStack.length>1){ideaStack.pop();void refreshIdeaInbox();}};
+    ideaOlder.onclick=()=>{if(ideaPage?.next){ideaStack.push(ideaPage.next);void refreshIdeaInbox();}};
+    ideaInbox.addEventListener('toggle',()=>{if(ideaInbox.open)void refreshIdeaInbox(true);else ideaEpoch++;});
     let queuingIdea=false;
     queueIdea.onclick=async()=>{
       if(queuingIdea||busy)return;
@@ -1848,7 +1873,7 @@
           throw Error(receipt?.error||'not_queued');
         input.value='';
         ideaFeedback.textContent='IDEA QUEUED · pending owner review · no model, job or GitHub action started.';
-        await refreshIdeaInbox();
+        await refreshIdeaInbox(true);
       }catch{
         ideaFeedback.textContent='Idea not confirmed in private queue. No model or GitHub job was started.';
       }finally{queuingIdea=false;queueIdea.disabled=false;}
