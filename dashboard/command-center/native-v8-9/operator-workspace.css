@@ -418,3 +418,16 @@ body.rw-active #rvc[data-workspace=true] .rvc-provider-inspect{margin:0 10px}
 .rw-assignment-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px;border:1px solid #2d445c;border-radius:12px;background:#112131}
 .rw-assignment-row .rw-actions{justify-content:flex-end;flex-wrap:wrap}
 @media(max-width:620px){.rw-assignment-row{grid-template-columns:minmax(0,1fr)}.rw-assignment-row .rw-actions{justify-content:flex-start}}
+
+/* Canonical project plan: action first, acceptance and entire register on demand. */
+.rw-shared-mission-body{display:grid;gap:13px;min-width:0;overflow-wrap:anywhere}
+.rw-shared-goal{font-size:clamp(19px,2.5vw,26px);line-height:1.25;letter-spacing:-.025em;margin:0}
+.rw-shared-next{display:grid;gap:7px;border-inline-start:3px solid var(--rw-accent);padding:13px 15px;background:#0c1826;border-radius:0 12px 12px 0;font-size:14px;line-height:1.55}
+.rw-shared-mission details{min-width:0;border:1px solid #354b60;border-radius:12px;padding:0 12px 10px;background:#101c2a}
+.rw-shared-mission details:not([open]){padding-bottom:0}
+.rw-shared-mission summary{min-height:44px;padding:12px 0;cursor:pointer;font-size:14px;font-weight:630;color:#cde8fb}
+.rw-shared-mission details[open]>summary{margin-bottom:6px}
+.rw-shared-mission .rw-shared-phase{margin-top:10px}
+.rw-shared-feature{display:grid;gap:6px;padding:12px 0;border-top:1px solid #2d4154}
+.rw-shared-feature h4{font-size:14px;line-height:1.45;margin:0}
+.rw-shared-handoff textarea{margin-top:10px;max-width:100%;font-size:16px;line-height:1.45}

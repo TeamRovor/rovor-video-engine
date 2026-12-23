@@ -885,3 +885,15 @@ test('Spotlight searches actual historical metadata beyond recent activity, late
  for(const suffix of ['', '?q=a','?q=one&q=two','?q='+ 'x'.repeat(81),'?x=y'])assert.equal((await read(suffix)).status,400);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,63);
 });
+
+test('canonical engineering handoff is pinned, bounded, public-only, and not execution proof',async()=>{
+ const {engineeringMission,engineeringHandoff}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const now=Date.now(),sha='b'.repeat(40);
+ const mission={id:'hud-hosted-worker-employee-dispatch-20261222',title:'Permanent hosted workforce',status:'active',updated_at:new Date(now).toISOString(),next_action:'Prove independent free route',acceptance:'Exact receipt and STOP',register:{revision:'r3',scope:'Not live evidence',roadmap:[{gate:'Foundation',features:[['free-routes','Independent routes','Unverified','Exact model receipt']]}]},private_notes:'DO_NOT_COPY',credentials:'DO_NOT_COPY'};
+ const state={mode:'verified',sha,updated:now,mission};
+ const projected=engineeringMission(state,now);assert(projected);assert.equal(projected.roadmap[0].features[0].recordedState,'Unverified');
+ const handoff=engineeringHandoff(projected);assert(handoff.includes(sha));assert(handoff.includes('Exact model receipt'));assert(!handoff.includes('DO_NOT_COPY'));assert(handoff.includes('not live inference evidence'));
+ for(const bad of [{...state,sha:'main'},{...state,mode:'error'},{...state,updated:now-600001},{...state,mission:null},{...state,mission:{...mission,id:'other'}},{...state,mission:{...mission,register:{...mission.register,roadmap:[{gate:'Foundation',features:[['free-routes','Independent routes','Unverified','Receipt'],['free-routes','Duplicate','Unverified','Receipt']]}]}}}]){
+  assert.equal(engineeringMission(bad,now),null);
+ }
+});
