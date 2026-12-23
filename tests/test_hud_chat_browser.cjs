@@ -399,14 +399,14 @@ async function main(){
     if(width===320){
       await evaluate('document.querySelector(".rw-attention a").click();return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector(".rw-job-filter").value'),"review");
+      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
       assert(await evaluate('return document.querySelector("[data-view-section=activity]").innerText.includes("Open complete review desk")'));
       assert(await evaluate('return document.querySelector("[data-view-section=activity]").innerText.includes("3 awaiting decisions in the ledger")'));
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Review output");b.click();return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
-      assert.equal(await evaluate('return document.querySelector(".rw-job-filter").value'),"review");
-      await evaluate('const f=document.querySelector(".rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+      assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
+      await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Assign a task");b.click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native task chooser');
       await evaluate('document.querySelector(".rw-assign-choice").click();document.querySelector(".rw-assign-consent input").click();return true');
