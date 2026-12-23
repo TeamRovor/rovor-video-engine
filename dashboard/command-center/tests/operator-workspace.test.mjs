@@ -531,3 +531,26 @@ test('assignment preview refreshes on real STOP and capacity transitions, not ti
  for(const change of [{enabled:false},{recurring:false},{contact:'stale'},{queued:1},{reviews:1},{attempts:{...x.attempts,used:24,nextAt:now+5000}},{readiness:{...x.readiness,queue_clear:false}}])
   assert.notEqual(assignmentPreviewReadinessKey(x),assignmentPreviewReadinessKey({...x,...change}));
 });
+
+test('Connection Center keeps inventory separate from expiring route checks and measured limits',async()=>{
+ const {providerCards}=await import('../native-v8-9/operator-workspace.mjs');
+ const at=1700000000000;
+ const usage={source:'hosted_omniroute_saved_usage',fresh:true,observedAt:at,
+  connectionInventory:{enabled:1,map:new Map([['cloudflare',{connectionCount:1,enabledCount:1}]])},
+  rows:[{id:'cloudflare',label:'Cloudflare',limits:[{label:'Requests / day',used:2,left:8,total:10,reset:at+1000}]}]};
+ const admission={stopOpen:true,catalogAt:at,observedAt:at,rows:providerCards(null,null,at).rows.map(r=>({...r,state:r.provider==='groq'?'selectable':'no_current_free_policy',outputCount:r.provider==='groq'?2:0}))};
+ const saved=providerCards(usage,null,at);
+ assert.equal(saved.rows.length,9);
+ assert.equal(saved.enabled,1);
+ assert.equal(saved.selectable,null);
+ assert.equal(saved.outputs,null);
+ assert.equal(providerCards(usage,admission,at).outputs,2);
+ assert.equal(saved.rows.find(r=>r.provider==='cloudflare-ai').connection,'Enabled');
+ assert.equal(saved.rows.find(r=>r.provider==='cloudflare-ai').limits[0].left,8);
+ assert.equal(providerCards(usage,admission,at+1000).measured,null);
+ assert.equal(providerCards(usage,admission,at).selectable,1);
+ assert.equal(providerCards(null,admission,at).enabled,null);
+ assert.equal(providerCards(usage,admission,at+45001).selectable,null);
+ assert.equal(providerCards(usage,admission,at+45001).enabled,1);
+ assert.equal(providerCards(usage,{...admission,catalogAt:null,stopOpen:false,rows:[]},at).selectable,0);
+});
