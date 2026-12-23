@@ -5,7 +5,7 @@ import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming,projectAgenda} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
-import {websiteLinkEvidence,websitePageEvidence} from '../native-v8-9/studio-web-links.mjs';
+import {websiteLinkEvidence,websitePageEvidence,websiteMaintenanceLabel} from '../native-v8-9/studio-web-links.mjs';
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
 import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
@@ -417,4 +417,18 @@ test('local media loader imports and mounts only on an active creative view, nev
  active=true;const q=lazy.load();await Promise.resolve();resolve(module);await q;assert.equal(mounts,1);assert.equal(lazy.load(),undefined);
  lazy.clear();assert.equal(clears,1);
  destroyed=true;assert.equal(lazy.load(),undefined);
+});
+
+test('website schedule is advisory, only shown for validated states and never promises execution',()=>{
+ const packet=(state,next_eligible_at)=>({source:'rovor_website_receipts',maintenance:{state,next_eligible_at}});
+ assert.equal(websiteMaintenanceLabel({},now),'');
+ assert.match(websiteMaintenanceLabel(packet('paused',null),now),/STOP/);
+ assert.match(websiteMaintenanceLabel(packet('ends_before_next',null),now),/ends before/);
+ assert.match(websiteMaintenanceLabel(packet('expired',null),now),/expired/);
+ assert.match(websiteMaintenanceLabel(packet('due',now),now),/next eligible cloud check/);
+ assert.equal(websiteMaintenanceLabel(packet('waiting',now+1000),now,()=> 'Tomorrow'),'Next automatic inspection eligible after Tomorrow.');
+ assert.match(websiteMaintenanceLabel(packet('waiting',now-1000),now),/waiting for the cloud check/);
+ assert.equal(websiteMaintenanceLabel(packet('due',now+10000),now),'');
+ assert.equal(websiteMaintenanceLabel(packet('paused',now),now),'');
+ assert.equal(websiteMaintenanceLabel(packet('waiting','invalid'),now),'');
 });

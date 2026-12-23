@@ -870,6 +870,31 @@ test('existing cron can produce real bounded company website receipts only under
  assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').first()).n,0,'tool observations are not model employee completions');
 });
 
+test('website maintenance readback follows the actual lease, STOP and plan expiry without running a tool',async()=>{
+ const env=environment(),hour=3600000;
+ const status=async(t)=> (await(await handle(request('/api/hud/tools/website'),env,t)).json()).maintenance;
+ assert.deepEqual(await status(NOW),{state:'paused',next_eligible_at:null});
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ assert.deepEqual(await status(NOW),{state:'inactive',next_eligible_at:null});
+ await env.DB.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').bind('a'.repeat(40),NOW-1000,NOW+24*hour).run();
+ assert.deepEqual(await status(NOW),{state:'due',next_eligible_at:NOW});
+ const send=async()=>new Response('<html><head><title>Home</title></head></html>',{headers:{'Content-Type':'text/html'}});
+ const {scheduledWebsiteInspection}=await import('../integrations/hud-cloud/worker.mjs');
+ await scheduledWebsiteInspection(env,NOW,send);
+ assert.deepEqual(await status(NOW+1),{state:'waiting',next_eligible_at:NOW+12*hour});
+ // A new owner lease postpones the automatic check, even before a result is saved.
+ await env.DB.prepare('INSERT INTO hud_website_tool_receipts(id,actor,started_at) VALUES(?,?,?)').bind('aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa','owner',NOW+hour).run();
+ assert.deepEqual(await status(NOW+hour),{state:'waiting',next_eligible_at:NOW+13*hour});
+ assert.deepEqual(await status(NOW+13*hour),{state:'due',next_eligible_at:NOW+13*hour});
+ await env.DB.prepare('UPDATE hud_cloud_workforce_series SET expires_at=? WHERE id=1').bind(NOW+13*hour).run();
+ assert.deepEqual(await status(NOW+hour),{state:'ends_before_next',next_eligible_at:null});
+ assert.equal((await scheduledWebsiteInspection(env,NOW+hour,send)).state,'not_due');
+ assert.deepEqual(await status(NOW+13*hour),{state:'expired',next_eligible_at:null});
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.deepEqual(await status(NOW+hour),{state:'paused',next_eligible_at:null});
+ assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_website_tool_receipts').first()).n,2);
+});
+
 test('website history comparison never treats equal sample prefixes as full-site equality',async()=>{
  const {compareWebsiteObservations}=await import('../integrations/hud-cloud/worker.mjs');
  const previous={source:'rovor_public_website_tool',tool:'website.inspect_home',observed_at:NOW-1000,final_url:'https://rovordigital.com/',state:'inspected',http_status:200,sha256:'a'.repeat(64)};
