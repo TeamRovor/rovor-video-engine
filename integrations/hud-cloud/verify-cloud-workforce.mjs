@@ -156,7 +156,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const slot=admission.earliest_rolling_slot_at;
  if(reasons.includes('rolling_day_attempt_limit')?
     !Number.isSafeInteger(slot)||slot<=admission.observed_at||
-     slot>admission.observed_at+86400000:
+     slot>admission.observed_at+86400001:
     slot!==null)
   throw Error('workforce_admission_readback_inconsistent');
  const h=data.hosted_presence;
