@@ -20,7 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
-let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true;
+let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
@@ -277,7 +277,7 @@ async function main(){
       assert.equal(nativeReviewVerdict,'not_recorded');nativeReviewVerdict='passed';nativeReviewWrites++;
       return respond(res,{id:value.job_id,human_review:value.verdict,output_sha256:fileDigest});
     }
-    if(route==='/api/hud/owner/session')return respond(res,{configured:true,owner_authenticated:ownerSessionValid});
+    if(route==='/api/hud/owner/session'){ownerSessionReads++;const observed=ownerSessionValid,pause=ownerSessionDelay;ownerSessionDelay=0;if(pause)await delay(pause);return respond(res,{configured:true,owner_authenticated:observed});}
     if(route==='/api/hud/owner/workforce'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
       if(value.action==='cancel_queued'){
@@ -731,8 +731,14 @@ async function main(){
       ownerSessionValid=false;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/login#workspace=network"&&!a.hidden)'),'viewer can use existing owner sign-in with exact return');
+      // A deliberate slow owner read captures the viewer state. Request
+      // another refresh while it is outstanding, then observe the real owner.
+      ownerSessionDelay=500;const beforeOwnerReads=ownerSessionReads;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>ownerSessionDelay===0&&ownerSessionReads>beforeOwnerReads,'delayed viewer refresh started');
       ownerSessionValid=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>ownerSessionReads>=beforeOwnerReads+2,'explicit refresh while busy was coalesced');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/login#workspace=network"&&a.hidden)'),'owner does not see redundant sign-in');
 
 

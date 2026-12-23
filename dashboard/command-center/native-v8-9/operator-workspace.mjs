@@ -2441,7 +2441,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(event.key==='ArrowUp'&&index>=0){event.preventDefault();(rows[index-1]||findInput).focus();}
   if(event.key==='Enter'&&doc.activeElement===findInput&&rows.length){event.preventDefault();rows[0].click();}
  });
- let current='overview',pending=null,destroyed=false;
+ let current='overview',pending=null,destroyed=false,refreshAgain=false;
  function setWorkspaceLocation(id,replace=false){
   const hash='#workspace='+id;if(win.location.hash===hash)return;
   try{const url=new URL(win.location.href);url.hash=hash;win.history[replace?'replaceState':'pushState'](null,'',url.href);}catch{}
@@ -2532,7 +2532,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;renderCapabilities();return m;
  }
  async function refresh(){
-  if(destroyed||pending||doc.hidden)return;
+  if(destroyed||doc.hidden)return;if(pending){refreshAgain=true;return;}refreshAgain=false;
   pending=new AbortController();const signal=pending.signal,epoch=controlEpoch,readingEpoch=usageEpoch,detail=current==='network';
   const timer=win.setTimeout(()=>pending?.abort(),10000);
   try{
@@ -2547,7 +2547,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch&&(detail||current!=='network'))updateUsage(null);})
    ]);
    if(!destroyed){renderEngineering();if(current==='network'){void loadAdmission();void loadDirectAllowance();}}
-  }finally{win.clearTimeout(timer);pending=null;if(!destroyed&&!detail&&current==='network')void refresh();}
+  }finally{win.clearTimeout(timer);pending=null;if(!destroyed&&(refreshAgain||!detail&&current==='network'))void refresh();}
  }
  updateLedger(null);renderRuntime(null);updateTimeline(null);renderEngineering();updateUsage(null);
  navigate(workspaceViewFromHash(win.location.hash),null,false);
