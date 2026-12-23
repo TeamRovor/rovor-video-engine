@@ -731,14 +731,15 @@
       }
       closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
       refreshEdit.onclick=resultCheck;
-      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
+      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'';if(!resumeBrief)brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
         try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
           area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));const groups=new Map();for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string'){
             const [prefix,...rest]=option.label.split(' · '),label=rest.length?rest.join(' · '):prefix,group=rest.length?prefix:'Mobile layout';
             if(!groups.has(group)){const node=el('optgroup',{label:group});groups.set(group,node);area.append(node);}
             groups.get(group).append(el('option',{value:option.id,textContent:label}));
           }
-          area.disabled=false;state.textContent='Choose the affected area and describe the improvement.';
+          if(resumeArea&&Array.from(area.options).some(option=>option.value===resumeArea))area.value=resumeArea;
+          area.disabled=false;state.textContent=resumeBrief?'Your unsent change is restored. Review the current source before starting.':'Choose the affected area and describe the improvement.';
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
         if(dialog.open){void readEditHistory();if(editJob)await resultCheck();editTimer=setInterval(resultCheck,10000);}
       };

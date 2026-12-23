@@ -1249,6 +1249,14 @@ async function main(){
   await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'exact CSS source preview');
   assert.equal(editQueues,0);assert.equal(submits,4);assert(await evaluate('return document.querySelector("#rvc .rvc-edit-start").disabled'));
+  await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'),'edit dialog closes without starting a job');
+  await evaluate('document.querySelector("#rvc .rvc-edit-hud").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'reopen unsent HUD change');
+  assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-source").hidden&&document.querySelector("#rvc .rvc-edit-start").disabled&&!document.querySelector("#rvc-edit-consent").checked'));
+  assert.equal(editQueues,0,'reopening an unsent change cannot reuse approval or queue work');
+  await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'fresh source before restored edit');
   await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-start").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Assignment queued")'),'browser edit assignment receipt');
   assert.equal(editQueues,1);assert.equal(submits,4);assert.deepEqual(editPayload,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,brief:'Increase mobile header text size.',confirm:'authorize_public_hud_css_draft'});
