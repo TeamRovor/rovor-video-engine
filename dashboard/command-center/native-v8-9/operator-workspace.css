@@ -571,3 +571,28 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-job-inspector .rw-actions{display:flex;flex-wrap:wrap;gap:8px}
 .rw-job-inspector .rw-button{min-height:44px}
 @media(max-width:600px){.rw-job-inspector{padding:14px}.rw-job-inspector .rw-actions>*{flex:1 1 130px}}
+
+/* Connection Center */
+.rw .rw-fleet{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:#294055;border:1px solid #294055;border-radius:16px;overflow:hidden;margin:14px 0}
+.rw .rw-fleet .rw-metric{background:linear-gradient(135deg,#132b40,#0b1c2d);padding:15px;border:0;gap:8px}
+.rw .rw-fleet span{color:#b7d0e5;font-size:13px}
+.rw .rw-fleet strong{color:#86e6ff;font-size:29px}
+.rw .rw-connection-admission{padding:4px 0 0;border:0;border-top:1px solid #294055;border-radius:0;background:transparent}
+.rw .rw-filters{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.rw .rw-filters button,.rw .rw-provider-actions button{min-height:44px;padding:8px 12px;font-size:14px;border-radius:12px}
+.rw .rw-filters [aria-pressed=true]{background:#9beaff;color:#061a2a;border-color:transparent}
+.rw .rw-connection-admission>.rw-tool-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:12px}
+.rw .rw-connection-admission .rw-tool-row{background:#0c1c2b;border:1px solid #2a4358;border-radius:16px;gap:10px;padding:16px;min-width:0;overflow-wrap:anywhere;position:relative;display:flex;flex-direction:column;align-items:stretch}
+.rw .rw-connection-admission .rw-tool-row[data-provider-state=selectable]{border-color:#277465;background:linear-gradient(150deg,#103337,#0c1c2b 70%)}
+.rw .rw-connection-admission .rw-tool-row>strong{font-size:18px;letter-spacing:-.025em;color:#edf7ff}
+.rw .rw-saved-state{font-size:13px;color:#b6d8f0}
+.rw .rw-saved-state::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:7px}
+.rw .rw-connection-admission .rw-tool-row>span,.rw .rw-connection-admission .rw-tool-row small,.rw .rw-card-limit{font-size:14px;line-height:1.45;color:#c1d2e1}
+.rw .rw-connection-admission small.rw-provider-output{color:#abe2c8}
+.rw .rw-card-limit{font-variant-numeric:tabular-nums}
+.rw .rw-card-limit meter{display:block;width:100%}
+.rw .rw-card-limit div{font-size:12px}
+.rw .rw-provider-actions{margin-top:auto;padding-top:6px}
+.rw .rw-inspect{flex:1;color:#9ee5ff}
+.rw .rw-employee-model-usage summary{cursor:pointer;padding:12px 0;font-size:14px}
+@media(max-width:700px){.rw .rw-fleet{grid-template-columns:1fr 1fr}.rw .rw-fleet .rw-metric{padding:11px}.rw .rw-filters{display:grid;grid-template-columns:1fr 1fr}.rw .rw-filters button{padding:6px}}
