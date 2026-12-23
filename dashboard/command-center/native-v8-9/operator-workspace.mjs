@@ -708,18 +708,36 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  async function loadLiveRoutes(explicit=false){
   if(typeof readChatRoutes!=='function'||typeof requestChatRoutes!=='function')return;
   clearLiveRoutes();const ctl=new AbortController();routeCtl=ctl;routeCheck.disabled=true;
-  routeDeadline=win.setTimeout(()=>{if(routeCtl===ctl){ctl.abort();paintLiveRoutes(null);routeCheck.disabled=false;}},explicit?55000:8000);
+  const currentCheck=()=>!ctl.signal.aborted&&routeCtl===ctl&&current==='network'&&!destroyed;
+  const setDeadline=ms=>{win.clearTimeout(routeDeadline);routeDeadline=win.setTimeout(()=>{if(routeCtl===ctl){ctl.abort();paintLiveRoutes(null);routeCheck.disabled=false;}},ms);};
+  setDeadline(explicit?55000:8000);
   routeStatus.textContent=explicit?'Checking live models…':'Reading last cloud route check…';
   try{
-   if(explicit)await requestChatRoutes(ctl.signal);
-   for(let i=0;i<(explicit?24:1);i++){
-    if(ctl.signal.aborted||current!=='network'||destroyed)return;
+   if(!explicit){
+    // An owner opening Connection Center should see the current selectable
+    // models, not have to initiate a second action when idle made the saved
+    // catalogue stale. A fresh read remains passive and STOP never wakes work.
+    let saved=null;try{saved=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());}catch{}
+    if(!currentCheck())return;
+    if(saved?.state==='selectable'||saved?.state==='stopped'){
+     paintLiveRoutes(saved);void loadAdmission(false);return;
+    }
+    if(latestLedger?.enabled===false){paintLiveRoutes({state:'stopped',models:[]});void loadAdmission(false);return;}
+    routeStatus.textContent='Checking live models…';setDeadline(55000);
+   }
+   // One existing model-readiness request only, on explicit refresh or entry
+   // with no usable fresh catalogue. No inference, queued work or repeat wake.
+   const initial=hostedRouteEvidence(await requestChatRoutes(ctl.signal),now());
+   if(!currentCheck())return;
+   if(initial?.state==='selectable'||initial?.state==='stopped'){paintLiveRoutes(initial);void loadAdmission(true);return;}
+   for(let i=0;i<24;i++){
+    if(!currentCheck())return;
     const result=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());
-    if(ctl.signal.aborted||routeCtl!==ctl||current!=='network'||destroyed)return;
-    if(!explicit||result?.state==='selectable'||result?.state==='stopped'||i===23){paintLiveRoutes(result);void loadAdmission(explicit);return;}
+    if(!currentCheck())return;
+    if(result?.state==='selectable'||result?.state==='stopped'||i===23){paintLiveRoutes(result);void loadAdmission(true);return;}
     await new Promise(resolve=>win.setTimeout(resolve,1800));
    }
-  }catch{if(routeCtl===ctl&&!ctl.signal.aborted&&!destroyed&&current==='network')paintLiveRoutes(null);}
+  }catch{if(currentCheck())paintLiveRoutes(null);}
   finally{if(routeCtl===ctl){win.clearTimeout(routeDeadline);routeDeadline=null;routeCtl=null;routeCheck.disabled=false;}}
  }
  // Primary action first; measured usage and the full saved catalog follow.
