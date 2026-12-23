@@ -298,6 +298,9 @@ async function main(){
         const content=await evaluate('const pane=document.querySelector("#screen .drawer-inner"),style=getComputedStyle(pane),r=pane.getBoundingClientRect();return {left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),bottom:parseFloat(style.paddingBottom),top:parseFloat(style.paddingTop),contentLeft:r.left+parseFloat(style.paddingLeft),contentRight:r.right-parseFloat(style.paddingRight),viewport:innerWidth,overflow:style.overflowY}');
         assert(content.left>=47&&content.right>=35&&content.bottom>=43&&content.top===16&&content.contentLeft>=47&&content.contentRight<=content.viewport-35+1&&content.overflow==='auto','landscape detail content outside cutout '+JSON.stringify(content));
         console.log('PASS simulated landscape cutout safe scrolling content');
+        const footer=await evaluate('const node=document.querySelector("#screen .drawer .drawer-footnote"),style=getComputedStyle(node),r=node.getBoundingClientRect();return {left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),bottom:parseFloat(style.paddingBottom),top:parseFloat(style.paddingTop),contentLeft:r.left+parseFloat(style.paddingLeft),contentRight:r.right-parseFloat(style.paddingRight),viewport:innerWidth}');
+        assert(footer.left>=47&&footer.right>=35&&footer.bottom>=54&&footer.top===9&&footer.contentLeft>=47&&footer.contentRight<=footer.viewport-35+1,'landscape status footer outside cutout '+JSON.stringify(footer));
+        console.log('PASS simulated landscape cutout safe status footer');
         await evaluate('document.querySelector("#screen").hidden=true;return true');
         await cmd('Emulation.setSafeAreaInsetsOverride',{insets:{left:0,right:0,top:0,bottom:0}});
         console.log('PASS simulated landscape cutout safe header');
