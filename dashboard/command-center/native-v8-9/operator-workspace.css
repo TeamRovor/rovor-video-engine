@@ -479,3 +479,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 @media(max-width:800px){.rw-discovery-results{grid-template-columns:minmax(0,1fr)}}
 
 @media(max-width:620px){.rw .ma-model-details summary,.rw-connection-directory>summary{font-size:14px}}
+
+/* Selectable routes are exact identifiers, not uncontrolled-width cards. */
+.rw .rw-live-route{max-width:100%;min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;text-align:left}

@@ -58,6 +58,18 @@ export function workforceNext(model){
  if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
  return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Create a task; free-route checks apply.',action:'Assign task',href:'/workforce-review.html#canonical-assignment'};
 }
+// The same signed-in browser route catalog as Ask ROVOR. A model can be
+// selected, not presumed to have remaining quota or a successful inference.
+export function hostedRouteEvidence(doc,now=Date.now()){
+ const route=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
+ if(doc?.source!=='registered_private_railway_chat'||doc.transport!=='hosted_omniroute'||doc.mac_required!==false||
+  typeof doc.online!=='boolean'||!Array.isArray(doc.models)||doc.models.length>100||
+  doc.models.some(m=>typeof m!=='string'||!route.test(m))||new Set(doc.models).size!==doc.models.length)return null;
+ if(doc.stopped===true)return !doc.online&&!doc.models.length?{state:'stopped',models:[]}:null;
+ if(doc.online!==true||!doc.models.length||!Number.isSafeInteger(doc.last_seen_at)||
+  doc.last_seen_at>now+5000||now-doc.last_seen_at>45000)return {state:'unknown',models:[]};
+ return {state:'selectable',models:doc.models.slice(),observedAt:doc.last_seen_at};
+}
 export function engineeringEvidence(state){
  if(state?.mode!=='verified'||!Array.isArray(state.tasks)||typeof state.sha!=='string'||!/^[a-f0-9]{7,64}$/i.test(state.sha))return null;
  const counts={active:0,blocked:0,ready:0,done:0};
@@ -367,7 +379,7 @@ export function workspaceSearch(data,query,now=Date.now()){
  return {...data,knowledge_available:true};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readFiles,readArtifact,readOwnerDocuments,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readChatRoutes,requestChatRoutes,readFiles,readArtifact,readOwnerDocuments,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -457,7 +469,49 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  const atlas=mountAtlas(atlasRoot,{inspector,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
- const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);network.append(connectionHub);
+ const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);
+ const routeStatus=make(doc,'p','rw-source','Open Ask ROVOR to check currently selectable models.');
+ routeStatus.setAttribute('role','status');
+ const routeRows=make(doc,'div','rw-actions'),routeCheck=button(doc,'Check live models',()=>void loadLiveRoutes(true),'rw-button');
+ let routeCtl=null,routeTimer=null,routeDeadline=null,routeView=null;routeRows.hidden=true;
+ if(typeof readChatRoutes==='function'&&typeof requestChatRoutes==='function'){
+  connectionHub.append(routeStatus,routeRows,routeCheck);
+ }
+ function clearLiveRoutes(){
+  routeCtl?.abort();routeCtl=null;win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);routeTimer=null;routeDeadline=null;routeView=null;routeRows.replaceChildren();routeRows.hidden=true;routeCheck.disabled=false;
+ }
+ function paintLiveRoutes(result){
+  routeView=result;routeRows.replaceChildren();routeRows.hidden=true;win.clearTimeout(routeTimer);
+  if(result?.state==='stopped'){routeStatus.textContent='STOP is active. No models can be selected.';return;}
+  if(result?.state!=='selectable'){routeStatus.textContent='No current route list. Check live models to wake the cloud gateway.';return;}
+  routeStatus.textContent=result.models.length+' selectable '+(result.models.length===1?'model':'models')+' · checked '+time(result.observedAt)+' · quota not confirmed';
+  routeRows.hidden=false;
+  for(const model of result.models.slice(0,12))routeRows.append(button(doc,model,()=>{
+   if(routeView!==result||now()-result.observedAt>45000){paintLiveRoutes(null);return;}
+   navigate('ai',model);
+  },'rw-button rw-live-route'));
+  if(result.models.length>12)routeRows.append(button(doc,'Browse all selectable models',()=>navigate('ai'),'rw-button'));
+  routeTimer=win.setTimeout(()=>{if(routeView===result)paintLiveRoutes(null);},Math.max(1,45001-(now()-result.observedAt)));
+ }
+ async function loadLiveRoutes(explicit=false){
+  if(typeof readChatRoutes!=='function'||typeof requestChatRoutes!=='function')return;
+  clearLiveRoutes();const ctl=new AbortController();routeCtl=ctl;routeCheck.disabled=true;
+  routeDeadline=win.setTimeout(()=>{if(routeCtl===ctl){ctl.abort();paintLiveRoutes(null);routeCheck.disabled=false;}},explicit?55000:8000);
+  routeStatus.textContent=explicit?'Checking live models…':'Reading last cloud route check…';
+  try{
+   if(explicit)await requestChatRoutes(ctl.signal);
+   for(let i=0;i<(explicit?24:1);i++){
+    if(ctl.signal.aborted||current!=='network'||destroyed)return;
+    const result=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());
+    if(ctl.signal.aborted||routeCtl!==ctl||current!=='network'||destroyed)return;
+    if(!explicit||result?.state==='selectable'||result?.state==='stopped'||i===23){paintLiveRoutes(result);return;}
+    await new Promise(resolve=>win.setTimeout(resolve,1800));
+   }
+  }catch{if(routeCtl===ctl&&!ctl.signal.aborted&&!destroyed&&current==='network')paintLiveRoutes(null);}
+  finally{if(routeCtl===ctl){win.clearTimeout(routeDeadline);routeDeadline=null;routeCtl=null;routeCheck.disabled=false;}}
+ }
+ // Primary action first; measured usage and the full saved catalog follow.
+ network.insertBefore(connectionHub,allowancePanel);
  const modes=make(doc,'div','rw-atlas-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','Provider view');
  const modeMap=button(doc,'Network',()=>setMode('map'),'rw-mode'),modeList=button(doc,'List',()=>setMode('list'),'rw-mode');
  modes.append(modeMap,modeList);function setMode(mode){atlasRoot.dataset.mode=mode;modeMap.setAttribute('aria-pressed',String(mode==='map'));modeList.setAttribute('aria-pressed',String(mode==='list'));}
@@ -1486,8 +1540,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   if(event.key==='Enter'&&doc.activeElement===findInput&&rows.length){event.preventDefault();rows[0].click();}
  });
  let current='overview',pending=null,destroyed=false;
- function navigate(id){
+ function navigate(id,preferredRoute=null){
   if(!views.has(id))return;
+  if(current==='network'&&id!=='network')clearLiveRoutes();
   if(current==='ai'&&id!=='ai')leaveFocusedChat();
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
@@ -1497,9 +1552,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){
-   let mounted=false;try{mounted=mountChat?.(aiMount)===true;}catch{}
+   let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
+  if(id==='network')void loadLiveRoutes();
   if(id==='website'){void loadWebsite();void loadDiscovery();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){conceptStack=[null];void loadConcepts();}
@@ -1580,6 +1636,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
+   destroyed=true;clearLiveRoutes();ownerCtl?.abort();ownerMutation?.abort();pendingOwnerFile=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);root.remove();
  }};
 }
