@@ -408,7 +408,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
  if(pathPolicy(env).some(cssPath)&&await bootstrapMode(db)){
-  try{if(pathPolicy(env).includes(MOBILE))await maintainMobileDraft(env,now,send);}catch{console.warn('mobile_draft_maintenance_failed');}
+  try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{await maintainHudChatReview(env,now,send);await maintainHudChatDraft(env,now);}catch{console.warn('hud_chat_draft_maintenance_failed');}
  }
  // Interrupted claims never replay; unresolved external effects block new
@@ -601,6 +601,49 @@ export function projectApprovedHeaderDeclaration(c){
  return approvedHeaderSafeArea(entry)?{before:entry.before.trim(),after:entry.after.trim(),beforeRule:before}:null;
 }
 
+// Independent review only: a completed worker can return the exact requested
+// declaration in a simplified before/after JSON envelope. Recover only that
+// fixed public CSS scope, with no authority to queue or merge a draft. Any
+// supplied commit/path/blob must agree with the pinned job, never override it.
+export function extractApprovedHeaderOutput(raw,sourceCommit,expectedBlob=null){
+ if(typeof raw!=='string'||raw.length>12000||!SHA.test(sourceCommit||'')||(expectedBlob!==null&&!SHA.test(expectedBlob)))return {state:'invalid_artifact'};
+ let format='json',source=raw.trim();
+ const fenced=/^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(source);
+ if(fenced){format='fenced_json';source=fenced[1];}
+ let parsed;try{parsed=JSON.parse(source);}catch{return {state:'invalid_json_or_extra_text',format};}
+ const object=x=>!!x&&typeof x==='object'&&!Array.isArray(x);
+ if(!object(parsed))return {state:'schema_or_source_mismatch',format};
+ const env={ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([MOBILE])};
+ let c=null,variant='strict';
+ try{c=parsePatch(source,sourceCommit,env).change;}catch{
+  variant='bounded_before_after';
+  const candidates=[parsed,parsed.change,parsed.patch,...(Array.isArray(parsed.changes)&&parsed.changes.length===1?parsed.changes:[])].filter(object);
+  const pairs=[];
+  for(const node of candidates)for(const [a,b] of [['before','after'],['old','new'],['original','replacement']]){
+   if(typeof node[a]==='string'&&typeof node[b]==='string')pairs.push({node,before:node[a],after:node[b]});
+  }
+  if(pairs.length!==1)return {state:'schema_or_source_mismatch',format};
+  const {node,before,after}=pairs[0],metadata=node===parsed?[parsed]:[parsed,node];
+  let blob=null;
+  for(const item of metadata){
+   for(const key of ['base_commit','baseCommit','source_commit','sourceCommit'])
+    if(Object.hasOwn(item,key)&&item[key]!==sourceCommit)return {state:'schema_or_source_mismatch',format};
+   for(const key of ['path','file'])
+    if(Object.hasOwn(item,key)&&item[key]!==MOBILE)return {state:'schema_or_source_mismatch',format};
+   for(const key of ['blob_sha','blobSha'])if(Object.hasOwn(item,key)){
+    if(!SHA.test(item[key]||'')||(blob!==null&&blob!==item[key]))return {state:'schema_or_source_mismatch',format};
+    blob=item[key];
+   }
+  }
+  c={path:MOBILE,blob_sha:blob,before,after};
+ }
+ if(expectedBlob!==null&&c.blob_sha!==null&&c.blob_sha!==expectedBlob)return {state:'schema_or_source_mismatch',format};
+ const decl=projectApprovedHeaderDeclaration(c);
+ if(!decl)return {state:c.before.trim().startsWith('#screen .drawer header{')?'complete_rule_not_safe':'not_exact_safe_declaration',format};
+ if(decl.before.length>200||decl.after.length>240||/[\r\n]/.test(decl.before+decl.after))return {state:'declaration_whitespace_outside_projection',format};
+ return {state:'exact_public_header_declaration',format,variant,blob_sha:c.blob_sha??expectedBlob,decl};
+}
+
 async function acceptedCuratedCss(env,job){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
  const proposal=parsePatch(job.output,job.source_commit,env),c=proposal.change;
@@ -696,6 +739,62 @@ export async function maintainMobileDraft(env,now=Date.now(),send=fetch){
   brief:headerSafeAreaObjective,confirm:'authorize_public_safe_patch_inference'},now,send,{standingSeries:series});
 }
 
+// Read-only exact replacement proof shared by chat and the fixed standing
+// header objective. The full current public blob must be the sole approved
+// replacement of its pinned ancestor; a similarly worded change isn't proof.
+async function exactAppliedReplacement(env,row,scope,before,after,now,send){
+ if(scope.content.split(after).length!==2||scope.content.includes(before))return false;
+ const token=await mintGithubReadToken(env,now,send),api=client(token,send);
+ const original=await api('/git/blobs/'+row.blob_sha);
+ if(original.sha!==row.blob_sha||original.encoding!=='base64'||typeof original.content!=='string'||
+    !Number.isSafeInteger(original.size)||original.size<1||original.size>fileLimit(row.path))return false;
+ const bytes=Uint8Array.from(atob(original.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
+ if(bytes.length!==original.size)return false;
+ const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+ if(replaceExact(text,before,after,row.path)!==scope.content)return false;
+ const compare=await api('/compare/'+row.source_commit+'...'+scope.base_commit+'?per_page=1');
+ if(compare.status!=='ahead'||compare.base_commit?.sha!==row.source_commit||compare.merge_base_commit?.sha!==row.source_commit)return false;
+ const ref=await api('/git/ref/heads/main');
+ return ref.object?.sha===scope.base_commit;
+}
+
+// Root may independently review and apply a genuine public-safe standing
+// CSS proposal. If it is already exactly on main, reconcile only the fact;
+// never create a fake human decision, second model call, or duplicate draft.
+export async function maintainStandingHeaderApplied(env,now,send=fetch){
+ const db=env.DB;
+ if(!ready(env)||!pathPolicy(env).includes(MOBILE)||!await gate(db))return;
+ const row=await db.prepare(`SELECT j.id,j.source_commit,j.output,j.output_sha256,j.prompt,s.path,s.blob_sha,s.snippet,s.snippet_sha256,s.start_line,s.end_line
+  FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+  WHERE j.employee='Mike' AND j.kind='code_review' AND j.state='needs_review' AND j.human_review='not_recorded'
+  AND s.path=? AND instr(j.prompt,?)>0 AND u.tokens_input>0 AND u.tokens_output>0
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=j.id)
+  ORDER BY s.authorized_at LIMIT 1`).bind(MOBILE,headerSafeAreaObjective).first();
+ if(!row||await digest(row.output)!==row.output_sha256||await digest(row.snippet)!==row.snippet_sha256||!headerIssue(row.snippet))return;
+ let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return;}
+ const recovered=extractApprovedHeaderOutput(row.output,row.source_commit,row.blob_sha),decl=recovered.decl;
+ if(recovered.state!=='exact_public_header_declaration'||recovered.blob_sha!==row.blob_sha||!decl||
+  packet.objective!==headerSafeAreaObjective||packet.source_excerpt!==row.snippet||packet.path!==row.path||
+  packet.blob_sha!==row.blob_sha||packet.base_commit!==row.source_commit||
+  (decl.beforeRule!==null&&decl.beforeRule!==row.snippet)||row.snippet.split(decl.before).length!==2)return;
+ const scope=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true});
+ if(scope.blob_sha===row.blob_sha||scope.snippet!==row.snippet.replace(decl.before,decl.after)||
+    !await exactAppliedReplacement(env,row,scope,decl.before,decl.after,now,send))return;
+ await db.prepare(`INSERT OR IGNORE INTO hud_github_patch_applied_sources(job_id,output_sha256,commit_sha,blob_sha,observed_at)
+  SELECT j.id,j.output_sha256,?,?,? FROM hud_cloud_workforce_jobs j
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+  WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review='not_recorded'
+  AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)`)
+  .bind(scope.base_commit,scope.blob_sha,now,row.id,row.output_sha256).run();
+}
+
 // Recover a missing second reviewer without replaying Mike or writing GitHub.
 // If the exact full-file replacement already exists on main, record only
 // that observed fact; do not spend another model call or fabricate a PASS.
@@ -726,19 +825,7 @@ export async function maintainHudChatReview(env,now,send=fetch){
   if(review)await review.run();
   return;
  }
- if(scope.snippet!==c.after||scope.content.split(c.after).length!==2||scope.content.includes(c.before))return;
- const token=await mintGithubReadToken(env,now,send),api=client(token,send);
- const original=await api('/git/blobs/'+row.blob_sha);
- if(original.sha!==row.blob_sha||original.encoding!=='base64'||typeof original.content!=='string'||
-    !Number.isSafeInteger(original.size)||original.size<1||original.size>fileLimit(row.path))return;
- const bytes=Uint8Array.from(atob(original.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
- if(bytes.length!==original.size)return;
- const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
- if(replaceExact(text,c.before,c.after,c.path)!==scope.content)return;
- const compare=await api('/compare/'+row.source_commit+'...'+scope.base_commit+'?per_page=1');
- if(compare.status!=='ahead'||compare.base_commit?.sha!==row.source_commit||compare.merge_base_commit?.sha!==row.source_commit)return;
- const ref=await api('/git/ref/heads/main');
- if(ref.object?.sha!==scope.base_commit)return;
+ if(scope.snippet!==c.after||!await exactAppliedReplacement(env,row,scope,c.before,c.after,now,send))return;
  await db.prepare(`INSERT OR IGNORE INTO hud_github_patch_applied_sources(job_id,output_sha256,commit_sha,blob_sha,observed_at)
   SELECT j.id,j.output_sha256,?,?,? FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_chat_edits a ON a.job_id=j.id
   WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review='not_recorded' AND a.cancelled_at IS NULL

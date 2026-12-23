@@ -5,26 +5,18 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {createHash} from 'node:crypto';
-import {parsePatch,projectApprovedHeaderDeclaration} from './github-patch-gateway.mjs';
+import {extractApprovedHeaderOutput} from './github-patch-gateway.mjs';
 import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
-const PUBLIC_MOBILE='dashboard/command-center/native-v8-9/hud-mobile.css';
 // A fixed, public-safe projection for the one pre-authorized CSS objective.
 // Never return arbitrary model text, titles, summary, prompt or job IDs.
 // An exact valid declaration is already within the public draft scope; an
 // invalid output is represented only as a fixed diagnostic category.
 export function scopedHeaderPatchProjection(raw,sourceCommit){
- if(typeof raw!=='string'||raw.length>12000||!(/^[a-f0-9]{40}$/.test(sourceCommit||'')))return {state:'invalid_artifact'};
- let format='json',source=raw.trim();
- const fenced=/^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(source);
- if(fenced){format='fenced_json';source=fenced[1];}
- try{JSON.parse(source);}catch{return {state:'invalid_json_or_extra_text',format};}
- let proposal;try{proposal=parsePatch(source,sourceCommit,{ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([PUBLIC_MOBILE])});}
- catch{return {state:'schema_or_source_mismatch',format};}
- const c=proposal.change,decl=projectApprovedHeaderDeclaration(c);
- if(!decl)return {state:c.before.trim().startsWith('#screen .drawer header{')?'complete_rule_not_safe':'not_exact_safe_declaration',format};
- if(decl.before.length>200||decl.after.length>240||/[\r\n]/.test(decl.before+decl.after))return {state:'declaration_whitespace_outside_projection',format};
- return {state:'exact_public_header_declaration',format,source_commit:sourceCommit,blob_sha:c.blob_sha,before:decl.before,after:decl.after,
+ const found=extractApprovedHeaderOutput(raw,sourceCommit);
+ if(found.state!=='exact_public_header_declaration')return {state:found.state,...(found.format?{format:found.format}:{})};
+ const {decl}=found;
+ return {state:found.state,format:found.format,variant:found.variant,source_commit:sourceCommit,blob_sha:found.blob_sha,before:decl.before,after:decl.after,
   ...(decl.beforeRule===null?{}:{before_rule_sha256:createHash('sha256').update(decl.beforeRule).digest('hex')})};
 }
 async function inspectScopedHeaderArtifact(job,request){
