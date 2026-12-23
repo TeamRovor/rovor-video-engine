@@ -562,10 +562,12 @@ export function staticWebsiteNavigation(markup,url,complete){
 
 /** Read the fixed public home, without transmitting company secrets or running HTML.
  *  Metadata is observable HTML evidence only, not a rendered-browser QA verdict. */
-export async function inspectPublicWebsite(send=fetch,now=Date.now()){
- let url=new URL(WEBSITE_TOOL_URL);
- const base={source:'rovor_public_website_tool',tool:'website.inspect_home',requested_url:WEBSITE_TOOL_URL,
-  observed_at:now};
+export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null){
+ if(path!==null&&!safeWebsitePath(path))throw Error('invalid_website_path');
+ const requested=path===null?WEBSITE_TOOL_URL:WEBSITE_TOOL_URL.replace(/\/$/,'')+path;
+ let url=new URL(requested);
+ const base={source:'rovor_public_website_tool',tool:path===null?'website.inspect_home':'website.inspect_page',requested_url:requested,
+  ...(path===null?{}:{path}),observed_at:now};
  const finish=(fields)=>({...base,final_url:url.href,...fields});
  try{
   for(let i=0;i<2;i++){
@@ -573,6 +575,7 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
     signal:AbortSignal.timeout(8000)});
    if(r.redirected){await r.body?.cancel().catch(()=>{});return finish({state:'redirect_rejected',http_status:r.status});}
    if([301,302,303,307,308].includes(r.status)){
+    if(path!==null){await r.body?.cancel().catch(()=>{});return finish({state:'redirect_observed',http_status:r.status});}
     const target=r.headers.get('location');await r.body?.cancel().catch(()=>{});
     let next;try{next=new URL(target||'',url);}catch{}
     if(i===1||!next||!websiteTarget(next)||next.href===url.href)return finish({state:'redirect_rejected',http_status:r.status});
@@ -610,7 +613,7 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
    const metadata={title:title||null,head_complete:headComplete,description_tag:meta('description'),viewport_tag:meta('viewport'),
     canonical_tag:observed(/<link\b[^>]*\brel\s*=\s*["']?canonical(?:["'\s/>])/i.test(metaSource)),
     static_accessibility:kind==='text/html'?staticWebsiteAccessibility(html):{language:'unobserved',viewport_zoom:'unobserved'},
-    ...(kind==='text/html'?{navigation:staticWebsiteNavigation(html,url.href,complete)}:{})};
+    ...(kind==='text/html'&&path===null?{navigation:staticWebsiteNavigation(html,url.href,complete)}:{})};
    if(!complete)return finish({state:'inspected_prefix',http_status:r.status,sample_bytes:size,sample_sha256:digest,...metadata});
    return finish({state:'inspected',http_status:r.status,bytes:size,sha256:digest,...metadata,
     anchor_elements:(html.match(/<a(?:\s|>)/gi)||[]).length});
@@ -619,7 +622,7 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now()){
  return finish({state:'unavailable',http_status:null});
 }
 const HOME_RECEIPT_FILTER="(report IS NULL OR CASE WHEN json_valid(report) THEN json_extract(report,'$.tool')='website.inspect_home' ELSE 0 END)";
-const LINK_RECEIPT_FILTER="(CASE WHEN json_valid(report) THEN json_extract(report,'$.tool')='website.check_link' ELSE 0 END)";
+const LINK_RECEIPT_FILTER="(CASE WHEN json_valid(report) THEN json_extract(report,'$.tool') IN ('website.check_link','website.inspect_page') ELSE 0 END)";
 const LINK_CHECK_INTERVAL=15*60000,LINK_CHECK_LIMIT=4,LINK_HOME_FRESH=24*60*60000;
 async function latestWebsiteInspection(db,now){
  const row=await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
@@ -665,17 +668,18 @@ async function latestWebsiteLinkCheck(db,now){
  const saved=row&&row.finished_at==null?await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1`).first():row;
  return {source:'rovor_website_link_receipts',in_progress:busy,receipt:websiteLinkReceipt(saved)};
 }
-export async function checkObservedWebsiteLink(db,path,now,send){
- if(!safeWebsitePath(path))return {status:400,body:{error:'invalid_website_path'}};
+export async function checkObservedWebsiteLink(db,path,now,send,mode='head'){
+ if(!safeWebsitePath(path)||!['head','html'].includes(mode))return {status:400,body:{error:'invalid_website_path'}};
  const home=await latestWebsiteInspection(db,now),r=home.receipt?.result;
  if(!r||!['inspected','inspected_prefix'].includes(r.state)||!Number.isSafeInteger(r.observed_at)||r.observed_at>now+5000||now-r.observed_at>LINK_HOME_FRESH||
     r.navigation?.source!=='sampled_html_navigation'||!Array.isArray(r.navigation.paths)||!r.navigation.paths.includes(path))
   return {status:409,body:{error:'fresh_observed_website_path_required'}};
+ const tool=mode==='html'?'website.inspect_page':'website.check_link';
  const existing=await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NOT NULL
-  AND json_extract(report,'$.path')=? AND started_at>? ORDER BY started_at DESC LIMIT 1`).bind(path,now-60000).first();
+  AND json_extract(report,'$.path')=? AND json_extract(report,'$.tool')=? AND started_at>? ORDER BY started_at DESC LIMIT 1`).bind(path,tool,now-60000).first();
  if(existing)return {status:200,body:{source:'rovor_website_link_receipts',in_progress:false,reused:true,receipt:websiteLinkReceipt(existing)}};
  const id=crypto.randomUUID(),wall=Date.now(),clock=()=>now+Math.max(0,Date.now()-wall),url=WEBSITE_TOOL_URL.replace(/\/$/,'')+path;
- const base={source:'rovor_public_website_tool',tool:'website.check_link',path,requested_url:url,observed_at:now,state:'checking',http_status:null};
+ const base={source:'rovor_public_website_tool',tool,path,requested_url:url,observed_at:now,state:'checking',http_status:null};
  const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor,report)
   SELECT ?,?,'owner',? WHERE
   (SELECT COUNT(*) FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND started_at>?)<?
@@ -683,7 +687,8 @@ export async function checkObservedWebsiteLink(db,path,now,send){
   .bind(id,now,JSON.stringify(base),now-LINK_CHECK_INTERVAL,LINK_CHECK_LIMIT,now-30000).run();
  if(claim.meta?.changes!==1)return {status:429,body:{error:'website_link_check_limit_or_busy'}};
  let report;
- try{
+ if(mode==='html')report=await inspectPublicWebsite(send,clock(),path);
+ else try{
   const result=await send(url,{method:'HEAD',redirect:'manual',credentials:'omit',headers:{Accept:'text/html,application/xhtml+xml'},signal:AbortSignal.timeout(8000)});
   await result.body?.cancel().catch(()=>{});
   const status=Number.isInteger(result.status)&&result.status>=100&&result.status<=599?result.status:null;
@@ -785,7 +790,7 @@ async function toolReportRecord(row){
  const bytes=new TextEncoder().encode(row.report);
  if(!bytes.length||bytes.length>TOOL_REPORT_MAX)return null;
  let data;try{data=JSON.parse(row.report);}catch{return null;}
- if(row.kind==='website'?(data?.source!=='rovor_public_website_tool'||!(data.tool==='website.inspect_home'||(data.tool==='website.check_link'&&row.actor==='owner'&&safeWebsitePath(data.path)))):
+ if(row.kind==='website'?(data?.source!=='rovor_public_website_tool'||!(data.tool==='website.inspect_home'||(['website.check_link','website.inspect_page'].includes(data.tool)&&row.actor==='owner'&&safeWebsitePath(data.path)))):
     row.kind!=='search-discovery'||data?.source!=='rovor_public_search_discovery')return null;
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  return {id:row.id,kind:row.kind,actor:row.actor,started_at:row.started_at,finished_at:row.finished_at,
@@ -1001,8 +1006,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
       if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
-      if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).join(',')!=='path')return response(400,{error:'invalid_tool_request'});
-      const result=await checkObservedWebsiteLink(env.DB,body.path,now,fetcher);return response(result.status,result.body);
+      if(!body||Array.isArray(body)||typeof body!=='object'||(!['path','mode,path'].includes(Object.keys(body).sort().join(','))||('mode' in body&&!['head','html'].includes(body.mode))))return response(400,{error:'invalid_tool_request'});
+      const result=await checkObservedWebsiteLink(env.DB,body.path,now,fetcher,body.mode??'head');return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/tools/website'&&!url.search){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
