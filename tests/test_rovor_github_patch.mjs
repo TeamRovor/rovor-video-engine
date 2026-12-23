@@ -363,11 +363,22 @@ test('fresh authorized UI maintenance queues a real distinct narrow-phone issue,
  assert(!packet.objective.includes('matrix blocking'));assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
  await maintainMobileDraft(s.env,NOW+1,send);assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1);
  s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='hosted_rate_limit' WHERE id=?").run(NOW+1,id);
- await maintainMobileDraft(s.env,NOW+2,send);assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1,'failed objective never replayed');
- // Actual source no longer contains the defect: do not invent a job.
+ const next=await maintainMobileDraft(s.env,NOW+2,send);assert.equal(next.status,202);
+ const nextId=next.body.job_id;assert.notEqual(nextId,id);
+ const nextJob=s.sqlite.prepare('SELECT title,prompt,state FROM hud_cloud_workforce_jobs WHERE id=?').get(nextId);
+ assert.equal(nextJob.title,'Make mobile panel close control notch-safe');
+ assert.equal(nextJob.state,'queued');assert.match(nextJob.prompt,/safe-area-inset-right/);
+ assert.equal(s.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed','failed objective never replayed');
+ assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,2);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='hosted_rate_limit' WHERE id=?").run(NOW+3,nextId);
+ await maintainMobileDraft(s.env,NOW+4,send);
+ assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,2,'no repeated header objective');
+ // Actual source no longer contains either defect: do not invent a job.
  const resolved=setup(),resolvedCalls=[];enable(resolved);
  resolved.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
- const fixed=css.replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
+ const fixed=css.replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}')
+  .replace('padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;',
+    'padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 11px max(16px,env(safe-area-inset-left,0px))!important;');
  assert.equal(await maintainMobileDraft(resolved.env,NOW,upstream(resolved,resolvedCalls,{source:fixed})),undefined);
  assert.equal(resolved.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
 });
@@ -388,6 +399,54 @@ test('new scoped readability draft requires exact task excerpt, Walter and two r
  assert.equal((await queue()).status,409);
  s.sqlite.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(originalPrompt,id);
  assert.equal((await queue()).status,202);assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+});
+
+test('owner revocation during async public source read prevents standing CSS job creation',async()=>{
+ const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+  .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
+ enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const read=upstream(s,[],{source:css});let revoked=false;
+ const send=async(url,opts)=>{
+  if(!revoked){revoked=true;s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=0 WHERE id=1').run();}
+  return read(url,opts);
+ };
+ const result=await maintainMobileDraft(s.env,NOW,send);
+ assert.equal(result.status,409);
+ assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_github_patch_task_sources').get().n,0);
+ assert.equal(s.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,1);
+});
+
+test('standing notch-safe header draft is exact, existing-scope, independently reviewed and zero-cost',async()=>{
+ const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+  .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
+ enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const intake=await maintainMobileDraft(s.env,NOW,upstream(s,[],{source:css}));assert.equal(intake.status,202);
+ const id=intake.body.job_id,before='padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;',
+  after='padding:calc(10px + env(safe-area-inset-top,0px)) max(16px, env(safe-area-inset-right,0px)) 11px max(16px, env(safe-area-inset-left,0px))!important;';
+ const job=s.sqlite.prepare('SELECT title,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(job.title,'Make mobile panel close control notch-safe');
+ assert.match(JSON.parse(job.prompt.slice(job.prompt.indexOf('\n')+1)).source_excerpt,/^  #screen \.drawer header\{/);
+ const receipt=s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ const answer='ACCEPT\nThe close target stays outside either landscape inset.';
+ function setOutput(replacement){
+  const raw=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after:replacement}}),hash=digest(raw);
+  s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(raw,hash,NOW,id);
+  s.sqlite.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=? OR job_id=?').run(id,'wr-'+id);
+  s.sqlite.prepare('DELETE FROM hud_cloud_workforce_jobs WHERE id=?').run('wr-'+id);
+  s.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code)
+   VALUES(?,?,'Walter','code_review','Review','Check',?,?,?,'needs_review',?,?,'walter_accepted')`).run('wr-'+id,id,base,hash,NOW,answer,digest(answer));
+  receipt.run(id,hash,NOW,'header-mike');receipt.run('wr-'+id,digest(answer),NOW,'header-walter');
+  return ()=>queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW);
+ }
+ assert.equal((await setOutput(after.replace('safe-area-inset-left','safe-area-inset-right'))()).status,409);
+ assert.equal((await setOutput(after.replace('11px','0px'))()).status,409);
+ const queue=setOutput(after);
+ s.sqlite.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=?').run('wr-'+id);
+ assert.equal((await queue()).status,409);
+ receipt.run('wr-'+id,digest(answer),NOW,'header-walter');
+ assert.equal((await queue()).status,202);
+ assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });
 
 // The real browser editing path shares the existing patch/STOP ledger. Exact
