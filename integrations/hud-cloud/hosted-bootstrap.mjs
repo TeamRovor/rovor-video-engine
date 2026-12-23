@@ -1,3 +1,4 @@
+import {GEMINI_ROUTE,prepareGeminiBinding} from './hosted-gemini-free.mjs';
 import {cloudflareMode,cloudflarePolicy} from './hosted-cloudflare-bootstrap.mjs';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 // One bounded public-source pilot candidate. Never generalize a free-tagged
@@ -70,6 +71,7 @@ async function bindGroq(env,body,now,send){
 }
 export async function prepareBootstrap(env,body,now=Date.now(),send=fetch){
  try{
+  if(body?.route===GEMINI_ROUTE)return await bootstrapMode(env.DB)?await prepareGeminiBinding(env,body,now,send):ret(409,{error:'bootstrap_not_active'});
   if(body?.route===GROQ_ROUTE)return await bindGroq(env,body,now,send);
   if(!body||body.route!==BOOTSTRAP_ROUTE||!ID.test(body.connection_id||'')||!TOKEN.test(body.connection_key_marker_sha256||'')||body.catalog_listed!==true)return ret(400,{error:'bootstrap_candidate_invalid'});
   let free;try{free=await checkPrice(send);}catch{return ret(503,{error:'bootstrap_price_transport_unavailable'});}

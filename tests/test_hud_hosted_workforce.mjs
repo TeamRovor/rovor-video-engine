@@ -432,3 +432,60 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
  assert.equal(completionReceiptProblem(reasoningOnly,headers,route),'response_text_missing');
  assert.equal(completionReceipt(reasoningOnly,headers,route).state,'failed');
 });
+
+test('Gemini route requires exact key/project lookup and a current unlinked billing account, never a listed-model assumption',async()=>{
+ const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_FRESH_MS,geminiBinding,prepareGeminiBinding,verifyGeminiFreeProject}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
+ const f=setup(),project='example-project',key='AIza'+'x'.repeat(35),number='123456789012',token='oauth-fixture-read-only';
+ Object.assign(f.env,{GEMINI_MONITOR_PROJECT:project,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'monitor@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY-----fixture',GEMINI_API_KEY:key,ROVOR_HOSTED_GEMINI_MODEL:GEMINI_MODEL});
+ let paid=false,foreign=false,catalog=true,redirect=false,scopes=[],reads=[];
+ const tokenProvider=async(e,send,now,scope)=>{assert.equal(e,f.env);scopes.push(scope);return token;};
+ const send=async(url,opt)=>{const u=new URL(url);reads.push(u.origin+u.pathname);assert.equal(opt.method,'GET');assert.equal(opt.redirect,'manual');
+  if(u.origin==='https://apikeys.googleapis.com'){assert.equal(u.searchParams.get('keyString'),key);assert.equal(opt.headers.Authorization,'Bearer '+token);
+   if(redirect)return new Response('',{status:302,headers:{Location:'https://evil.invalid'}});
+   return Response.json({parent:'projects/'+number+'/locations/global',name:'projects/'+number+'/locations/global/keys/fixture-key'});}
+  if(u.origin==='https://cloudresourcemanager.googleapis.com')return Response.json({name:'projects/'+number,projectId:foreign?'another-project':project,state:'ACTIVE'});
+  if(u.origin==='https://cloudbilling.googleapis.com')return Response.json({name:'projects/'+project+'/billingInfo',projectId:project,billingEnabled:paid,...(paid?{billingAccountName:'billingAccounts/paid'}:{})});
+  if(u.origin==='https://generativelanguage.googleapis.com'){assert.equal(opt.headers['x-goog-api-key'],key);return Response.json({name:'models/'+GEMINI_MODEL,supportedGenerationMethods:catalog?['generateContent']:[]});}
+  throw Error('unrecognized call');
+ };
+ const marker=createHash('sha256').update(key.slice(0,8)+'****'+key.slice(-4)).digest('hex');
+ const body={route:GEMINI_ROUTE,connection_id:'gemini-connection',connection_key_marker_sha256:marker,catalog_listed:true};
+ assert.equal((await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider)).status,409,'STOP denies all calls');
+ assert.equal(reads.length,0);
+ await control(f.DB,true,null,NOW);
+ assert.equal((await prepareGeminiBinding(f.env,{...body,connection_key_marker_sha256:'f'.repeat(64)},NOW,send,tokenProvider)).status,409);
+ assert.equal(reads.length,0);
+ foreign=true;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
+ foreign=false;redirect=true;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
+ redirect=false;catalog=false;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
+ catalog=true;paid=true;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
+ paid=false;
+ const result=await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider);
+ assert.equal(result.status,200);assert.equal(result.body.inference_sent,false);assert.equal(result.body.route.route,GEMINI_ROUTE);
+ assert.equal(JSON.stringify(result).includes(key),false);
+ assert.equal(JSON.stringify(result).includes(project),false);
+ assert(scopes.includes('https://www.googleapis.com/auth/cloud-platform.read-only'));assert(scopes.includes('https://www.googleapis.com/auth/cloud-billing.readonly'));
+ assert(!reads.some(x=>x.includes('generateContent')));
+ assert.equal((await geminiBinding(f.env,NOW)).connection_id,body.connection_id);
+ assert.equal(await geminiBinding(f.env,NOW+GEMINI_FRESH_MS+1),null);
+ const {policyResponse,claimHosted,authorizeHosted,verifiedHostedChatRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const job=await f.enqueue(42);
+ f.sqlite.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('bootstrap-connection','b'.repeat(64),NOW,NOW,'key-id');
+ const policy=(await policyResponse(f.env,NOW)).body;
+ const route=policy.routes.find(x=>x.route===GEMINI_ROUTE);assert(route);
+ const proof={route:GEMINI_ROUTE,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,project_sha256:route.project_sha256,observed_at:route.verified_at,evidence:route.evidence};
+ assert.equal((await verifiedHostedChatRoutes(f.env,[{...proof,project_sha256:'f'.repeat(64)}],NOW)).length,0);
+ const claimed=(await claimHosted(f.env,{proofs:[proof]},NOW)).body.job;assert.equal(claimed.id,job);
+ const originalPrepare=f.DB.prepare.bind(f.DB);
+ f.DB.prepare=q=>{const stmt=originalPrepare(q);if(q.includes('UPDATE hud_hosted_workforce_claims SET authorized_at=')){
+  const original=stmt.run;stmt.run=async()=>{f.sqlite.exec('UPDATE hud_hosted_gemini_binding SET verified_at=0');return original();};
+ }return stmt;};
+ const denied=await authorizeHosted(f.env,{job_id:job,lease_token:claimed.lease_token,proof},NOW);
+ assert.equal(denied.body.authorized,false,'billing proof invalidated during authorization must not grant a call');
+ f.DB.prepare=originalPrepare;
+ assert.equal(f.sqlite.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(job).authorized_at,null);
+ assert.equal((await policyResponse(f.env,NOW)).body.routes.some(x=>x.route===GEMINI_ROUTE),false);
+ assert.equal((await prepareGeminiBinding(f.env,body,NOW+1,send,tokenProvider)).status,200);
+ paid=true;assert.equal((await prepareGeminiBinding(f.env,body,NOW+2,send,tokenProvider)).status,409);
+ assert.equal(await geminiBinding(f.env,NOW+2),null,'failed current proof invalidates even a fresh old lease');
+});

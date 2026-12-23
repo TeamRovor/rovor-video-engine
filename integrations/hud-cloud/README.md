@@ -271,3 +271,26 @@ GitHub workflow. An authorized reader can check the endpoint for
 `unavailable` **must not** count as a live quota feed.
 The existing owner-private ChatGPT Site is a separate deployment and
 must not be recreated, unprivated or assumed updated by this change.
+
+### Optional hosted Gemini free-project binding
+
+The registered Railway worker can use the existing Gemini inference key only
+after the private Worker can prove its exact Google Cloud project is active
+and has no linked billing account. This is separate from a listed model or a
+free-tier quota reading. Configure the existing monitor identity privately
+with a project-scoped custom read-only IAM role containing
+`apikeys.keys.lookup`, `resourcemanager.projects.get`, and
+`monitoring.timeSeries.list`; do not grant access to retrieve API key strings,
+write keys, change IAM, or link billing. Authorize and install this credential
+only after the owner approves. Use `ROVOR_HOSTED_GEMINI_MODEL=gemini-3.5-flash-lite`
+to opt in, keeping the existing `GEMINI_API_KEY` and the monitor secrets.
+The OAuth scope for key/project lookup is `cloud-platform.read-only`; billing
+uses `cloud-billing.readonly`, and Monitoring retains `monitoring.read`.
+Only fixed Google endpoints are contacted, with no redirects or raw logged
+credentials. The native gateway checks the matching masked connection and
+direct proxy resolution, excludes arbitrary aliases and new paid routes,
+and rechecks billing/identity immediately before each authorized call.
+If proof is absent, revoked, stale, or the key changes, the route fails
+closed without blocking independently verified providers. Existing project
+usage remains a separate historical sample; it is never treated as billing
+entitlement or a completed inference.
