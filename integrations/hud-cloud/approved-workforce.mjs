@@ -11,6 +11,7 @@ import {hostedPresence,bootstrapMode} from './hosted-bootstrap.mjs';
 
 const MODEL='gemini-3.5-flash-lite';
 const MAX_DAILY=3;
+const MAX_HOSTED_DAILY=24;
 const MAX_OUTPUT=12000;
 const DAY=86400000;
 const SERIES_DAYS=7;
@@ -40,7 +41,7 @@ const priorOwnerPassSql=`j.state='needs_review' AND j.human_review='passed'
 const digest=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),
  b=>b.toString(16).padStart(2,'0')).join('');
 
-export async function intake(db,body,now=Date.now()){
+export async function intake(db,body,now=Date.now(),ownerPacketDigest=null){
  let job;
  try{
   if(!body||Object.keys(body).sort().join(',')!=='approval,job,revision'||
@@ -49,7 +50,8 @@ export async function intake(db,body,now=Date.now()){
      throw Error('invalid');
   job=validateJob(body.job);
   if(!job.id.startsWith('gc-')||job.id.startsWith('gc-patch-src-')||job.prompt.length>4000||
-     !Number.isSafeInteger(now)||now<=0)throw Error('invalid');
+     !Number.isSafeInteger(now)||now<=0||
+     (ownerPacketDigest!==null&&!/^[a-f0-9]{64}$/.test(ownerPacketDigest)))throw Error('invalid');
  }catch{return {status:400,body:{error:'canonical_approval_required'}};}
  try{
   const old=await db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first();
@@ -59,11 +61,35 @@ export async function intake(db,body,now=Date.now()){
    return unchanged?{status:200,body:{id:job.id,duplicate:true,queued:false}}:
      {status:409,body:{error:'immutable_job_conflict'}};
   }
-  const result=await db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
-   (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
-   VALUES (?,?,?,?,?,?,?,?,?,'queued','not_recorded')`)
-   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,body.revision,now).run();
-  if(result.meta.changes!==1)return {status:409,body:{error:'immutable_job_conflict'}};
+  const args=[job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,body.revision,now];
+  let result;
+  if(ownerPacketDigest!==null){
+   // Native one-shot intake never changes STOP or the standing plan.
+   // Hold the queue/capacity and approval record in one atomic D1 batch.
+   const store=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
+    (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+    SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
+    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+     AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN('queued','running','uncertain'))
+     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
+      AND id NOT LIKE 'wr-%' AND NOT ${walterAcceptedSql})<?
+     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
+       (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
+          UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
+    .bind(...args,now,now-120000,now,MAX_PENDING_REVIEWS,now-DAY,now-DAY,MAX_HOSTED_DAILY);
+   const audit=db.prepare(`INSERT INTO hud_owner_canonical_assignments(job_id,packet_sha256,approved_at)
+      SELECT ?,?,? WHERE changes()=1`).bind(job.id,ownerPacketDigest,now);
+   const done=await db.batch([store,audit]);result=done[0];
+   if(result.meta?.changes!==1)return {status:409,body:{error:'hosted_queue_or_capacity_unavailable'}};
+   if(done[1].meta?.changes!==1)throw Error('owner_assignment_receipt_unconfirmed');
+  }else{
+   result=await db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs
+    (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+    VALUES (?,?,?,?,?,?,?,?,?,'queued','not_recorded')`).bind(...args).run();
+   if(result.meta?.changes!==1)return {status:409,body:{error:'immutable_job_conflict'}};
+  }
   return {status:201,body:{id:job.id,queued:true,mac_required:false,execution_started:false,
     owner_review_required:true}};
  }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}
@@ -83,7 +109,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     db.prepare('UPDATE hud_cloud_workforce_series SET active=0 WHERE id=1').bind(),
     db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,
-     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%')`).bind(now),
+     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
     // Explicit owner chats queued before STOP must not revive on a later START.
     db.prepare(`UPDATE hud_hosted_chat_jobs SET state='failed',error='workforce_stopped',request_body=NULL,finished_at=?
       WHERE state='queued' OR (state='running' AND authorized_at IS NULL)`).bind(now),
@@ -228,7 +254,7 @@ export async function recordNativeTick(db,scheduledAt,startedAt,finishedAt,resul
 }
 
 export async function status(db,now=Date.now(),hosted=false){
- const daily=hosted?24:MAX_DAILY;
+ const daily=hosted?MAX_HOSTED_DAILY:MAX_DAILY;
  try{
   const gate=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
   if(!gate)return {status:503,body:{error:'workforce_control_unavailable'}};

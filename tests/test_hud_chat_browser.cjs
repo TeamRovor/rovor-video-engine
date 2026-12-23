@@ -404,7 +404,7 @@ async function main(){
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'developer view overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'developer touch targets '+width);
     await evaluate('document.querySelector(".rw-workspace-switch button:first-child").click();return true');
-    assert(await evaluate(`return document.querySelector(".rw").dataset.rwView==="overview" && !!document.querySelector(".rw [data-app=assign] a[href='/workforce-review.html#first-pr']")`));
+    assert(await evaluate(`return document.querySelector(".rw").dataset.rwView==="overview" && !!document.querySelector(".rw [data-app=assign] a[href='/workforce-review.html#canonical-assignment']")`));
     assert.equal(submits,0,'workspace navigation must never dispatch inference');
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Activity"));b.click();return true');
     assert(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-list").textContent.includes("Review a scoped change")'));

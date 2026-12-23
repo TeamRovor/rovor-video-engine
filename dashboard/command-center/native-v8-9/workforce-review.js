@@ -195,6 +195,76 @@ function ownerButtons(data){
  if(!ownerStartArmed)ownerStart.textContent='Start recurring workforce';
 }
 let latestWorkforce=null,sourcePreview=null;
+const canonicalLoad=byId('canonical-load'),canonicalChooser=byId('canonical-chooser'),canonicalSelect=byId('canonical-task'),
+ canonicalMeta=byId('canonical-meta'),canonicalPrompt=byId('canonical-prompt'),canonicalPreview=byId('canonical-preview'),
+ canonicalConsent=byId('canonical-consent'),canonicalSubmit=byId('canonical-submit'),canonicalStatus=byId('canonical-assignment-status');
+let canonicalCandidates=[],canonicalReady=false,canonicalBusy=false,canonicalSelection=null,canonicalReviewed=false;
+function canonicalControls(){
+ canonicalLoad.disabled=canonicalBusy||!ownerActive;
+ canonicalConsent.disabled=canonicalBusy||!canonicalReviewed;
+ canonicalSubmit.disabled=canonicalBusy||!ownerActive||!canonicalReady||!canonicalSelection||
+  !canonicalReviewed||!canonicalConsent.checked||latestWorkforce?.enabled!==true;
+}
+function resetCanonical(){
+ canonicalCandidates=[];canonicalSelection=null;canonicalReady=false;canonicalReviewed=false;canonicalConsent.checked=false;
+ canonicalChooser.hidden=true;canonicalSelect.replaceChildren();canonicalMeta.textContent='';canonicalPrompt.textContent='';
+ canonicalPreview.open=false;canonicalControls();
+}
+function selectCanonical(){
+ canonicalConsent.checked=false;canonicalReviewed=false;canonicalPreview.open=false;
+ canonicalSelection=canonicalCandidates.find(x=>x.job_id===canonicalSelect.value)||null;
+ canonicalPrompt.textContent=canonicalSelection?.prompt||'';
+ canonicalMeta.textContent=canonicalSelection?canonicalSelection.employee+' · '+canonicalSelection.kind+
+  ' · '+canonicalSelection.revision+' · checked source '+canonicalSelection.source_commit.slice(0,12):'';
+ canonicalControls();
+}
+canonicalSelect.addEventListener('change',selectCanonical);
+canonicalPreview.addEventListener('toggle',()=>{if(canonicalPreview.open&&canonicalSelection){canonicalReviewed=true;canonicalControls();}});
+canonicalConsent.addEventListener('change',canonicalControls);
+canonicalLoad.addEventListener('click',async()=>{
+ if(canonicalLoad.disabled)return;
+ resetCanonical();canonicalBusy=true;canonicalControls();
+ canonicalStatus.textContent='Reading reviewed public tasks…';
+ try{
+  const data=await privateRequest('/api/hud/owner/canonical-assignments');
+  if(!ownerActive||data.source!=='pinned_public_owner_assignments'||data.mac_required!==false||data.model_call_started!==false||
+    !/^[a-f0-9]{40}$/.test(data.source_commit||'')||typeof data.ready!=='boolean'||!Array.isArray(data.candidates)||data.candidates.length>8)
+   throw Error('canonical_readback_unconfirmed');
+  const seen=new Set();
+  for(const x of data.candidates){
+   if(!x||typeof x.title!=='string'||!x.title.trim()||x.title.length>200||typeof x.employee!=='string'||typeof x.kind!=='string'||
+      typeof x.prompt!=='string'||!x.prompt.trim()||x.prompt.length>4000||x.source_commit!==data.source_commit||
+      !/^[a-z0-9][a-z0-9-]{0,149}$/.test(x.task_id||'')||!/^v(?:[2-9]|[1-9][0-9]+)$/.test(x.revision||'')||
+      !/^gc-[a-f0-9]{48}$/.test(x.job_id||'')||seen.has(x.job_id)||!SHA.test(x.packet_sha256||'')||
+      await digest(JSON.stringify([x.job_id,x.task_id,x.employee,x.kind,x.title,x.prompt,x.source_commit]))!==x.packet_sha256)
+    throw Error('canonical_packet_unconfirmed');
+   seen.add(x.job_id);
+  }
+  canonicalCandidates=data.candidates;canonicalReady=data.ready;
+  for(const x of canonicalCandidates){
+   const option=make('option','',x.employee+' · '+x.title);option.value=x.job_id;canonicalSelect.append(option);
+  }
+  canonicalChooser.hidden=!canonicalCandidates.length;selectCanonical();
+  canonicalStatus.textContent=!canonicalCandidates.length?'No new unapproved canonical tasks available.':
+    canonicalReady?'Choose a task and review its exact instructions.':'Tasks are available to inspect; queue or workforce capacity is not ready.';
+ }catch{resetCanonical();canonicalStatus.textContent='Task candidates could not be verified. No work was queued.';}
+ finally{canonicalBusy=false;canonicalControls();}
+});
+canonicalSubmit.addEventListener('click',async()=>{
+ if(canonicalSubmit.disabled||!canonicalSelection||!canonicalConsent.checked)return;
+ const x=canonicalSelection;canonicalBusy=true;canonicalControls();
+ canonicalStatus.textContent='Submitting the exact owner-selected assignment…';
+ try{
+  const value=await privateRequest('/api/hud/owner/canonical-assignments',{method:'POST',body:{
+   confirm:'queue_one_public_canonical_assignment',task_id:x.task_id,revision:x.revision,source_commit:x.source_commit,packet_sha256:x.packet_sha256}});
+  if(value.id!==x.job_id||value.queued!==true||value.execution_started!==false||value.owner_review_required!==true)
+   throw Error('canonical_intake_unconfirmed');
+  resetCanonical();canonicalStatus.textContent='Assignment queued. Railway will check free routes; review the result when it completes.';
+  void refresh(false);
+ }catch{resetCanonical();canonicalStatus.textContent='Assignment not confirmed. Reload available tasks before another attempt.';}
+ finally{canonicalBusy=false;canonicalControls();}
+});
+
 const patchPanel=byId('patch-preparation'),patchPath=byId('patch-path'),patchStart=byId('patch-start-line'),
  patchEnd=byId('patch-end-line'),patchBrief=byId('patch-brief'),patchPreviewButton=byId('patch-preview-button'),
  patchPreviewText=byId('patch-preview-text'),patchConsent=byId('patch-consent'),patchConsentLabel=byId('patch-consent-label'),
@@ -369,6 +439,9 @@ async function refreshOwner(){
  firstPrProgress(patch);
  await refreshAssignmentProject();
  clearSourcePreview();ownerButtons(latestWorkforce);updatePatchButtons();
+ if(!ownerActive){resetCanonical();canonicalStatus.textContent='Verify existing owner access above to approve an assignment.';}
+ else if(canonicalStatus.textContent==='Checking owner access…'||canonicalStatus.textContent.startsWith('Verify existing'))canonicalStatus.textContent='Load the available canonical tasks when ready.';
+ canonicalControls();
 }
 async function ownerControl(action){
  if(!ownerActive||ownerBusy||(action==='start'&&ownerStart.disabled))return;
@@ -760,6 +833,7 @@ async function refresh(clearNotice=true){
      data.items.some(entry=>!safeJob(entry)||Object.hasOwn(entry,'output')||Object.hasOwn(entry,'prompt')))
    throw Error('invalid_workforce_readback');
   latestWorkforce=data;
+  canonicalControls();
   // One non-blocking read: never delay owner review or start a polling loop.
   void refreshProviderCatalog(generation);
   await Promise.all([refreshOwner(),refreshNativeDiscovery()]);

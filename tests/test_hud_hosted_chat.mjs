@@ -112,3 +112,59 @@ test('actual Railway loop with SQLite: owner opens chat then explicitly sends; e
  assert.equal((await statusHostedChat(f.DB,a.body.job_id,now)).body.output,'Fixture response');
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
+
+test('native owner can preview and queue exactly one reviewed public canonical assignment, never raw prompts or replay',async()=>{
+ const f=await enrolled(),cookie=await ownerCookie(f),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,NOW-1000,NOW+86400000);
+ f.sqlite.prepare('INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(NOW);
+ const packet=(id,employee='Hank',revision='v2',approved_for_cloud=false,data_class='public_repository')=>({
+  id,title:'Review actual public FAQ '+id,status:'active',owner:'fixture owner',scopes:['public-source'],depends_on:[],
+  cloud_inference:{revision,approved_for_cloud,data_class,employee,kind:'plan',prompt:'Analyze the public FAQ structure and suggest one testable improvement.'}
+ });
+ const tasks={tasks:[packet('new-hank-check'),packet('new-gus-check','Gus'),packet('old-checked','Gus','v1',true),packet('private-task','Gus','v2',false,'private')]};
+ const routing={version:1,tasks:Object.fromEntries(tasks.tasks.map(t=>[t.id,{lane:'integration',requires:['github-read']}]))};
+ f.env.ASSETS={fetch:async req=>{
+  assert.equal(new URL(req.url).pathname,'/rovor-repo-source.json');
+  return Response.json({source:'reviewed_github_checkout',commit,mac_required:false,files:{'coordination/TASK-INTAKE.md':{text:'Public source',truncated:false}}});
+ }};
+ let reads=0;
+ const send=async(url,opts)=>{
+  reads++;assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert(!opts.headers);
+  assert(url.startsWith('https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+commit+'/coordination/'));
+  return Response.json(url.endsWith('/tasks.json')?tasks:routing);
+ };
+ const req=(method='GET',headers={},b={})=>handle(new Request(origin+path,{method,headers,...(method==='POST'?{body:JSON.stringify(b)}:{})}),f.env,NOW,send);
+ assert.equal((await req()).status,401);
+ assert.equal((await req('GET',{Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await req('GET',{Authorization:'Bearer '+writer})).status,401);
+ assert.equal(reads,0);
+ const list=await req('GET',{Cookie:cookie});assert.equal(list.status,200);
+ const data=await list.json();assert.equal(data.source,'pinned_public_owner_assignments');assert.equal(data.ready,true);assert.equal(data.model_call_started,false);
+ assert.deepEqual(data.candidates.map(x=>x.task_id),['new-hank-check','new-gus-check']);assert.equal(reads,2);
+ const body=x=>({confirm:'queue_one_public_canonical_assignment',task_id:x.task_id,revision:x.revision,source_commit:x.source_commit,packet_sha256:x.packet_sha256});
+ const a=body(data.candidates[0]),b=body(data.candidates[1]);
+ for(const x of [{...a,confirm:undefined},{...a,prompt:'secret'},{...a,revision:'v1'}])assert.equal((await req('POST',{Cookie:cookie,Origin:origin},x)).status,400);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:'https://untrusted.invalid'},a)).status,403);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,source_commit:'c'.repeat(40)})).status,409);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,packet_sha256:'f'.repeat(64)})).status,409);
+ // Serialize the fake D1 wrapper's async queries like real D1 transactional
+ // batches; the queue guard itself is in SQL, not browser-local state.
+ const first=await req('POST',{Cookie:cookie,Origin:origin},a);assert.equal(first.status,201);
+ const receipt=await first.json();assert.equal(receipt.id,data.candidates[0].job_id);assert.equal(receipt.execution_started,false);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},b)).status,409);
+ // Simulate a request that already passed a stale readiness precheck: SQL
+ // still refuses a second assignment, regardless of the browser timing.
+ const {planOwnerSelectedJob}=await import('../integrations/ghost-cloud/owner-selected-job.mjs');
+ const {intake}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const second=await planOwnerSelectedJob(tasks,routing,commit,b.task_id,b.revision);
+ assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',job:second,revision:b.revision},NOW,b.packet_sha256)).status,409);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal(f.sqlite.prepare('SELECT packet_sha256 FROM hud_owner_canonical_assignments').get().packet_sha256,a.packet_sha256);
+ await control(f.DB,false,null,NOW+1000);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs').get().state,'failed');
+ assert.equal(f.sqlite.prepare('SELECT error_code FROM hud_cloud_workforce_jobs').get().error_code,'stopped_before_claim');
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},a)).status,409);
+ const after=await (await req('GET',{Cookie:cookie})).json();assert.equal(after.ready,false);
+ assert.deepEqual(after.candidates.map(x=>x.task_id),['new-gus-check']);
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
+});

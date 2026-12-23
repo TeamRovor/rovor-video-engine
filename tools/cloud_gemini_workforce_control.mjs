@@ -4,7 +4,7 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {planApprovedJobs} from '../integrations/ghost-cloud/approved-feed.mjs';
+import {planOwnerSelectedJob} from '../integrations/ghost-cloud/owner-selected-job.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const MODEL='gemini-3.5-flash-lite';
 const validToken=s=>typeof s==='string'&&s.length>=32&&!/[\r\n]/.test(s);
@@ -41,20 +41,7 @@ async function setEnabled(value){
 // a source flag or an AI-generated "approval". The candidate stays unapproved
 // in git. Only this one in-memory copy is approved for a single exact job.
 export async function planOwnerSelectedPilot(tasks,routing,commit,taskId,revision){
- if(!Array.isArray(tasks?.tasks))throw Error('canonical_queue_invalid');
- const candidate=tasks.tasks.find(t=>t.id===taskId);
- if(!candidate||candidate.cloud_inference?.revision!==revision||
-    candidate.cloud_inference?.approved_for_cloud!==false||
-    candidate.cloud_inference?.data_class!=='public_repository')
-  throw Error('new_unapproved_canonical_candidate_required');
- const selected={...candidate,cloud_inference:{
-  ...candidate.cloud_inference,approved_for_cloud:true
- }};
- const canonical={...tasks,tasks:tasks.tasks.map(t=>t===candidate?selected:t)};
- const [job]=await planApprovedJobs(canonical,routing,commit,[{task_id:taskId,revision}]);
- if(!job||job.prompt.length>4000||job.id.startsWith('gc-rec-'))
-  throw Error('new_canonical_packet_incompatible_with_pinned_gemini');
- return job;
+ return planOwnerSelectedJob(tasks,routing,commit,taskId,revision);
 }
 
 export async function checkOperatorContext(e){
