@@ -401,6 +401,19 @@ test('new scoped readability draft requires exact task excerpt, Walter and two r
  assert.equal((await queue()).status,202);assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });
 
+test('standing real source task can queue beside one report-only discovery but not explicit owner work',async()=>{
+ for(const reportOnly of [true,false]){
+  const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+  const id=reportOnly?'gc-rec-report-only':'gc-explicit-owner';
+  s.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
+   VALUES(?,?,'Mike','code_review','Fixture','Public fixture',?,'v2',?,'queued')`).run(id,id,base,NOW);
+  const result=await maintainMobileDraft(s.env,NOW,upstream(s,[],{source:css}));
+  if(reportOnly){assert.equal(result.status,202);assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,2);}
+  else{assert.equal(result,undefined);assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);}
+ }
+});
+
 test('owner revocation during async public source read prevents standing CSS job creation',async()=>{
  const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
   .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
