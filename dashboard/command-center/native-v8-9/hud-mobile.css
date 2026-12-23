@@ -131,7 +131,7 @@
     flex:0 0 auto;
     font-size:11px!important;
     line-height:1.4!important;
-    padding:9px 14px calc(11px + env(safe-area-inset-bottom,0px))!important;
+    padding:9px max(14px, env(safe-area-inset-right, 0px)) calc(11px + env(safe-area-inset-bottom,0px)) max(14px, env(safe-area-inset-left, 0px))!important;
     color:#adcee9!important;
     background:#041428!important;
   }
