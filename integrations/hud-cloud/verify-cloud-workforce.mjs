@@ -7,7 +7,7 @@ import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {createHash} from 'node:crypto';
 import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea,approvedFootnoteSafeArea} from './github-patch-gateway.mjs';
-import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue,hostedAdmissionEvidence} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 // A fixed, public-safe projection for the one pre-authorized CSS objective.
 // Never return arbitrary model text, titles, summary, prompt or job IDs.
@@ -60,7 +60,7 @@ async function inspectScopedArtifact(job,request,projection){
 }
 
 
-export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false}={}){
+export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false,verifyAdmission=false}={}){
  const startedWall=Date.now();
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))
   throw Error('private_reader_secret_missing');
@@ -206,6 +206,19 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
    artifactVerified=true;
   }
  }
+ let admissionVerified=null,policyProviders=null,selectableProviders=null,cooldownProviders=null;
+ if(verifyAdmission){
+  const resource='/api/hud/omniroute/route-admission';
+  const denied=await request(resource,false);if(denied.status!==401)throw Error('anonymous_hosted_admission_exposed');
+  await denied.body?.cancel().catch(()=>{});
+  const reply=await request(resource,true);if(reply.status!==200)throw Error('private_hosted_admission_unavailable');
+  const raw=await reply.text();if(raw.length>20000)throw Error('private_hosted_admission_invalid');
+  const data=JSON.parse(raw),model=hostedAdmissionEvidence(data,data.observed_at);
+  if(!model||Math.abs(now+Math.max(0,Date.now()-startedWall)-model.observedAt)>120000)throw Error('private_hosted_admission_invalid');
+  admissionVerified=true;policyProviders=model.rows.filter(r=>r.policy>0).length;
+  selectableProviders=model.catalogAt===null?null:model.rows.filter(r=>r.state==='selectable').length;
+  cooldownProviders=model.rows.filter(r=>r.held>0).length;
+ }
  let projectLibraryVerified=false,projectCount=null;
  if(verifyProjects){
   const anonProjects=await request('/api/hud/projects',false);
@@ -330,7 +343,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const footnoteWalter=footnoteJob&&['walter_accepted','walter_escalated'].includes(footnoteJob.walter_verdict)?footnoteJob.walter_verdict:null;
 
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
+  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,hosted_route_admission_verified:admissionVerified,hosted_policy_provider_count:policyProviders,hosted_selectable_provider_count:selectableProviders,hosted_cooldown_provider_count:cooldownProviders,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
   scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,scoped_mobile_header_independently_repaired:headerIndependentlyRepaired,
@@ -363,7 +376,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   inference_proven_by_this_read:false,site_review_ledger_synced:false};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true,verifyProjects:true,verifyConcepts:true,verifySearch:true}).then(r=>{
+ verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true,verifyProjects:true,verifyConcepts:true,verifySearch:true,verifyAdmission:true}).then(r=>{
   console.log(JSON.stringify(r));
   if(process.env.GITHUB_STEP_SUMMARY){
    import('node:fs').then(({appendFileSync})=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,

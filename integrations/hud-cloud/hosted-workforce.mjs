@@ -6,7 +6,7 @@ import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from '.
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
-import {hostedChatDemand} from './hosted-chat-relay.mjs';
+import {hostedChatDemand,hostedChatCatalog} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -94,6 +94,34 @@ export async function policyResponse(env,now=Date.now()){
   ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
   ...(active&&open&&geminiConfigured(env)&&!routes.some(r=>r.route===GEMINI_ROUTE)&&(work==='pending'||chat)?{bind_gemini:true}:{}),
   ...(active&&enabled&&open?{work_demand:work,chat_demand:chat}:{chat_demand:false})});
+}
+// Owner workspace read-only aggregate. Never return a connection ID, key
+// marker, raw policy or account credential; no model/API/refresh request.
+export async function hostedRouteAdmissionSummary(env,now=Date.now()){
+ try{
+  if(!await bootstrapMode(env.DB))return value(404,{error:'hosted_admission_unavailable'});
+  const open=await gate(env.DB),routes=await effectivePolicies(env,now),catalog=await hostedChatCatalog(env.DB,now);
+  if(!Array.isArray(routes)||routes.length>100)return value(503,{error:'hosted_admission_unavailable'});
+  const catalogAt=open&&n(catalog.last_seen_at)&&catalog.last_seen_at<=now&&now-catalog.last_seen_at<=45000?catalog.last_seen_at:null;
+  const advertised=new Set(catalogAt===null?[]:catalog.models);
+  const rows=(await env.DB.prepare(`SELECT connection_id,route,MAX(cooldown_until) AS cooldown_until
+    FROM (SELECT connection_id,route,cooldown_until FROM hud_hosted_workforce_rejections WHERE cooldown_until>?
+      UNION ALL SELECT connection_id,route,cooldown_until FROM hud_hosted_chat_holds WHERE cooldown_until>?)
+    GROUP BY connection_id,route`).bind(now,now).all()).results||[];
+  const providers=[...PROVIDERS].map(provider=>{
+   const policies=routes.filter(p=>p.provider===provider);
+   const matched=policies.map(p=>({route:p.route,until:rows.filter(r=>r.connection_id===p.connection_id||r.route===p.route)
+    .reduce((latest,r)=>n(r.cooldown_until)?Math.max(latest,r.cooldown_until):latest,0)}));
+   const held=matched.filter(p=>p.until>now),available=matched.filter(p=>p.until<=now);
+   const selectable=catalogAt===null?null:available.filter(p=>advertised.has(p.route)).length;
+   const retry=held.length?Math.min(...held.map(p=>p.until)):null;
+   const state=!open?'stopped':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
+    selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
+   return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
+    cooldown_retry_at:retry,state};
+  });
+  return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false});
+ }catch{return value(503,{error:'hosted_admission_unavailable'});}
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
 export async function claimHosted(env,body,now=Date.now(),send=fetch){
