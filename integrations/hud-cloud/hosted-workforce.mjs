@@ -123,13 +123,17 @@ export async function hostedDemand(db,now){
  }catch{return null;}
 }
 export async function policyResponse(env,now=Date.now()){
- const paused=await pausedProviders(env.DB),routes=(await effectivePolicies(env,now)).filter(p=>!paused.has(p.provider));
+ // Keep the exact verified key-policy pool stable. Railway validates all
+ // allowed key routes against this inventory and may rotate credentials if
+ // entries disappear. Owner dispatch holds are enforced by availableRoutes
+ // and the atomic claim/authorization gates, not by changing key inventory.
+ const paused=await pausedProviders(env.DB),routes=await effectivePolicies(env,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all()).results||[]:[];
  const active=await bootstrapMode(env.DB),enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active,open=await gate(env.DB);
  const work=active&&enabled&&open?await hostedDemand(env.DB,now):null,chat=active&&enabled&&open?await hostedChatDemand(env.DB,now):false;
- return value(200,{enabled,routes,stop_open:open,
-  ...(active&&open&&!paused.has('groq')&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
-  ...(active&&open&&!paused.has('gemini')&&geminiConfigured(env)&&!routes.some(r=>r.route===GEMINI_ROUTE)&&(work==='pending'||chat)?{bind_gemini:true}:{}),
+ return value(200,{enabled,routes,stop_open:open,paused_providers:[...paused.keys()],
+  ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
+  ...(active&&open&&geminiConfigured(env)&&!routes.some(r=>r.route===GEMINI_ROUTE)&&(work==='pending'||chat)?{bind_gemini:true}:{}),
   ...(active&&enabled&&open?{work_demand:work,chat_demand:chat}:{chat_demand:false})});
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key

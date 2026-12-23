@@ -296,7 +296,8 @@ test('owner can pause one hosted provider atomically without changing STOP or it
  assert.deepEqual(await saved.json(),{source:'private_hosted_provider_pause',provider:'openrouter',paused_at:NOW+1,model_call_started:false,global_stop_changed:false,connection_changed:false});
  assert.equal((await req(ownerCookie,pause,NOW+2)).status,409,'stale duplicate fails closed');
  assert.equal((await policyResponse(f.env,NOW+2)).body.stop_open,true);
- assert.deepEqual((await policyResponse(f.env,NOW+2)).body.routes,[]);
+ const policy=(await policyResponse(f.env,NOW+2)).body;
+ assert.deepEqual(policy.paused_providers,['openrouter']);assert.equal(policy.routes[0].route,BOOTSTRAP_ROUTE,'pause leaves native restricted-key policy unchanged');
  assert.deepEqual(await verifiedHostedChatRoutes(f.env,[proof],NOW+2),[]);
  assert.deepEqual((await hostedChatCatalog(f.DB,NOW+2)).models,[]);
  assert.equal((await browserReq(f,'submit','POST',{Cookie:browser,Origin:origin},prompt,NOW+2)).status,503);
