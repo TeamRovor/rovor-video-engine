@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-22T23:38:27Z",
+      "updated_at": "2026-12-23T00:07:20Z",
       "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
-      "next_action": "Verify a second genuinely free production-compatible account route and complete one fresh approved real hosted assignment; preserve current claims and no replay. Then work through the product scope register by gate and acceptance proof, completing actual tool execution before cosmetic work.",
+      "next_action": "Preserve live idle-aware scoped worker. Verify a second truly free production route and the first real hosted deliverable, then complete exact hosted chat provenance and other OS acceptance items. Static cutover draft remains gated; no paid or Mac-dependent fallback. Measure hosting resource effect before claiming savings.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -7019,7 +7019,7 @@
                 [
                   "resource",
                   "Real compute/storage/bandwidth/inference limits, health, costs, degraded state and notifications",
-                  "partial; actual authenticated Railway workforce runtime memory/cgroup and uptime D1 sample verified, interval CPU when measured. Other service usage, storage, cost/billing and enforcement not yet in HUD",
+                  "partial; authenticated Railway workforce runtime sample and idle-aware gateway polling verified live. Other service usage, storage, cost/billing and measured savings not yet verified in HUD.",
                   "measured account/model capacity, hosting/compute/storage/bandwidth cost and health with source and timestamps, spend guards, actionable degraded states and no surprise spend"
                 ]
               ]
@@ -7160,6 +7160,15 @@
           "observed_at": "2026-12-22T23:38:27Z",
           "proof": "Protected release verified native workspace assets; aligned existing Railway worker deployment on exact merge succeeded; registered worker reported real numeric runtime sample and D1 equality readback confirmed. Process RSS/heap and uptime, measured interval CPU only when available, visible own-root cgroup memory current/cap only if both available. No blank gauges or invented billing. One minute bounded private write, no new service or permission, no AI execution.",
           "acceptance_remaining": "Full service CPU/storage/bandwidth/cost/billing monitor, verified cost controls and automated recovery across all integrations are unfinished. This is the workforce process only, not OmniRoute or provider quota."
+        },
+        "worker_idle_20261223_0007": {
+          "pr": 566,
+          "merge": "0844e5634c530b67caee4dba53683cd7bed101b8",
+          "protected_run": 51203939615,
+          "deploy_job": 158154405015,
+          "observed_at": "2026-12-23T00:07:19Z",
+          "proof": "Protected deployment passed; existing Railway worker pinned exact merge and running. Authenticated private contact and idle-no-demand observed; runtime receipt readback continued across multiple prior refresh intervals without native route refresh events. Queue/STOP/recovery tests passed. Fresh job still requires exact current route admission. No new service, model calls or permissions.",
+          "remaining": "No savings amount is established; actual gateway sleeping and cold wake not yet verified. First real hosted employee output, reportable inference evidence and private chat remain unproven."
         }
       }
     }
