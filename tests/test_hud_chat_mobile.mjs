@@ -367,3 +367,21 @@ test('native hosted workspace refuses an unproven or legacy Mac relay catalog',a
   await pending;assert.equal(s.context.ready,false);assert.equal(s.send.disabled,true);
   assert.match(s.stateLabel.textContent,/No hosted chat routes currently available/);
 });
+
+test('cold hosted route wake can exceed sixteen seconds and overlapping background refresh does not cancel it',async()=>{
+ const s=catalogHarness();s.context.reviewHost=true;s.sourceSelect.value='omniroute';
+ s.context.panel={dataset:{open:'true'}};s.context.setTimeout=resolve=>resolve();s.context.routeGroup=()=> 'Groq · Mac-advertised chat routes';
+ const pending=s.context.load();
+ s.requests[0].resolve({ok:true,status:200});
+ const spin=()=>new Promise(resolve=>setImmediate(resolve));await spin();
+ for(let i=1;i<=13;i++){
+  assert(s.requests[i], 'catalog read '+i);
+  s.requests[i].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:false,models:[]})});
+  await spin();
+  if(i===10){await s.context.load({background:true});assert.equal(s.requests.length,i+2);}
+ }
+ assert.equal(s.send.disabled,true);
+ assert.match(s.stateLabel.textContent,/Waking the hosted gateway/);
+ s.requests[14].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model']})});
+ await pending;assert.equal(s.context.ready,true);assert.match(s.stateLabel.textContent,/1 hosted chat route/);
+});

@@ -1090,7 +1090,7 @@
         providerList.textContent='';
       }
     }
-    let loadEpoch=0,readySource=null;
+    let loadEpoch=0,readySource=null,activeCatalogLoad=null;
     function catalogRoutes(info,source){
       const listed=Array.isArray(info?.models)?info.models.filter(id=>typeof id==='string'&&id):[];
       if(source==='groq')return listed.filter(id=>id==='groq/openai/gpt-oss-20b');
@@ -1105,7 +1105,11 @@
       return listed;
     }
     async function load({background=false}={}){
+      // Cold Railway wake + proof refresh can exceed the previous 16s
+      // window. Don't let the 30s background refresh cancel an active check.
+      if(background&&activeCatalogLoad!==null)return;
       const epoch=++loadEpoch, requestedSource=sourceSelect.value;
+      activeCatalogLoad=epoch;
       const previousModel=select.value;
       const keepReady=background&&ready&&readySource===requestedSource&&!!previousModel;
       if(!keepReady){
@@ -1124,14 +1128,16 @@
           if(!connected.ok)throw Error('catalog_unavailable');
         }
         let info=null,models=[];
-        for(let attempt=0;attempt<(reviewHost&&omni?10:1);attempt++){
+        const attempts=reviewHost&&omni?24:1;
+        for(let attempt=0;attempt<attempts;attempt++){
           if(epoch!==loadEpoch||busy||(reviewHost&&panel.dataset.open!=='true'))return;
           const r=await fetch(catalogPath,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
           if(r.status===401||r.status===403)throw Error('signed_in_browser_required');
           if(!r.ok)throw Error('catalog_unavailable');
           info=await r.json();models=catalogRoutes(info,requestedSource);
           if(!reviewHost||!omni||info.transport!=='hosted_omniroute'||info.mac_required!==false||info.stopped||info.online&&models.length)break;
-          if(attempt<9)await new Promise(done=>setTimeout(done,1800));
+          if(attempt>=4&&!keepReady)stateLabel.textContent='Waking the hosted gateway and verifying routes…';
+          if(attempt<attempts-1)await new Promise(done=>setTimeout(done,1800));
         }
         if(reviewHost&&omni&&info.stopped)throw Error('workforce_stopped');
         if(reviewHost&&omni&&(info.transport!=='hosted_omniroute'||info.mac_required!==false))throw Error('hosted_chat_not_proven');
@@ -1195,11 +1201,11 @@
         modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
         stateLabel.textContent=sourceSelect.value==='omniroute'?
-          (reviewHost?(error?.message==='signed_in_browser_required'?'Sign in with your existing private HUD login to use hosted chat.':error?.message==='workforce_stopped'?'STOP is active. Start the workforce to enable hosted chat.':'No hosted chat routes currently available. You can save an idea without inference.'):'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.'):
+          (reviewHost?(error?.message==='signed_in_browser_required'?'Sign in with your existing private HUD login to use hosted chat.':error?.message==='workforce_stopped'?'STOP is active. Start the workforce to enable hosted chat.':'No hosted chat routes currently available. Refresh to check again, or save a private idea.'):'Optional Mac bridge unavailable · use cloud Gemini or Cloudflare AI.'):
           sourceSelect.value==='gemini'?'Cloud Gemini unavailable · cloud key/free-tier configuration required.':
           sourceSelect.value==='groq'?'Groq cloud model may be connected, but chat is paused until owner-approved Free-plan admission. Check Groq details; Mac not needed.':
           'Cloudflare AI unavailable · no hosted model routes confirmed.';
-      }
+      }finally{if(activeCatalogLoad===epoch)activeCatalogLoad=null;}
     }
     function currentPlan(message=input.value.trim()){
       if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
@@ -1403,7 +1409,7 @@
             if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
             if(!start.ok)throw Error('omniroute_offline');
             let available=await start.json().catch(()=>({}));
-            for(let i=0;i<10&&!(available.online===true&&Array.isArray(available.models)&&available.models.includes(target));i++){
+            for(let i=0;i<24&&!(available.online===true&&Array.isArray(available.models)&&available.models.includes(target));i++){
               if(available.stopped)throw Error('workforce_stopped');
               renderText(bubble,'Connecting to selected hosted model. Nothing sent yet.');
               await new Promise(done=>setTimeout(done,1500));if(signal.aborted)throw Error('stopped_waiting');

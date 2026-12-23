@@ -66,6 +66,16 @@ export function validatedRequest(job){
  for(const m of q.messages){if(!['user','assistant'].includes(m?.role)||typeof m.content!=='string'||!m.content.trim()||m.content.length>6000)return null;chars+=m.content.length;if(chars>40000)return null;messages.push({role:m.role,content:m.content});}
  return {model:job.model,messages:[{role:'system',content:SYSTEM},...messages],stream:false,max_tokens:1024};
 }
+// Pinned OmniRoute v3.8.55 documents that this exact Workers AI model
+// rejects reasoning_effort='none' but accepts 'low'; the default reasons
+// substantially more. The hard-free account cap still applies. A bounded
+// output allowance reserves room for a final answer rather than returning
+// reasoning-only content; no model/connection/price authorization is changed.
+export function providerRequest(route,request){
+ if(route?.provider==='cloudflare-ai'&&route.route===CF_ROUTE&&route.actual_model===CF_MODEL)
+  return {...request,reasoning_effort:'low',max_tokens:4096};
+ return request;
+}
 const numericHeader=(h,name)=>{const s=h.get(name);return /^[1-9][0-9]{0,10}$/.test(s||'')?Number(s):null;};
 // OmniRoute v3.8.55 emits the public provider alias in its metadata
 // (Cloudflare Workers AI uses cf), and may echo the exact requested route in
@@ -296,7 +306,8 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  async function execute(route,request){
   let r;
   try{
-   const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...request,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:request;
+   const adjusted=providerRequest(route,request);
+   const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
    r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},75000);
    if(!r.ok){
     if(r.status===429){
@@ -309,7 +320,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     await r.body?.cancel();return failure('chat_upstream_failed');
    }
    const doc=await json(r,512*1024),answer=completionReceipt(doc,r.headers,route);
-   if(answer.error==='invalid_receipt')log({event:'receipt_contract_rejected',provider:route.provider,reason:completionReceiptProblem(doc,r.headers,route)});
+   if(answer.error==='invalid_receipt'){
+    const reason=completionReceiptProblem(doc,r.headers,route),choice=doc?.choices?.[0];
+    const finish=['stop','length','content_filter','tool_calls'].includes(choice?.finish_reason)?choice.finish_reason:'unknown';
+    // No reasoning or response text is exposed or substituted for the answer.
+    const reasoning=doc?.usage?.completion_tokens_details?.reasoning_tokens;
+    log({event:'receipt_contract_rejected',provider:route.provider,reason,
+      ...(reason==='response_text_missing'?{finish_reason:finish,reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{})});
+   }
    return answer;
   }catch{return {state:'uncertain',error:'chat_upstream_unavailable'};}
  }

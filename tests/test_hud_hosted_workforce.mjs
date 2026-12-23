@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
-import {createWorker,readConfig,completionReceipt,completionReceiptProblem} from '../integrations/hud-cloud/railway-worker.mjs';
+import {createWorker,readConfig,completionReceipt,completionReceiptProblem,providerRequest} from '../integrations/hud-cloud/railway-worker.mjs';
 import {readHostedRateLimit,normalizeHostedRateLimit} from '../integrations/hud-cloud/hosted-rate-limit.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
 const NOW=Date.parse('2026-12-22T07:55:00Z');
@@ -416,4 +416,19 @@ test('receipt accepts canonical Cloudflare alias and exact requested-model echo 
  assert.equal(completionReceiptProblem({...doc,usage:{prompt_tokens:8,completion_tokens:5}},new Headers(header),rule2),'usage_token_mismatch');
  assert.equal(completionReceiptProblem(doc,new Headers({...header,'X-OmniRoute-Fallback-Attempts':'1'}),rule2),'fallback_detected');
  assert.equal(completionReceiptProblem(doc,new Headers({...header,'X-OmniRoute-Cache-Hit':'true'}),rule2),'cached_result');
+});
+
+test('only the exact admitted Cloudflare GLM route receives bounded low reasoning and answer allowance',()=>{
+ const actual_model='@cf/zai-org/glm-4.7-flash',route={provider:'cloudflare-ai',route:'cloudflare-ai/'+actual_model,actual_model};
+ const input={model:route.route,stream:false,max_tokens:1024,messages:[{role:'user',content:'Produce a real result.'}]};
+ const adjusted=providerRequest(route,input);
+ assert.deepEqual(adjusted,{...input,reasoning_effort:'low',max_tokens:4096});
+ assert.equal(input.max_tokens,1024);
+ assert.equal(providerRequest(rule,input),input);
+ assert.equal(providerRequest({...route,actual_model:'@cf/other'},input),input);
+ assert.equal(providerRequest({...route,route:'cloudflare-ai/other'},input),input);
+ const headers=new Headers({'X-OmniRoute-Provider':'cf','X-OmniRoute-Model':actual_model,'X-OmniRoute-Tokens-In':'20','X-OmniRoute-Tokens-Out':'1024','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-cf-empty'});
+ const reasoningOnly={model:route.route,usage:{prompt_tokens:20,completion_tokens:1024},choices:[{finish_reason:'length',message:{content:null,reasoning_content:'not an answer'}}]};
+ assert.equal(completionReceiptProblem(reasoningOnly,headers,route),'response_text_missing');
+ assert.equal(completionReceipt(reasoningOnly,headers,route).state,'failed');
 });
