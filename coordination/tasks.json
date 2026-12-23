@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T05:06:50Z",
+      "updated_at": "2026-12-23T05:34:58Z",
       "next_update": "Keep immutable scoped retry ceiling, existing Mac-free host and STOP, no paid fallback. Await independent account evidence.",
-      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh, no queued/running/fresh discoveries, exhausted 429 scope must not replay; Cloudflare entitlement awaits explicit owner confirmation. Web Studio now provides real deterministic owner-initiated search discovery checks of the public site with saved receipt; connect actual tool evidence to useful project/file workflow without adding external permissions or fabricating jobs.",
+      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh; no queued/running/fresh discoveries, exhausted 429 scope must not replay; Cloudflare entitlement awaits explicit owner confirmation. Files now includes actual original website reports. Extend functional project/tool workflows only where useful, without new access or fabricated jobs.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6897,7 +6897,7 @@
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
         "product_scope_register": {
-          "revision": "2026-12-23-r6",
+          "revision": "2026-12-23-r7",
           "scope": "Owner-approved comprehensive ROVOR OS direction, including the detailed Organize AI Providers product vision. Implementation and live acceptance remain separate. One completed employee assignment is baseline functioning, not the end goal. Preserve all open features and do not replace the active task.",
           "roadmap": [
             {
@@ -6953,7 +6953,7 @@
                 [
                   "tools",
                   "Controlled tool executor independent of model provider",
-                  "partial; live deterministic public homepage inspection, reviewed versus pinned source fingerprint compare, and owner-only public robots/sitemap inspection with D1 receipt deployed. Actual external read returned 200 for both fixed documents; no model-driven tool execution yet.",
+                  "partial; live deterministic public homepage inspection, reviewed versus pinned source fingerprint compare, and owner-only public robots/sitemap inspection with D1 receipt deployed. Actual external read returned 200 for both fixed documents; no model-driven tool execution yet. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified.",
                   "real tool result with permission, receipt, bounded timeout and STOP"
                 ],
                 [
@@ -6977,13 +6977,13 @@
                 [
                   "storage",
                   "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery; file tagging, duplicate detection, project/assignment association, sharing permissions and full-text search",
-                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified. Private bounded concept image originals and gallery deployed; not general media upload or R2/Drive.",
+                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified. Private bounded concept image originals and gallery deployed; not general media upload or R2/Drive. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified.",
                   "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
                 ],
                 [
                   "website",
                   "Actual website inspection, repository edits, previews, QA, Netlify owner-approved publishing and rollback",
-                  "partial; actual public home HTML read and search-discovery audit (robots and sitemap, one homepage location observed), private saved receipts and public source comparison. No full browser render, search indexing verification, automatic editing, publishing or rollback.",
+                  "partial; actual public home HTML read and search-discovery audit (robots and sitemap, one homepage location observed), private saved receipts and public source comparison. No full browser render, search indexing verification, automatic editing, publishing or rollback. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified.",
                   "verified preview and approved release with rollback path"
                 ],
                 [
@@ -7323,6 +7323,14 @@
             "sitemap_homepage_listed": true
           },
           "proof": "Six exact PR workflows and protected deployment success. Native assets and new actual private search discovery receipt readback verified; anonymous access and reader attempt to run denied. Owner-only fixed public robots and sitemap reads, same-site same-path manual redirect, 64KiB per response, bounded timeout, atomic 15 minute lease and stored receipt. Actual direct cloud code probe returned both HTTP 200 and above observations, not a fabricated owner D1 audit. 130 local tests and protected Chromium responsive fixture. No crawling sitemap entries or search indexing submission; no full XML schema validation/robots policy evaluation, no model, external write or deployment. Production actual D1 26 jobs, 13/24 rolling attempts, no queue/running/review/fresh discovery, scoped refusals 3/requeues 2 unchanged, contact fresh, no matched native inference."
+        },
+        "tool_report_library_20261223_0534": {
+          "pr": 582,
+          "merge": "a0e77753a5ed91f89b808529abc0eef50d9fe7f1",
+          "protected_run": 51257261680,
+          "deploy_job": 158331025816,
+          "observed_at": "2026-12-23T05:34:58Z",
+          "proof": "Five exact PR workflows and protected deployment success after correcting existing browser test selectors to count only employee file rows. Saved completed website and discovery reports are listed in Files (latest 20), linked from Web Studio, exact original D1 JSON downloads bound to SHA-256 observed at listing; changed or missing bytes denied. Protected actual existing website report readback verified exact digest, byte count and original JSON; anonymous index/download denied. No new owner audit, model call or external send. Actual production 26 jobs, 13/24 attempts, no queue/running/review/fresh discoveries, three scoped 429 receipts/two requeues and four other immutable refusals unchanged, contact fresh, no matched inference. 49 relevant cloud tests passed; three old workspace unit tests fail identically on prior checkout, protected browser tests pass."
         }
       }
     }
