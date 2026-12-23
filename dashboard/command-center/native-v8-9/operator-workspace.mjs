@@ -533,7 +533,9 @@ export async function canonicalAssignmentEvidence(data,digest){
    await digest(JSON.stringify([x.job_id,x.task_id,x.employee,x.kind,x.title,x.prompt,x.source_commit]))!==x.packet_sha256)return null;
   seen.add(x.job_id);items.push({job_id:x.job_id,task_id:x.task_id,employee:x.employee,kind:x.kind,title:x.title,prompt:x.prompt,source_commit:x.source_commit,revision:x.revision,packet_sha256:x.packet_sha256});
  }
- return {ready:data.ready,sourceCommit:data.source_commit,items};
+ const batchLimit=Object.hasOwn(data,'batch_limit')?data.batch_limit:data.ready?1:0;
+ if(!Number.isSafeInteger(batchLimit)||batchLimit<0||batchLimit>3||data.ready!==(batchLimit>0))return null;
+ return {ready:data.ready,sourceCommit:data.source_commit,items,batchLimit};
 }
 
 export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
@@ -2007,17 +2009,38 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const assignConsentText=make(doc,'span','','I reviewed this exact public task. Queue it through the free hosted workforce.');
  assignLabel.append(assignConsent,assignConsentText);
  const assignSubmit=button(doc,'Queue task',()=>void submitAssignment(),'rw-button rw-primary');
+ const assignAddBatch=button(doc,'Add reviewed task to batch',()=>addReviewedTask(),'rw-button');assignAddBatch.hidden=true;
+ const assignBatch=make(doc,'section','rw-assign-batch'),assignBatchTitle=make(doc,'h3','','Reviewed batch'),assignBatchRows=make(doc,'div','rw-assign-batch-rows');
+ const assignBatchConsent=make(doc,'input','');assignBatchConsent.type='checkbox';
+ const assignBatchConsentLabel=make(doc,'label','rw-assign-consent');assignBatchConsentLabel.append(assignBatchConsent,make(doc,'span','','I reviewed all selected public tasks and approve this exact batch for free hosted execution.'));
+ const assignBatchSubmit=button(doc,'Queue reviewed batch',()=>void submitAssignmentBatch(),'rw-button rw-primary');
+ assignBatch.append(assignBatchTitle,assignBatchRows,assignBatchConsentLabel,assignBatchSubmit);assignBatch.hidden=true;
  const assignReview=linked(doc,'Open workforce results','/workforce-review.html','rw-button');assignReview.hidden=true;
- assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit);
+ assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit,assignAddBatch);
  const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
- assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignReload,assignReview);root.append(assignDialog);
- let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='',assignProject=null;
+ assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignBatch,assignReload,assignReview);root.append(assignDialog);
+ let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='',assignProject=null;const reviewedBatch=new Map();
  function assignmentControls(){
-  assignSubmit.disabled=assignBusy||!assignModel?.ready||!assignSelected||!assignConsent.checked||latestLedger?.enabled!==true||
-   !!assignProject&&(projectCurrent?.id!==assignProject.id||projectCurrent?.revision!==assignProject.revision||projectCurrent.stage==='closed'||projectDirty||knowledgeDirty);
-  assignReload.disabled=assignBusy;assignClose.disabled=assignSubmitting;assignConsent.disabled=assignBusy;
+  const projectValid=!assignProject||projectCurrent?.id===assignProject.id&&projectCurrent?.revision===assignProject.revision&&projectCurrent.stage!=='closed'&&!projectDirty&&!knowledgeDirty;
+  const ready=!assignBusy&&assignModel?.ready===true&&latestLedger?.enabled===true&&projectValid;
+  assignSubmit.disabled=!ready||!assignSelected||!assignConsent.checked||reviewedBatch.size>0;
+  assignAddBatch.hidden=!(assignModel?.batchLimit>=2);
+  assignAddBatch.disabled=!ready||!assignSelected||!assignConsent.checked||reviewedBatch.has(assignSelected?.job_id)||reviewedBatch.size>=assignModel?.batchLimit;
+  assignBatchSubmit.disabled=!ready||reviewedBatch.size<2||reviewedBatch.size>assignModel?.batchLimit||!assignBatchConsent.checked;
+  assignBatchConsent.disabled=assignBusy;assignReload.disabled=assignBusy;assignClose.disabled=assignSubmitting;assignConsent.disabled=assignBusy;
  }
- assignConsent.addEventListener('change',assignmentControls);
+ function paintReviewedBatch(){
+  assignBatch.hidden=reviewedBatch.size===0;assignBatchTitle.textContent=reviewedBatch.size+' reviewed tasks · capacity '+(assignModel?.batchLimit??0);
+  assignBatchRows.replaceChildren(...[...reviewedBatch.values()].map(item=>{
+   const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',item.title),make(doc,'small','',item.employee),button(doc,'Remove',()=>{if(assignBusy)return;reviewedBatch.delete(item.job_id);assignBatchConsent.checked=false;paintReviewedBatch();assignmentControls();},'rw-button'));return row;
+  }));
+ }
+ function addReviewedTask(){
+  if(assignAddBatch.disabled||!assignSelected)return;
+  reviewedBatch.set(assignSelected.job_id,assignSelected);assignBatchConsent.checked=false;assignConsent.checked=false;
+  paintReviewedBatch();assignmentControls();
+ }
+ assignConsent.addEventListener('change',assignmentControls);assignBatchConsent.addEventListener('change',assignmentControls);
  function selectAssignment(item){
   assignSelected=item;assignConsent.checked=false;assignDetail.hidden=!item;
   assignName.textContent=item?.title||'';assignMeta.textContent=item?item.employee+' · '+item.kind+' · Source '+item.source_commit.slice(0,12):'';
@@ -2028,7 +2051,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  async function loadAssignments(){
   if(assignBusy||!assignDialog.open)return;
   assignCtrl?.abort();assignCtrl=new AbortController();const ctl=assignCtrl,timer=win.setTimeout(()=>ctl.abort(),12000);
-  assignBusy=true;assignModel=null;assignList.replaceChildren();selectAssignment(null);assignReview.hidden=true;assignmentControls();
+  assignBusy=true;assignModel=null;reviewedBatch.clear();assignBatchConsent.checked=false;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);assignReview.hidden=true;assignmentControls();
   assignStatus.textContent='Reading current reviewed public assignments…';
   try{
    const value=await readCanonicalAssignments(ctl.signal,assignRole);
@@ -2044,7 +2067,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     b.append(make(doc,'small','',item.employee+' · '+item.kind),make(doc,'strong','',item.title));assignList.append(b);
    }
    assignStatus.textContent=!eligibleItems.length?(assignRole?'No reviewed public assignments are currently available for '+assignRole+'.':'No new reviewed canonical tasks are available.'):
-    checked.ready?'Choose an assignment to see its exact instructions.':'You can inspect these tasks; dispatch capacity or STOP currently prevents queueing.';
+    checked.ready?(checked.batchLimit>=2?'Choose a task, or review up to '+checked.batchLimit+' tasks for a single approved batch.':'Choose an assignment to see its exact instructions.'):'You can inspect these tasks; dispatch capacity or STOP currently prevents queueing.';
   }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
  }
@@ -2076,6 +2099,34 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch{if(!destroyed&&assignCtrl===ctl){assignModel=null;assignList.replaceChildren();selectAssignment(null);assignStatus.textContent='Assignment not confirmed. Check the task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
  }
+ async function submitAssignmentBatch(){
+  if(assignBatchSubmit.disabled||!assignModel)return;
+  const selected=[...reviewedBatch.values()],project=assignProject,ctl=new AbortController();assignCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),20000);
+  assignBusy=true;assignSubmitting=true;assignmentControls();assignStatus.textContent='Queueing '+selected.length+' exact reviewed public assignments…';
+  try{
+   const value=await queueCanonicalAssignment({confirm:'queue_selected_public_canonical_batch',source_commit:assignModel.sourceCommit,
+    items:selected.map(x=>({task_id:x.task_id,revision:x.revision,packet_sha256:x.packet_sha256})),...(project?{project:{id:project.id,revision:project.revision}}:{})},ctl.signal);
+   if(value?.queued!==true||value.execution_started!==false||value.owner_review_required!==true||value.mac_required!==false||
+      !Array.isArray(value.ids)||JSON.stringify(value.ids)!==JSON.stringify(selected.map(x=>x.job_id)))throw Error('assignment_intake_unconfirmed');
+   if(destroyed||assignCtrl!==ctl)return;
+   reviewedBatch.clear();assignBatchConsent.checked=false;assignModel=null;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);
+   assignStatus.textContent=selected.length+' public tasks queued. The hosted worker will verify free routes and run eligible assignments one at a time.';
+   assignReview.href='/workforce-review.html';assignReview.hidden=false;
+   if(project){
+    if(value.project_link?.id!==project.id||value.project_link.revision!==project.revision)assignStatus.textContent='Batch queued; project links unconfirmed. Check the project before retrying.';
+    else try{
+     const d=await readProjects(new URLSearchParams({id:project.id}),ctl.signal),rows=projectAssignments(d?.assignments,now());
+     if(destroyed||assignCtrl!==ctl)return;
+     if(d?.source!=='private_d1_project_library'||d.project?.id!==project.id||d.project.revision!==project.revision||!selected.every(x=>rows?.some(j=>j.id===x.job_id)))throw Error('project_link_readback_unconfirmed');
+     if(projectCurrent?.id===project.id&&projectCurrent.revision===project.revision){paintAssignments(rows);assignmentNotice.textContent='Batch queued and linked. No private project context sent.';}
+     assignStatus.textContent=selected.length+' tasks queued and linked to '+project.title+'. Free-route verification still applies.';
+    }catch{if(!destroyed&&assignCtrl===ctl)assignStatus.textContent='Batch queued; project links could not be verified. Check the project before retrying.';}
+   }
+   void refresh();
+  }catch{if(!destroyed&&assignCtrl===ctl){reviewedBatch.clear();assignBatchConsent.checked=false;assignModel=null;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);
+    assignStatus.textContent='Batch not confirmed. Check the durable task queue before retrying.';assignReview.href='/workforce-review.html';assignReview.hidden=false;}}
+  finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignSubmitting=false;assignmentControls();}}
+ }
  function openAssignment(role='',project=null){
   if(typeof readCanonicalAssignments!=='function'||typeof queueCanonicalAssignment!=='function'){win.location.assign('/workforce-review.html#canonical-assignment');return;}
   if(assignDialog.open)return;assignRole=typeof role==='string'&&role.length<=50?role:'';
@@ -2087,7 +2138,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   assignReturn=doc.activeElement;assignDialog.showModal();void loadAssignments();
  }
  function closeAssignment(){
-  if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;selectAssignment(null);
+  if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;reviewedBatch.clear();assignBatchConsent.checked=false;paintReviewedBatch();selectAssignment(null);
   if(assignDialog.open)assignDialog.close();assignProject=null;
   if(assignReturn?.isConnected)assignReturn.focus({preventScroll:true});assignReturn=null;
  }

@@ -560,3 +560,5 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-connection-admission .rw-provider-output{grid-column:1/-1;grid-row:auto;color:#abe2c8;font-size:11px;font-weight:550;line-height:1.5}
 
 .rw-provider-actions{grid-column:1/-1;grid-row:auto;display:flex;gap:7px;flex-wrap:wrap}.rw-provider-control{min-height:44px;padding:7px 12px}
+
+.rw-assign-batch{border-top:1px solid var(--rw-line);padding:12px 0;display:grid;gap:10px}.rw-assign-batch-rows{display:grid;gap:6px}.rw-assign-batch-rows .rw-tool-row{border:1px solid var(--rw-line);border-radius:10px;padding:8px}.rw-assign-batch-rows .rw-button{min-height:44px}

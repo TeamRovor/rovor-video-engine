@@ -21,12 +21,14 @@ const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=n
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
 let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0;
-let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0,cancelFixture=null,cancelWrites=0;
+let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0,cancelFixture=null,cancelWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
 canonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([canonicalItem.job_id,canonicalItem.task_id,canonicalItem.employee,canonicalItem.kind,canonicalItem.title,canonicalItem.prompt,canonicalItem.source_commit])).digest('hex');
 const projectCanonicalItem={...canonicalItem,job_id:'gc-'+'d'.repeat(48),task_id:'fixture-project-canonical-review',title:'Review public project source'};
 projectCanonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([projectCanonicalItem.job_id,projectCanonicalItem.task_id,projectCanonicalItem.employee,projectCanonicalItem.kind,projectCanonicalItem.title,projectCanonicalItem.prompt,projectCanonicalItem.source_commit])).digest('hex');
+const batchFixtureItems=['1','2'].map((x,i)=>{const item={...canonicalItem,job_id:'gc-'+x.repeat(48),task_id:'fixture-batch-'+x,employee:i?'Gus':'Hank',title:'Review public batch '+x,prompt:'Review exact public source item '+x};item.packet_sha256=createHash('sha256').update(JSON.stringify([item.job_id,item.task_id,item.employee,item.kind,item.title,item.prompt,item.source_commit])).digest('hex');return item;});
+
 
 const sourceText='/* real fixture styling */\n.rw{color:white}',sourceDigest=createHash('sha256').update(sourceText).digest('hex');
 const missionSha='b'.repeat(40),missionId='hud-hosted-worker-employee-dispatch-20261222';
@@ -209,6 +211,11 @@ async function main(){
       if(req.method==='POST'){
         let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
         assert(canonicalEnabled,'native canonical task cannot queue while STOP is active');
+        if(batchFixtureMode){
+          assert.deepEqual(value,{confirm:'queue_selected_public_canonical_batch',source_commit:canonicalItem.source_commit,items:batchFixtureItems.map(x=>({task_id:x.task_id,revision:x.revision,packet_sha256:x.packet_sha256}))});
+          batchSubmissions++;return respond(res,{ids:batchFixtureItems.map(x=>x.job_id),queued:true,mac_required:false,execution_started:false,owner_review_required:true},201);
+        }
+
         const candidate=projectTaskMode?projectCanonicalItem:canonicalItem;
         const common={confirm:'queue_one_public_canonical_assignment',task_id:candidate.task_id,revision:candidate.revision,source_commit:candidate.source_commit,packet_sha256:candidate.packet_sha256};
         if(projectTaskMode){
@@ -223,7 +230,7 @@ async function main(){
         canonicalSubmissions++;return respond(res,{id:canonicalItem.job_id,queued:true,execution_started:false,owner_review_required:true},202);
       }
       const filter=new URL(req.url,'http://127.0.0.1').searchParams.get('employee'),candidate=projectTaskMode?projectCanonicalItem:canonicalItem;
-      return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:!filter||filter===candidate.employee?[candidate]:[],...(filter?{employee_filter:filter}:{})});
+      return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,batch_limit:canonicalEnabled?(batchFixtureMode?3:1):0,candidates:batchFixtureMode?batchFixtureItems.filter(x=>!filter||x.employee===filter):!filter||filter===candidate.employee?[candidate]:[],...(filter?{employee_filter:filter}:{})});
     }
     if(route==='/api/hud/workforce/draft/gc-rec-cancel-fixture'&&cancelFixture)return respond(res,cancelFixture);
     if(route==='/api/hud/workforce/draft/gc-timeline-draft')return respond(res,{id:'gc-timeline-draft',state:'needs_review',human_review:nativeReviewVerdict,output:fixtureFile,output_sha256:fileDigest});
@@ -455,6 +462,19 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("queued. The cloud worker")'),'exact queued task receipt');
       assert.equal(canonicalSubmissions,1);assert.equal(submits,0);
       await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      batchFixtureMode=true;
+      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Assign a task");b.click();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-assign-choice").length===2'),'batch eligible public task chooser');
+      await evaluate('document.querySelectorAll(".rw-assign-choice")[0].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
+      assert.equal(batchSubmissions,0,'reviewing and staging tasks does not queue');
+      await evaluate('document.querySelectorAll(".rw-assign-choice")[1].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-batch-rows .rw-tool-row").length'),2);
+      assert(await evaluate('return document.querySelector(".rw-assign-batch button.rw-primary").disabled'));
+      await evaluate('document.querySelector(".rw-assign-batch input").click();document.querySelector(".rw-assign-batch button.rw-primary").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("2 public tasks queued")'),'explicit exact batch queued');
+      assert.equal(batchSubmissions,1);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      batchFixtureMode=false;
       canonicalEnabled=false;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore initial STOP state');
       assert(await evaluate('return document.querySelector(".rw-attention .rw-start-workforce").disabled'));

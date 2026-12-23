@@ -143,6 +143,60 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,proje
  }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}
 }
 
+// Explicitly reviewed batches are limited to three immutable public owner
+// packets. Every row and its approval/link is inserted in one D1 transaction.
+// No job is sent to a model here; actual execution still uses the hosted
+// claim, authorization, STOP and free-route gates.
+export async function intakeOwnerBatch(db,packets,now=Date.now(),project=null){
+ if(!Array.isArray(packets)||packets.length<2||packets.length>3||!Number.isSafeInteger(now)||now<=0||
+    (project!==null&&!validOwnerAssignmentProject(project)))return {status:400,body:{error:'invalid_owner_batch'}};
+ let jobs;try{
+  jobs=packets.map(p=>{
+   if(!p||!/^v(?:[2-9]|[1-9][0-9]+)$/.test(p.revision||'')||!/^[a-f0-9]{64}$/.test(p.packet_sha256||''))throw Error('invalid');
+   const j=validateJob(p.job);
+   if(!j.id.startsWith('gc-')||j.id.startsWith('gc-patch-src-')||j.prompt.length>4000)throw Error('invalid');
+   return {...j,revision:p.revision,packet_sha256:p.packet_sha256};
+  });
+  if(new Set(jobs.map(j=>j.id)).size!==jobs.length||new Set(jobs.map(j=>j.task_id)).size!==jobs.length||
+     new Set(jobs.map(j=>j.source_commit)).size!==1)throw Error('invalid');
+ }catch{return {status:400,body:{error:'invalid_owner_batch'}};
+ }
+ const data=JSON.stringify(jobs),count=jobs.length;
+ try{
+  const store=db.prepare(`WITH packets AS (SELECT json_extract(value,'$.id') id,json_extract(value,'$.task_id') task_id,
+      json_extract(value,'$.employee') employee,json_extract(value,'$.kind') kind,json_extract(value,'$.title') title,
+      json_extract(value,'$.prompt') prompt,json_extract(value,'$.source_commit') source_commit,json_extract(value,'$.revision') revision
+    FROM json_each(?))
+    INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+    SELECT id,task_id,employee,kind,title,prompt,source_commit,revision,?,'queued','not_recorded' FROM packets
+    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+     AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN('queued','running','uncertain'))
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN packets p ON j.id=p.id)
+     AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed'
+       AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
+       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)+?<=12
+       AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN packets p ON l.job_id=p.id WHERE l.project_id=?)))
+     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})+?<=?
+     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
+       (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
+          UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))+?<=?`)
+    .bind(data,now,now,now-120000,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,count,project?.id??null,count,MAX_PENDING_REVIEWS,now-DAY,now-DAY,count,MAX_HOSTED_DAILY);
+  const audit=db.prepare(`INSERT INTO hud_owner_canonical_assignments(job_id,packet_sha256,approved_at)
+    SELECT json_extract(value,'$.id'),json_extract(value,'$.packet_sha256'),? FROM json_each(?) WHERE changes()=?`).bind(now,data,count);
+  const statements=[store,audit];
+  if(project)statements.push(db.prepare(`INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at)
+    SELECT ?,json_extract(value,'$.id'),? FROM json_each(?) WHERE changes()=?`).bind(project.id,now,data,count));
+  const done=await db.batch(statements);
+  if(done[0].meta?.changes!==count)return {status:409,body:{error:'hosted_batch_capacity_or_conflict'}};
+  if(done.slice(1).some(r=>r.meta?.changes!==count))throw Error('owner_batch_receipt_unconfirmed');
+  return {status:201,body:{ids:jobs.map(j=>j.id),queued:true,mac_required:false,execution_started:false,owner_review_required:true,
+    ...(project?{project_link:{id:project.id,revision:project.revision}}:{})}};
+ }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}
+}
+
 // Standing approval is independent from the transient one-shot pilot gate.
 // A protected owner workflow must supply its exact checked-out main SHA, and
 // D1 itself requires a previously human-PASS'd direct or exact hosted draft.
