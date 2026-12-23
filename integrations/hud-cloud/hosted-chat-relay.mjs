@@ -16,6 +16,11 @@ const leaseToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.
 const sql=(db,q,...args)=>db.prepare(q).bind(...args);
 const gate=async db=>(await sql(db,'SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;
 const distinct=x=>[...new Set(x)];
+const pausedModels=async(db,models)=>{
+ const paused=(await sql(db,'SELECT provider FROM hud_hosted_provider_pauses').all()).results||[];
+ return models.filter(model=>!paused.some(p=>model.startsWith(p.provider+'/')));
+};
+
 const validRoute=r=>r&&ROUTE.test(r.route||'')&&typeof r.connection_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.connection_id)&&typeof r.provider==='string'&&r.route===r.provider+'/'+r.actual_model;
 const allowedError=new Set(['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','model_not_available','response_too_large','invalid_receipt','repo_context_unavailable']);
 const containsCredential=s=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|gsk_|sk-or-v1-|xox[baprs]-)[A-Za-z0-9_-]{16,})/i.test(s);
@@ -38,7 +43,7 @@ export async function hostedChatCatalog(db,now){
  try{
   const models=JSON.parse(row.models);
   if(!Array.isArray(models)||models.length>100||models.some(m=>!ROUTE.test(m)))return base;
-  return {...base,online:models.length>0,models:distinct(models),last_seen_at:row.updated_at};
+  const available=await pausedModels(db,models);return {...base,online:available.length>0,models:distinct(available),last_seen_at:row.updated_at};
  }catch{return base;}
 }
 export async function readyHostedChat(db,now){
@@ -51,7 +56,7 @@ export async function readyHostedChat(db,now){
 }
 export async function publishHostedChat(db,routes,now){
  if(!Array.isArray(routes)||routes.length>100||routes.some(r=>!validRoute(r)))return ret(400,{error:'invalid_chat_catalog'});
- const models=await gate(db)?distinct(routes.map(r=>r.route)):[];
+ const models=await gate(db)?distinct(await pausedModels(db,routes.map(r=>r.route))):[];
  await sql(db,`INSERT INTO hud_hosted_chat_presence(id,demand_until,updated_at,models) VALUES(1,0,?,?)
   ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,models=excluded.models`,now,JSON.stringify(models)).run();
  return ret(200,{accepted:true,count:models.length});
@@ -71,9 +76,10 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
  // Only the explicitly supplied text is saved. No attached private data.
  const job=sql(db,`INSERT INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at)
   SELECT ?,'queued',?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))<?
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE created_at>=?)<12`,
-  id,request.model,JSON.stringify(request),now,MAX_QUEUE,now-60000);
+  id,request.model,JSON.stringify(request),now,request.model.split('/')[0],MAX_QUEUE,now-60000);
  const access=sql(db,`INSERT INTO hud_hosted_chat_access(job_id,session_sha256) SELECT ?,? WHERE changes()=1`,id,session);
  const [r,a]=await db.batch([job,access]);
  if(r.meta?.changes!==1)return ret(429,{error:'chat_busy'});
@@ -94,9 +100,10 @@ export async function claimHostedChat(db,routes,now){
  const row=await sql(db,`UPDATE hud_hosted_chat_jobs SET state='running',started_at=?,lease_digest=?,lease_expires_at=?,provider=?,actual_model=?,connection_id=?
   WHERE id=? AND state='queued' AND created_at>=? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state='running')
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
-  RETURNING id,model,request_body`,now,hash,expires,p.provider,p.actual_model,p.connection_id,j.id,now-TTL,p.connection_id,now,p.connection_id,now).first();
+  RETURNING id,model,request_body`,now,hash,expires,p.provider,p.actual_model,p.connection_id,j.id,now-TTL,p.provider,p.connection_id,now,p.connection_id,now).first();
  if(!row)return ret(200,{job:null});
  let request;try{request=JSON.parse(row.request_body);}catch{return ret(503,{error:'chat_claim_unconfirmed'});}
  return ret(200,{job:{id:row.id,model:row.model,request,lease_token:token,route:p,expires_at:expires}});
@@ -115,6 +122,7 @@ export async function authorizeHostedChat(db,b,routes,now){
  }
  const r=await sql(db,`UPDATE hud_hosted_chat_jobs SET authorized_at=? WHERE id=? AND lease_digest=? AND lease_expires_at>? AND authorized_at IS NULL AND state='running'
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses p WHERE p.provider=hud_hosted_chat_jobs.provider)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
   ${geminiAuthorizeSql}`,
