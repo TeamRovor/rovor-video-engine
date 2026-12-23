@@ -482,6 +482,17 @@ CREATE TABLE IF NOT EXISTS hud_project_report_links (
 );
 
 -- Private owner-managed knowledge, scoped to one saved project. No inference.
+-- Separate, owner-only small text documents. No employee/model access.
+CREATE TABLE IF NOT EXISTS hud_owner_documents (
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 0 AND 16384),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ content_b64 TEXT NOT NULL CHECK(length(content_b64)<=21848),
+ created_at INTEGER NOT NULL,
+ deleted_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS hud_project_knowledge (
  project_id TEXT NOT NULL,
  id TEXT NOT NULL,

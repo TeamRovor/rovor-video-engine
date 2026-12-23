@@ -1,0 +1,61 @@
+// Small owner-private UTF-8 documents. Not workforce artifacts, project
+// knowledge, a provider attachment, public hosting, or an external drive.
+const DOC_MAX=16384,ACTIVE_MAX=20,ID_MAX=1000;
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const SHA=/^[a-f0-9]{64}$/;
+const NAME=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
+const ret=(status,body)=>({status,body});
+const keys=(v,w)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===w;
+const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+function decode(raw){
+ if(typeof raw!=='string'||raw.length>Math.ceil(DOC_MAX/3)*4||raw.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))return null;
+ try{
+  const str=atob(raw);if(btoa(str)!==raw||!str.length||str.length>DOC_MAX)return null;
+  const bytes=Uint8Array.from(str,x=>x.charCodeAt(0));
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))return null;
+  return bytes;
+ }catch{return null;}
+}
+const item=r=>({id:r.id,name:r.name,bytes:r.bytes,sha256:r.sha256,created_at:r.created_at,href:'/api/hud/owner/document/'+r.id+'/'+r.sha256});
+const source='private_d1_owner_documents';
+export async function ownerDocumentIndex(db){
+ const [list,count]=await db.batch([
+  db.prepare('SELECT id,name,bytes,sha256,created_at FROM hud_owner_documents WHERE deleted_at IS NULL ORDER BY created_at DESC,id LIMIT 20'),
+  db.prepare('SELECT COUNT(*) AS total FROM hud_owner_documents')]);
+ const rows=list.results??[];
+ return ret(200,{source,items:rows.map(item),active_limit:ACTIVE_MAX,file_byte_limit:DOC_MAX,
+  total_saved_bytes:rows.reduce((n,r)=>n+r.bytes,0),lifetime_id_limit:ID_MAX,used_ids:count.results?.[0]?.total??null});
+}
+export async function saveOwnerDocument(db,b,now){
+ if(!keys(b,'action,content_b64,id,name,sha256')||b.action!=='save'||typeof b.id!=='string'||!UUID.test(b.id)||
+    typeof b.name!=='string'||!NAME.test(b.name)||typeof b.sha256!=='string'||!SHA.test(b.sha256))return ret(400,{error:'invalid_owner_document'});
+ const bytes=decode(b.content_b64);if(!bytes||await digest(bytes)!==b.sha256)return ret(400,{error:'invalid_document_bytes'});
+ const lookup=()=>db.prepare('SELECT * FROM hud_owner_documents WHERE id=?').bind(b.id).first();
+ const same=r=>r&&r.deleted_at===null&&r.name===b.name&&r.sha256===b.sha256&&r.bytes===bytes.length&&r.content_b64===b.content_b64;
+ const old=await lookup();if(old)return same(old)?ret(200,{source,item:item(old),duplicate:true}):ret(409,{error:'document_id_conflict_or_removed'});
+ const r=await db.prepare(`INSERT INTO hud_owner_documents(id,name,bytes,sha256,content_b64,created_at)
+  SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM hud_owner_documents WHERE deleted_at IS NULL)<?
+  AND (SELECT COUNT(*) FROM hud_owner_documents)<? ON CONFLICT DO NOTHING`).bind(b.id,b.name,bytes.length,b.sha256,b.content_b64,now,ACTIVE_MAX,ID_MAX).run();
+ const saved=await lookup();if(!same(saved))return ret(409,{error:'document_capacity_or_conflict'});
+ return ret(r.meta?.changes===1?201:200,{source,item:item(saved),duplicate:r.meta?.changes!==1});
+}
+export async function removeOwnerDocument(db,b,now){
+ if(!keys(b,'action,id,sha256')||b.action!=='remove'||typeof b.id!=='string'||!UUID.test(b.id)||typeof b.sha256!=='string'||!SHA.test(b.sha256))return ret(400,{error:'invalid_owner_document'});
+ // Explicit removal scrubs current name and bytes, retaining a minimal ID
+ // tombstone so a delayed upload retry cannot resurrect it. No backup claim.
+ const r=await db.prepare(`UPDATE hud_owner_documents SET name='',bytes=0,content_b64='',deleted_at=?
+   WHERE id=? AND sha256=? AND deleted_at IS NULL`).bind(now,b.id,b.sha256).run();
+ const row=await db.prepare('SELECT id,sha256,deleted_at,bytes,name,content_b64 FROM hud_owner_documents WHERE id=?').bind(b.id).first();
+ if(!row||row.sha256!==b.sha256||row.deleted_at===null||row.name||row.bytes!==0||row.content_b64)return ret(409,{error:'document_removal_unconfirmed'});
+ return ret(200,{source,id:b.id,removed:true,duplicate:r.meta?.changes!==1});
+}
+export async function ownerDocumentFile(db,id,sha){
+ if(!UUID.test(id)||!SHA.test(sha))return ret(400,{error:'invalid_document_reference'});
+ const r=await db.prepare('SELECT * FROM hud_owner_documents WHERE id=? AND deleted_at IS NULL').bind(id).first();
+ if(!r||r.sha256!==sha||!NAME.test(r.name))return ret(404,{error:'document_unavailable_or_changed'});
+ const bytes=decode(r.content_b64);
+ if(!bytes||bytes.length!==r.bytes||await digest(bytes)!==sha)return ret(404,{error:'document_unavailable_or_changed'});
+ return new Response(bytes,{headers:{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="'+r.name+'"',
+  'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-ROVOR-Output-SHA256':sha}});
+}

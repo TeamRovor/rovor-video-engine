@@ -2,6 +2,7 @@ import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
+import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile} from './owner-documents.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
@@ -767,7 +768,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/chat/submit' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -788,6 +789,22 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   // Misconfiguration must not turn viewer credentials into writer credentials.
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
+    if(url.pathname==='/api/hud/owner/documents'||url.pathname.startsWith('/api/hud/owner/document/')){
+      if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(url.search)return response(400,{error:'invalid_document_reference'});
+      if(url.pathname==='/api/hud/owner/documents'){
+        if(request.method==='GET'){const result=await ownerDocumentIndex(env.DB);return response(result.status,result.body);}
+        if(request.method!=='POST')return response(405,{error:'method_not_allowed'});
+        if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
+        let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_document'});}
+        const result=body?.action==='remove'?await removeOwnerDocument(env.DB,body,now):await saveOwnerDocument(env.DB,body,now);
+        return response(result.status,result.body);
+      }
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      const match=/^\/api\/hud\/owner\/document\/([a-f0-9-]{36})\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(!match)return response(400,{error:'invalid_document_reference'});
+      const result=await ownerDocumentFile(env.DB,match[1],match[2]);return result instanceof Response?result:response(result.status,result.body);
+    }
     if(url.pathname==='/api/hud/tools/reports'&&!url.search){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       return response(200,await toolReportIndex(env.DB));

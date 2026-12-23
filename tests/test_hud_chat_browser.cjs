@@ -16,7 +16,7 @@ const fixtureFile='Original private text <script>never active</script> 🎬',fil
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
-const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureConcepts=[];
+const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
 const sourceText='/* real fixture styling */\n.rw{color:white}',sourceDigest=createHash('sha256').update(sourceText).digest('hex');
@@ -65,6 +65,23 @@ async function main(){
       return respond(res,{source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:file,commit:'a'.repeat(40),text:sourceText,truncated:false,sha256:sourceDigest,bytes:Buffer.byteLength(sourceText),fetched_live:false,can_write:false,mac_required:false});
     }
     if(route==='/fixture-github/feed')return respond(res,[]);
+    if(route==='/api/hud/owner/documents'){
+      const source='private_d1_owner_documents';
+      if(req.method==='POST'){
+        let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);
+        if(b.action==='remove'){const row=fixtureOwnerDocs.get(b.id);assert.equal(row?.sha256,b.sha256);fixtureOwnerDocs.delete(b.id);return respond(res,{source,id:b.id,removed:true});}
+        assert.equal(b.action,'save');const bytes=Buffer.from(b.content_b64,'base64');assert.equal(createHash('sha256').update(bytes).digest('hex'),b.sha256);
+        const row={id:b.id,name:b.name,bytes:bytes.length,created_at:Date.now(),sha256:b.sha256,href:'/api/hud/owner/document/'+b.id+'/'+b.sha256};
+        fixtureOwnerDocs.set(b.id,{...row,original:bytes});return respond(res,{source,item:row,duplicate:false},201);
+      }
+      const items=[...fixtureOwnerDocs.values()].map(({original,...r})=>r);
+      return respond(res,{source,items,active_limit:20,file_byte_limit:16384,total_saved_bytes:items.reduce((n,x)=>n+x.bytes,0),lifetime_id_limit:1000,used_ids:items.length});
+    }
+    if(route.startsWith('/api/hud/owner/document/')){
+      const found=[...fixtureOwnerDocs.values()].find(x=>x.href===route);
+      if(!found)return respond(res,{error:'document_unavailable_or_changed'},404);
+      res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="'+found.name+'"','X-ROVOR-Output-SHA256':found.sha256});return res.end(found.original);
+    }
     if(route==='/api/hud/tools/reports'){
       const items=[['website',websiteReceipt],['search-discovery',discoveryReceipt]].filter(x=>x[1]).map(([kind,receipt],i)=>{
         const id=i?'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb':'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',digest='a'.repeat(64);
@@ -388,6 +405,21 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("No matching deliverables")'),'server no match');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Mike")'),'server employee search');
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-owner-documents form").hidden'),'owner document library ready');
+    const privateText='Private original '+width+' <script>inert</script> 🎬',privateName='Notes-'+width+'.md';
+    await evaluate('const f=document.querySelector("[aria-label=\'Choose private text document\']");const dt=new DataTransfer();dt.items.add(new File(['+JSON.stringify(privateText)+'],'+JSON.stringify(privateName)+',{type:"text/plain"}));f.files=dt.files;f.dispatchEvent(new Event("change",{bubbles:true}));return true');
+    assert.equal(fixtureOwnerDocs.size,0,'selection alone does not upload');
+    await evaluate('document.querySelector(".rw-owner-documents form").requestSubmit();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes('+JSON.stringify(privateName)+') && !!document.querySelector("[data-owner-document] a")'),'owner file exact save');
+    assert.equal(fixtureOwnerDocs.size,1);
+    const saved=[...fixtureOwnerDocs.values()][0];assert.equal(saved.original.toString('utf8'),privateText);
+    assert(await evaluate('return document.querySelector("[data-owner-document] a").pathname==='+JSON.stringify(saved.href)));
+    assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'owner document responsive');
+    await evaluate('document.querySelector("[data-owner-document] button").click();return true');
+    assert.equal(fixtureOwnerDocs.size,1,'first removal click must not delete');
+    await evaluate('document.querySelector("[data-owner-document] button").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'explicit removal readback');
+    assert.equal(fixtureOwnerDocs.size,0);
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'files overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'file touch targets '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');

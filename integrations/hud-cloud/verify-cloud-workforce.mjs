@@ -186,6 +186,16 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   if(privateReportLinks.status!==(project?200:409))throw Error('private_project_reports_unavailable');
   const linked=await privateReportLinks.json();
   if(project?(linked.source!=='private_d1_project_reports'||linked.project_id!==project.id||linked.project_revision!==project.revision||!Array.isArray(linked.links)||linked.links.length>12):linked.error!=='project_revision_conflict')throw Error('private_project_reports_invalid');
+  const privateDocumentPaths=['/api/hud/owner/documents','/api/hud/owner/document/00000000-0000-4000-8000-000000000000/'+'0'.repeat(64)];
+  for(const route of privateDocumentPaths){
+   const guest=await request(route,false);if(guest.status!==401)throw Error('anonymous_owner_document_exposed');
+   await guest.body?.cancel().catch(()=>{});
+   const viewer=await request(route,true);if(viewer.status!==403)throw Error('reader_owner_document_exposed');
+   await viewer.body?.cancel().catch(()=>{});
+  }
+  const viewerDocWrite=await request(privateDocumentPaths[0],true,'POST');
+  if(viewerDocWrite.status!==403)throw Error('reader_owner_document_mutation_exposed');
+  await viewerDocWrite.body?.cancel().catch(()=>{});
   projectLibraryVerified=true;projectCount=data.items.length;
  }
  let conceptLibraryVerified=false,conceptCount=null;
@@ -237,7 +247,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
