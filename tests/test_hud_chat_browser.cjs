@@ -614,11 +614,11 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("No matching deliverables")'),'server no match');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row[data-file-id]").length===1 && document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Mike")'),'server employee search');
-    await waitFor(()=>evaluate('return !document.querySelector(".rw-owner-documents form").hidden'),'owner document library ready');
+    await waitFor(()=>evaluate('return !document.querySelector("[aria-label=\'Choose private text document\']").closest("form").hidden'),'owner document library ready');
     const privateText='Private original '+width+' <script>inert</script> 🎬',privateName='Notes-'+width+'.md';
     await evaluate('const f=document.querySelector("[aria-label=\'Choose private text document\']");const dt=new DataTransfer();dt.items.add(new File(['+JSON.stringify(privateText)+'],'+JSON.stringify(privateName)+',{type:"text/plain"}));f.files=dt.files;f.dispatchEvent(new Event("change",{bubbles:true}));return true');
     assert.equal(fixtureOwnerDocs.size,0,'selection alone does not upload');
-    await evaluate('document.querySelector(".rw-owner-documents form").requestSubmit();return true');
+    await evaluate('document.querySelector("[aria-label=\'Choose private text document\']").closest("form").requestSubmit();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes('+JSON.stringify(privateName)+') && !!document.querySelector("[data-owner-document] a")'),'owner file exact save');
     assert.equal(fixtureOwnerDocs.size,1);
     const saved=[...fixtureOwnerDocs.values()][0];assert.equal(saved.original.toString('utf8'),privateText);
