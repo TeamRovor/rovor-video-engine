@@ -1017,7 +1017,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   paintProjectArtifact();
  }
  async function searchAssignments(){
-  const q=assignmentQuery.value.trim();if(!q||!projectCurrent?.revision||assignmentBusy)return;
+  const q=assignmentQuery.value.trim();if(!q||!projectCurrent?.revision||assignmentBusy||projectRead)return;
   const id=projectCurrent.id;assignmentCtl?.abort();const ctl=new AbortController();assignmentCtl=ctl;
   const timer=win.setTimeout(()=>ctl.abort(),10000);assignmentNotice.textContent='Finding recorded assignments…';
   try{
@@ -1032,7 +1032,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);}
  }
  async function updateAssignment(action,job_id){
-  if(assignmentBusy||projectBusy||!projectCurrent?.revision||!activityId.test(job_id||'')||typeof changeProjectAssignment!=='function')return;
+  if(assignmentBusy||projectBusy||projectRead||!projectCurrent?.revision||!activityId.test(job_id||'')||typeof changeProjectAssignment!=='function')return;
   if(projectDirty){assignmentNotice.textContent='Save your project changes first.';return;}
   const id=projectCurrent.id,revision=projectCurrent.revision;
   assignmentCtl?.abort();const ctl=new AbortController();assignmentCtl=ctl;assignmentBusy=true;
@@ -1206,7 +1206,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  projectEdit.append(projectEditorTitle,projectForm,revisions.box,assignmentsBox,knowledgeBox,reportBox,docLinks.box);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
-  projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;
+  projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
   fillPlan(p);projectStage.disabled=p.revision===0;revisions.load(p,history);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
@@ -1234,7 +1234,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   projectDirty=true;navigate('projects');projectNotice.textContent='Saved idea copied into this project. Save the project to keep it; no task or AI request started.';projectTitle.focus({preventScroll:true});return true;
  }
  async function showProject(id,force=false,noteId=null){
-  if(!force&&!canSwitch())return;projectRead?.abort();const ctl=new AbortController();projectRead=ctl;
+  if(!force&&!canSwitch())return;projectRead?.abort();const ctl=new AbortController();projectRead=ctl;projectEdit.inert=true;projectEdit.setAttribute('aria-busy','true');
   reportCtl?.abort();reportCtl=null;reportBox.hidden=true;
   projectStatus.textContent='Reading project…';const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
@@ -1247,7 +1247,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     else{knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
    else projectTitle.focus({preventScroll:true});
   }catch{if(projectRead===ctl&&!destroyed){projectStatus.textContent='Project unavailable. Try opening it again.';reportBox.hidden=!projectCurrent?.revision;if(projectCurrent?.revision)void loadReportLinks();}}
-  finally{win.clearTimeout(timer);}
+  finally{win.clearTimeout(timer);if(projectRead===ctl){projectRead=null;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');}}
  }
  const agenda=mountProjectAgenda({doc,make,button,now,openProject:showProject});
  let projectListController=null;
@@ -1268,7 +1268,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);}
  }
  projectForm.addEventListener('submit',async event=>{
-  event.preventDefault();if(projectBusy||assignmentBusy||knowledgeBusy||reportBusy||!projectCurrent||typeof saveProject!=='function')return;
+  event.preventDefault();if(projectBusy||projectRead||assignmentBusy||knowledgeBusy||reportBusy||!projectCurrent||typeof saveProject!=='function')return;
   if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before saving the project.';return;}
   const data={id:projectCurrent.id,base_revision:projectCurrent.revision,title:projectTitle.value.trim(),objective:projectObjective.value.trim(),next_action:projectNext.value.trim(),priority:projectPriority.value,stage:projectStage.value,
    milestones:milestones.read(),artifact:projectCurrent.artifact};

@@ -1081,10 +1081,11 @@ async function main(){
       assert(await evaluate('return document.querySelector("[aria-label=Stage]").value==="draft"&&!document.querySelector("[aria-label=\'Milestone done\']").checked'));
       const saved=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.equal(saved.length,2);assert.equal(saved[0].stage,'review');assert.deepEqual(saved[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});
       await evaluate('[...document.querySelectorAll(".rw-project-form button")].find(b=>b.textContent==="Discard unsaved edits").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector("[aria-label=Stage]").value==="review"&&document.querySelector("[aria-label=\'Milestone done\']").checked'),'discard staged restore retains saved revision');
+      await waitFor(()=>evaluate('return !document.querySelector(".rw-project-editor").inert&&document.querySelector("[aria-label=Stage]").value==="review"&&document.querySelector("[aria-label=\'Milestone done\']").checked&&[...document.querySelectorAll("[data-view-section=projects] [role=status]")].some(x=>x.textContent==="Project loaded from private cloud.")'),'discard staged restore retains saved revision after real reload');
     }
 
 
+    await waitFor(()=>evaluate('return !document.querySelector(".rw-project-editor").inert&&!document.querySelector(".rw-project-editor").hidden'),'current project editor is interactive');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-editor a")].some(a=>a.href.endsWith('+JSON.stringify('/gc-timeline-draft/'+fileDigest)+'))'));
     await evaluate('document.querySelector("[aria-label=\'Find existing assignment\']").value="Mike";[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Find assignment").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Choose existing assignment\']").options.length>1'),'assignment search result');

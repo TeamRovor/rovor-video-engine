@@ -493,3 +493,23 @@ test('a saved manual idea becomes a private project plan or intact file without 
  const long='A'.repeat(1300);assert.deepEqual(ideaProjectFields({...entry,text:long}),{text:long,project:null});
  for(const v of [{...entry,source:'autonomous_discovery'},{...entry,state:'approved'},{...entry,text:'A'.repeat(1601)},{...entry,id:'not-uuid'}])assert.equal(ideaProjectFields(v),null);
 });
+
+test('project reload makes the stale editor inert and cannot lose a new assignment search to the old revision',async()=>{
+ const {readFileSync}=await import('node:fs'),vm=await import('node:vm');
+ const src=readFileSync(new URL('../native-v8-9/operator-workspace.mjs',import.meta.url),'utf8'),a=src.indexOf(' async function showProject('),b=src.indexOf(' const agenda=',a);
+ const reads=[],attrs=new Map(),ed={inert:false,setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k)};
+ const context={projectRead:null,projectEdit:ed,reportCtl:null,reportBox:{hidden:false},projectStatus:{textContent:''},projectCurrent:{revision:1},destroyed:false,
+  canSwitch:()=>true,AbortController,URLSearchParams,win:{setTimeout:()=>1,clearTimeout:()=>{}},readProjects:()=>new Promise(resolve=>reads.push(resolve)),
+  projectDetails:()=>true,projectAssignments:()=>[],projectKnowledge:()=>[],now:()=>now,
+  renderProject:p=>{context.projectCurrent=p;},projectTitle:{focus(){}},loadReportLinks:()=>{},
+  assignmentQuery:{value:'Mike'},assignmentBusy:false,assignmentCtl:null,assignmentNotice:{},readSearch:()=>{throw Error('must not search while old project is being replaced');}};
+ const s=src.indexOf(' async function searchAssignments('),e=src.indexOf(' async function updateAssignment(',s);
+ const f=vm.runInNewContext(src.slice(a,b)+src.slice(s,e)+'\n({showProject,searchAssignments})',context);
+ const first=f.showProject('p1');assert.equal(ed.inert,true);assert.equal(attrs.get('aria-busy'),'true');assert(context.projectRead);
+ await f.searchAssignments();
+ const second=f.showProject('p2');assert.equal(ed.inert,true);
+ reads[0]({source:'private_d1_project_library',project:{id:'p1',revision:1},history:[]});await first;assert.equal(ed.inert,true,'old result cannot unlock new read');
+ reads[1]({source:'private_d1_project_library',project:{id:'p2',revision:2},history:[]});await second;
+ assert.equal(context.projectCurrent.id,'p2');assert.equal(context.projectRead,null);assert.equal(ed.inert,false);assert(!attrs.has('aria-busy'));
+ assert.equal(context.projectStatus.textContent,'Project loaded from private cloud.');
+});
