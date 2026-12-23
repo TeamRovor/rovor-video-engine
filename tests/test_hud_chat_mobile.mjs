@@ -49,7 +49,7 @@ function catalogHarness(){
     fetch:(url,options)=>new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}))};
   const start=src.indexOf('    let loadEpoch=');
   const end=src.indexOf('    function currentPlan(',start);
-  vm.runInNewContext(src.slice(start,end)+"\nreadySource='cloudflare';this.load=load;this.invalidate=()=>{loadEpoch++;};",context);
+  vm.runInNewContext(src.slice(start,end)+"\nreadySource='cloudflare';this.load=load;this.invalidate=()=>{loadEpoch++;};this.intent=route=>{workspaceRouteIntent=route;};this.getIntent=()=>workspaceRouteIntent;",context);
   return {context,requests,send,modelBrowse,stateLabel,sourceSelect,select,
     reply(index,models=['model-a','model-b']){requests[index].resolve({ok:true,json:async()=>({models})});}};
 }
@@ -384,4 +384,22 @@ test('cold hosted route wake can exceed sixteen seconds and overlapping backgrou
  assert.match(s.stateLabel.textContent,/Waking the hosted gateway/);
  s.requests[14].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model']})});
  await pending;assert.equal(s.context.ready,true);assert.match(s.stateLabel.textContent,/1 selectable model · free-route check on send · quota unknown/);
+});
+
+test('network route selection requires exact fresh availability and never falls back to a previous model',async()=>{
+ for(const listed of [true,false]){
+  const s=catalogHarness();s.context.reviewHost=true;s.sourceSelect.value='omniroute';
+  s.context.panel={dataset:{open:'true'}};s.context.routeGroup=()=> 'Groq · Mac-advertised chat routes';
+  s.context.sessions=[{id:'chat',model:'groq/other'}];s.context.intent('groq/selected');
+  let changes=0;s.select.onchange=()=>{changes++;};
+  const pending=s.context.load();s.requests[0].resolve({ok:true,status:200});
+  await new Promise(resolve=>setImmediate(resolve));
+  s.requests[1].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:listed?['groq/selected','groq/other']:['groq/other']})});
+  await pending;
+  assert.equal(s.context.ready,true);
+  assert.equal(s.select.value,listed?'groq/selected':'');
+  assert.equal(changes,listed?1:0);
+  assert.equal(s.context.getIntent(),listed?null:'groq/selected');
+  if(!listed)assert.match(s.stateLabel.textContent,/Selected route is no longer available/);
+ }
 });

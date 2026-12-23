@@ -1092,7 +1092,7 @@
         providerList.textContent='';
       }
     }
-    let loadEpoch=0,readySource=null,activeCatalogLoad=null;
+    let loadEpoch=0,readySource=null,activeCatalogLoad=null,workspaceRouteIntent=null;
     function catalogRoutes(info,source){
       const listed=Array.isArray(info?.models)?info.models.filter(id=>typeof id==='string'&&id):[];
       if(source==='groq')return listed.filter(id=>id==='groq/openai/gpt-oss-20b');
@@ -1180,7 +1180,9 @@
         if(!select.options.length)throw Error('catalog_unavailable');
         const preferred=sessions.find(s=>s.id===currentId)?.model;
         const saved=localStorage.getItem(KEY+'_model_'+requestedSource);
-        if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE&&!reviewHost)))select.value=currentModel;
+        const selectedIntent=explicitHosted?workspaceRouteIntent:null;
+        if(selectedIntent){select.value=models.includes(selectedIntent)?selectedIntent:'';if(select.value)workspaceRouteIntent=null;}
+        else if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE&&!reviewHost)))select.value=currentModel;
         else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE&&!reviewHost)))select.value=preferred;
         else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE&&!reviewHost)))select.value=saved;
         else if(explicitHosted)select.value='';
@@ -1195,7 +1197,9 @@
         modelSheetInfo.textContent=omni
           ?(reviewHost?'Hosted routes only. The server rechecks eligibility at Send; this is not a live quota reading.':'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.')
           :requestedSource==='gemini'?'Direct Google Gemini cloud API. Smart Gemini uses only models with confirmed replies in the past seven days, choosing by task. A manually selected, key-listed route can establish a new verified model. Circular meters show this HUD\'s reserved requests, NOT Google project-wide quota. Free-tier content may be used by Google to improve services.':requestedSource==='groq'?'Direct Groq cloud API; Mac not required. Requires current owner-verified free-tier approval. Quota remaining is unknown.':'Cloudflare-hosted inference is separate from OmniRoute. Its allowance is not guaranteed.';
-        ready=true;readySource=requestedSource;send.disabled=false;modelBrowse.disabled=false;updatePlan();
+        if(selectedIntent&&!models.includes(selectedIntent))stateLabel.textContent='Selected route is no longer available. Choose another model.';
+        ready=true;readySource=requestedSource;send.disabled=false;modelBrowse.disabled=false;
+        if(selectedIntent&&select.value)select.onchange();else updatePlan();
       }catch(error){
         if(epoch!==loadEpoch||busy)return;
         ready=false;readySource=null;send.disabled=true;
@@ -1237,6 +1241,7 @@
       load();refreshProviderInventory();updatePlan();
     }};
     select.onchange=()=>{
+      workspaceRouteIntent=null;
       const active=sessions.find(s=>s.id===currentId);
       if(active){active.source=sourceSelect.value;active.model=select.value;save();}
       try{localStorage.setItem(KEY+'_model_'+sourceSelect.value,select.value);}catch{}
@@ -1720,8 +1725,9 @@
     };
     // Only the private workspace host invokes these hooks. Reparent the same
     // controller and DOM; no duplicate conversation, model or queue.
-    window.ROVOR_HUD_CHAT.mountWorkspace=slot=>{
+    window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null)=>{
       if(!slot?.isConnected||slot.ownerDocument!==document)return false;
+      if(reviewHost&&!busy&&typeof route==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(route))workspaceRouteIntent=route;
       if(workspaceHost===slot)return true;
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
@@ -1731,7 +1737,7 @@
     };
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
-      toggle(false);workspaceHost=null;delete panel.dataset.workspace;close.hidden=false;
+      workspaceRouteIntent=null;toggle(false);workspaceHost=null;delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
       footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);

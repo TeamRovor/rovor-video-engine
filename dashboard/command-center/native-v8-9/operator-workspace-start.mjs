@@ -23,6 +23,11 @@ function start(){
   controller=mountOperatorWorkspace(host,{
    readHostedUsage:signal=>read('/api/hud/omniroute/hosted-usage',signal),
    readWorkforce:signal=>read('/api/hud/workforce/status',signal),
+   readChatRoutes:signal=>read('/api/hud/chat/models',signal),
+   requestChatRoutes:async signal=>{
+    const r=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:'{}',signal});
+    if(!r.ok)throw Error('hosted_route_check_unavailable');return r.json();
+   },
    readFiles:(params,signal)=>read('/api/hud/workforce/artifacts?'+params.toString(),signal),
    readOwnerDocuments:async signal=>{
     const r=await fetch('/api/hud/owner/documents',{credentials:'same-origin',cache:'no-store',signal});
@@ -121,7 +126,7 @@ function start(){
    },
    getEngineering:()=>native.state,
    refreshEngineering:()=>native.refresh(),
-   mountChat:slot=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot)===true,
+   mountChat:(slot,route)=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot,route)===true,
    unmountChat:()=>window.ROVOR_HUD_CHAT?.unmountWorkspace?.(),
    openAsk:()=>{if(panel?.dataset.open==='true')return;lastAsk=document.activeElement;chat.click();},
    openNative:view=>native.open(view,document.activeElement)

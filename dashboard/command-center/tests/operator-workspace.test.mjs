@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence} from '../native-v8-9/operator-workspace.mjs';
+import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence} from '../native-v8-9/operator-workspace.mjs';
 const now=Date.parse('2026-12-22T07:00:00Z');
 const snapshot={
  source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:false,
@@ -135,4 +135,12 @@ test('runtime UI uses only fresh numeric registered worker evidence, never guess
  for(const v of [{...observed,observed_at:now-180001},{...observed,source:'fixture'},{...observed,cpu_millicores:20,cpu_interval_ms:null},{...observed,cgroup_limit_bytes:0},{...observed,rss_bytes:'40'}])assert.equal(runtimeEvidence({...doc,hosted_runtime:v},now),null);
  const optional=runtimeEvidence({...doc,hosted_runtime:{...observed,cpu_millicores:null,cpu_interval_ms:null,cgroup_memory_bytes:null,cgroup_limit_bytes:null}},now);
  assert.equal(optional.cpu,null);assert.equal(optional.container,null);
+});
+
+test('native connection center consumes only fresh registered hosted route evidence',()=>{
+ const packet={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/example','openrouter/model:free'],last_seen_at:now};
+ assert.deepEqual(hostedRouteEvidence(packet,now),{state:'selectable',models:packet.models,observedAt:now});
+ assert.deepEqual(hostedRouteEvidence({...packet,online:false,models:[],stopped:true,last_seen_at:null},now),{state:'stopped',models:[]});
+ for(const candidate of [{...packet,mac_required:true},{...packet,source:'legacy'},{...packet,stopped:true},{...packet,models:['bad model']},{...packet,models:['groq/example','groq/example']}])assert.equal(hostedRouteEvidence(candidate,now),null);
+ for(const candidate of [{...packet,last_seen_at:now-45001},{...packet,last_seen_at:now+5001},{...packet,online:false}])assert.deepEqual(hostedRouteEvidence(candidate,now),{state:'unknown',models:[]});
 });
