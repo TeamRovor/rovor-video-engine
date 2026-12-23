@@ -701,8 +701,16 @@ test('independently released exact drawer proposal retains Walter escalation and
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
 
+// Historical footer fixtures retain the original known defect even after
+// the real employee-generated repair is released to production.
+function mobileCssWithHistoricalFooterDefect(){
+ const css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ const footer=/(#screen \.drawer \.drawer-footnote\{[^}]*?)(padding:[^;]+;)/g;
+ assert.equal([...css.matchAll(footer)].length,1);
+ return css.replace(footer,(_,prefix)=>prefix+'padding:9px 14px calc(11px + env(safe-area-inset-bottom,0px))!important;');
+}
 test('standing mobile footer objective advances after repaired header and content, requiring exact source and reviewer receipts',async()=>{
- const s=setup(),source=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+ const s=setup(),source=mobileCssWithHistoricalFooterDefect()
   .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const id=(await maintainMobileDraft(s.env,NOW,upstream(s,[],{source}))).body.job_id;
