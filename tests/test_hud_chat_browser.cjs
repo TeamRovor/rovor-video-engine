@@ -109,8 +109,10 @@ async function main(){
     if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false});
     if(route==='/api/hud/tools/website-link')return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false});
     if(route==='/api/hud/owner/website-link-check'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);assert.deepEqual(value,{path:'/services'});websiteLinkChecks++;const at=Date.now();
-      websiteLinkReceipt={id:'fixture-link',actor:'owner',started_at:at,finished_at:at,result:{source:'rovor_public_website_tool',tool:'website.check_link',path:'/services',requested_url:'https://rovordigital.com/services',observed_at:at,state:'redirect_observed',http_status:302}};
+      let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);assert.deepEqual(value,value.mode==='html'?{path:'/services',mode:'html'}:{path:'/services'});websiteLinkChecks++;const at=Date.now();
+      const result={source:'rovor_public_website_tool',tool:'website.check_link',path:'/services',requested_url:'https://rovordigital.com/services',observed_at:at,state:'redirect_observed',http_status:302};
+      if(value.mode==='html')Object.assign(result,{tool:'website.inspect_page',final_url:result.requested_url,state:'inspected',http_status:200,bytes:200,sha256:'a'.repeat(64),title:'Service fixture',description_tag:true,viewport_tag:true,canonical_tag:false,static_accessibility:{language:'declared',viewport_zoom:'no_restriction_observed'}});
+      websiteLinkReceipt={id:'fixture-link',actor:'owner',started_at:at,finished_at:at,result};
       return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
@@ -1122,6 +1124,10 @@ async function main(){
     await evaluate('document.querySelector(".rw-website-link-check button").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-website-link-check [role=status]").textContent.includes("HTTP 302 · Redirect observed")'),'explicit HEAD receipt shown');
     assert.equal(websiteLinkChecks,beforeChecks+1);assert.equal(submits,0,'website link check does not start inference');
+    await evaluate('[...document.querySelectorAll(".rw-website-link-check button")].find(b=>b.textContent==="Inspect page HTML").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-website-link-check").textContent.includes("Service fixture")&&document.querySelector(".rw-website-link-check [role=status]").textContent.includes("HTML inspected")'),'verified selected page HTML metadata');
+    assert.equal(websiteLinkChecks,beforeChecks+2);assert.equal(submits,0);
+
     await evaluate('document.querySelector(".rw-website-navigation").open=false;return true');
 
     await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=website] button")].find(b=>b.textContent==="Inspect live website").disabled'),'new website inspection complete');

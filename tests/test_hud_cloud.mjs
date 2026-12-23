@@ -812,3 +812,33 @@ test('owner checks only an observed company path, HEAD only, no redirect follow 
  const reports=await(await handle(request('/api/hud/tools/reports'),env,NOW+500)).json();assert.equal(reports.items.length,5);assert.equal(reports.unreadable,0);
  assert.equal((await handle(request(readPath,{token:null}),env,NOW)).status,401);
 });
+
+test('owner HTML inspection is limited to one fresh observed public page, shares HEAD budget, preserves home receipt',async()=>{
+ const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example',home='/api/hud/owner/website-inspect',link='/api/hud/owner/website-link-check',calls=[];
+ const send=async(url,opts)=>{
+  calls.push([url,opts.method]);assert.equal(opts.redirect,'manual');assert.equal(opts.credentials,'omit');assert(!new Headers(opts.headers).has('Authorization'));
+  if(url==='https://rovordigital.com/')return new Response('<html><body><a href="/services">Services</a><a href="/about">About</a><a href="/other">Other</a></body></html>',{headers:{'content-type':'text/html'}});
+  if(url==='https://rovordigital.com/services'&&opts.method==='HEAD')return new Response(null,{status:200});
+  if(url==='https://rovordigital.com/services')return new Response('<html lang="en"><head><title>Service fixture</title><meta name="description" content="Example"><meta name="viewport" content="width=device-width"></head><body><script>NOT_STORED</script><a href="/unobserved">PRIVATE_BODY_FIXTURE</a></body></html>',{headers:{'content-type':'text/html'}});
+  if(url==='https://rovordigital.com/about')return new Response(null,{status:302,headers:{Location:'https://outside.invalid/secret'}});
+  if(url==='https://rovordigital.com/other')return new Response(null,{status:404});
+  throw Error('unexpected navigation');
+ };
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const owner=(path,b,at=NOW)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:JSON.stringify(b)}),env,at,send);
+ assert.equal((await owner(link,{path:'/services',mode:'html'})).status,409);
+ assert.equal((await handle(request(link,{method:'POST',body:{path:'/services',mode:'html'}}),env,NOW,send)).status,403);
+ const h=await(await owner(home,{})).json();
+ assert.equal((await owner(link,{path:'/unobserved',mode:'html'},NOW+1)).status,409);
+ assert.equal((await owner(link,{path:'/services',mode:'anything'},NOW+2)).status,400);
+ const head=await(await owner(link,{path:'/services'},NOW+10)).json();
+ const html=await(await owner(link,{path:'/services',mode:'html'},NOW+20)).json(),r=html.receipt.result;
+ assert.notEqual(head.receipt.id,html.receipt.id);assert.equal(r.tool,'website.inspect_page');assert.equal(r.title,'Service fixture');assert.equal(r.description_tag,true);assert.equal(r.canonical_tag,false);assert.equal(r.static_accessibility.language,'declared');assert.equal(r.state,'inspected');assert(!Object.hasOwn(r,'navigation'));assert.doesNotMatch(JSON.stringify(html),/NOT_STORED|PRIVATE_BODY_FIXTURE|unobserved/);
+ assert.equal((await(await owner(link,{path:'/services',mode:'html'},NOW+30)).json()).receipt.id,html.receipt.id);
+ const redirect=await(await owner(link,{path:'/about',mode:'html'},NOW+40)).json();assert.equal(redirect.receipt.result.state,'redirect_observed');assert.doesNotMatch(JSON.stringify(redirect),/outside|secret/);
+ assert.equal((await owner(link,{path:'/other',mode:'html'},NOW+50)).status,200);assert.equal((await owner(link,{path:'/other'},NOW+60)).status,429);
+ assert.deepEqual(calls,[['https://rovordigital.com/','GET'],['https://rovordigital.com/services','HEAD'],['https://rovordigital.com/services','GET'],['https://rovordigital.com/about','GET'],['https://rovordigital.com/other','GET']]);
+ assert.equal((await(await handle(request('/api/hud/tools/website'),env,NOW+100)).json()).receipt.id,h.receipt.id);
+ const reports=await(await handle(request('/api/hud/tools/reports'),env,NOW+100)).json();assert.equal(reports.items.length,5);assert.equal(reports.unreadable,0);
+});

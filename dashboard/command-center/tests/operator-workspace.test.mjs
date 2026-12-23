@@ -1,7 +1,7 @@
 import {validMilestoneDate,milestoneTiming} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
-import {websiteLinkEvidence} from '../native-v8-9/studio-web-links.mjs';
+import {websiteLinkEvidence,websitePageEvidence} from '../native-v8-9/studio-web-links.mjs';
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
 import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
@@ -336,4 +336,13 @@ test('milestone due dates are validated calendar days, not ambiguous timestamps'
  assert.equal(milestoneTiming('2026-12-22',false,now),'1 day overdue');
  assert.equal(milestoneTiming('2026-12-24',false,now),'Due tomorrow');
  assert.equal(milestoneTiming('2026-12-22',true,now),'Completed');
+});
+
+test('selected page HTML evidence rejects wrong target and missing exact source fingerprint',()=>{
+ const r={source:'rovor_public_website_tool',tool:'website.inspect_page',path:'/about',requested_url:'https://rovordigital.com/about',final_url:'https://rovordigital.com/about',state:'inspected_prefix',http_status:200,observed_at:now,sample_bytes:524288,sample_sha256:'a'.repeat(64),title:'Example',description_tag:null,viewport_tag:true,canonical_tag:false,static_accessibility:{language:'declared',viewport_zoom:'unobserved'}};
+ const packet={source:'rovor_website_link_receipts',in_progress:false,receipt:{actor:'owner',result:r}};
+ assert.equal(websitePageEvidence(packet,now,'/about').metadata.title,'Example');
+ assert.equal(websitePageEvidence(packet,now,'/wrong'),null);
+ assert.equal(websitePageEvidence({...packet,receipt:{actor:'owner',result:{...r,sample_sha256:'bad'}}},now),null);
+ assert.equal(websiteLinkEvidence(packet,now),null);
 });
