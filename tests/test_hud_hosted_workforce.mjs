@@ -256,12 +256,12 @@ test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceil
   db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,String(i).repeat(64),n+120000,'route','provider','model','connection',n);
   db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,'route','provider','connection',n+1,n+120001);
   db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
-  await retryScopedRejection(f.DB,n+950000,NOW);assert.equal(state(),'failed');
+  await retryScopedRejection(f.DB,n+950000,NOW,[rule]);assert.equal(state(),'failed');
   db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
   assert.equal(await hostedDemand(f.DB,n+150000),'idle');
-  await retryScopedRejection(f.DB,n+150000,NOW);assert.equal(state(),'failed');
+  await retryScopedRejection(f.DB,n+150000,NOW,[rule]);assert.equal(state(),'failed');
   assert.equal(await hostedDemand(f.DB,n+950000),i<2?'pending':'idle');
-  await retryScopedRejection(f.DB,n+950000,NOW);assert.equal(state(),i<2?'queued':'failed');
+  await retryScopedRejection(f.DB,n+950000,NOW,[rule]);assert.equal(state(),i<2?'queued':'failed');
  }
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,2);
 });
@@ -283,11 +283,11 @@ test('absolute definitive 429 evidence caps scoped requeues even when old retry 
  for(const key of ['a','b','c'])db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(exhausted,key.repeat(64),NOW+1);
  // Historical evidence may predate the requeue-history table, but its immutable leases still count.
  assert.equal(await findDueScopedRejection(f.DB,NOW+950000,NOW),null);
- await retryScopedRejection(f.DB,NOW+950000,NOW);
+ await retryScopedRejection(f.DB,NOW+950000,NOW,[rule]);
  assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,0);
  seed(fresh,'New explicitly scoped source');
  assert.equal((await findDueScopedRejection(f.DB,NOW+950000,NOW)).id,fresh);
- await retryScopedRejection(f.DB,NOW+950000,NOW);
+ await retryScopedRejection(f.DB,NOW+950000,NOW,[rule]);
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(fresh).state,'queued');
  for(const id of [old,child,exhausted])assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');
 });
@@ -321,4 +321,56 @@ test('only explicit structured OpenRouter source and valid reset times survive p
   assert.deepEqual(await readHostedRateLimit(new Response(content,{status:429,headers:{'Retry-After':'999999'}}),'openrouter',NOW),{limit_source:'unknown',retry_not_before:null,hint_kind:null});
  }
  assert.deepEqual(await readHostedRateLimit(new Response('{}',{status:429,headers:{'Retry-After':new Date(reset).toUTCString()}}),'openrouter',NOW),{limit_source:'unknown',retry_not_before:reset,hint_kind:'gateway_retry_after'});
+});
+
+
+test('expired account hold remains a per-job exclusion; choose the other current verified route before leasing',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ const db=f.sqlite;
+ db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run(id,rule.route,rule.provider,rule.connection_id,NOW-300000,NOW-180000);
+ const onlyRejected=await(await f.request(path+'claim',{proofs:[proof()]})).json();
+ assert.equal(onlyRejected.state,'no_verified_free_route_for_job');assert.equal(onlyRejected.job,null);
+ assert.equal(db.prepare('SELECT state,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ const chosen=await(await f.request(path+'claim',{proofs:[proof(),proof(rule2)]})).json();
+ assert.equal(chosen.job.route.route,rule2.route);assert.equal(chosen.job.id,id);
+ const auth=await(await f.request(path+'authorize',{job_id:id,lease_token:chosen.job.lease_token,proof:proof(rule2)})).json();
+ assert.equal(auth.authorized,true);assert.deepEqual(f.posts,[]);
+});
+
+test('scoped requeue waits for a usable independently admitted route, preserving previous rotated rejection',async()=>{
+ const {retryScopedRejection}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=setup(),db=f.sqlite,id='gc-patch-src-rotation-retry',at=NOW+950000;
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('a'.repeat(40),NOW,NOW+86400000);
+ db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at,error_code) VALUES(?,?,'Mike','code_review','CSS','Current review',?,'v2',?,'failed',?,?,'chat_rate_limited')").run(id,id,'a'.repeat(40),NOW,NOW,NOW+10);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'b'.repeat(64),NOW+120000,rule2.route,rule2.provider,rule2.actual_model,rule2.connection_id,NOW);
+ db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run(id,rule.route,rule.provider,rule.connection_id,NOW+1,NOW+120001);
+ db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,rule2.route,rule2.provider,rule2.connection_id,NOW+10,NOW+120010);
+ db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(id,'a'.repeat(64),NOW+1);
+ db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(id,'b'.repeat(64),NOW+10);
+ await retryScopedRejection(f.DB,at,NOW,[rule]);
+ assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'failed');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,0);
+ await retryScopedRejection(f.DB,at,NOW,[rule,rule2]);
+ assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'queued');
+ assert.equal(db.prepare('SELECT route FROM hud_hosted_workforce_rejections WHERE job_id=?').get(id).route,rule.route);
+ assert.equal(db.prepare('SELECT route FROM hud_hosted_retry_history WHERE job_id=?').get(id).route,rule2.route);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_rate_limit_evidence WHERE job_id=?').get(id).n,2);
+ assert.deepEqual(f.posts,[]);
+});
+
+test('a rejection recorded after selection prevents the atomic claim and leaves the job queued',async()=>{
+ const f=setup(),id=await f.enqueue(1),db=f.sqlite;await control(f.DB,true,null,NOW);
+ const batch=f.DB.batch.bind(f.DB);let calls=0;
+ f.DB.batch=async stmts=>{
+  if(++calls===2)db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,rule.route,rule.provider,rule.connection_id,NOW,NOW+120000);
+  return batch(stmts);
+ };
+ const result=await(await f.request(path+'claim',{proofs:[proof()]})).json();
+ assert.equal(result.job,null);assert.equal(result.state,'idle_or_safety_limited');
+ const job=db.prepare('SELECT state,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(job.state,'queued');assert.equal(job.started_at,null);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ assert.deepEqual(f.posts,[]);
 });
