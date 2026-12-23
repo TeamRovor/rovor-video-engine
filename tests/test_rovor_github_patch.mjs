@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -27,7 +27,7 @@ function setup(p=proposal){
  return {env,sqlite,body:{job_id:job,output_sha256:hash}};
 }
 function enable(s){s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');}
-function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeWrite=false,stopOnBranch=false,failPr=false}={}){
+function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeWrite=false,stopOnBranch=false,failPr=false,source=original}={}){
  let branch=null,mainReads=0;
  const moved=stale||rebase||divergent||shiftBeforeWrite;
  return async(url,init)=>{
@@ -54,7 +54,7 @@ function upstream(s,calls,{stale=false,rebase=false,divergent=false,shiftBeforeW
  if(route==='/git/trees/'+aheadTree+'?recursive=1')return Response.json({
   sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:stale?changedBlob:blob}]
  });
- if(route==='/git/blobs/'+blob)return Response.json({sha:blob,encoding:'base64',size:Buffer.byteLength(original),content:Buffer.from(original).toString('base64')});
+ if(route==='/git/blobs/'+blob)return Response.json({sha:blob,encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')});
  if(route==='/git/trees'){
   assert.deepEqual(JSON.parse(init.body),{base_tree:moved?aheadTree:tree,
    tree:[{path,mode:'100644',type:'blob',content:'.x { color: white; }'}]});
@@ -315,4 +315,46 @@ test('mobile draft requires independent zero-cost receipts and retains unrecorde
  receipt.run('wr-'+id,digest(answer),NOW,'test-walter');
  assert.equal((await queue()).status,202);
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+});
+
+test('fresh authorized UI maintenance queues a real distinct narrow-phone issue, not stale repaired matrix or repeated job',async()=>{
+ const s=setup(),calls=[],css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ const send=upstream(s,calls,{source:css});enable(s);
+ const active=()=>s.sqlite.prepare('SELECT active FROM hud_cloud_workforce_series WHERE id=1').get();
+ assert.equal(active().active,0);
+ assert.equal(await maintainMobileDraft(s.env,NOW,send),undefined);assert.equal(calls.length,0,'owner standing inactive');
+ s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const result=await maintainMobileDraft(s.env,NOW,send);assert.equal(result.status,202);
+ const id=result.body.job_id,job=s.sqlite.prepare('SELECT prompt,state,employee,title FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ const packet=JSON.parse(job.prompt.slice(job.prompt.indexOf('\n')+1));
+ assert.equal(job.state,'queued');assert.equal(job.employee,'Mike');assert.equal(job.title,'Improve narrow-phone workload control readability');assert.match(packet.objective,/Improve readability/);
+ assert.match(packet.source_excerpt,/@media \(max-width:390px\)/);assert.match(packet.source_excerpt,/\.wl-button\{font-size:11px!important\}/);
+ assert(!packet.objective.includes('matrix blocking'));assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
+ await maintainMobileDraft(s.env,NOW+1,send);assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='hosted_rate_limit' WHERE id=?").run(NOW+1,id);
+ await maintainMobileDraft(s.env,NOW+2,send);assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,1,'failed objective never replayed');
+ // Actual source no longer contains the defect: do not invent a job.
+ const resolved=setup(),resolvedCalls=[];enable(resolved);
+ resolved.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const fixed=css.replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
+ assert.equal(await maintainMobileDraft(resolved.env,NOW,upstream(resolved,resolvedCalls,{source:fixed})),undefined);
+ assert.equal(resolved.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
+});
+test('new scoped readability draft requires exact task excerpt, Walter and two real zero-cost receipts; arbitrary CSS edits refused',async()=>{
+ const s=setup(),css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const intake=await maintainMobileDraft(s.env,NOW,upstream(s,[],{source:css}));assert.equal(intake.status,202);
+ const id=intake.body.job_id,before='#rovor-workload-popup .wl-button{font-size:11px!important}',after='#rovor-workload-popup .wl-button{font-size:13px!important}';
+ const raw=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),hash=digest(raw),answer='ACCEPT\nMore readable without changing touch targets.';
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(raw,hash,NOW,id);
+ s.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code)
+ VALUES(?,?,'Walter','code_review','Review','Check',?,?,?,'needs_review',?,?,'walter_accepted')`).run('wr-'+id,id,base,hash,NOW,answer,digest(answer));
+ const receipt=s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ receipt.run(id,hash,NOW,'label-mike');receipt.run('wr-'+id,digest(answer),NOW,'label-walter');
+ const queue=()=>queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW);
+ const originalPrompt=s.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(id).prompt;
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET prompt='different owner objective' WHERE id=?").run(id);
+ assert.equal((await queue()).status,409);
+ s.sqlite.prepare('UPDATE hud_cloud_workforce_jobs SET prompt=? WHERE id=?').run(originalPrompt,id);
+ assert.equal((await queue()).status,202);assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });

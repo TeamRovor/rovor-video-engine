@@ -190,12 +190,14 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   workspaceSearchVerified=true;workspaceSearchKnownJob=searchKnownId===null?null:verified.jobs.items.some(x=>x.id===searchKnownId);
   if(workspaceSearchKnownJob===false)throw Error('known_saved_job_not_found');
  }
+ const mobileLabelJob=data.items.find(x=>x.title==='Improve narrow-phone workload control readability'&&x.employee==='Mike');
+ const scopedMobileTaskState=mobileLabelJob&&['queued','running','needs_review','failed','uncertain'].includes(mobileLabelJob.state)?mobileLabelJob.state:null;
  const exact=exactItems.length;
  // Independently exercise the actual user-facing reducer on authenticated D1.
  // Publish counts only, even if records are malformed or incomplete.
  const timeline=workforceTimeline(data,admission.observed_at);
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,private_project_library_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
+  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,private_project_library_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
   hosted_last_contact_at:contactAt===null?null:new Date(contactAt).toISOString(),
