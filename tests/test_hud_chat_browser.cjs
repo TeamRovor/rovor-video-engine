@@ -16,7 +16,7 @@ const fixtureFile='Original private text <script>never active</script> 🎬',fil
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
-const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureConcepts=[];
+const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
 const callbacks=new Map();
@@ -83,6 +83,16 @@ async function main(){
       const models=[{provider:'groq',model:'gr/model-a',source:'catalog'},{provider:'groq',model:'gr/model-a-high',source:'catalog'}].filter(x=>match(x.model)||match(x.provider));
       return respond(res,{source:'private_d1_workspace_search',observed_at:at,query,projects:group(projects),jobs:group(jobs),employees:group(match('Mike')?[{name:'Mike',recorded_jobs:1}]:[]),images:group(fixtureConcepts.filter(x=>match(x.prompt))),models:group(models),model_observed_at:at});
     }
+    if(route==='/api/hud/projects/knowledge'&&req.method==='POST'){
+      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),project=fixtureProjects.get(b.project_id)?.[0];
+      if(!project||project.revision!==b.project_revision)return respond(res,{error:'project_revision_conflict'},409);
+      const old=fixtureKnowledge.get(b.project_id)||[],note=old.find(x=>x.id===b.id);
+      if((note?.revision||0)!==b.base_revision)return respond(res,{error:'knowledge_revision_conflict'},409);
+      const rows=old.filter(x=>x.id!==b.id);
+      if(b.action==='save')rows.unshift({id:b.id,revision:b.base_revision+1,kind:b.kind,title:b.title,body:b.body,updated_at:Date.now()});
+      fixtureKnowledge.set(b.project_id,rows);
+      return respond(res,{source:'private_d1_project_knowledge',project_id:b.project_id,project_revision:b.project_revision,notes:rows,observed_at:Date.now()});
+    }
     if(route==='/api/hud/projects/assignment'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),project=fixtureProjects.get(b.project_id)?.[0];
       if(!project||project.revision!==b.base_revision||b.job_id!=='gc-timeline-draft')return respond(res,{error:'invalid_link'},409);
@@ -97,10 +107,10 @@ async function main(){
         if(b.base_revision!==prev.length)return respond(res,{error:'project_revision_conflict'},409);
         const {base_revision,request_id,...fields}=b;
         const p={...fields,revision:base_revision+1,updated_at:Date.now(),milestones_total:b.milestones.length,milestones_done:b.milestones.filter(x=>x.done).length};
-        fixtureProjects.set(b.id,[p,...prev]);return respond(res,{source,project:p,assignments:fixtureAssignmentLinks.get(b.id)||[],duplicate:false},201);
+        fixtureProjects.set(b.id,[p,...prev]);return respond(res,{source,project:p,assignments:fixtureAssignmentLinks.get(b.id)||[],knowledge:fixtureKnowledge.get(b.id)||[],duplicate:false},201);
       }
       if(id){const rows=fixtureProjects.get(id);if(!rows)return respond(res,{error:'project_not_found'},404);
-       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[]});}
+       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[]});}
       return respond(res,{source,observed_at:Date.now(),capacity:100,items:[...fixtureProjects.values()].map(rows=>{const {id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}=rows[0];return {id,revision,title,priority,stage,updated_at,milestones_total,milestones_done};})});
     }
     if(route==='/api/hud/workforce/artifacts'){
@@ -355,6 +365,16 @@ async function main(){
     await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+'))'),'project saved to fixture list');
     assert(await evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 1")'));
+    await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="New knowledge entry").click();document.querySelector("[aria-label=\'Knowledge title\']").value="Fixture decision";document.querySelector("[aria-label=\'Knowledge note\']").value="Private fixture context <script>inert</script>";document.querySelector(".rw-project-knowledge form").requestSubmit();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("Fixture decision")'),'knowledge save confirmation');
+    assert(await evaluate('return [...document.querySelectorAll(".rw-project-knowledge a")].some(a=>a.href.includes("/api/hud/projects/handoff?id=")&&a.hasAttribute("download"))'));
+    await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="Read / edit").click();return true');
+    assert(await evaluate('return document.querySelector("[aria-label=\'Knowledge note\']").value.includes("<script>inert</script>")&&!document.querySelector(".rw-project-knowledge script")'));
+    await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="Remove note").click();return true');
+    assert(await evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("Fixture decision")'));
+    await evaluate('[...document.querySelectorAll(".rw-project-knowledge button")].find(x=>x.textContent==="Confirm removal").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-project-knowledge .rw-project-rows").textContent.includes("No knowledge entries saved")'),'explicit knowledge removal');
+
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments button")].some(x=>x.textContent==="Prepare new linked assignment"&&!x.disabled)'));
 
     await evaluate('[...document.querySelectorAll("[data-view-section=projects] button")].find(x=>x.textContent==="Find deliverable").click();return true');

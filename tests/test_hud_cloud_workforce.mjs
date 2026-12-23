@@ -27,7 +27,7 @@ function setup(){
   const handle={bind(...values){args=values;return handle;},
    async first(){return stmt.get(...args)||null;},
    async all(){return {results:stmt.all(...args)};},
-   async run(){const result=stmt.run(...args);return {meta:{changes:Number(result.changes)}};}};
+   async run(){if(/^\s*SELECT\b/i.test(sql))return {results:stmt.all(...args),meta:{changes:0}};const result=stmt.run(...args);return {meta:{changes:Number(result.changes)}};}};
   return handle;
  },async batch(statements){db.exec('BEGIN');try{
   const rows=[];for(const stmt of statements)rows.push(await stmt.run());
@@ -763,6 +763,44 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal((await read(route+'?x=y')).status,400);
  assert.equal((await handle(jsonRequest(route,writer,'POST',plan),s.env,now,fetcher)).status,401);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+});
+
+test('private project knowledge preserves current owner decisions, rejects stale edits and exports a consistent inert handoff',async()=>{
+ const s=setup(),owner='o'.repeat(40),base='/api/hud/projects',route=base+'/knowledge';s.env.HUD_OWNER_TOKEN=owner;
+ const fetcher=()=>{throw Error('no upstream or inference allowed')};
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,fetcher);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const project_id=crypto.randomUUID(),id=crypto.randomUUID(),plan={id:project_id,request_id:crypto.randomUUID(),base_revision:0,title:'PRIVATE project',objective:'Private objective',next_action:'Review source',priority:'high',stage:'draft',milestones:[{title:'Plan',done:false}],artifact:null};
+ const write=(path,b,requestOrigin=origin,c=cookie)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:requestOrigin,Cookie:c,'Content-Type':'application/json'},body:JSON.stringify(b)}),s.env,now,fetcher);
+ const read=path=>handle(jsonRequest(path,reader),s.env,now,fetcher);
+ assert.equal((await write(base,plan)).status,201);
+ const note={action:'save',id,project_id,project_revision:1,base_revision:0,kind:'decision',title:'Keep owner approval',body:'Private decision <script>inert</script>'};
+ assert.equal((await handle(jsonRequest(route,reader,'POST',note),s.env,now,fetcher)).status,403);
+ assert.equal((await handle(jsonRequest(route,writer,'POST',note),s.env,now,fetcher)).status,401);
+ assert.equal((await write(route,note,'https://evil.invalid')).status,403);
+ assert.equal((await write(route,{...note,project_revision:2})).status,409);
+ assert.equal((await write(route,{...note,body:'x'.repeat(1201)})).status,400);
+ const saved=await write(route,note);assert.equal(saved.status,200);assert.equal((await saved.json()).notes[0].body,note.body);
+ assert.equal((await(await write(route,note)).json()).duplicate,true);
+ const edit={...note,base_revision:1,body:'Updated private decision'};
+ assert.equal((await write(route,edit)).status,200);
+ assert.equal((await write(route,{...edit,body:'Stale conflicting text'})).status,409);
+ const detail=await(await read(base+'?id='+project_id)).json();assert.equal(detail.knowledge[0].revision,2);assert.equal(detail.knowledge[0].body,edit.body);
+ const index=await(await read(base)).json();assert(!JSON.stringify(index).includes(edit.body));
+ const exportPath=base+'/handoff?id='+project_id;
+ assert.equal((await handle(jsonRequest(exportPath,null),s.env,now,fetcher)).status,401);
+ const handoff=await read(exportPath);assert.equal(handoff.status,200);assert.match(handoff.headers.get('content-disposition'),/attachment/);
+ assert.equal(handoff.headers.get('cache-control'),'no-store');const packet=await handoff.json();assert.equal(packet.schema,'rovor.private_project_handoff.v1');
+ assert.equal(packet.project.id,project_id);assert.equal(packet.notes[0].body,edit.body);assert.equal(packet.assignments.length,0);
+ assert(!JSON.stringify(packet).includes(note.body));
+ assert.equal((await read(exportPath+'&id='+project_id)).status,400);
+ const deletion={action:'delete',id,project_id,project_revision:1,base_revision:1};
+ assert.equal((await write(route,deletion)).status,409);
+ assert.equal((await write(route,{...deletion,base_revision:2})).status,200);
+ assert.equal((await(await read(exportPath)).json()).notes.length,0);
+ const tomb=s.db.prepare('SELECT title,body,deleted_at FROM hud_project_knowledge').get();assert.equal(tomb.title,'');assert.equal(tomb.body,'');assert.equal(tomb.deleted_at,now);
+ assert.equal((await write(route,note)).status,409,'delayed create cannot restore removed text');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
 
 test('Classic concept tool: owner public consent, STOP, fixed anonymous route, actual JPEG structure, private SHA and idempotency',async()=>{

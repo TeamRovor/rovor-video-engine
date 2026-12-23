@@ -115,6 +115,9 @@ test('protected project index exposes no private plan and rejects reader mutatio
  const id='abcde123-1234-4123-8123-123456789abc',title='Private fixture project';
  const reply=({anon=false,write=false,content=false}={})=>verifyWorkforce({now,token,verifyProjects:true,send:async(url,init)=>{
   if(url.endsWith('/api/hud/projects/assignment'))return new Response(null,{status:init.headers.Authorization?403:401});
+  if(url.endsWith('/api/hud/projects/knowledge'))return new Response(null,{status:init.headers.Authorization?403:401});
+  if(url.endsWith('/api/hud/projects/handoff'))return new Response(null,{status:401});
+
   if(url.endsWith('/api/hud/projects')){
    if(!init.headers.Authorization)return new Response(null,{status:anon?200:401});
    if(init.method==='POST')return new Response(null,{status:write?200:403});

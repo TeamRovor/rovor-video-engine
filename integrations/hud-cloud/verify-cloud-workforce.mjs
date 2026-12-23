@@ -164,6 +164,12 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   const readerLink=await request('/api/hud/projects/assignment',true,'POST');
   if(readerLink.status!==403)throw Error('reader_assignment_link_not_denied');
   await readerLink.body?.cancel().catch(()=>{});
+  const anonHandoff=await request('/api/hud/projects/handoff',false);
+  if(anonHandoff.status!==401)throw Error('anonymous_project_handoff_not_denied');
+  await anonHandoff.body?.cancel().catch(()=>{});
+  const readerKnowledge=await request('/api/hud/projects/knowledge',true,'POST');
+  if(readerKnowledge.status!==403)throw Error('reader_project_knowledge_not_denied');
+  await readerKnowledge.body?.cancel().catch(()=>{});
   const privateProjects=await request('/api/hud/projects',true);
   if(privateProjects.status!==200)throw Error('private_project_library_unavailable');
   const raw=await privateProjects.text();if(raw.length>128000)throw Error('project_library_too_large');

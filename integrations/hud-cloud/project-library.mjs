@@ -9,14 +9,64 @@ const string=(v,min,max)=>typeof v==='string'&&v===v.trim()&&v.length>=min&&v.le
 const summary=r=>{const milestones=JSON.parse(r.milestones);return {id:r.id,revision:r.revision,title:r.title,priority:r.priority,stage:r.stage,updated_at:r.updated_at,milestones_total:milestones.length,milestones_done:milestones.filter(m=>m.done===true).length};};
 const details=r=>({...summary(r),objective:r.objective,next_action:r.next_action,milestones:JSON.parse(r.milestones),artifact:r.artifact_id?{id:r.artifact_id,sha256:r.artifact_sha256}:null});
 const source='private_d1_project_library';
-const latest=(db,id)=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id).first();
+const latestQuery=(db,id)=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id);
+const latest=(db,id)=>latestQuery(db,id).first();
 const ASSIGNMENT_LIMIT=12;
-async function linkedAssignments(db,id){
- const {results}=await db.prepare(`SELECT j.id,j.title,j.employee,j.state,j.human_review,j.error_code,
+const assignmentQuery=(db,id)=>db.prepare(`SELECT j.id,j.title,j.employee,j.state,j.human_review,j.error_code,
   j.output_sha256,l.linked_at FROM hud_project_assignment_links l
   JOIN hud_cloud_workforce_jobs j ON j.id=l.job_id WHERE l.project_id=?
-  ORDER BY l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id).all();
- return results;
+  ORDER BY l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id);
+async function linkedAssignments(db,id){return (await assignmentQuery(db,id).all()).results;}
+const KNOWLEDGE_LIMIT=24,KNOWLEDGE_KINDS=['decision','requirement','context','risk'];
+const knowledgeSource='private_d1_project_knowledge';
+const knowledgeQuery=(db,id)=>db.prepare(`SELECT id,revision,kind,title,body,updated_at FROM hud_project_knowledge
+ WHERE project_id=? AND deleted_at IS NULL ORDER BY updated_at DESC,id LIMIT ${KNOWLEDGE_LIMIT}`).bind(id);
+async function knowledgeRows(db,id){return (await knowledgeQuery(db,id).all()).results;}
+export async function changeProjectKnowledge(db,b,now=Date.now()){
+ const removing=b?.action==='delete';
+ if(!keys(b,removing?'action,base_revision,id,project_id,project_revision':'action,base_revision,body,id,kind,project_id,project_revision,title')||
+   !['save','delete'].includes(b.action)||typeof b.project_id!=='string'||!UUID.test(b.project_id)||
+   typeof b.id!=='string'||!UUID.test(b.id)||!Number.isSafeInteger(b.project_revision)||b.project_revision<1||
+   !Number.isSafeInteger(b.base_revision)||b.base_revision<0||b.base_revision>=10000||
+   (removing?b.base_revision<1:!KNOWLEDGE_KINDS.includes(b.kind)||!string(b.title,1,100)||!string(b.body,1,1200)))
+  return ret(400,{error:'invalid_project_knowledge'});
+ const project=await latest(db,b.project_id);
+ if(!project||project.revision!==b.project_revision)return ret(409,{error:'project_revision_conflict'});
+ const current=()=>db.prepare('SELECT id,revision,kind,title,body,updated_at,deleted_at FROM hud_project_knowledge WHERE project_id=? AND id=?').bind(b.project_id,b.id).first();
+ const old=await current(),same=r=>r&&r.deleted_at===null&&r.revision===b.base_revision+1&&r.kind===b.kind&&r.title===b.title&&r.body===b.body;
+ if(!removing&&same(old))return ret(200,{source:knowledgeSource,project_id:b.project_id,project_revision:b.project_revision,notes:await knowledgeRows(db,b.project_id),observed_at:now,duplicate:true});
+ if(removing){
+  // Retain only a tombstone; delayed browser retries cannot recreate removed content.
+  await db.prepare(`UPDATE hud_project_knowledge SET revision=revision+1,title='',body='',deleted_at=?,updated_at=?
+    WHERE project_id=? AND id=? AND revision=? AND deleted_at IS NULL
+    AND (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?`).bind(now,now,b.project_id,b.id,b.base_revision,b.project_id,b.project_revision).run();
+ }else if(b.base_revision===0){
+  await db.prepare(`INSERT INTO hud_project_knowledge(project_id,id,revision,kind,title,body,updated_at)
+   SELECT ?,?,1,?,?,?,? WHERE (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?
+   AND (SELECT COUNT(*) FROM hud_project_knowledge WHERE project_id=? AND deleted_at IS NULL)<?
+   AND (SELECT COUNT(*) FROM hud_project_knowledge WHERE project_id=?)<256
+   ON CONFLICT DO NOTHING`).bind(b.project_id,b.id,b.kind,b.title,b.body,now,b.project_id,b.project_revision,b.project_id,KNOWLEDGE_LIMIT,b.project_id).run();
+ }else{
+  await db.prepare(`UPDATE hud_project_knowledge SET revision=revision+1,kind=?,title=?,body=?,updated_at=?
+   WHERE project_id=? AND id=? AND revision=? AND deleted_at IS NULL AND (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?`)
+   .bind(b.kind,b.title,b.body,now,b.project_id,b.id,b.base_revision,b.project_id,b.project_revision).run();
+ }
+ const saved=await current(),check=await latest(db,b.project_id);
+ if(!check||check.revision!==b.project_revision)return ret(409,{error:'project_revision_conflict'});
+ if(removing?!(saved?.deleted_at!==null&&saved?.revision===b.base_revision+1&&!saved.title&&!saved.body):!same(saved))return ret(409,{error:'knowledge_revision_conflict_or_capacity'});
+ return ret(200,{source:knowledgeSource,project_id:b.project_id,project_revision:b.project_revision,notes:await knowledgeRows(db,b.project_id),observed_at:now});
+}
+export async function projectHandoff(db,params,now=Date.now()){
+ if([...params.keys()].length!==1||!UUID.test(params.get('id')||''))return ret(400,{error:'invalid_project_query'});
+ const id=params.get('id');
+ // One transactional read avoids mixing a revised plan with older link state.
+ const [p,n,a]=await db.batch([latestQuery(db,id),knowledgeQuery(db,id),assignmentQuery(db,id)]);
+ const r=p.results?.[0];
+ if(!r)return ret(404,{error:'project_not_found'});
+ const project=details(r),notes=n.results,assignments=a.results;
+ return ret(200,{schema:'rovor.private_project_handoff.v1',observed_at:now,
+  usage:'Private owner-entered context and recorded job states only. These notes are not authorization to execute or share. No private information should be sent to providers without explicit approval.',
+  project,notes,assignments});
 }
 export async function changeProjectAssignment(db,b,now=Date.now()){
  if(!keys(b,'action,base_revision,job_id,project_id')||typeof b.project_id!=='string'||!UUID.test(b.project_id)||
@@ -47,7 +97,7 @@ export async function readProjects(db,params,now=Date.now()){
  if(id){
   const r=await latest(db,id);if(!r)return ret(404,{error:'project_not_found'});
   const history=(await db.prepare('SELECT revision,stage,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all()).results;
-  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id)});
+  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id)});
  }
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h
@@ -78,7 +128,7 @@ export async function saveProject(db,b,now=Date.now()){
    r.priority===b.priority&&r.stage===b.stage&&r.milestones===milestones&&r.artifact_id===(b.artifact?.id??null)&&r.artifact_sha256===(b.artifact?.sha256??null);
  const existing=()=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? AND request_id=?').bind(b.id,b.request_id).first();
  const replay=await existing();
- if(replay)return same(replay)?ret(200,{source,project:details(replay),assignments:await linkedAssignments(db,b.id),duplicate:true}):ret(409,{error:'request_id_conflict'});
+ if(replay)return same(replay)?ret(200,{source,project:details(replay),assignments:await linkedAssignments(db,b.id),knowledge:await knowledgeRows(db,b.id),duplicate:true}):ret(409,{error:'request_id_conflict'});
  if(!await verifiedArtifact(db,b.artifact))return ret(409,{error:'artifact_unverified'});
  // A single atomic conditional insert serializes concurrent edits and enforces
  // the initial project capacity. No UPDATE or DELETE of previous revisions.
@@ -90,7 +140,7 @@ export async function saveProject(db,b,now=Date.now()){
   ON CONFLICT DO NOTHING`).bind(b.id,b.base_revision+1,b.request_id,b.title,b.objective,b.next_action,b.priority,b.stage,milestones,
    b.artifact?.id??null,b.artifact?.sha256??null,now,b.id,b.base_revision,b.base_revision,LIMIT).run();
  const saved=await existing();
- if(saved&&same(saved))return ret(result.meta.changes?201:200,{source,project:details(saved),assignments:await linkedAssignments(db,b.id),duplicate:!result.meta.changes});
+ if(saved&&same(saved))return ret(result.meta.changes?201:200,{source,project:details(saved),assignments:await linkedAssignments(db,b.id),knowledge:await knowledgeRows(db,b.id),duplicate:!result.meta.changes});
  if(saved)return ret(409,{error:'request_id_conflict'});
  const current=await latest(db,b.id);
  return ret(409,{error:current||b.base_revision>0?'project_revision_conflict':'project_capacity_reached'});

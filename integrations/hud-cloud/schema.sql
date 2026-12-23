@@ -460,6 +460,19 @@ CREATE TABLE IF NOT EXISTS hud_project_assignment_links (
  PRIMARY KEY(project_id,job_id)
 );
 
+-- Private owner-managed knowledge, scoped to one saved project. No inference.
+CREATE TABLE IF NOT EXISTS hud_project_knowledge (
+ project_id TEXT NOT NULL,
+ id TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK(revision>0),
+ kind TEXT NOT NULL CHECK(kind IN ('decision','requirement','context','risk')),
+ title TEXT NOT NULL,
+ body TEXT NOT NULL,
+ updated_at INTEGER NOT NULL,
+ deleted_at INTEGER,
+ PRIMARY KEY(project_id,id)
+);
+
 -- Owner-approved, public-prompt-only concept images. No workforce dispatch
 -- or paid account. Bounded binary originals remain private under exact SHA.
 CREATE TABLE IF NOT EXISTS hud_concept_images (
