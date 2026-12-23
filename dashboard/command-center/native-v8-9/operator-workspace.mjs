@@ -478,6 +478,29 @@ export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.
  return matches;
 }
 
+// Inventory, recent account limits and route admission expire independently.
+export function providerCards(usage,admission,at){
+ const limits=measuredHostedLimits(usage,at);
+ const inventory=usage?.connectionInventory;
+ const valid=admission&&at-admission.observedAt<=120000&&
+  (admission.catalogAt===null||at-admission.catalogAt<=45000)&&
+  !admission.rows.some(r=>r.retry!==null&&r.retry<=at);
+ const rows=Object.keys(providerLabels).map(provider=>{
+  const id=provider==='cloudflare-ai'?'cloudflare':provider;
+  const saved=inventory?.map.get(id);
+  const connection=!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
+   saved.enabledCount===null?'Connected · enabled state unknown':saved.enabledCount===0?'Disabled':
+   saved.enabledCount===1&&saved.connectionCount===1?'Enabled':saved.enabledCount+' of '+saved.connectionCount+' enabled';
+  const route=valid&&admission.rows.find(r=>r.provider===provider);
+  return {provider,connection,id,limits:limits.filter(q=>q.provider===id),
+   ...(route||{state:'unknown',retry:null,pausedAt:null})};
+ });
+ return {rows,enabled:inventory?.enabledUnknown?null:inventory?.enabled??null,
+  selectable:!valid||admission.stopOpen&&admission.catalogAt===null?null:rows.filter(r=>r.state==='selectable').length,
+  outputs:valid?rows.reduce((sum,r)=>sum+r.outputCount,0):null,
+  measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
+}
+const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face'});
 export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,isConversationArchive,restoreConversation,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
@@ -670,7 +693,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
  const atlas=mountAtlas(atlasRoot,{inspector,hostedOnly:true,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},onUseModel(model){if(routeView?.state==='selectable'&&now()-routeView.observedAt<=45000&&routeView.models.includes(model))navigate('ai',model);},now});
- const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
+ const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','Manage keys in OmniRoute. Pause a provider here for future jobs and chats.');
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions'),usageRefreshStatus=make(doc,'p','rw-source');usageRefreshStatus.setAttribute('role','status');usageRefreshStatus.hidden=true;
  const refreshProviderButton=button(doc,'Refresh provider readings',()=>void refreshProviderReadings(),'rw-button');
@@ -690,7 +713,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    // A simultaneous automatic read may be newer; never overwrite it with
    // a dated acknowledgement. The actual report timestamp must confirm.
    if(report?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(report.observed_at)||report.observed_at<r.observed_at||report.observed_at>now()+60000)throw Error('hosted_reading_unconfirmed');
-   const rendered=updateUsage(report);void loadDirectAllowance(true);
+   const rendered=updateUsage(report);void loadDirectAllowance(true);void loadAdmission(true);
    if(rendered?.observedAt!==report.observed_at)throw Error('hosted_reading_unconfirmed');
    usageRefreshStatus.textContent=(r.state==='reused'&&report.observed_at===r.observed_at?'Recent reading reused':'Provider readings updated')+' · '+time(report.observed_at)+'. No inference.';
   }catch(e){if(!destroyed&&usageRefreshCtl===ctl&&current==='network')usageRefreshStatus.textContent=e?.message==='owner_access_required'?'Existing owner access is required to refresh. Saved readings remain available.':'Could not confirm a fresh reading. Saved readings remain available.';}
@@ -709,20 +732,39 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function clearAdmission(){
   admissionCtl?.abort();admissionCtl=null;win.clearTimeout(admissionTimer);admissionTimer=null;admissionRows.replaceChildren();admissionSummary.textContent='Provider availability';admissionMeta.textContent='';admissionView=null;providerPauseArmed=null;providerPauseStatus.hidden=true;
  }
- const providerNames={'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face'};
+ const providerNames=providerLabels;
+ const fleetTotals=make(doc,'div','rw-fleet'),fleetStats=['Enabled','Selectable now','With limits','$0 outputs · 30d'].map(label=>metric(doc,label));
+ fleetTotals.append(...fleetStats.map(s=>s.root));connectionHub.insertBefore(fleetTotals,connectionMeta);
+ admissionDetails.open=true;
+ const fleetFilters=make(doc,'div','rw-filters');
+ let fleetFilter='All';
+ const choices=['All','Selectable','With outputs','Paused'];
+ const filterButtons=choices.map(name=>button(doc,name,()=>{
+  fleetFilter=name;providerPauseArmed=null;providerPauseStatus.hidden=true;paintAdmission(admissionView);
+ },'rw-button'));
+ fleetFilters.append(...filterButtons);admissionDetails.insertBefore(fleetFilters,admissionRows);
  function paintAdmission(model){
   win.clearTimeout(admissionTimer);admissionTimer=null;
+  const cards=providerCards(latestUsage,model,now());
+  if(!cards.valid){model=null;if(providerPauseArmed&&!providerPauseCtl){providerPauseArmed=null;providerPauseStatus.hidden=true;}}
+  [cards.enabled,cards.selectable,cards.measured,cards.outputs].forEach((n,i)=>fleetStats[i].value.textContent=n==null?'—':String(n));
+  filterButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(choices[i]===fleetFilter)));
+  const focused=doc.activeElement?.dataset?.providerPause;
   const expanded=new Set([...admissionRows.querySelectorAll(".rw-employee-model-usage[open]")].map(x=>x.dataset.provider));admissionView=model;admissionRows.replaceChildren();admissionSummary.textContent=!model?'Provider availability · not verified':!model.stopOpen?'Provider availability · paused':model.catalogAt===null?'Provider availability · live check pending':'Provider availability · '+model.rows.filter(r=>r.state==='selectable').length+' selectable now';
-  if(!model){admissionMeta.textContent='Current route eligibility unavailable. Connection inventory is separate.';return;}
-  admissionMeta.textContent='Read '+time(model.observedAt)+' · current registered free-route policy and cooldowns, not remaining quota.';
-  const labels={stopped:'Paused by STOP',owner_paused:'Paused by you',no_current_free_policy:'No current verified $0 route',cooldown:'Temporarily on cooldown',
+  admissionMeta.textContent=model?'Routes checked '+time(model.observedAt)+' · Only verified free models can run.':'Route status unavailable. Saved connections are shown separately.';
+  const labels={unknown:'Route check unavailable',stopped:'Paused by STOP',owner_paused:'Paused by you',no_current_free_policy:'No current verified $0 route',cooldown:'Temporarily on cooldown',
    selectable:'Selectable hosted route',awaiting_live_check:'Waiting for a fresh gateway check',not_advertised:'Approved route not currently advertised'};
-  for(const r of model.rows){
+  for(const r of cards.rows){
+   if(fleetFilter==='Selectable'&&r.state!=='selectable'||fleetFilter==='With outputs'&&!r.outputCount||fleetFilter==='Paused'&&r.pausedAt===null&&r.state!=='stopped')continue;
    const row=make(doc,'div','rw-tool-row'),detail=labels[r.state]+(r.pausedAt!==null&&r.state==='stopped'?' · Individually paused':'')+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
     (r.retry!==null?' · cooldown until '+time(r.retry):'');
-   row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'span','',detail));
+   row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'div','rw-saved-state',r.connection),make(doc,'span','',detail));
+   for(const q of r.limits){
+    const limit=make(doc,'div','rw-card-limit',q.label+' · '+q.left.toLocaleString('en-US',{maximumFractionDigits:4})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:4})+(q.currency?' '+q.currency:'')+' left');
+    limit.append(make(doc,'div','',q.reset===null?'Reset unknown':'Resets '+time(q.reset)));row.append(limit);
+   }
    appendEmployeeUsage(doc,make,row,r,time,expanded.has(r.provider));
-   if(typeof changeProviderPause==='function'&&controlsOwner){
+   if(model&&typeof changeProviderPause==='function'&&controlsOwner){
     const action=r.pausedAt===null?'pause':'resume',word=action==='pause'?'Pause':'Resume';
     const armed=providerPauseArmed?.provider===r.provider&&providerPauseArmed.pausedAt===r.pausedAt;
     const actionButton=button(doc,armed?'Confirm '+word.toLowerCase():word,()=>{
@@ -733,13 +775,21 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      void confirmProviderPause(r);
     },'rw-button rw-provider-control');actionButton.dataset.providerPause=r.provider;actionButton.disabled=!!providerPauseCtl;
     const actions=make(doc,'div','rw-provider-actions');actions.append(actionButton);
+    if(armed)row.append(make(doc,'div','rw-source',providerPauseStatus.textContent));
     if(armed)actions.append(button(doc,'Cancel',()=>{providerPauseArmed=null;providerPauseStatus.hidden=true;paintAdmission(admissionView);},'rw-button'));
     row.append(actions);
    }
+   const inspect=button(doc,'View models',()=>{directory.open=true;atlas.select(r.id);inspector.scrollIntoView({block:'start'});},'rw-button rw-inspect');
+   inspect.setAttribute('aria-label','View models for '+providerNames[r.provider]);
+   const actions=row.querySelector('.rw-provider-actions')||make(doc,'div','rw-provider-actions');
+   actions.prepend(inspect);row.append(actions);
    row.dataset.providerState=r.state;admissionRows.append(row);
   }
-  const next=[model.catalogAt===null?null:model.catalogAt+45001,...model.rows.map(r=>r.retry)].filter(t=>Number.isSafeInteger(t)&&t>now()).sort((a,b)=>a-b)[0];
-  if(next)admissionTimer=win.setTimeout(()=>{if(current==='network')void loadAdmission();},Math.max(100,next-now()));
+  if(!admissionRows.childElementCount)admissionRows.append(make(doc,'p','rw-source',model?'No matching providers.':'Route data unavailable. Choose All to see connections.'));
+  if(Object.hasOwn(providerNames,focused))admissionRows.querySelector('[data-provider-pause="'+focused+'"]')?.focus({preventScroll:true});
+  if(!model)return;
+  const next=[model.observedAt+120001,model.catalogAt===null?null:model.catalogAt+45001,...model.rows.map(r=>r.retry)].filter(t=>Number.isSafeInteger(t)&&t>now()).sort((a,b)=>a-b)[0];
+  if(next)admissionTimer=win.setTimeout(()=>{if(current==='network'){paintAdmission(admissionView);void loadAdmission();}},Math.max(100,next-now()));
  }
  async function confirmProviderPause(r){
   if(providerPauseCtl||!controlsOwner||providerPauseArmed?.provider!==r.provider||providerPauseArmed.pausedAt!==r.pausedAt||current!=='network')return;
@@ -2418,7 +2468,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat,stageSavedIdea)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='network'){void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
+  if(id==='network'){paintAdmission(admissionView);void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
   if(id==='work')void assignmentPreview.load();
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
@@ -2486,7 +2536,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   networkSummary.hidden=m.attempts===null;
   networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
-  status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;renderCapabilities();return m;
+  status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;if(current==='network')paintAdmission(admissionView);renderCapabilities();return m;
  }
  async function refresh(){
   if(destroyed||doc.hidden)return;if(pending){refreshAgain=true;return;}refreshAgain=false;

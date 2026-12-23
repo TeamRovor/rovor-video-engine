@@ -7691,6 +7691,16 @@
         "updated_at": "2026-12-23T09:36:20Z",
         "acceptance": "Reject redirects and use Workers-supported manual mode on the registered one-use ticket endpoint",
         "next_update": "After protected deploy and usage readback"
+      },
+      "provider_cards_claim": {
+        "participant": "Amar / Codex Connection Center",
+        "branch": "fix/connection-center-provider-cards-20261223",
+        "scope": "Provider availability section of operator-workspace.mjs and scoped CSS, provider summary tests",
+        "updated_at": "2026-12-23T23:49:12.438Z",
+        "acceptance": "Visible inventory, selectable routes, verified output and usage independently, mobile-safe controls",
+        "next_update": "Inspect protected release after merge",
+        "status": "implemented",
+        "evidence": "macOS Node 24.22.0 node --test dashboard/command-center/tests/operator-workspace.test.mjs passed 47/47 at 44c9f6f3. Browser and authenticated release validation via private HUD workflow. No changes to inference, STOP or secrets."
       }
     },
     {

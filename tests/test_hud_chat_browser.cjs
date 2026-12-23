@@ -759,7 +759,16 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'re-enter Network');
     if(width===320){
       await waitFor(()=>evaluate('return document.querySelector(".rw-connection-admission summary").textContent.includes("2 selectable now")'),'admitted live provider count');
-      await evaluate('document.querySelector(".rw-connection-admission").open=true;return true');
+      assert(await evaluate('return document.querySelector(".rw-connection-admission").open'));
+      assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission .rw-tool-row")].every(row=>row.clientWidth>0&&row.scrollWidth<=row.clientWidth+1&&row.getBoundingClientRect().right<=innerWidth+1)'),'provider cards fit narrow screen');
+      const choose=label=>evaluate('const b=[...document.querySelectorAll(".rw-filters button")].find(x=>x.textContent==='+JSON.stringify(label)+');b.click();return b.getAttribute("aria-pressed")==="true"');
+      assert(await choose('Selectable'));
+      assert.equal(await evaluate('return document.querySelectorAll(".rw-connection-admission .rw-tool-row").length'),2);
+      assert(await choose('With outputs'));
+      assert(await evaluate('return document.querySelector(".rw-connection-admission .rw-tool-row strong").textContent==="Groq"'));
+      assert(await choose('All'));
+      assert(await evaluate('document.querySelector("[aria-label=\'View models for Groq\']").click();return document.querySelector(".rw-connection-directory").open&&document.querySelector(".ma-inspector-title").textContent.includes("Groq")'));
+      assert.equal(submits,0,'browsing provider cards never sends a prompt');
       assert.equal(await evaluate('return document.querySelectorAll(".rw-connection-admission .rw-tool-row").length'),9);
       assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=cooldown]")].some(x=>x.textContent.includes("Groq")&&x.textContent.includes("cooldown until"))'));
       assert(await evaluate('return document.querySelector(".rw-connection-admission [data-provider-state=cooldown] .rw-provider-output").textContent.includes("1 verified $0 employee output in 30d")'));
