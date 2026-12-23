@@ -14,7 +14,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[],archivedIdeas=new Set();
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[],archivedIdeas=new Set(),privateContentSearches=[],generalSearchQueries=[];
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
@@ -76,6 +76,13 @@ async function main(){
       return respond(res,{source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:file,commit:'a'.repeat(40),text:sourceText,truncated:false,sha256:sourceDigest,bytes:Buffer.byteLength(sourceText),fetched_live:false,can_write:false,mac_required:false});
     }
     if(route==='/fixture-github/feed')return respond(res,[]);
+    if(route==='/api/hud/owner/documents/search'){
+      if(!ownerSessionValid)return respond(res,{error:'owner_access_required'},403);
+      assert.equal(req.method,'POST');assert.equal(req.url,route);
+      let raw='';for await(const part of req)raw+=part.toString();const {query}=JSON.parse(raw);privateContentSearches.push(query);
+      const items=[...fixtureOwnerDocs.values()].filter(x=>x.original.toString('utf8').toLowerCase().includes(query.toLowerCase())).map(({original,...x})=>x);
+      return respond(res,{source:'private_d1_owner_document_search',query,observed_at:Date.now(),scanned:fixtureOwnerDocs.size,unreadable:0,items:items.slice(0,8),more:items.length>8});
+    }
     if(route==='/api/hud/owner/documents'){
       const source='private_d1_owner_documents';
       if(req.method==='POST'){
@@ -172,6 +179,7 @@ async function main(){
     }
     if(route==='/api/hud/search'){
       const query=new URL(req.url,'http://127.0.0.1').searchParams.get('q'),q=query.toLowerCase(),match=v=>v.toLowerCase().includes(q),group=items=>({items,more:false}),at=Date.now();
+      generalSearchQueries.push(query);
       const projects=[...fixtureProjects.values()].map(rows=>rows[0]).filter(x=>match(x.title)).map(({id,title,stage,updated_at})=>({id,title,stage,updated_at}));
       const knowledge=[...fixtureKnowledge.entries()].flatMap(([project_id,notes])=>notes.filter(n=>match(n.title)||match(n.body)||match(n.kind)).map(n=>({id:n.id,project_id,kind:n.kind,title:n.title,updated_at:n.updated_at,project_title:fixtureProjects.get(project_id)[0].title})));
       const job={id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',at:fileStamp,file_sha:fileDigest,file_bytes:Buffer.byteLength(fixtureFile)};
@@ -974,8 +982,14 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("Direct-note.txt")&&!!document.querySelector("[data-owner-document]")'),'created text document confirmed');
       assert.equal(fixtureOwnerDocs.size,1);
       const note=[...fixtureOwnerDocs.values()][0];assert.equal(note.original.toString('utf8'),'Private direct note <script>inert</script> 🎬');
-      await evaluate('[...document.querySelectorAll("[data-owner-document] button")].find(x=>x.textContent==="Preview").click();return true');
+      const ordinarySearches=generalSearchQueries.length,privateSearches=privateContentSearches.length;
+      await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();document.querySelector("[aria-label=\'Search inside private files\']").click();const f=document.querySelector(".rw-spot-input");f.value="inert";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-spot-result")].some(b=>b.textContent.includes("Direct-note.txt")&&b.closest(".rw-spot-group").textContent.includes("Private file contents"))'),'actual content match independent of filename');
+      assert.equal(privateContentSearches.length,privateSearches+1);assert.equal(privateContentSearches.at(-1),'inert');assert.equal(generalSearchQueries.length,ordinarySearches,'private search term never enters general URL search');
+      assert(await evaluate('return !document.querySelector(".rw-spot-results").textContent.includes("Private direct note")'));
+      await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(b=>b.textContent.includes("Direct-note.txt")).click();return true');
       await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-owner-documents pre")].some(p=>p.textContent.includes("Private direct note"))'),'exact private original preview');
+      assert.equal(submits,0,'private content search and file open never invoke AI');
       assert(await evaluate('return !document.querySelector(".rw-owner-documents pre script")'));
       await evaluate('[...document.querySelectorAll(".rw-owner-documents button")].find(x=>x.textContent==="Edit a copy").click();return true');
       assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document filename\']").value'),"Direct-note-copy.txt");

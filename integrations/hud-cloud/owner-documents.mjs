@@ -11,7 +11,7 @@ function decode(raw){
  if(typeof raw!=='string'||raw.length>Math.ceil(DOC_MAX/3)*4||raw.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))return null;
  try{
   const str=atob(raw);if(btoa(str)!==raw||!str.length||str.length>DOC_MAX)return null;
-  const bytes=Uint8Array.from(str,x=>x.charCodeAt(0));
+  const bytes=new Uint8Array(str.length);for(let i=0;i<str.length;i++)bytes[i]=str.charCodeAt(i);
   const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
   if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text))return null;
   return bytes;
@@ -26,6 +26,24 @@ export async function ownerDocumentIndex(db){
  const rows=list.results??[];
  return ret(200,{source,items:rows.map(item),active_limit:ACTIVE_MAX,file_byte_limit:DOC_MAX,
   total_saved_bytes:rows.reduce((n,r)=>n+r.bytes,0),lifetime_id_limit:ID_MAX,used_ids:count.results?.[0]?.total??null});
+}
+// Explicit owner-only content lookup. The query is in a POST body, never a
+// search URL; no text is indexed, returned, copied into projects or sent to AI.
+export async function searchOwnerDocumentContent(db,b,now){
+ if(!keys(b,'query')||typeof b.query!=='string'||b.query!==b.query.trim()||b.query.length<2||b.query.length>80||/[\x00-\x1f\x7f]/.test(b.query))
+  return ret(400,{error:'invalid_document_search'});
+ try{
+  const rows=(await db.prepare('SELECT id,name,bytes,sha256,created_at,content_b64 FROM hud_owner_documents WHERE deleted_at IS NULL ORDER BY created_at DESC,id LIMIT 21').bind().all()).results;
+  if(!Array.isArray(rows)||rows.length>ACTIVE_MAX)return ret(503,{error:'private_document_search_unavailable'});
+  const query=b.query.toLowerCase(),matches=[];let unreadable=0;
+  for(const r of rows){
+   const bytes=decode(r?.content_b64);
+   if(!r||!UUID.test(r.id)||!NAME.test(r.name)||!SHA.test(r.sha256)||!Number.isSafeInteger(r.created_at)||r.created_at<=0||r.created_at>now||
+     !bytes||bytes.length!==r.bytes||await digest(bytes)!==r.sha256){unreadable++;continue;}
+   if(new TextDecoder().decode(bytes).toLowerCase().includes(query))matches.push(item(r));
+  }
+  return ret(200,{source:'private_d1_owner_document_search',query:b.query,observed_at:now,scanned:rows.length,unreadable,items:matches.slice(0,8),more:matches.length>8});
+ }catch{return ret(503,{error:'private_document_search_unavailable'});}
 }
 export async function saveOwnerDocument(db,b,now){
  if(!keys(b,'action,content_b64,id,name,sha256')||b.action!=='save'||typeof b.id!=='string'||!UUID.test(b.id)||
