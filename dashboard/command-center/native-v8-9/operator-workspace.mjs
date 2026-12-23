@@ -761,8 +761,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'div','rw-saved-state',r.connection),make(doc,'span','',detail));
    for(const q of r.limits){
     const limit=make(doc,'div','rw-card-limit',q.label+' · '+q.left.toLocaleString('en-US',{maximumFractionDigits:4})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:4})+(q.currency?' '+q.currency:'')+' left');
-    const meter=make(doc,'meter','rw-measured-meter');meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label',providerNames[r.provider]+' '+q.label+' left');
-    limit.append(meter,make(doc,'div','',q.reset===null?'Reset unknown':'Resets '+time(q.reset)));row.append(limit);
+    limit.append(make(doc,'div','',q.reset===null?'Reset unknown':'Resets '+time(q.reset)));row.append(limit);
    }
    appendEmployeeUsage(doc,make,row,r,time,expanded.has(r.provider));
    if(model&&typeof changeProviderPause==='function'&&controlsOwner){
