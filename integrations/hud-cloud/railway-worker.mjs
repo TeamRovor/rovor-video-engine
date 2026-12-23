@@ -1,6 +1,6 @@
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
-import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof} from './hosted-cloudflare-proof.mjs';
+import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
  * PRIVATE_HUD_ORIGIN, HUD_WRITER_TOKEN, OMNIROUTE_API_KEY (restricted),
@@ -107,7 +107,7 @@ export function completionReceipt(doc,headers,route){
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
- let cfBootstrapVerified=false,chatDemand=false,workDemand=null,preferChat=false;
+ let cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
@@ -148,13 +148,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    (!Array.isArray(k.scopes)||!k.scopes.some(x=>x==='manage'||x==='admin'))?k:null;
  }
  async function freshCloudflare(connectionId=null){
+  cfProofCache=null;
   if(!config.bootstrap||!config.cfAccount||!config.cfBilling)return null;
   const p=await cloudflareProof({account:config.cfAccount,token:config.cfBilling,management,send,clock,connectionId});
   if(!p)return null;
   try{
    const result=await rpc(PRIVATE+'cf-bootstrap',p),r=result?.route;
    if(r?.route!==CF_ROUTE||r.provider!=='cloudflare-ai'||r.actual_model!==CF_MODEL||r.connection_id!==p.connection_id||r.connection_key_marker_sha256!==p.connection_key_marker_sha256||r.account_sha256!==p.account_sha256||!count(r.verified_at)||r.verified_at>p.observed_at||p.observed_at-r.verified_at>5000)return null;
-   return {...p,observed_at:r.verified_at};
+   cfProofCache={...p,observed_at:r.verified_at};return cfProofCache;
   }catch{return null;}
  }
  async function nativeGeminiCandidate(connectionId=null){
@@ -206,6 +207,17 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:p.connection_key_marker_sha256,observed_at:p.verified_at,project_sha256:p.project_sha256,evidence:GEMINI_EVIDENCE};
   }
   if(route.route===CF_ROUTE&&config.bootstrap){
+   // For catalog publication only, reuse our own recent exact proof if the
+   // durable policy timestamp and the current native account binding match.
+   // Every actual authorization (no cached connections) still re-reads billing,
+   // account identity, model and effective direct proxy before sending.
+   const cached=cfProofCache,at=clock();
+   if(connections&&cached&&cached.connection_id===route.connection_id&&cached.connection_key_marker_sha256===route.connection_key_marker_sha256&&
+      cached.account_sha256===route.account_sha256&&cached.observed_at===route.verified_at&&count(cached.observed_at)&&cached.observed_at<=at&&at-cached.observed_at<=60000){
+    const binding=await cloudflareBinding(connections,config.cfAccount,route.connection_id);
+    if(binding?.connection_key_marker_sha256===cached.connection_key_marker_sha256&&binding.account_sha256===cached.account_sha256)
+     return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:cached.connection_key_marker_sha256,observed_at:cached.observed_at,account_sha256:cached.account_sha256,evidence:CF_EVIDENCE};
+   }
    const p=await freshCloudflare(route.connection_id);
    if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256)return null;
    return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:p.observed_at,account_sha256:p.account_sha256,evidence:CF_EVIDENCE};
