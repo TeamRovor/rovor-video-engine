@@ -480,9 +480,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   }catch{if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent='Could not refresh linked job states.';}
   finally{win.clearTimeout(timer);}
  }
+ const prepareLinkedAssignment=button(doc,'Prepare new linked assignment',()=>{
+  if(!projectCurrent?.revision||projectBusy||assignmentBusy||projectCurrent.stage==='closed')return;
+  if(projectDirty){assignmentNotice.textContent='Save the current project before preparing an assignment.';return;}
+  win.location.assign('/workforce-review.html#project-assign/'+projectCurrent.id+'/'+projectCurrent.revision);
+ },'rw-button rw-primary');
  const assignmentFind=button(doc,'Find assignment',()=>void searchAssignments());
  const assignmentAdd=button(doc,'Link selected',()=>void updateAssignment('link',assignmentPicker.value));
- assignmentsBox.append(make(doc,'h3','','Linked assignments'),make(doc,'p','rw-source','Link existing cloud jobs and inspect their actual state. This never dispatches work.'),assignmentRows,button(doc,'Refresh job states',()=>void refreshAssignments()),assignmentQuery,assignmentFind,assignmentPicker,assignmentAdd,assignmentNotice);
+ assignmentsBox.append(make(doc,'h3','','Linked assignments'),make(doc,'p','rw-source','Link existing cloud jobs and inspect their actual state. This never dispatches work.'),assignmentRows,prepareLinkedAssignment,button(doc,'Refresh job states',()=>void refreshAssignments()),assignmentQuery,assignmentFind,assignmentPicker,assignmentAdd,assignmentNotice);
  assignmentFind.disabled=typeof readSearch!=='function';assignmentAdd.disabled=typeof changeProjectAssignment!=='function';
  assignmentQuery.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();void searchAssignments();}});
  const projectSave=make(doc,'button','rw-button rw-primary','Save project');projectSave.type='submit';
@@ -499,7 +504,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readF
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
   projectHistory.textContent=history.length?'Recent saved revisions: '+history.map(x=>'#'+x.revision+' · '+PROJECT_STAGES[x.stage]+' · '+time(x.updated_at)).join('  /  '):'First save begins the version history.';
   assignmentCtl?.abort();assignmentCtl=null;assignmentPicker.hidden=true;assignmentQuery.value='';
-  assignmentsBox.hidden=!p.revision;assignmentNotice.textContent='';
+  assignmentsBox.hidden=!p.revision;prepareLinkedAssignment.disabled=p.stage==='closed';assignmentNotice.textContent='';
   if(assignments!==null)paintAssignments(assignments);
   else{paintAssignments([]);if(p.revision)assignmentNotice.textContent='Reopen the project to refresh its linked assignments.';}
   projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';

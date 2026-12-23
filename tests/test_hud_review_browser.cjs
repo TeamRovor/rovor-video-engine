@@ -40,13 +40,13 @@ const records=[
   error_code:'discovery_no_longer_actionable',started_at:null,created_at:now-45,finished_at:now,
   actual_model:null,output_sha256:null}
 ];
-const writes=[];const closures=[];const sourceReads=[];const sourcePath='dashboard/command-center/native-v8-9/hud-mobile.css';const sourceLines=Array.from({length:25},(_,i)=>'.example-'+(i+1)+' { color: white; }');let corrupt=false,ownerMode=false;
+const writes=[];const closures=[];const sourceReads=[];const sourcePath='dashboard/command-center/native-v8-9/hud-mobile.css';const sourceLines=Array.from({length:25},(_,i)=>'.example-'+(i+1)+' { color: white; }');let corrupt=false,ownerMode=false,projectMode=false;const projectId='abcde123-1234-4123-8123-123456789abc',projectQueues=[];
 async function main(){
  server=http.createServer(async(req,res)=>{
   const route=new URL(req.url,'http://127.0.0.1').pathname;
   if(route==='/workforce-review.html'){res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});return res.end(html);}
   if(route==='/workforce-review.js'){res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});return res.end(js);}
-  if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
+  if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:projectMode||!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
    standing_plan:{max_pending_reviews:3,expires_at:now+600000},native_schedule:{source:'cloudflare_scheduled_event',last_tick:null}});
   if(route==='/api/hud/owner/session')return respond(res,{configured:ownerMode,owner_authenticated:ownerMode});
   if(route==='/api/hud/workforce/github-patch')return respond(res,ownerMode?{source:'rovor_independent_github_patch',configured:true,readiness:'write_scope_verified_at_deployment',allowed_paths:[sourcePath],items:[]}: {configured:false});
@@ -62,6 +62,14 @@ async function main(){
    const r=records.find(x=>x.id===route.split('/').at(-1));
    if(!r)return respond(res,{error:'not_found'},404);
    return respond(res,{...r,output:r.id==='gc-unknown'?null:r.id==='gc-rec-one'?(corrupt?output+' tampered':output):legacy});
+  }
+  if(route==='/api/hud/projects'&&projectMode){
+   return respond(res,{source:'private_d1_project_library',project:{id:projectId,revision:2,title:'Private fixture project',stage:'active',objective:'PRIVATE objective'},assignments:[]});
+  }
+  if(route==='/api/hud/owner/patch-task'&&req.method==='POST'&&projectMode){
+   let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);projectQueues.push(body);
+   assert.deepEqual(body.project,{id:projectId,revision:2});assert.equal(body.brief,'Improve public contrast');assert(!raw.includes('PRIVATE objective'));
+   return respond(res,{state:'queued',job_id:'gc-patch-src-fixture',snippet_sha256:body.snippet_sha256,provider_called:false,github_written:false,project_link:body.project},202);
   }
   if(route==='/api/hud/owner/patch-source'&&req.method==='POST'&&ownerMode){
    let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);sourceReads.push(body);
@@ -226,6 +234,20 @@ async function main(){
  await cmd('Page.navigate',{url:origin+'/workforce-review.html?fixture=missing#job-gc-missing'});
  await waitFor(()=>evaluate('return document.querySelector("#message").textContent.includes("Requested job is not in the latest available records")'),'missing requested job is honest');
  assert.equal(writes.length,2);assert.equal(closures.length,1);
+ projectMode=true;
+ await cmd('Page.navigate',{url:origin+'/workforce-review.html?fixture=project#project-assign/'+projectId+'/2'});
+ await waitFor(()=>evaluate('return document.querySelector("#patch-project-context").textContent.includes("Private fixture project")'),'project context verified');
+ assert.equal(projectQueues.length,0);
+ await evaluate('document.querySelector("#patch-preview-button").click();return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#patch-preview-text").hidden'),'project exact source visible');
+ await evaluate('document.querySelector("#patch-brief").value="Improve public contrast";document.querySelector("#patch-brief").dispatchEvent(new Event("input"));return true');
+ assert(await evaluate('return document.querySelector("#patch-task-button").disabled'));
+ await evaluate('const c=document.querySelector("#patch-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#patch-task-button").click();return true');
+ await waitFor(()=>evaluate('return document.querySelector("#patch-preparation-status").textContent.includes("linked to project")'),'owner linked queue readback');
+ assert.equal(projectQueues.length,1);
+ await cmd('Page.navigate',{url:origin+'/workforce-review.html?fixture=stale-project#project-assign/'+projectId+'/1'});
+ await waitFor(()=>evaluate('return document.querySelector("#patch-project-context").textContent.includes("Project changed")'),'stale project refused');
+ assert(await evaluate('return document.querySelector("#patch-task-button").disabled'));assert.equal(projectQueues.length,1);
  console.log('PASS decision-first review on iPhone, iPad portrait/landscape and desktop; defer, resume, mutually exclusive confirmation, hash rejection, PASS/FAIL readback, explicit unknown closure, history, no auto-mutation.');
 }
 main().catch(e=>{console.error(e.stack||e);process.exitCode=1;}).finally(()=>{

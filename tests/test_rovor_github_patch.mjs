@@ -168,6 +168,37 @@ test('owner-approved exact source becomes one real workforce job, mocked inferen
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:outHash},NOW+4)).status,202);
  const opened=await githubPatchTick(s.env,NOW+5,send);assert.equal(opened.state,'opened');assert.equal(opened.pr_number,99);
 });
+test('project-scoped owner approval atomically queues and links only the public source, with no private context in the prompt',async()=>{
+ const s=setup();enable(s);const calls=[],send=upstream(s,calls);
+ const {saveProject,readProjects}=await import('../integrations/hud-cloud/project-library.mjs');
+ const id=crypto.randomUUID(),plan={id,request_id:crypto.randomUUID(),base_revision:0,title:'PRIVATE PROJECT NAME',objective:'PRIVATE CLIENT OBJECTIVE',next_action:'PRIVATE NEXT ACTION',priority:'normal',stage:'draft',milestones:[],artifact:null};
+ assert.equal((await saveProject(s.env.DB,plan,NOW)).status,201);
+ const scope={path,start_line:1,end_line:1},pre=await previewGithubPatchSource(s.env,scope,NOW,send);
+ const body={...scope,base_commit:pre.body.base_commit,blob_sha:pre.body.blob_sha,snippet_sha256:pre.body.snippet_sha256,
+  brief:'Improve mobile contrast',confirm:'authorize_public_safe_patch_inference',project:{id,revision:1}};
+ const count=()=>s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n;
+ assert.equal((await queueGithubPatchTask(s.env,{...body,project:{id,revision:2}},NOW,send)).status,409);
+ assert.equal((await queueGithubPatchTask(s.env,{...body,project:{id,revision:1,objective:plan.objective}},NOW,send)).status,400);
+ assert.equal(count(),0);
+ // Stale revision inside the remote source read must also fail the atomic insert.
+ let moved=false;
+ const racing=async(url,opts)=>{if(!moved){moved=true;assert.equal((await saveProject(s.env.DB,{...plan,base_revision:1,request_id:crypto.randomUUID(),stage:'active'},NOW+1)).status,201);}return send(url,opts);};
+ assert.equal((await queueGithubPatchTask(s.env,body,NOW+2,racing)).status,409);
+ assert.equal(count(),0);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,0);
+ const good={...body,project:{id,revision:2}};
+ for(let i=0;i<12;i++)s.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,'gc-fixture-'+i,NOW);
+ assert.equal((await queueGithubPatchTask(s.env,good,NOW+3,send)).status,409);assert.equal(count(),0);
+ s.sqlite.prepare('DELETE FROM hud_project_assignment_links WHERE project_id=?').run(id);
+ const queued=await queueGithubPatchTask(s.env,good,NOW+3,send);assert.equal(queued.status,202);
+ assert.deepEqual(queued.body.project_link,{id,revision:2});assert.equal(queued.body.provider_called,false);
+ const job=s.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id);
+ assert(job.prompt.includes('Improve mobile contrast'));for(const value of [id,plan.title,plan.objective,plan.next_action])assert(!job.prompt.includes(value));
+ const read=await readProjects(s.env.DB,new URLSearchParams({id}),NOW+3);assert.equal(read.body.assignments[0].id,queued.body.job_id);assert.equal(read.body.assignments[0].state,'queued');
+ assert.equal((await queueGithubPatchTask(s.env,good,NOW+3,send)).status,409);assert.equal(count(),1);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,1);
+});
+
 test('source scope cannot expand and STOP cancels queued source inference',async()=>{
  const s=setup();enable(s);const send=upstream(s,[]);
  const pre=await previewGithubPatchSource(s.env,{path,start_line:1,end_line:1},NOW,send);
