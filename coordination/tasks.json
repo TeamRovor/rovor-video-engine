@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T07:37:32Z",
+      "updated_at": "2026-12-23T08:06:51Z",
       "next_update": "Keep immutable scoped retry ceiling, existing Mac-free host and STOP, no paid fallback. Await independent account evidence.",
-      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh, no demand or matched inference; no replay exhausted scope. Web Studio can now inspect bounded public HTML language and mobile viewport declarations, with original saved report and project link workflow. Independent Cloudflare entitlement awaits owner confirmation.",
+      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Hosted contact fresh, no demand or matched inference; exhausted scope must not replay. Owner can now save and download small private text documents using the existing private Files, separate from employee output and with no model access. Independent Cloudflare entitlement awaits owner confirmation.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6897,7 +6897,7 @@
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
         "product_scope_register": {
-          "revision": "2026-12-23-r11",
+          "revision": "2026-12-23-r12",
           "scope": "Owner-approved comprehensive ROVOR OS direction, including the detailed Organize AI Providers product vision. Implementation and live acceptance remain separate. One completed employee assignment is baseline functioning, not the end goal. Preserve all open features and do not replace the active task.",
           "roadmap": [
             {
@@ -6977,7 +6977,7 @@
                 [
                   "storage",
                   "Unified cloud file abstraction, TeraBox or suitable verified alternate; app folders, quota, file search, previews, encryption, upload queue, version/recovery; file tagging, duplicate detection, project/assignment association, sharing permissions and full-text search",
-                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified. Private bounded concept image originals and gallery deployed; not general media upload or R2/Drive. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified. Owner can explicitly attach original saved website report references to projects and download exact bytes; private handoff includes those references. Production owner project not created artificially.",
+                  "partial; real searchable private D1 artifact index and exact original preview/download deployed, no external storage capacity. TeraBox auth fixed original 30-day expiry; durable primary storage and file operations unverified. Private bounded concept image originals and gallery deployed; not general media upload or R2/Drive. Completed deterministic website and search-discovery receipts are now reusable original digest-bound JSON downloads in Files; protected existing website result verified. Owner can explicitly attach original saved website report references to projects and download exact bytes; private handoff includes those references. Production owner project not created artificially. Native owner-only small UTF-8 document save and exact-original download deployed, with explicit removal and 20 x 16 KiB cap. Protected owner boundary verified; no owner document fabricated, not general external storage or model attachments.",
                   "cloud upload/download digest, quota, restart/token renewal and recoverable file without personal device; TeraBox optional archive, primary storage must not require routine reauthorization; no unauthorized storage fees."
                 ],
                 [
@@ -7376,6 +7376,14 @@
             "viewport_zoom": "no_restriction_observed"
           },
           "proof": "Five exact PR workflows and protected production release success, responsive Chromium actionable warning fixture, 96 targeted local tests. Existing fixed public home inspection now observes static language declaration and viewport restriction, missing/ambiguous/incomplete explicitly distinguished, no extra external request or model, bounded HTML sample and original JSON export unchanged. Actual independent cloud probe of exact code returned evidence above; not full rendered accessibility/WCAG compliance, no owner audit fabricated. Protected actual existing original website report still downloadable and private; new fields will be saved only on subsequent real owner/authorized worker inspection. Actual D1 26 jobs, 13/24 attempts, zero queued/running/review/fresh discovery, scoped 3 refusals and 2 requeues and other four immutable refusals unchanged; contact fresh, no matched inference."
+        },
+        "private_owner_documents_20261223_0806": {
+          "pr": 588,
+          "merge": "4bb1cc08f4d0693c284bf5b15a365ee0b3effaf3",
+          "protected_run": 51282480447,
+          "deploy_job": 158413861944,
+          "observed_at": "2026-12-23T08:06:51Z",
+          "proof": "Seven exact PR workflows and protected deployment success. Existing Files now has a bounded owner-only native D1 text document library: explicit save .txt/.md/.json with exact original UTF-8 bytes and SHA-256, up to 20 active documents x 16 KiB and 1000 lifetime IDs, byte totals only for that library. Owner session plus same-origin mutation required; protected actual anonymous and reader read/write/download denial confirmed, legacy Site excluded. Two-click removal scrubs active byte data/name, retains ID/digest tombstone, no backup deletion claim. 151 target tests incl original BOM/CRLF/Unicode exact bytes, non-owner denial, oversize/binary/digest mismatch, capacity and tombstone; protected all responsive browser views verify original byte save and removal. No production owner document created or read, no provider or external submission, no new paid service and no binary upload. Actual D1 26 jobs, 13/24 attempts, zero queue/running/review/fresh discovery, scoped 3 refusals/2 requeues and 4 other immutable 429s unchanged, hosted contact fresh, zero matched inference."
         }
       }
     }
