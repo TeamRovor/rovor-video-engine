@@ -33,22 +33,23 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "Read status, execute ONE new approved v2 task, enable recurring after owner PASS, or STOP"
+        description: "Read status, queue ONE approved v2 via Railway or run Gemini pilot, enable recurring after owner PASS, or STOP"
         type: choice
         default: status
         required: true
         options:
           - status
+          - hosted_once
           - pilot_once
           - enable_schedule
           - stop
       task_id:
-        description: "For pilot_once: selected new unapproved v2 candidate (Gus website offer prefilled)"
+        description: "For hosted_once or pilot_once: selected new unapproved v2 candidate (Gus website offer prefilled)"
         type: string
         required: false
         default: cloud-gemini-website-offer-pilot-20261110
       revision:
-        description: "For pilot_once only: selected v2+ packet revision (old v1 tasks never replayed)"
+        description: "For hosted_once or pilot_once: selected v2+ packet revision (old v1 tasks never replayed)"
         type: string
         required: false
         default: v2
