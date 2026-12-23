@@ -170,7 +170,8 @@ test('release reports per-provider blockers without exposing secrets or model na
  assert(!JSON.stringify(report).includes(S));
  assert(!Object.hasOwn(report,'models'));
  const ui=readFileSync(new URL('../dashboard/command-center/native-v8-9/workforce-review.js',import.meta.url),'utf8');
- assert.match(ui,/Direct cloud key missing/);
+ assert.match(ui,/Separate Worker-local key absent/);
+ assert.match(ui,/hostedCatalogEvidence/);
 });
 
 

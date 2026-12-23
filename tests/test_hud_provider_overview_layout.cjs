@@ -486,7 +486,8 @@ test('account panel rejects stale minute readings, ambiguous slots and inconsist
  records.push({...records[0]});
  catalog.providers.find(p=>p.provider==='openrouter').status='site_auth_denied';
  const html=render(data,true,null,catalog);
- assert.match(html,/Private HUD connection rejected<\/strong> · OpenRouter/);
+ assert.match(html,/Legacy Site check denied \(not the hosted gateway\)<\/strong> · OpenRouter/);
+ assert.match(html,/<details><summary>Separate direct-check diagnostics<\/summary>/);
  assert.doesNotMatch(html,/free requests (this minute|today)|neurons used|43 of 50/);
  assert.doesNotMatch(render(data,false),/free requests this|neurons used/);
 });

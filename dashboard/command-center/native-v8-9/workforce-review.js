@@ -20,12 +20,12 @@ function catalogReadable(entry){
  // Current key presence takes precedence over a previously successful D1
  // catalog row, which may be stale after credentials are removed or rotated.
  if(entry?.direct_setup_blocker==='no_provider_key')
-  return 'Direct cloud key missing'+(entry.status==='site_auth_denied'?'; private Site relay denied':' · catalog connection not verified');
+  return 'Separate Worker-local key absent'+(entry.status==='site_auth_denied'?'; legacy Site check denied':' · direct check unavailable');
  if(entry?.direct_setup_blocker==='missing_account')
-  return 'Cloudflare AI account binding missing · direct catalog unavailable';
+  return 'Separate Worker-local account not configured · direct check unavailable';
  if(entry?.freshness!=='fresh')return 'No recent catalog verification';
  if(entry.catalog_source==='original_site'&&entry.status==='site_auth_denied')
-  return 'Direct key configured; awaiting next native catalog check (previous Site relay denied)';
+  return 'Separate Worker-local key configured; direct catalog not yet checked';
  if(entry.catalog_source==='direct_provider'){
   if(entry.status==='catalog_received')return 'Direct provider catalog authenticated · inference unverified';
   if(entry.direct_error_category==='provider_auth_denied')return 'Direct provider authentication denied';
@@ -36,37 +36,73 @@ function catalogReadable(entry){
  if(entry.status==='site_receipt_missing')return 'Catalog found; Site D1 proof missing';
  if(entry.status==='site_readback_mismatch')return 'Site D1 receipt mismatch';
  if(entry.status==='bridge_unconfigured')return 'Private service credential unavailable';
- if(entry.status==='site_auth_denied')return 'Private Site service access denied';
+ if(entry.status==='site_auth_denied')return 'Legacy Site check denied; hosted gateway not assessed by this check';
  return 'Not verified: '+String(entry.status||'unknown').replaceAll('_',' ');
+}
+// The direct Worker/Site bridge does not own Railway's provider credentials.
+// Keep these distinct rather than diagnosing missing keys on the wrong host.
+function hostedCatalogEvidence(data,now=Date.now()){
+ const found=new Map(),known=['gemini','groq','mistral','nvidia','cohere','sambanova','cloudflare-ai','openrouter','huggingface'];
+ if(data?.source!=='hosted_omniroute_saved_usage'||data.window!=='retained_current_connections'||
+    data.connection_checks_excluded!==true||!Number.isSafeInteger(data.observed_at)||data.observed_at<1e12||
+    data.observed_at>now||!Array.isArray(data.model_details)||data.model_details.length>9||
+    !Array.isArray(data.providers)||data.providers.length>9)return found;
+ const seen=new Set();
+ for(const item of data.model_details){
+  const provider=item?.provider,c=item?.catalog;
+  if(!known.includes(provider)||seen.has(provider)||item.at!==data.observed_at||
+     !data.providers.some(p=>p?.provider===provider))return new Map();
+  seen.add(provider);
+  if(c===null)continue; // absent means unknown, never zero.
+  if(!c||!Number.isSafeInteger(c.reported)||c.reported<0||c.reported>100000||typeof c.complete!=='boolean'||
+     !Array.isArray(c.models)||c.models.length>1600||c.models.length>c.reported||
+     (c.complete&&c.models.length!==c.reported)||
+     c.models.some(m=>typeof m?.id!=='string'||!/^[A-Za-z0-9@._:/+~-]{1,180}$/.test(m.id)||typeof m.free_tag!=='boolean')||
+     new Set(c.models.map(m=>m.id)).size!==c.models.length)return new Map();
+  found.set(provider,{reported:c.reported,listed:c.models.length,complete:c.complete,at:data.observed_at,fresh:now-data.observed_at<=900000});
+ }
+ return found;
 }
 async function refreshProviderCatalog(generation){
  try{
-  const data=await privateRequest('/api/hud/provider-catalogs');
+  const [data,hosted]=await Promise.all([
+    privateRequest('/api/hud/provider-catalogs').catch(()=>null),
+    privateRequest('/api/hud/omniroute/hosted-usage').catch(()=>null)
+  ]);
   if(generation!==refreshGeneration)return;
-  if(data?.source!=='cloudflare_site_catalog_bridge'||data.mac_required!==false||
+  let directValid=!(data?.source!=='cloudflare_site_catalog_bridge'||data.mac_required!==false||
      data.provider_count!==9||data.inference_online_verified_count!==0||
      !Array.isArray(data.providers)||data.providers.length!==9||
      data.providers.some((p,i)=>p.provider!==catalogNames[i]||
       !Number.isSafeInteger(p.model_count)||p.model_count<0||p.model_count>20||
       !['direct_provider','original_site'].includes(p.catalog_source)||
       typeof p.site_d1_verified!=='boolean'||p.inference_online_verified!==false||
-      p.free_billing_verified!==false||p.quota_verified!==false||p.canary_verified!==false))
-   throw Error('invalid_catalog_readback');
-  const verified=data.providers.filter(p=>p.site_d1_verified===true&&p.freshness==='fresh').length;
-  const direct=data.providers.filter(p=>p.catalog_source==='direct_provider'&&
-   p.freshness==='fresh'&&p.status==='catalog_received').length;
-  if(data.site_d1_verified_count!==verified||data.direct_catalog_received_count!==direct)
-   throw Error('invalid_catalog_readback');
-  catalogSummary.textContent=direct+' direct catalogs · '+verified+' Site D1 checks / 9';
+      p.free_billing_verified!==false||p.quota_verified!==false||p.canary_verified!==false));
+  const verified=directValid?data.providers.filter(p=>p.site_d1_verified===true&&p.freshness==='fresh').length:0;
+  const direct=directValid?data.providers.filter(p=>p.catalog_source==='direct_provider'&&
+   p.freshness==='fresh'&&p.status==='catalog_received').length:0;
+  if(directValid&&(data.site_d1_verified_count!==verified||data.direct_catalog_received_count!==direct))directValid=false;
+  const gateway=hostedCatalogEvidence(hosted),fresh=[...gateway.values()].filter(x=>x.fresh).length;
+  if(!directValid&&!gateway.size)throw Error('invalid_catalog_readback');
+  catalogSummary.textContent=gateway.size
+    ?gateway.size+' hosted catalog readings ('+fresh+' recent) · '+(directValid?direct+' separate direct checks':'separate direct check unavailable')
+    :direct+' separate direct catalogs · '+verified+' legacy Site D1 checks / 9';
   catalogGrid.replaceChildren();
-  for(const p of data.providers){
+  for(const id of catalogNames){
+   const p=directValid?data.providers.find(x=>x.provider===id):null;
    const row=make('div','catalog-card');row.setAttribute('role','listitem');
-   const when=typeof p.checked_at==='string'&&Number.isFinite(Date.parse(p.checked_at))?
+   const when=typeof p?.checked_at==='string'&&Number.isFinite(Date.parse(p.checked_at))?
     new Date(p.checked_at).toLocaleString():'No check yet';
-   row.append(make('strong','',p.provider),
-    make('small','',catalogReadable(p)),
-    make('small','',p.model_count+' catalog models · '+when),
-    make('small','','Free inference and remaining provider quota: unverified'));
+   row.append(make('strong','',id));
+   const h=gateway.get(id);
+   if(h)row.append(make('small','',(h.fresh?'Hosted catalog · ':'Saved hosted catalog · ')+
+     h.listed+' of '+h.reported+' routes listed'+(h.complete?'':' · partial')+' · '+new Date(h.at).toLocaleString()));
+   else row.append(make('small','','No retained hosted catalog reading for this provider.'));
+   const optional=make('details','catalog-secondary');
+   optional.append(make('summary','','Separate direct check'));
+   if(p)optional.append(make('small','',catalogReadable(p)),make('small','',p.model_count+' direct or legacy catalog models · '+when));
+   else optional.append(make('small','','Separate direct check unavailable; hosted catalog remains independent.'));
+   row.append(optional,make('small','','Free inference and remaining provider quota: unverified'));
    catalogGrid.append(row);
   }
  }catch{
