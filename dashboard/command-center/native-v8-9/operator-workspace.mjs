@@ -741,14 +741,18 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const remove=button(doc,'Remove',()=>{row.remove();milestoneAdd.disabled=false;projectDirty=true;});
   row.append(check,name,remove);milestonesList.append(row);milestoneAdd.disabled=milestonesList.children.length>=8;
  }
+ let artifactDisplay=null;
  const artifactLabel=make(doc,'p','rw-source','No saved deliverable linked.'),artifactPicker=make(doc,'select','rw-project-input');artifactPicker.setAttribute('aria-label','Choose saved deliverable');
  artifactPicker.hidden=true;
  const artifactSearch=make(doc,'input','rw-project-input');artifactSearch.type='search';artifactSearch.maxLength=80;artifactSearch.placeholder='Search saved deliverables';artifactSearch.setAttribute('aria-label','Find project deliverable');artifactSearch.hidden=true;
  const artifactFind=button(doc,'Find deliverable',()=>{artifactSearch.hidden=false;void getProjectArtifacts();});
- const artifactRemove=button(doc,'Unlink',()=>{projectCurrent.artifact=null;projectDirty=true;paintProjectArtifact();});
+ const artifactRemove=button(doc,'Unlink',()=>{projectCurrent.artifact=null;artifactDisplay=null;projectDirty=true;paintProjectArtifact();});
  const artifactDownload=linked(doc,'Download linked file','#');artifactDownload.download='';
  function paintProjectArtifact(){
-  const a=projectCurrent?.artifact;artifactLabel.textContent=a?'Linked saved output: '+a.id:'No saved deliverable linked.';
+  const a=projectCurrent?.artifact,linked=a&&assignmentLinks.find(x=>x.id===a.id&&x.output_sha256===a.sha256);
+  const title=linked?.title||(a&&artifactDisplay?.id===a.id&&artifactDisplay.sha256===a.sha256?artifactDisplay.title:null);
+  artifactLabel.textContent=a?'Linked saved output'+(title?': '+title:' (exact file reference)'):'No saved deliverable linked.';
+  artifactLabel.title=a?a.id:'';
   artifactRemove.hidden=!a;artifactDownload.hidden=!a;if(a)artifactDownload.href='/api/hud/workforce/artifact/'+a.id+'/'+a.sha256;
  }
  async function getProjectArtifacts(){
@@ -759,13 +763,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    if(projectArtifactRead!==ctl||destroyed)return;
    if(!data)throw Error('index unavailable');
    artifactPicker.replaceChildren();const blank=make(doc,'option','','Select a saved result');blank.value='';artifactPicker.append(blank);
-   for(const f of data.files){const o=make(doc,'option','',f.title+' · '+f.employee);o.value=f.id+'/'+f.digest;artifactPicker.append(o);}
+   for(const f of data.files){const o=make(doc,'option','',f.title+' · '+f.employee);o.value=f.id+'/'+f.digest;o.dataset.title=f.title;artifactPicker.append(o);}
    artifactPicker.hidden=false;projectNotice.textContent=data.files.length?(data.next?'Showing first 24 results. Narrow your search.':'Choose a saved deliverable.'):'No matching saved deliverables.';
   }catch{if(projectArtifactRead===ctl&&!destroyed)projectNotice.textContent='Saved deliverables are unavailable.';}
   finally{win.clearTimeout(timer);}
  }
  artifactSearch.addEventListener('change',()=>void getProjectArtifacts());
- artifactPicker.addEventListener('change',()=>{const [id,sha256]=artifactPicker.value.split('/');if(id&&sha256&&projectCurrent){projectCurrent.artifact={id,sha256};projectDirty=true;paintProjectArtifact();}});
+ artifactPicker.addEventListener('change',()=>{const [id,sha256]=artifactPicker.value.split('/');if(id&&sha256&&projectCurrent){projectCurrent.artifact={id,sha256};artifactDisplay={id,sha256,title:artifactPicker.selectedOptions[0]?.dataset.title||''};projectDirty=true;paintProjectArtifact();}});
  projectArtifact.append(artifactFind,artifactSearch,artifactPicker,artifactRemove,artifactDownload);
  const assignmentsBox=make(doc,'section','rw-project-assignments'),assignmentRows=make(doc,'div','rw-project-rows');
  const assignmentNotice=make(doc,'p','rw-source');assignmentNotice.setAttribute('role','status');
@@ -778,12 +782,35 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   for(const x of rows){
    const row=make(doc,'div','rw-assignment-row'),name=make(doc,'span','rw-project-name');
    name.append(make(doc,'strong','',x.title),make(doc,'small','',x.employee+' · '+assignmentStatus(x)));
-   const actions=make(doc,'span','rw-actions');
-   actions.append(linked(doc,'Inspect','/workforce-review.html#job-'+x.id));
-   if(x.state==='needs_review'&&x.output_sha256)actions.append(linked(doc,'Saved result','/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256));
+   const actions=make(doc,'span','rw-actions'),inspect=linked(doc,'Inspect','/workforce-review.html#job-'+x.id);
+   const saved=x.state==='needs_review'&&activityHash.test(x.output_sha256||'');
+   inspect.addEventListener('click',event=>{
+    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0||typeof readWorkforceDraft!=='function')return;
+    const live=lastTimeline?.rows.find(j=>j.id===x.id);
+    const current=live?.queueCancellable?live:saved?(live?.saved&&live.digest===x.output_sha256?live:
+     {id:x.id,title:x.title,employee:x.employee,label:assignmentStatus(x),category:'result',saved:true,digest:x.output_sha256,queueCancellable:false}):null;
+    if(current){event.preventDefault();void openNativeResult(current,inspect);}
+   });
+   actions.append(inspect);
+   if(saved){
+    const download=linked(doc,'Download','/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256);download.download='';
+    const projectId=projectCurrent?.id;
+    const use=button(doc,'Use as project file',()=>{
+     if(projectBusy||assignmentBusy||!projectCurrent?.revision||projectCurrent.id!==projectId||projectCurrent.stage==='closed')return;
+     if(projectCurrent.artifact?.id===x.id&&projectCurrent.artifact.sha256===x.output_sha256){
+      assignmentNotice.textContent='This exact result is already selected as the project file.';return;
+     }
+     // Stage the exact file reference in the owner's editable project only.
+     // Existing project Save verifies the immutable artifact and revision.
+     projectCurrent.artifact={id:x.id,sha256:x.output_sha256};artifactDisplay={...projectCurrent.artifact,title:x.title};
+     projectDirty=true;paintProjectArtifact();assignmentNotice.textContent='Selected '+x.title+'. Save the project revision to keep this file reference. Its review state is unchanged.';
+    });
+    use.disabled=projectCurrent?.stage==='closed';actions.append(download,use);
+   }
    actions.append(button(doc,'Unlink',()=>void updateAssignment('unlink',x.id)));row.append(name,actions);assignmentRows.append(row);
   }
   if(!rows.length)assignmentRows.append(make(doc,'p','rw-muted','No assignments linked.'));
+  paintProjectArtifact();
  }
  async function searchAssignments(){
   const q=assignmentQuery.value.trim();if(!q||!projectCurrent?.revision||assignmentBusy)return;
@@ -972,7 +999,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  projectEdit.append(projectEditorTitle,projectForm,assignmentsBox,knowledgeBox,reportBox);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
-  projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;projectEdit.hidden=false;
+  projectCurrent=structuredClone(p);projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
   projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectStage.disabled=p.revision===0;projectPriority.value=p.priority;
   milestonesList.replaceChildren();milestoneAdd.disabled=false;for(const m of p.milestones)addMilestone(m.title,m.done);

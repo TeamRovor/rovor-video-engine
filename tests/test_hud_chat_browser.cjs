@@ -750,6 +750,22 @@ async function main(){
     await evaluate('document.querySelector("[aria-label=\'Choose existing assignment\']").selectedIndex=1;[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Link selected").click();return true');
     await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'),'assignment link readback');
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-assignments a")].some(a=>a.href.endsWith("/workforce-review.html#job-gc-timeline-draft"))'));
+    if(width===320){
+      await evaluate('[...document.querySelectorAll(".rw-project-assignments a")].find(x=>x.textContent==="Inspect").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog")?.open&&document.querySelector(".rw-result-dialog .rw-source-excerpt")?.textContent.length>0'),'project-linked native exact result');
+      assert.equal(await evaluate('return document.querySelector(".rw-result-dialog .rw-source-excerpt").textContent'),fixtureFile);
+      assert.equal(nativeReviewWrites,1,'project inspection must not approve another result');
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(x=>x.textContent==="Close").click();return true');
+      await evaluate('[...document.querySelectorAll(".rw-project-form button")].find(x=>x.textContent==="Unlink").click();document.querySelector(".rw-project-form").requestSubmit();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 3")'),'saved project without primary file');
+      const p=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.equal(p[0].artifact,null);
+      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Use as project file").click();return true');
+      assert.equal(p[0].artifact,null,'staging a saved file does not write project');
+      assert(await evaluate('return document.querySelector(".rw-project-form").textContent.includes("Linked saved output: Review a scoped change")'));
+      await evaluate('document.querySelector(".rw-project-form").requestSubmit();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-project-editor h3").textContent.includes("revision 4")'),'saved exact selected project file');
+      const updated=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.deepEqual(updated[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});assert.equal(nativeReviewWrites,1);
+    }
     await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Unlink").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-project-assignments").textContent.includes("No assignments linked")'),'assignment unlink readback');
     if(width===320){
