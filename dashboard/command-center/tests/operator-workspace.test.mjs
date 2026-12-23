@@ -1,3 +1,4 @@
+import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
 import {websiteLinkEvidence} from '../native-v8-9/studio-web-links.mjs';
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
@@ -313,4 +314,15 @@ test('native job detail shows precise current identity and refusal history witho
  assert.equal(detail.job.label,'Rate limited · 3 recorded refusals');assert.equal(detail.rateLimited,3);assert.equal(detail.reroutes,2);assert.equal(detail.retry,now+30000);assert.equal(detail.times.Started,now-1500);
  assert.equal(workforceJobDetails(doc,{...selected,title:'Different task'},now,workforceTimeline),null);
  assert.equal(workforceJobDetails(doc,selected,now+61000,workforceTimeline),null);
+});
+
+test('local photo editor fits and crops without upscaling, validates PNG header and rejects animation',()=>{
+ assert.deepEqual(photoGeometry(120,60,'square','fit'),{sx:0,sy:0,sw:120,sh:60,width:120,height:60});
+ assert.deepEqual(photoGeometry(120,60,'square','crop'),{sx:30,sy:0,sw:60,sh:60,width:60,height:60});
+ assert.equal(photoGeometry(8192,8192,'wide','fit'),null);
+ const png=new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWlUAAAAASUVORK5CYII=','base64'));
+ assert.deepEqual(photoHeader(png),{width:1,height:1,type:'image/png'});
+ assert.equal(photoHeader(png.subarray(0,png.length-1)),null);
+ const anim=png.slice();new DataView(anim.buffer).setUint32(37,0x6163544c);assert.equal(photoHeader(anim),null);
+ const huge=png.slice();new DataView(huge.buffer).setUint32(16,99999);assert.equal(photoHeader(huge),null);
 });

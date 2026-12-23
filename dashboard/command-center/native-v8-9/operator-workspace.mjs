@@ -6,6 +6,7 @@ import {mountLocalWavTool} from './studio-audio.mjs';
 import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector} from './workforce-job-detail.mjs';
 import {mountLocalVideoTool} from './studio-video.mjs';
+import {mountLocalPhotoTool} from './studio-image.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -277,7 +278,7 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
   {id:'workforce',name:'Employees & scheduling',group:'management',state:ledger?'ledger_observed':'unverified',detail:ledger?(ledger.enabled?'Dispatch enabled; provider and approval gates apply.':'STOP active. New claims prevented.'):'No current ledger evidence.',action:'workforce'},
   {id:'drive',name:'Private Files',group:'management',state:'tool_installed',detail:'Search saved outputs and open original verified files; external storage is separate.',action:'files'},
   {id:'google',name:'Google / mail / calendar',group:'management',state:'unverified',detail:'Persistent company authorization and scoped tool execution are not verified.',action:null},
-  {id:'creative',name:'Creative Studio',group:'management',state:'tool_installed',detail:'Free public-prompt concept images and saved originals; video/audio/3D remain unconnected.',action:'creative'},
+  {id:'creative',name:'Creative Studio',group:'management',state:'tool_installed',detail:'Free concept images, local photo/audio/video tools; cloud media rendering unconnected.',action:'creative'},
   {id:'website',name:'Web Studio',group:'management',state:'tool_installed',detail:'Live read-only website inspection is available. Direct publishing is not verified.',action:'website'},
   {id:'intelligence',name:'Intelligence',group:'developer',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:catalog?catalog.reported+'/9 providers with saved usage reports; not free-route proof.':'Awaiting hosted usage evidence.',action:'network'},
   {id:'gateway',name:'Cloud gateway',group:'developer',state:ledger?.contact==='fresh'?'contact_observed':'unverified',detail:'Private hosted contact is not a successful inference receipt.',action:'gateway'},
@@ -1989,6 +1990,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);conceptBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;conceptDoc=null;conceptControl();conceptStack=[null];void loadConcepts();}
  });
  const localAudio=mountLocalWavTool({doc,win,creative,group,make,button,linked,isActive:()=>current==='creative',isDestroyed:()=>destroyed});
+ const localPhoto=mountLocalPhotoTool({doc,win,creative,group,make,button,linked,isActive:()=>current==='creative',isDestroyed:()=>destroyed});
  const localVideo=mountLocalVideoTool({doc,win,creative,group,make,button,linked,isActive:()=>current==='creative',isDestroyed:()=>destroyed});
  const creativeTools=group(doc,'OTHER MEDIA','Video, audio and rendering','These still require verified cloud tools. No paid providers or simulated generation.');
  const toolRows=make(doc,'div','rw-tool-list');
@@ -2492,7 +2494,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='website'&&id!=='website')websiteLink.clear();
-  if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;localAudio.clear();localVideo.clear();}
+  if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;localAudio.clear();localVideo.clear();localPhoto.clear();}
   if(current==='files'&&id!=='files'){ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFilesCtl?.abort();toolFilesCtl=null;fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
@@ -2601,6 +2603,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();localAudio.clear();localVideo.clear();localPhoto.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }
