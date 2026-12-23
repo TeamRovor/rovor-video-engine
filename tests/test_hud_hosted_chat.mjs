@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {prepareBootstrap,activateBootstrap,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
-import {verifiedHostedChatRoutes,policyResponse,claimHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
-import {control} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {verifiedHostedChatRoutes,policyResponse,claimHosted,authorizeHosted,finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {control,intake} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.parse('2026-12-23T08:40Z'),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',reader='r'.repeat(48),writer='w'.repeat(48),owner='o'.repeat(48),model='google/gemma-4-31b-it:free',conn='fixture-or',mask='12345678****abcd',key='k'.repeat(48),keyID='fixture-id';
@@ -151,7 +151,7 @@ test('definitive chat rate limit durably blocks that account for employee and ch
  assert.equal((await claimHosted(f.env,{proofs:[proof]},NOW)).body.job,null);
  assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
 });
-test('actual Railway loop with SQLite: owner opens chat then explicitly sends; exact live-transport fixture completes without an employee job',async()=>{
+test('actual Railway loop with SQLite: explicit chat and employee queues both progress under sustained chat demand',async()=>{
  const f=await enrolled();let now=NOW,posts=0,auth=0;
  const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
  let allowedModels=[],allowedConnections=[];
@@ -165,6 +165,9 @@ test('actual Railway loop with SQLite: owner opens chat then explicitly sends; e
    else if(op==='chat-claim')out=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='chat-authorize'){auth++;out=await authorizeHostedChat(f.DB,body,await verifiedHostedChatRoutes(f.env,[body.proof],now),now);}
    else if(op==='chat-result')out=await finishHostedChat(f.DB,body,now);
+   else if(op==='claim')out=await claimHosted(f.env,body,now);
+   else if(op==='authorize'){auth++;out=await authorizeHosted(f.env,body,now);}
+   else if(op==='result')out=await finishHosted(f.env,body,now);
    else throw Error('unexpected scoped operation '+op);
    return Response.json(out.body,{status:out.status});
   }
@@ -176,8 +179,8 @@ test('actual Railway loop with SQLite: owner opens chat then explicitly sends; e
   if(url.endsWith('/api/keys/'+keyID)&&o.method==='GET')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,modelAccessMode:'restricted',allowedModels,allowedConnections,allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
   if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter',type:'chat'}]});
   if(url.endsWith('/v1/chat/completions')){
-   posts++;assert.equal(auth,1);const b=JSON.parse(o.body);assert.equal(b.model,BOOTSTRAP_ROUTE);assert.equal(b.messages.at(-1).content,prompt.messages[0].content);assert.equal(o.headers['x-omniroute-connection'],conn);
-   return Response.json({model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Fixture response'}}]},{headers:{'X-OmniRoute-Provider':'openrouter','X-OmniRoute-Model':model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-receipt'}});
+   posts++;assert.equal(auth,posts);const b=JSON.parse(o.body);assert.equal(b.model,BOOTSTRAP_ROUTE);assert([prompt.messages[0].content,'Review the public example file.'].includes(b.messages.at(-1).content));assert.equal(o.headers['x-omniroute-connection'],conn);
+   return Response.json({model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Fixture response'}}]},{headers:{'X-OmniRoute-Provider':'openrouter','X-OmniRoute-Model':model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-receipt-'+posts}});
   }
   throw Error('unexpected native operation');
  };
@@ -187,6 +190,20 @@ test('actual Railway loop with SQLite: owner opens chat then explicitly sends; e
  assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);
  assert.equal((await statusHostedChat(f.DB,a.body.job_id,now,session)).body.output,'Fixture response');
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ // The earlier chat left the route rotation counter odd. Two continually
+ // queued chats must not prevent the independently approved employee job.
+ await readyHostedChat(f.DB,now);await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,[proof],now),now);
+ const b=await enqueueHostedChat(f.DB,prompt,now,session),c=await enqueueHostedChat(f.DB,prompt,now,session);
+ assert.equal(b.status,202);assert.equal(c.status,202);
+ const job='gc-fair-queue-fixture';
+ assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id:job,task_id:'fair-queue-fixture',employee:'Hank',kind:'research',title:'Review public example',prompt:'Review the public example file.',source_commit:'a'.repeat(40),data_class:'public_repository'}},now)).status,201);
+ const states=[(await worker.runOnce()).state,(await worker.runOnce()).state];
+ assert(states.includes('employee_complete'),JSON.stringify(states));
+ assert(states.includes('chat_complete'),JSON.stringify(states));
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job).state,'needs_review');
+ assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,4);
+ assert.equal((await statusHostedChat(f.DB,b.body.job_id,now,session)).body.state,'complete');
+ assert.equal((await statusHostedChat(f.DB,c.body.job_id,now,session)).body.state,'complete');
 });
 
 test('native owner can preview and queue exactly one reviewed public canonical assignment, never raw prompts or replay',async()=>{
