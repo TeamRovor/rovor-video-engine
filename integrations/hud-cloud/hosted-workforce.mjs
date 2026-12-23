@@ -105,6 +105,9 @@ export async function verifiedHostedChatRoutes(env,proofs,now){
 // canonical queue and the exact scoped retry/discovery selectors on each poll.
 // A lease cleanup must run even when every route is unavailable. The idle
 // decision never depends on provider pricing, key freshness or the catalog.
+async function hostedAttemptBudget(db,now){
+ return db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?) AS n`).bind(now-DAY,now-DAY).first();
+}
 export async function hostedDemand(db,now){
  try{
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
@@ -114,12 +117,17 @@ export async function hostedDemand(db,now){
   if(expired)return 'reconcile';
   const blocked=await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') LIMIT 1").first();
   if(blocked)return 'idle';
-  if(await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first())return 'pending';
-  if(plan?.active===1&&plan.expires_at>now){
-   if(await findDueScopedRejection(db,now,plan.approved_at))return 'pending';
-   if(activeDiscoverySeries(plan,now)&&await freshDiscovery(db,now))return 'pending';
+  let pending=!!await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first();
+  if(!pending&&plan?.active===1&&plan.expires_at>now){
+   pending=!!await findDueScopedRejection(db,now,plan.approved_at)||
+    activeDiscoverySeries(plan,now)&&!!await freshDiscovery(db,now);
   }
-  return 'idle';
+  if(!pending)return 'idle';
+  // A rolling attempt cap makes queued work genuinely unclaimable until an
+  // attempt ages out. Avoid waking the private gateway repeatedly for it.
+  // This is only a dispatch hint; the atomic claim/retry caps stay unchanged.
+  const budget=await hostedAttemptBudget(db,now);
+  return Number.isSafeInteger(budget?.n)&&budget.n>=0?budget.n<MAX_DAILY?'pending':'idle':null;
  }catch{return null;}
 }
 export async function policyResponse(env,now=Date.now()){
@@ -304,7 +312,7 @@ export async function retryHosted(env,body,now=Date.now()){
    return value(409,{error:'definitive_rate_limit_receipt_required'});
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id);
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
-  const budget=await db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?) AS n`).bind(now-DAY,now-DAY).first();
+  const budget=await hostedAttemptBudget(db,now);
   const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<MAX_DAILY?eligible[0]:null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
