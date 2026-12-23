@@ -121,7 +121,7 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(saved&&['queued','running'].includes(x.walter_state)){category='active';label='Walter review pending';}
   else if(saved){category='result';label='Saved draft';}
   else if(x.state==='needs_review')label='Result receipt unavailable';
-  else if(x.error_code==='chat_rate_limited')label='Rate limited';
+  else if(x.error_code==='chat_rate_limited')label='Rate limited'+(numeric(x.hosted_429_receipts)&&x.hosted_429_receipts>0?' · '+x.hosted_429_receipts+' recorded refusal'+(x.hosted_429_receipts===1?'':'s'):'');
   else if(x.error_code==='discovery_no_longer_actionable'&&x.started_at==null)label='Skipped · outdated before inference';
   const usage=saved&&typeof x.actual_model==='string'&&x.actual_model.length<=200&&typeof x.provider==='string'&&x.provider.length<=60&&
    numeric(x.tokens_input)&&x.tokens_input>0&&numeric(x.tokens_output)&&x.tokens_output>0?

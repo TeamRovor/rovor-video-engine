@@ -563,6 +563,8 @@ function receiptDetails(entry,hash=null){
   const reasons={openrouter_free_tier_per_minute:'OpenRouter account request window',openrouter_free_tier_daily:'OpenRouter account daily allowance',upstream_provider_shared_pool:'Upstream provider capacity'};
   const source=Object.hasOwn(reasons,entry.rate_limit_source)?reasons[entry.rate_limit_source]:'Rate limit source unreported';
   details.append(make('p','metadata',source));
+  if(Number.isSafeInteger(entry.hosted_429_receipts)&&entry.hosted_429_receipts>0)
+   details.append(make('p','metadata',entry.hosted_429_receipts+' definitive hosted 429 refusal'+(entry.hosted_429_receipts===1?'':'s')+' recorded. No completed output was produced.'));
   if(Number.isSafeInteger(entry.rate_retry_not_before)&&entry.rate_retry_not_before>0&&['gateway_retry_after','openrouter_reset'].includes(entry.rate_hint_kind))
    details.append(make('p','metadata','Gateway requested no retry before '+formatTime(entry.rate_retry_not_before)+'. This is not a live quota reading.'));
  }else if(entry.error_code)details.append(make('p','metadata','Execution outcome: '+entry.error_code));

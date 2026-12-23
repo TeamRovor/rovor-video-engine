@@ -389,7 +389,8 @@ export async function prepareWalterReview(env,id,output,hash,now){
 }
 
 const MOBILE='dashboard/command-center/native-v8-9/hud-mobile.css';
-const objective='Fix the mobile workload matrix blocking vertical drawer swipes. Change only the touch-action declaration to allow native vertical scrolling, horizontal panning and pinch zoom. Use just the declaration for before and after, no indentation.';
+export const RETIRED_MOBILE_MATRIX_OBJECTIVE='Fix the mobile workload matrix blocking vertical drawer swipes. Change only the touch-action declaration to allow native vertical scrolling, horizontal panning and pinch zoom. Use just the declaration for before and after, no indentation.';
+const objective=RETIRED_MOBILE_MATRIX_OBJECTIVE;
 // Independently outstanding source issue: the <=390px override lowers the
 // actual workload action labels to 11px. Same previously owner-authorized
 // public hud-mobile.css scope, but a different objective and approved excerpt.
