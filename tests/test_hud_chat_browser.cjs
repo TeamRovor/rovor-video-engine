@@ -738,6 +738,16 @@ async function main(){
       await evaluate('[...document.querySelectorAll("[data-owner-document] button")].find(x=>x.textContent==="Preview").click();return true');
       await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-owner-documents pre")].some(p=>p.textContent.includes("Private direct note"))'),'exact private original preview');
       assert(await evaluate('return !document.querySelector(".rw-owner-documents pre script")'));
+      await evaluate('[...document.querySelectorAll(".rw-owner-documents button")].find(x=>x.textContent==="Edit a copy").click();return true');
+      assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document filename\']").value'),"Direct-note-copy.txt");
+      assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document text\']").value'),'Private direct note <script>inert</script> 🎬');
+      assert.equal(fixtureOwnerDocs.size,1,'opening an editable copy cannot write or share');
+      await evaluate('const t=document.querySelector("[aria-label=\'New private document text\']");t.value+="\\nRevision";t.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector(".rw-owner-create form").requestSubmit();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll("[data-owner-document]").length===2'),'private edited copy saved distinct from original');
+      const revised=[...fixtureOwnerDocs.values()].find(x=>x.id!==note.id);
+      assert.equal(revised.original.toString("utf8"),'Private direct note <script>inert</script> 🎬\nRevision');assert.equal(fixtureOwnerDocs.get(note.id).original.toString("utf8"),'Private direct note <script>inert</script> 🎬');
+      await evaluate('const b=document.querySelector("[data-owner-document=\''+revised.id+'\'] [data-remove-document]");b.click();b.click();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll("[data-owner-document]").length===1'),'cleanup only revised copy');
       await evaluate('[...document.querySelectorAll(".rw-owner-documents button")].find(x=>x.textContent==="Close document preview").click();return true');
       await evaluate('document.querySelector("[data-owner-document] [data-remove-document]").click();document.querySelector("[data-owner-document] [data-remove-document]").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'cleanup exact fixture document');
