@@ -8,6 +8,18 @@ async function read(path,signal){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
  if(!r.ok)throw Error('private read unavailable');return r.json();
 }
+// Both existing owner files and workforce artifacts are exact original
+// text, never HTML. Each caller fixes its own authenticated route and cap.
+async function readExactText(path,digest,signal,maxBytes){
+ const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
+ if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||!r.headers.get('Content-Type')?.startsWith('text/plain'))throw Error('original unavailable');
+ const reader=r.body?.getReader(),chunks=[];if(!reader)throw Error('original missing');
+ let size=0;try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>maxBytes)throw Error('original too large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
+ const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+ const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+ if(actual!==digest)throw Error('original digest mismatch');
+ return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
 function start(){
  if(location.hostname!==PRIVATE||!['/','/index.html'].includes(location.pathname)||classic())return;
  const previous=document.getElementById('hud'),chat=document.getElementById('rvc-fab'),native=window.ROVOR_NATIVE;
@@ -63,16 +75,13 @@ function start(){
     if(r.status===401||r.status===403)throw Error('owner_access_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'document_change_unconfirmed');return value;
    },
-   readArtifact:async(path,digest,signal)=>{
+   readOwnerDocument:(path,digest,signal)=>{
+    if(!/^\/api\/hud\/owner\/document\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid document reference');
+    return readExactText(path,digest,signal,16384);
+   },
+   readArtifact:(path,digest,signal)=>{
     if(!/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid file reference');
-    const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
-    if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||!r.headers.get('Content-Type')?.startsWith('text/plain'))throw Error('original unavailable');
-    const reader=r.body?.getReader(),chunks=[];if(!reader)throw Error('original missing');
-    let size=0;try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>120000)throw Error('original too large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
-    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
-    if(actual!==digest)throw Error('original digest mismatch');
-    return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    return readExactText(path,digest,signal,120000);
    },
    readProjects:(params,signal)=>read('/api/hud/projects'+(params.size?'?'+params.toString():''),signal),
    saveProject:async(data,signal)=>{
@@ -150,7 +159,7 @@ function start(){
    },
    getEngineering:()=>native.state,
    refreshEngineering:()=>native.refresh(),
-   mountChat:(slot,route)=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot,route)===true,
+   mountChat:(slot,route,prepareText)=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot,route,prepareText)===true,
    unmountChat:()=>window.ROVOR_HUD_CHAT?.unmountWorkspace?.(),
    openAsk:()=>{if(panel?.dataset.open==='true')return;lastAsk=document.activeElement;chat.click();},
    openNative:view=>native.open(view,document.activeElement)

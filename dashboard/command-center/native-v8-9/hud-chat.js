@@ -870,6 +870,16 @@
             catch{copy.textContent='Copy unavailable';}
           };
           n.append(copy);
+          if(reviewHost&&workspaceDraft&&typeof meta.content==='string'){
+            const saveText=el('button',{className:'rvc-copy rvc-save-text',type:'button',textContent:'Save to Files'});
+            saveText.setAttribute('aria-label','Save this response as private text');
+            saveText.onclick=()=>{
+              if(busy||typeof workspaceDraft!=='function')return;
+              const accepted=workspaceDraft(meta.content);
+              if(!accepted){saveText.textContent='Open Files to save your pending text';saveText.title='The existing private text editor is occupied, or this response exceeds the 16 KiB document limit.';}
+            };
+            n.append(saveText);
+          }
         }
       }
       log.append(n);log.scrollTop=log.scrollHeight;return inner;
@@ -992,7 +1002,7 @@
         reviewLink.dataset.pending='false';
       }
     }
-    let priorOverflow=null,autoRefresh=null,workspaceHost=null;
+    let priorOverflow=null,autoRefresh=null,workspaceHost=null,workspaceDraft=null;
     const toggle=open=>{
       if(panel.dataset.open===String(open))return;
       panel.dataset.open=String(open);
@@ -1829,19 +1839,20 @@
     };
     // Only the private workspace host invokes these hooks. Reparent the same
     // controller and DOM; no duplicate conversation, model or queue.
-    window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null)=>{
+    window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null,preparePrivateText=null)=>{
       if(!slot?.isConnected||slot.ownerDocument!==document)return false;
       if(reviewHost&&!busy&&typeof route==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(route))workspaceRouteIntent=route;
-      if(workspaceHost===slot)return true;
+      workspaceDraft=typeof preparePrivateText==='function'?preparePrivateText:null;
+      if(workspaceHost===slot){if(!busy)redraw(true);return true;}
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
       close.hidden=true;advanced.hidden=false;
       advanced.append(teamRow,repoRow,workforceDetails,ideaInbox);
-      toggle(true);return true;
+      toggle(true);if(!busy)redraw(true);return true;
     };
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
-      workspaceRouteIntent=null;toggle(false);workspaceHost=null;delete panel.dataset.workspace;close.hidden=false;
+      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
       footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);

@@ -524,3 +524,11 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-role-name small,.rw .rw-role-evidence{color:#a7b9c8;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
 @media(max-width:1000px){.rw .rw-role-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:390px){.rw .rw-role-button{padding:9px}.rw .rw-role-avatar{width:27px;height:27px}.rw .rw-role-name{gap:6px}}
+/* The owner can author a small private document directly on a phone. */
+.rw .rw-owner-create{border:1px solid #30485c;border-radius:12px;padding:0 12px;margin:10px 0;background:#102131}
+.rw .rw-owner-create>summary{min-height:46px;display:flex;align-items:center;cursor:pointer;color:#caeaff;font-weight:650}
+.rw .rw-owner-create>summary::before{content:"+";margin-right:10px;font-size:18px}
+.rw .rw-owner-create[open]>summary::before{content:"−"}
+.rw .rw-owner-create .rw-project-form{padding:0 0 12px;min-width:0;border:0;background:transparent}
+.rw .rw-owner-create textarea{width:100%;min-height:140px;resize:vertical;font-size:16px;line-height:1.5}
+.rw .rw-owner-documents .rw-file-actions{flex-wrap:wrap}
