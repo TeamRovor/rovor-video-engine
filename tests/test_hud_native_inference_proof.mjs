@@ -224,5 +224,9 @@ test('protected header artifact projection exposes only exact public-safe declar
  assert.deepEqual(simple,{state:'exact_public_header_declaration',format:'fenced_json',variant:'bounded_before_after',source_commit:source,blob_sha:null,before,after});
  const nested=scopedHeaderPatchProjection(JSON.stringify({change:{before,after,path}}),source);
  assert.equal(nested.state,'exact_public_header_declaration');
+ const unique=scopedHeaderPatchProjection(JSON.stringify({previous_padding:before,proposed_padding:after}),source);
+ assert.equal(unique.state,'exact_public_header_declaration');assert.equal(unique.variant,'bounded_unique_literals');
+ const conflict=scopedHeaderPatchProjection(JSON.stringify({previous_padding:before,proposed_padding:after,alternate:after.replace('max(16px,','calc(16px + ').replace('max(16px,','calc(16px + ')}),source);
+ assert.notEqual(conflict.state,'exact_public_header_declaration');
  for(const malformed of [{before,after,path:'.github/workflows/private.yml'},{before,after,base_commit:'f'.repeat(40)},{before,after,change:{before,after}}])assert.equal(scopedHeaderPatchProjection(JSON.stringify(malformed),source).state,'schema_or_source_mismatch');
 });

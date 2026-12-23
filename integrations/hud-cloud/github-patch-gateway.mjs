@@ -622,8 +622,26 @@ export function extractApprovedHeaderOutput(raw,sourceCommit,expectedBlob=null){
   for(const node of candidates)for(const [a,b] of [['before','after'],['old','new'],['original','replacement']]){
    if(typeof node[a]==='string'&&typeof node[b]==='string')pairs.push({node,before:node[a],after:node[b]});
   }
-  if(pairs.length!==1)return {state:'schema_or_source_mismatch',format};
-  const {node,before,after}=pairs[0],metadata=node===parsed?[parsed]:[parsed,node];
+  if(pairs.length>1)return {state:'schema_or_source_mismatch',format};
+  let matched=pairs[0],metadata=matched?(matched.node===parsed?[parsed]:[parsed,matched.node]):[parsed];
+  if(!matched){
+   // Some bounded models use arbitrary JSON field names for the two
+   // declarations. Only recover a unique pair of literal fully safe
+   // declarations, never extract substrings, execute text or print keys.
+   variant='bounded_unique_literals';
+   const leaves=new Set(),objects=[];let nodes=0,tooWide=false;
+   function visit(value,depth=0){
+    if(++nodes>100||depth>6){tooWide=true;return;}
+    if(typeof value==='string'){if(value.length<=4000)leaves.add(value);return;}
+    if(object(value)){objects.push(value);for(const child of Object.values(value))visit(child,depth+1);}
+    else if(Array.isArray(value))for(const child of value)visit(child,depth+1);
+   }
+   visit(parsed);if(tooWide)return {state:'schema_or_source_mismatch',format};
+   const before=[...leaves].filter(x=>x.trim()===HEADER_PAD),after=[...leaves].filter(x=>approvedHeaderSafeArea({path:MOBILE,before:HEADER_PAD,after:x}));
+   if(before.length!==1||after.length!==1)return {state:'schema_or_source_mismatch',format};
+   matched={before:before[0],after:after[0]};metadata=objects;
+  }
+  const {before,after}=matched;
   let blob=null;
   for(const item of metadata){
    for(const key of ['base_commit','baseCommit','source_commit','sourceCommit'])
