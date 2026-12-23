@@ -474,7 +474,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  }
  async function runOnce(){
   if(busy)return {state:'busy'};
-  if(clock()<heldUntil)return {state:'reconciling_previous_claim'};
+  const holding=clock()<heldUntil;
+  // The legacy bridge has no scoped policy heartbeat. Keep its original hold.
+  if(holding&&!config.bootstrap)return {state:'reconciling_previous_claim'};
   busy=true;
   try{
    // Bootstrap mode is employee-only. While STOP is closed, stay available on
@@ -503,6 +505,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     }
     if(stopIdle!==false)safeLog('worker_dispatch_enabled');
     stopIdle=false;
+    // A lost claim/authorization/result may still be executing elsewhere.
+    // Keep the registered worker's policy contact and STOP current during the
+    // full hold, but absolutely no binding, catalog, claim or inference.
+    if(holding){routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;return {state:'reconciling_previous_claim'};}
     chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;
     if(policy.bind_groq===true&&clock()>=nextGroqBind)await bindGroq();
     if(policy.bind_gemini===true&&clock()>=nextGeminiBind)await bindGemini();

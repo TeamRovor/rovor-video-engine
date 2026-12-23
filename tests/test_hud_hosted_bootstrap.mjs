@@ -359,3 +359,31 @@ test('protected Groq connection binds once while idle and survives OpenRouter ex
  assert.equal((await prepareBootstrap(env,{...candidate,connection_id:'groqB'},now,catalog)).status,409);
  env.GROQ_HUD_API_KEY=key+'1';assert.deepEqual((await policyResponse(env,now)).body.routes,[]);
 });
+
+test('a lost claim response holds all dispatch but keeps authenticated policy contact and observes STOP',async()=>{
+ const f=setup(),cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ let now=NOW,open=true,policyAvailable=true,heldHints=false;const calls=[];
+ const worker=createWorker(cfg,{clock:()=>now,sampleRuntime:()=>null,send:async(url,opt)=>{
+  assert(url.includes('/api/hud/hosted-worker/'),'no gateway or model request during reconciliation');
+  const op=url.split('/').at(-1);calls.push(op);
+  if(op==='claim'){assert.deepEqual(JSON.parse(opt.body),{proofs:[]});return new Response('{}',{status:503});}
+  assert.equal(op,'policy');
+  if(!policyAvailable)return new Response('{}',{status:503});
+  return Response.json({enabled:open,stop_open:open,work_demand:'reconcile',chat_demand:heldHints,bind_groq:heldHints,bind_gemini:heldHints,
+   contact_recorded:await recordHostedContact(f.DB,now),runtime_recorded:false});
+ }});
+ assert.equal((await worker.runOnce()).state,'employee_claim_unconfirmed');
+ heldHints=true;now+=61000;
+ assert.equal((await worker.runOnce()).state,'reconciling_previous_claim');
+ assert.equal((await hostedPresence(f.DB,now)).last_contact_at,now);
+ now+=10000;policyAvailable=false;
+ assert.equal((await worker.runOnce()).state,'policy_unavailable');
+ now+=10000;policyAvailable=true;open=false;
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
+ now+=10000;open=true;
+ assert.equal((await worker.runOnce()).state,'reconciling_previous_claim','reopening STOP cannot clear the hold');
+ assert.deepEqual(calls,['policy','claim','policy','policy','policy','policy']);
+ now+=31000;heldHints=false;
+ assert.equal((await worker.runOnce()).state,'employee_claim_unconfirmed','after the full hold, only ordinary reconciliation can resume');
+ assert.deepEqual(calls,['policy','claim','policy','policy','policy','policy','policy','claim']);
+});
