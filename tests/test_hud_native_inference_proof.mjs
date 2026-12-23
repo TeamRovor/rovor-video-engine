@@ -213,6 +213,11 @@ test('protected header artifact projection exposes only exact public-safe declar
  const wrong=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,after:'padding:0!important;'}}),source);
  assert.deepEqual(wrong,{state:'not_exact_safe_declaration',format:'json'});
  const full=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,before:'#screen .drawer header{\n'+before+'\n}',after:'#screen .drawer header{\n'+after+'\n}'}}),source);
- assert.deepEqual(full,{state:'complete_rule_not_declaration',format:'json'});
+ assert.equal(full.state,'exact_public_header_declaration');assert.equal(full.before,before);assert.equal(full.after,after);
+ assert.match(full.before_rule_sha256,/^[a-f0-9]{64}$/);
+ const multi=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,before:'#screen .drawer header{\n'+before+'\ncolor:red;\n}',after:'#screen .drawer header{\n'+after+'\ncolor:blue;\n}'}}),source);
+ assert.deepEqual(multi,{state:'complete_rule_not_safe',format:'json'});
+ const escaped=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,before:'#screen .drawer header{\\n'+before+'\\n}',after:'#screen .drawer header{\\n'+after+'\\n}'}}),source);
+ assert.equal(escaped.state,'exact_public_header_declaration');assert.equal(escaped.before_rule_sha256,full.before_rule_sha256);
  assert.equal(scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,path:'.github/workflows/private.yml'}}),source).state,'schema_or_source_mismatch');
 });

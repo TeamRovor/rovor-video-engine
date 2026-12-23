@@ -580,6 +580,27 @@ export function approvedHeaderSafeArea(c){
  return samePair(max).test(c.after.trim())||samePair(calc).test(c.after.trim());
 }
 
+// Read-only projection for independent review of public CSS. A model that
+// supplies the whole exact rule instead of the requested declaration may
+// still have proposed a valid one-property change. Never broaden the
+// automated draft acceptance here; the verifier separately hashes its full
+// before rule for comparison with the pinned public source.
+export function projectApprovedHeaderDeclaration(c){
+ if(approvedHeaderSafeArea(c))return {before:c.before.trim(),after:c.after.trim(),beforeRule:null};
+ if(c?.path!==MOBILE||typeof c.before!=='string'||typeof c.after!=='string')return null;
+ let {before,after}=c;
+ if([before,after].every(x=>x.includes('\\n')&&!x.includes('\n')&&!x.replaceAll('\\n','').includes('\\'))){
+  before=before.replaceAll('\\n','\n');after=after.replaceAll('\\n','\n');
+ }
+ if(!headerIssue(before))return null;
+ const old=before.split('\n'),next=after.split('\n');
+ if(old.length!==next.length)return null;
+ const changed=old.flatMap((line,i)=>line===next[i]?[]:[i]);
+ if(changed.length!==1)return null;
+ const i=changed[0],entry={path:c.path,before:old[i],after:next[i]};
+ return approvedHeaderSafeArea(entry)?{before:entry.before.trim(),after:entry.after.trim(),beforeRule:before}:null;
+}
+
 async function acceptedCuratedCss(env,job){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
  const proposal=parsePatch(job.output,job.source_commit,env),c=proposal.change;
