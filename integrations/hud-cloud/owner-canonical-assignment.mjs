@@ -30,15 +30,34 @@ async function pinnedQueue(env,request,send,previewOnly=false){
  const docs=await (previewOnly?readCanonicalPreviewSource(commit,send):fetchCanonicalQueue(commit,send));
  return {...docs,commit};
 }
-async function capacity(env,now){
- if(!await bootstrapMode(env.DB))return 0;
- const before=await workforceStatus(env.DB,now,true),s=before.body,a=s.admission;
- if(!(before.status===200&&s.enabled===true&&s.recurring_execution_authorized===true&&
-  s.standing_plan?.active===true&&s.hosted_presence?.contact_fresh===true&&
-  s.start_readiness?.queue_clear===true&&s.start_readiness?.attempt_slot_available===true&&s.start_readiness?.review_slot_available===true&&
-  [a?.pending_reviews,a?.pending_review_limit,a?.rolling_day_attempts,a?.rolling_day_limit].every(Number.isSafeInteger)))return 0;
- return Math.max(0,Math.min(3,a.pending_review_limit-a.pending_reviews,a.rolling_day_limit-a.rolling_day_attempts));
+// Fresh D1 readiness evidence only. This is NOT inference eligibility.
+export function projectAssignmentReadiness(s,now){
+ const denied=(blocker,retry_at=null)=>({capacity:0,blocker,retry_at});
+ if(!s||typeof s!=='object'||typeof s.enabled!=='boolean')return denied('unavailable');
+ if(s.enabled===false)return denied('stopped');
+ if(s.recurring_execution_authorized===false)return denied('authorization_required');
+ if(s.standing_plan?.active===false)return denied('plan_inactive');
+ if(s.hosted_presence?.contact_fresh===false)return denied('worker_contact_stale');
+ const a=s.admission,r=s.start_readiness;
+ if(s.recurring_execution_authorized!==true||s.standing_plan?.active!==true||s.hosted_presence?.contact_fresh!==true||
+   ![r?.queue_clear,r?.attempt_slot_available,r?.review_slot_available].every(x=>typeof x==='boolean')||
+   ![a?.pending_reviews,a?.pending_review_limit,a?.rolling_day_attempts,a?.rolling_day_limit].every(x=>Number.isSafeInteger(x)&&x>=0))
+  return denied('unavailable');
+ if(!r.queue_clear)return denied('queue_busy');
+ if(!r.review_slot_available||a.pending_reviews>=a.pending_review_limit)return denied('review_limit');
+ if(!r.attempt_slot_available||a.rolling_day_attempts>=a.rolling_day_limit){
+  const at=a.earliest_rolling_slot_at;
+  return denied('attempt_limit',Number.isSafeInteger(at)&&at>now?at:null);
+ }
+ const capacity=Math.max(0,Math.min(3,a.pending_review_limit-a.pending_reviews,a.rolling_day_limit-a.rolling_day_attempts));
+ return capacity>0?{capacity,blocker:null,retry_at:null}:denied('unavailable');
 }
+async function assignmentReadiness(env,now){
+ if(!await bootstrapMode(env.DB))return {capacity:0,blocker:'hosted_unavailable',retry_at:null};
+ const before=await workforceStatus(env.DB,now,true);
+ return projectAssignmentReadiness(before.status===200?before.body:null,now);
+}
+async function capacity(env,now){return (await assignmentReadiness(env,now)).capacity;}
 const readiness=async(env,now)=>(await capacity(env,now))>0;
 async function preview(job,revision){
  return {task_id:job.task_id,revision,title:job.title,employee:job.employee,kind:job.kind,prompt:job.prompt,
@@ -68,9 +87,9 @@ export async function listOwnerCanonicalAssignments(env,request,now,send=fetch,e
    const existing=new Set(results.map(r=>r.id));
    for(const {job,revision} of planned){if(existing.has(job.id))continue;candidates.push(await preview(job,revision));if(candidates.length>=8)break;}
   }
-  const available=await capacity(env,now+Math.max(0,Date.now()-started));
-  return ret(200,{source:'pinned_public_owner_assignments',source_commit:commit,ready:available>0,batch_limit:available,
-   candidates,model_call_started:false,mac_required:false,...(employee!==null?{employee_filter:employee}:{})});
+  const state=await assignmentReadiness(env,now+Math.max(0,Date.now()-started));
+  return ret(200,{source:'pinned_public_owner_assignments',source_commit:commit,ready:state.capacity>0,batch_limit:state.capacity,
+   blocker:state.blocker,retry_at:state.retry_at,candidates,model_call_started:false,mac_required:false,...(employee!==null?{employee_filter:employee}:{})});
  }catch{return ret(503,{error:'canonical_assignment_readback_unavailable'});}
 }
 export async function queueOwnerCanonicalBatch(env,request,body,now,send=fetch){

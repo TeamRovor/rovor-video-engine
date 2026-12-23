@@ -1,3 +1,4 @@
+import {assignmentReadinessMessage} from '../native-v8-9/assignment-readiness.mjs';
 import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
@@ -206,6 +207,12 @@ test('native assignment chooser validates exact reviewed public packets without 
  assert.equal(await canonicalAssignmentEvidence({...data,model_call_started:true},hash),null);
  assert.equal((await canonicalAssignmentEvidence({...data,batch_limit:3},hash)).batchLimit,3);
  assert.equal(await canonicalAssignmentEvidence({...data,batch_limit:4},hash),null);
+ const blocked=await canonicalAssignmentEvidence({...data,ready:false,batch_limit:0,blocker:'queue_busy',retry_at:null},hash);
+ assert.equal(blocked.blocker,'queue_busy');assert.match(assignmentReadinessMessage(blocked),/finish or be resolved/);
+ assert.equal(await canonicalAssignmentEvidence({...data,ready:false,batch_limit:0,blocker:'unknown',retry_at:null},hash),null);
+ assert.equal(await canonicalAssignmentEvidence({...data,blocker:'stopped',retry_at:null},hash),null);
+ assert.equal(await canonicalAssignmentEvidence({...data,ready:false,batch_limit:0,blocker:'queue_busy',retry_at:123},hash),null);
+
 });
 
 test('native workforce controls require matching saved and independent D1 state',()=>{

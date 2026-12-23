@@ -8,6 +8,7 @@ import {mountLocalMediaTools} from './studio-image.mjs';
 import {mountProjectDocumentLinks} from './project-documents.mjs';
 import {mountProjectMilestones,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions} from './project-revisions.mjs';
+import {canonicalAssignmentEvidence,assignmentReadinessMessage} from './assignment-readiness.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export function workforceEvidence(doc,now=Date.now()){
@@ -537,23 +538,7 @@ export function workspaceSearch(data,query,now=Date.now()){
 // The native task picker consumes exactly the same reviewed public packets
 // as the existing owner assignment desk. No free-form private prompt and
 // no inference when opening/previewing the picker.
-export async function canonicalAssignmentEvidence(data,digest){
- if(data?.source!=='pinned_public_owner_assignments'||data.mac_required!==false||data.model_call_started!==false||
-  !/^[a-f0-9]{40}$/.test(data.source_commit||'')||typeof data.ready!=='boolean'||!Array.isArray(data.candidates)||data.candidates.length>8)return null;
- const seen=new Set(),items=[];
- for(const x of data.candidates){
-  if(!x||typeof x.title!=='string'||!x.title.trim()||x.title.length>200||
-   typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||typeof x.kind!=='string'||!x.kind||x.kind.length>60||
-   typeof x.prompt!=='string'||!x.prompt.trim()||x.prompt.length>4000||x.source_commit!==data.source_commit||
-   !/^[a-z0-9][a-z0-9-]{0,149}$/.test(x.task_id||'')||!/^v(?:[2-9]|[1-9][0-9]+)$/.test(x.revision||'')||
-   !/^gc-[a-f0-9]{48}$/.test(x.job_id||'')||seen.has(x.job_id)||!/^[a-f0-9]{64}$/.test(x.packet_sha256||'')||
-   await digest(JSON.stringify([x.job_id,x.task_id,x.employee,x.kind,x.title,x.prompt,x.source_commit]))!==x.packet_sha256)return null;
-  seen.add(x.job_id);items.push({job_id:x.job_id,task_id:x.task_id,employee:x.employee,kind:x.kind,title:x.title,prompt:x.prompt,source_commit:x.source_commit,revision:x.revision,packet_sha256:x.packet_sha256});
- }
- const batchLimit=Object.hasOwn(data,'batch_limit')?data.batch_limit:data.ready?1:0;
- if(!Number.isSafeInteger(batchLimit)||batchLimit<0||batchLimit>3||data.ready!==(batchLimit>0))return null;
- return {ready:data.ready,sourceCommit:data.source_commit,items,batchLimit};
-}
+export {canonicalAssignmentEvidence};
 
 // A lost queue acknowledgement is not permission to send the request again.
 // Only a fresh durable ledger with the exact immutable assignment identity can
@@ -2202,7 +2187,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     b.append(make(doc,'small','',item.employee+' · '+item.kind),make(doc,'strong','',item.title));assignList.append(b);
    }
    assignStatus.textContent=!eligibleItems.length?(assignRole?'No reviewed public assignments are currently available for '+assignRole+'.':'No new reviewed canonical tasks are available.'):
-    checked.ready?(checked.batchLimit>=2?'Choose a task, or review up to '+checked.batchLimit+' tasks for a single approved batch.':'Choose an assignment to see its exact instructions.'):'You can inspect these tasks; dispatch capacity or STOP currently prevents queueing.';
+    checked.ready?(checked.batchLimit>=2?'Choose a task, or review up to '+checked.batchLimit+' tasks for a single approved batch.':'Choose an assignment to see its exact instructions.'):assignmentReadinessMessage(checked);
   }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
  }
