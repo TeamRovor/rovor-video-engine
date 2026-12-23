@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T00:56:36Z",
-      "next_update": "Reconcile hosted mobile repair after rate-limit backoff. Preserve STOP and avoid duplicate assignments.",
-      "next_action": "Prioritize independently verified $0 commercial routes (OpenRouter, Gemini, Groq, Cloudflare) and genuine hosted employee output/private chat. Actual private Spotlight, Projects, Files, concept images and Web Studio live. Continue one canonical queue with project-to-assignment linkage, explicit safe source scope, practical Google/media/tools and project knowledge. Original nine provider catalog is not nine free production routes.",
+      "updated_at": "2026-12-23T01:39:27Z",
+      "next_update": "Independent verified free provider admission remains blocked; do not replay either exhausted standing CSS assignment.",
+      "next_action": "Establish current account-bound $0 commercial route and actual hosted employee receipt/private chat. OpenRouter rejected new scoped job three times. Cloudflare read-only account entitlement confirmation pending; Gemini/Groq catalog access is not billing or inference proof. Projects now link existing job IDs and current state; advance safe independent tool and knowledge workflows while retaining one queue and exact evidence.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -7227,6 +7227,29 @@
             "cohere_limits": "https://docs.cohere.com/docs/rate-limits"
           },
           "finding": "Current HF Free Users no monthly inference credits; Mistral Free mode no API usage; SambaCloud models preview/evaluation only; Cohere trial not permitted production/commercial, special Command A+ hosted free quota does not establish production authorization and production via Model Vault/contact sales. NVIDIA trial-only remains blocked. Do not label all nine existing keys as free commercial production. Prior four candidates remain OpenRouter exact free endpoint, Groq Free plan, Google Gemini free-tier account, Cloudflare Workers Free account; each requires current actual policy/account binding and exact model receipts. No account access, payment, contact or inference on this public-source research."
+        },
+        "next_scoped_job_20261223_0131": {
+          "pr": 571,
+          "merge": "50efcdb7033a7edf32aef67349b2e00d7e612fd8",
+          "protected_run": 51214707443,
+          "deploy_job": 158190213875,
+          "observed_at": "2026-12-23T01:31:46Z",
+          "proof": "New distinct public mobile CSS readability objective detected and dispatched through the existing standing scope. Railway recorded three actual OpenRouter 429s at the permitted retry cadence; all retry slots exhausted. No hosted model receipt/output/employee PR. Do not replay or create duplicate objectives. No additional inference route admitted."
+        },
+        "spotlight_keyboard_fix_20261223_0113": {
+          "pr": 572,
+          "merge": "9f8929a23e4baad5b34a4f70525a4865193b70bd",
+          "protected_run": 51215768439,
+          "deploy_job": 158193731829,
+          "proof": "Exact protected deployment passed. Native Cmd/Ctrl-K no longer opens classic overlay behind Spotlight. No model call, control or credentials changed."
+        },
+        "project_assignment_links_20261223_0139": {
+          "pr": 573,
+          "merge": "cf8ff1ea3b913ba34b70810a82794fafe46fcb61",
+          "protected_run": 51220126106,
+          "deploy_job": 158208318994,
+          "observed_at": "2026-12-23T01:39:27Z",
+          "proof": "Seven exact PR runs and protected deployment passed; authenticated native workspace/assets and private project index verified, anonymous/reader assignment-link mutation denied. Owner-only same-origin links to existing immutable D1 job IDs, current job state refresh, exact review and original file navigation, reversible unlink without any job change. Local 174 tests, protected Chromium phone/tablet/desktop link/unlink fixtures. No real owner project exists yet; no fake production record created. No dispatch, provider call or new permissions. New scoped job remains failed and zero matched native receipts."
         }
       }
     }
