@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {createHash} from 'node:crypto';
-import {extractApprovedHeaderOutput} from './github-patch-gateway.mjs';
+import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea} from './github-patch-gateway.mjs';
 import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 // A fixed, public-safe projection for the one pre-authorized CSS objective.
@@ -19,7 +19,15 @@ export function scopedHeaderPatchProjection(raw,sourceCommit){
  return {state:found.state,format:found.format,variant:found.variant,source_commit:sourceCommit,blob_sha:found.blob_sha,before:decl.before,after:decl.after,
   ...(decl.beforeRule===null?{}:{before_rule_sha256:createHash('sha256').update(decl.beforeRule).digest('hex')})};
 }
-async function inspectScopedHeaderArtifact(job,request){
+// Narrow projection of the next real public CSS objective. Do not return
+// noncanonical model prose, names, summaries, prompts or arbitrary fields.
+export function scopedDrawerPatchProjection(raw,sourceCommit){
+ const path='dashboard/command-center/native-v8-9/hud-mobile.css';
+ let c;try{c=parsePatch(raw,sourceCommit,{ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([path])}).change;}catch{return {state:'schema_or_source_mismatch'};}
+ if(!approvedDrawerSafeArea(c))return {state:'not_exact_safe_declaration'};
+ return {state:'exact_public_drawer_declaration',source_commit:sourceCommit,blob_sha:c.blob_sha,before:c.before.trim(),after:c.after.trim()};
+}
+async function inspectScopedArtifact(job,request,projection){
  try{
   const resource='/api/hud/workforce/artifact/'+job.id+'/'+job.output_sha256;
   const file=await request(resource,true);
@@ -33,7 +41,7 @@ async function inspectScopedHeaderArtifact(job,request){
   const bytes=Buffer.concat(chunks.map(c=>Buffer.from(c)));
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   if(!len||hash!==job.output_sha256)return {state:'artifact_digest_mismatch'};
-  return scopedHeaderPatchProjection(new TextDecoder('utf-8',{fatal:true}).decode(bytes),job.source_commit);
+  return projection(new TextDecoder('utf-8',{fatal:true}).decode(bytes),job.source_commit);
  }catch{return {state:'artifact_unavailable'};}
 }
 
@@ -292,15 +300,21 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const headerJob=data.items.find(x=>x.title==='Make mobile panel close control notch-safe'&&x.employee==='Mike');
  const headerState=headerJob&&['queued','running','needs_review','failed','uncertain'].includes(headerJob.state)?headerJob.state:null;
  const headerReceipt=timeline&&headerJob?verifiedHostedWorkforceReceipt(headerJob,admission.observed_at):null;
- const headerPatch=verifyArtifact&&headerReceipt?await inspectScopedHeaderArtifact(headerJob,request):null;
+ const headerPatch=verifyArtifact&&headerReceipt?await inspectScopedArtifact(headerJob,request,scopedHeaderPatchProjection):null;
  const headerIndependentlyRepaired=!!headerReceipt&&headerJob?.superseded_reason==='independent_header_repair'&&
   /^[a-f0-9]{40}$/.test(headerJob.superseded_commit||'')&&Number.isSafeInteger(headerJob.superseded_at)&&
   headerJob.superseded_at>=headerJob.finished_at&&headerJob.superseded_at<=admission.observed_at;
+ const drawerJob=data.items.find(x=>x.title==='Keep mobile detail panel content inside phone cutouts'&&x.employee==='Mike');
+ const drawerState=drawerJob&&['queued','running','needs_review','failed','uncertain'].includes(drawerJob.state)?drawerJob.state:null;
+ const drawerReceipt=timeline&&drawerJob?verifiedHostedWorkforceReceipt(drawerJob,admission.observed_at):null;
+ const drawerPatch=verifyArtifact&&drawerReceipt?await inspectScopedArtifact(drawerJob,request,scopedDrawerPatchProjection):null;
+ const drawerWalter=drawerJob&&['walter_accepted','walter_escalated'].includes(drawerJob.walter_verdict)?drawerJob.walter_verdict:null;
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
   writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
   scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,scoped_mobile_header_independently_repaired:headerIndependentlyRepaired,
+  scoped_mobile_drawer_task_state:drawerState,scoped_mobile_drawer_receipt_verified:drawerReceipt,scoped_mobile_drawer_public_patch:drawerPatch,scoped_mobile_drawer_walter_verdict:drawerWalter,
   model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,

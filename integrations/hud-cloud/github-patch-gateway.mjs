@@ -597,7 +597,7 @@ function drawerIssue(snippet){
  const lines=snippet.split('\n').map(x=>x.trim());
  return lines[0]==='#screen .drawer-inner{'&&lines.at(-1)==='}'&&lines.filter(x=>x===DRAWER_PAD).length===1;
 }
-function approvedDrawerSafeArea(c){
+export function approvedDrawerSafeArea(c){
  if(c.path!==MOBILE||c.before.trim()!==DRAWER_PAD)return false;
  return /^padding:\s*16px\s+max\(14px,\s*env\(safe-area-inset-right,\s*0px\)\)\s+max\(32px,\s*env\(safe-area-inset-bottom,\s*0px\)\)\s+max\(14px,\s*env\(safe-area-inset-left,\s*0px\)\)\s*!important;$/.test(c.after.trim());
 }

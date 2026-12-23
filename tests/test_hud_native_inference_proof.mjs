@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyWorkforce,scopedHeaderPatchProjection} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
+import {verifyWorkforce,scopedHeaderPatchProjection,scopedDrawerPatchProjection} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
 
 const now=1796461800000,model='gemini-3.5-flash-lite',token='r'.repeat(48);
 const job={id:'gc-native-test',state:'needs_review',human_review:'not_recorded',
@@ -229,4 +229,15 @@ test('protected header artifact projection exposes only exact public-safe declar
  const conflict=scopedHeaderPatchProjection(JSON.stringify({previous_padding:before,proposed_padding:after,alternate:after.replace('max(16px,','calc(16px + ').replace('max(16px,','calc(16px + ')}),source);
  assert.notEqual(conflict.state,'exact_public_header_declaration');
  for(const malformed of [{before,after,path:'.github/workflows/private.yml'},{before,after,base_commit:'f'.repeat(40)},{before,after,change:{before,after}}])assert.equal(scopedHeaderPatchProjection(JSON.stringify(malformed),source).state,'schema_or_source_mismatch');
+});
+
+test('actual drawer artifact projection exposes only the exact approved public declaration',()=>{
+ const source='a'.repeat(40),path='dashboard/command-center/native-v8-9/hud-mobile.css';
+ const before='padding:16px 14px 32px!important;',after='padding:16px max(14px, env(safe-area-inset-right, 0px)) max(32px, env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px))!important;';
+ const proposal={version:1,base_commit:source,title:'PRIVATE MODEL TITLE',summary:'PRIVATE MODEL SUMMARY',change:{path,blob_sha:'b'.repeat(40),before,after}};
+ const result=scopedDrawerPatchProjection('```json\n'+JSON.stringify(proposal)+'\n```',source);
+ assert.deepEqual(result,{state:'exact_public_drawer_declaration',source_commit:source,blob_sha:'b'.repeat(40),before,after});
+ assert(!JSON.stringify(result).includes('PRIVATE MODEL'));
+ assert.equal(scopedDrawerPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,after:'padding:0!important;'}}),source).state,'not_exact_safe_declaration');
+ assert.equal(scopedDrawerPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,path:'.github/workflows/x.yml'}}),source).state,'schema_or_source_mismatch');
 });
