@@ -270,7 +270,7 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs').get().state,'failed');
  assert.equal(f.sqlite.prepare('SELECT error_code FROM hud_cloud_workforce_jobs').get().error_code,'stopped_before_claim');
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},a)).status,409);
- const after=await (await req('GET',{Cookie:cookie},{},'?employee=Gus')).json();assert.equal(after.ready,false);
+ const after=await (await req('GET',{Cookie:cookie},{},'?employee=Gus')).json();assert.equal(after.ready,false);assert.equal(after.blocker,'stopped');
  assert.deepEqual(after.candidates.map(x=>x.task_id),['new-gus-check']);
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
@@ -382,4 +382,18 @@ test('public canonical preview caches only resolved matching commit for a bounde
  clock+=45000;fail=true;await assert.rejects(()=>readCanonicalPreviewSource(A,send,()=>clock),/source_unavailable/);
  fail=false;await readCanonicalPreviewSource(B,send,()=>clock);assert.equal(reads,6);
  await readCanonicalPreviewSource(A,send,()=>clock);assert.equal(reads,8,'different commit cannot reuse earlier source');
+});
+
+test('canonical assignment readiness identifies exact ledger blocker without inferring provider eligibility',async()=>{
+ const {projectAssignmentReadiness}=await import('../integrations/hud-cloud/owner-canonical-assignment.mjs');
+ const s={enabled:true,recurring_execution_authorized:true,standing_plan:{active:true},hosted_presence:{contact_fresh:true},start_readiness:{queue_clear:true,attempt_slot_available:true,review_slot_available:true},admission:{pending_reviews:0,pending_review_limit:3,rolling_day_attempts:0,rolling_day_limit:24}};
+ assert.deepEqual(projectAssignmentReadiness(s,NOW),{capacity:3,blocker:null,retry_at:null});
+ assert.equal(projectAssignmentReadiness({...s,enabled:false},NOW).blocker,'stopped');
+ assert.equal(projectAssignmentReadiness({...s,standing_plan:{active:false}},NOW).blocker,'plan_inactive');
+ assert.equal(projectAssignmentReadiness({...s,hosted_presence:{contact_fresh:false}},NOW).blocker,'worker_contact_stale');
+ assert.equal(projectAssignmentReadiness({...s,start_readiness:{...s.start_readiness,queue_clear:false}},NOW).blocker,'queue_busy');
+ assert.equal(projectAssignmentReadiness({...s,admission:{...s.admission,pending_reviews:3}},NOW).blocker,'review_limit');
+ const x=projectAssignmentReadiness({...s,admission:{...s.admission,rolling_day_attempts:24,earliest_rolling_slot_at:NOW+60000}},NOW);
+ assert.deepEqual(x,{capacity:0,blocker:'attempt_limit',retry_at:NOW+60000});
+ assert.equal(projectAssignmentReadiness({...s,hosted_presence:null},NOW).blocker,'unavailable');
 });
