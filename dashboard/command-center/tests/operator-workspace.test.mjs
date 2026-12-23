@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {canonicalAssignmentEvidence} from '../native-v8-9/operator-workspace.mjs';
+import {canonicalAssignmentEvidence,confirmedWorkforceControl} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -178,4 +178,15 @@ test('native assignment chooser validates exact reviewed public packets without 
  assert.equal(await canonicalAssignmentEvidence({...data,candidates:[{...item,prompt:'different prompt'}]},hash),null);
  assert.equal(await canonicalAssignmentEvidence({...data,candidates:[item,item]},hash),null);
  assert.equal(await canonicalAssignmentEvidence({...data,model_call_started:true},hash),null);
+});
+
+test('native workforce controls require matching saved and independent D1 state',()=>{
+ const expiry=now+86400000,stopped={...hosted,enabled:false,recurring_execution_authorized:false};
+ const started={...hosted,enabled:true,recurring_execution_authorized:true,standing_plan:{expires_at:expiry}};
+ const saved={enabled:true,recurring_authorized:true,expires_at:expiry};
+ assert.equal(confirmedWorkforceControl('start',saved,started,now),true);
+ assert.equal(confirmedWorkforceControl('stop',{enabled:false},stopped,now),true);
+ for(const mismatch of [{...started,enabled:false},{...started,standing_plan:{expires_at:expiry+1}},{...started,recurring_execution_authorized:false},{...started,admission:{...started.admission,observed_at:now-300001}}])assert.equal(confirmedWorkforceControl('start',saved,mismatch,now),false);
+ assert.equal(confirmedWorkforceControl('stop',{enabled:false},started,now),false);
+ assert.equal(confirmedWorkforceControl('start',{...saved,expires_at:now},started,now),false);
 });
