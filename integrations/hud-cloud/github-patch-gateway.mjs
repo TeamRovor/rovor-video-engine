@@ -571,7 +571,7 @@ function headerIssue(snippet){
  const lines=snippet.split('\n').map(x=>x.trim());
  return lines[0]==='#screen .drawer header{'&&lines.at(-1)==='}'&&lines.filter(x=>x===HEADER_PAD).length===1;
 }
-function approvedHeaderSafeArea(c){
+export function approvedHeaderSafeArea(c){
  if(c.path!==MOBILE||c.before.trim()!==HEADER_PAD)return false;
  const top='calc\\(10px\\s+\\+\\s+env\\(safe-area-inset-top,\\s*0px\\)\\)';
  const max=side=>'max\\(16px,\\s*env\\(safe-area-inset-'+side+',\\s*0px\\)\\)';

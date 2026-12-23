@@ -4,8 +4,45 @@
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
+import {parsePatch,approvedHeaderSafeArea} from './github-patch-gateway.mjs';
 import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
+const PUBLIC_MOBILE='dashboard/command-center/native-v8-9/hud-mobile.css';
+// A fixed, public-safe projection for the one pre-authorized CSS objective.
+// Never return arbitrary model text, titles, summary, prompt or job IDs.
+// An exact valid declaration is already within the public draft scope; an
+// invalid output is represented only as a fixed diagnostic category.
+export function scopedHeaderPatchProjection(raw,sourceCommit){
+ if(typeof raw!=='string'||raw.length>12000||!(/^[a-f0-9]{40}$/.test(sourceCommit||'')))return {state:'invalid_artifact'};
+ let format='json',source=raw.trim();
+ const fenced=/^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(source);
+ if(fenced){format='fenced_json';source=fenced[1];}
+ try{JSON.parse(source);}catch{return {state:'invalid_json_or_extra_text',format};}
+ let proposal;try{proposal=parsePatch(source,sourceCommit,{ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([PUBLIC_MOBILE])});}
+ catch{return {state:'schema_or_source_mismatch',format};}
+ const c=proposal.change;
+ if(!approvedHeaderSafeArea(c))return {state:c.before.trim().startsWith('#screen .drawer header{')?'complete_rule_not_declaration':'not_exact_safe_declaration',format};
+ if(c.before.length>200||c.after.length>240||/[\r\n]/.test(c.before+c.after))return {state:'declaration_whitespace_outside_projection',format};
+ return {state:'exact_public_header_declaration',format,source_commit:sourceCommit,blob_sha:c.blob_sha,before:c.before.trim(),after:c.after.trim()};
+}
+async function inspectScopedHeaderArtifact(job,request){
+ try{
+  const resource='/api/hud/workforce/artifact/'+job.id+'/'+job.output_sha256;
+  const file=await request(resource,true);
+  if(file.status!==200||file.headers.get('X-ROVOR-Output-SHA256')!==job.output_sha256||
+    !file.headers.get('Content-Type')?.startsWith('text/plain')||
+    !/no-store/.test(file.headers.get('Cache-Control')||''))return {state:'artifact_unavailable'};
+  const chunks=[],reader=file.body?.getReader();let len=0;
+  if(!reader)return {state:'artifact_unavailable'};
+  try{for(;;){const next=await reader.read();if(next.done)break;len+=next.value.byteLength;if(len>12000)return {state:'artifact_size_invalid'};chunks.push(next.value);}}
+  finally{await reader.cancel().catch(()=>{});}
+  const bytes=Buffer.concat(chunks.map(c=>Buffer.from(c)));
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+  if(!len||hash!==job.output_sha256)return {state:'artifact_digest_mismatch'};
+  return scopedHeaderPatchProjection(new TextDecoder('utf-8',{fatal:true}).decode(bytes),job.source_commit);
+ }catch{return {state:'artifact_unavailable'};}
+}
+
 
 export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false}={}){
  const startedWall=Date.now();
@@ -261,11 +298,12 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const headerJob=data.items.find(x=>x.title==='Make mobile panel close control notch-safe'&&x.employee==='Mike');
  const headerState=headerJob&&['queued','running','needs_review','failed','uncertain'].includes(headerJob.state)?headerJob.state:null;
  const headerReceipt=timeline&&headerJob?verifiedHostedWorkforceReceipt(headerJob,admission.observed_at):null;
+ const headerPatch=verifyArtifact&&headerReceipt?await inspectScopedHeaderArtifact(headerJob,request):null;
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
   writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
-  scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,
+  scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,
   model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
