@@ -48,3 +48,11 @@ test('new route is default but older pages still exist',()=>{
  assert.match(home,/new URLSearchParams\(location\.search\)/);
  assert.match(home,/url=\.\/native-v8-9\//);
 });
+
+test('Pages upload and deployment use one artifact per workflow attempt',()=>{
+ const workflow=fs.readFileSync(path.resolve(base,'../../.github/workflows/deploy-command-center-pages.yml'),'utf8');
+ const identifier='github-pages-'+'$'+'{{ github.run_id }}-'+'$'+'{{ github.run_attempt }}';
+ assert.ok(workflow.includes('name: '+identifier));
+ assert.ok(workflow.includes('artifact_name: '+identifier));
+ assert.equal(workflow.split(identifier).length,3);
+});
