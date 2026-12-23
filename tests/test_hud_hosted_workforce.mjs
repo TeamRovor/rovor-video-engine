@@ -374,3 +374,32 @@ test('a rejection recorded after selection prevents the atomic claim and leaves 
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
  assert.deepEqual(f.posts,[]);
 });
+
+test('a queued job excluded from the only verified route does not starve the later runnable job',async()=>{
+ const f=setup(),first=await f.enqueue(1),second=await f.enqueue(2);await control(f.DB,true,null,NOW);
+ const db=f.sqlite;
+ db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run(first,rule.route,rule.provider,rule.connection_id,NOW-300000,NOW-180000);
+ const selected=await(await f.request(path+'claim',{proofs:[proof()]})).json();
+ assert.equal(selected.job.id,second);assert.equal(selected.job.route.route,rule.route);
+ const blocked=db.prepare('SELECT state,started_at,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(first);
+ assert.equal(blocked.state,'queued');assert.equal(blocked.started_at,null);assert.equal(blocked.error_code,null);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims WHERE job_id=?').get(first).n,0);
+ const lease={job_id:second,lease_token:selected.job.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...lease,proof:proof()})).json()).authorized,true);
+ assert.equal((await f.request(path+'result',{...lease,state:'complete',provider:rule.provider,requested_model:rule.route,actual_model:rule.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'runnable-exact',output:'Bounded fixture result'})).status,200);
+ const next=await(await f.request(path+'claim',{proofs:[proof()]})).json();
+ assert.equal(next.state,'no_verified_free_route_for_job');assert.equal(next.job,null);
+ const other=await(await f.request(path+'claim',{proofs:[proof(rule2)]})).json();
+ assert.equal(other.job.id,first);assert.equal(other.job.route.route,rule2.route);
+ assert.deepEqual(f.posts,[]);
+});
+
+test('a still-active account cooldown blocks every queued job regardless of ordering',async()=>{
+ const f=setup(),first=await f.enqueue(1),second=await f.enqueue(2);await control(f.DB,true,null,NOW);
+ const db=f.sqlite;db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run(first,rule.route,rule.provider,rule.connection_id,NOW,NOW+120000);
+ const denied=await(await f.request(path+'claim',{proofs:[proof()]})).json();
+ assert.equal(denied.state,'no_verified_free_route');assert.equal(denied.job,null);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,2);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ assert.deepEqual(f.posts,[]);
+});

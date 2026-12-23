@@ -359,19 +359,36 @@ export async function review(db,body,now=Date.now()){
 
 // Independently testable bounded D1 discovery selection. Freshness checks are
 // supplied by the server, never by a model or browser. No inference runs here.
-export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY){
+export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null){
  const deadline=Number.isSafeInteger(now)&&now>0;
- if(!deadline||typeof checkFreshness!=='function')throw Error('invalid_preflight_context');
+ if(!deadline||typeof checkFreshness!=='function'||(hostedRoutes!==null&&(!Array.isArray(hostedRoutes)||hostedRoutes.length<1||hostedRoutes.length>100)))throw Error('invalid_preflight_context');
+ // Only the hosted caller supplies already verified server-side route identities.
+ // Keep direct Gemini selection unchanged and preserve review priority among
+ // runnable jobs. A blocked job stays queued rather than consuming an attempt.
+ const routeJSON=hostedRoutes===null?null:JSON.stringify(hostedRoutes.map(({route,provider,connection_id})=>({route,provider,connection_id})));
+ const baseQuery=`SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j
+    WHERE j.state='queued'
+    AND (j.id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
+    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
+    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`;
+ const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
+    WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r
+      WHERE (r.cooldown_until>? OR r.job_id=j.id)
+      AND (r.connection_id=json_extract(candidate_route.value,'$.connection_id')
+        OR r.route=json_extract(candidate_route.value,'$.route')
+        OR (r.job_id=j.id AND r.provider=json_extract(candidate_route.value,'$.provider')))))`;
+ const ordered=" ORDER BY CASE WHEN j.id LIKE 'wr-%' THEN 0 ELSE 1 END,j.created_at,j.id LIMIT 1";
+ const args=[now-DAY,now-DAY,daily];
  let next=null,staleDiscarded=0,lastStaleId=null;
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){
   if(plan?.active===1)await refillDiscovery(db,plan,now,daily);
-  const candidate=await db.prepare(`SELECT id,task_id FROM hud_cloud_workforce_jobs
-    WHERE state='queued'
-    AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
-    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
-    ORDER BY CASE WHEN id LIKE 'wr-%' THEN 0 ELSE 1 END,created_at,id LIMIT 1`).bind(now-DAY,now-DAY,daily).first();
-  if(!candidate)break;
+  const candidate=await db.prepare(baseQuery+(routeJSON===null?'':routeFilter)+ordered)
+   .bind(...args,...(routeJSON===null?[]:[routeJSON,now])).first();
+  if(!candidate){
+   if(routeJSON!==null&&await db.prepare(baseQuery+ordered).bind(...args).first())
+    return {next:null,staleDiscarded,blocked:{state:'no_verified_free_route_for_job',dispatched:0,inference_completed:false,stale_discarded:staleDiscarded}};
+   break;
+  }
   if(!candidate.id.startsWith('gc-rec-')){next=candidate;break;}
   const evidence=await checkFreshness(candidate.task_id);
   if(evidence?.state==='unavailable')return {next:null,staleDiscarded,blocked:{
