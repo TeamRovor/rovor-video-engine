@@ -383,5 +383,5 @@ test('cold hosted route wake can exceed sixteen seconds and overlapping backgrou
  assert.equal(s.send.disabled,true);
  assert.match(s.stateLabel.textContent,/Waking the hosted gateway/);
  s.requests[14].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model']})});
- await pending;assert.equal(s.context.ready,true);assert.match(s.stateLabel.textContent,/1 hosted chat route/);
+ await pending;assert.equal(s.context.ready,true);assert.match(s.stateLabel.textContent,/1 selectable model · free-route check on send · quota unknown/);
 });
