@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyWorkforce} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
+import {verifyWorkforce,scopedHeaderPatchProjection} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
 
 const now=1796461800000,model='gemini-3.5-flash-lite',token='r'.repeat(48);
 const job={id:'gc-native-test',state:'needs_review',human_review:'not_recorded',
@@ -194,4 +194,30 @@ test('protected verifier distinguishes exact hosted employee receipts from nativ
  assert.equal(bad.scoped_mobile_header_receipt_verified,false);
  const applied=await verify({...base,items:[{...header,applied_commit:'b'.repeat(40),applied_at:now-100}],execution_transport:'hosted_omniroute'});
  assert.equal(applied.hosted_visible_applied_sources,1);
+});
+
+
+test('protected header artifact projection exposes only exact public-safe declaration, never arbitrary model text',()=>{
+ const source='a'.repeat(40),path='dashboard/command-center/native-v8-9/hud-mobile.css';
+ const before='padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;';
+ const after='padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 11px max(16px,env(safe-area-inset-left,0px))!important;';
+ const proposal={version:1,base_commit:source,title:'DO NOT EMIT MODEL TITLE',summary:'DO NOT EMIT MODEL SUMMARY',change:{path,blob_sha:'b'.repeat(40),before,after}};
+ const body=JSON.stringify(proposal);
+ const valid=scopedHeaderPatchProjection(body,source);
+ assert.deepEqual(valid,{state:'exact_public_header_declaration',format:'json',source_commit:source,blob_sha:'b'.repeat(40),before,after});
+ assert(!JSON.stringify(valid).includes('DO NOT EMIT'));
+ const fenced=scopedHeaderPatchProjection('```json\n'+body+'\n```',source);
+ assert.equal(fenced.format,'fenced_json');assert.equal(fenced.state,valid.state);
+ const invalid=scopedHeaderPatchProjection('private arbitrary response that must never be printed',source);
+ assert.deepEqual(invalid,{state:'invalid_json_or_extra_text',format:'json'});
+ const wrong=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,after:'padding:0!important;'}}),source);
+ assert.deepEqual(wrong,{state:'not_exact_safe_declaration',format:'json'});
+ const full=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,before:'#screen .drawer header{\n'+before+'\n}',after:'#screen .drawer header{\n'+after+'\n}'}}),source);
+ assert.equal(full.state,'exact_public_header_declaration');assert.equal(full.before,before);assert.equal(full.after,after);
+ assert.match(full.before_rule_sha256,/^[a-f0-9]{64}$/);
+ const multi=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,before:'#screen .drawer header{\n'+before+'\ncolor:red;\n}',after:'#screen .drawer header{\n'+after+'\ncolor:blue;\n}'}}),source);
+ assert.deepEqual(multi,{state:'complete_rule_not_safe',format:'json'});
+ const escaped=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,before:'#screen .drawer header{\\n'+before+'\\n}',after:'#screen .drawer header{\\n'+after+'\\n}'}}),source);
+ assert.equal(escaped.state,'exact_public_header_declaration');assert.equal(escaped.before_rule_sha256,full.before_rule_sha256);
+ assert.equal(scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,path:'.github/workflows/private.yml'}}),source).state,'schema_or_source_mismatch');
 });
