@@ -796,7 +796,13 @@ async function main(){
       await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-result-dialog a")].some(a=>!a.hidden&&a.textContent==="Open applied source commit")'),'exact applied commit link');
       assert.equal(await evaluate('return [...document.querySelectorAll(".rw-result-dialog a")].find(a=>a.textContent==="Open applied source commit").href'),'https://github.com/TeamRovor/rovor-video-engine/commit/'+'c'.repeat(40));
       assert(await evaluate('return document.querySelector(".rw-result-dialog").textContent.includes("5 input / 7 output tokens")'));
-      assert.equal(nativeReviewWrites,1);await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Close").click();return true');nativeReviewApplied=false;
+      assert.equal(nativeReviewWrites,1);
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Edit private copy").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-result-dialog").open&&!document.querySelector(".rw-owner-create").hidden'),'direct employee result editor');
+      assert.equal(await evaluate('return document.querySelector("[aria-label=\'New private document text\']").value'),fixtureFile);
+      assert(await evaluate('return document.querySelector("[aria-label=\'New private document filename\']").value.startsWith("rovor-deliverable-")'));
+      assert.equal(fixtureOwnerDocs.size,0,'direct result editor stages only');assert.equal(nativeReviewWrites,1);assert.equal(submits,0);
+      await evaluate('for(const f of document.querySelectorAll(".rw-owner-create input,.rw-owner-create textarea")){f.value="";f.dispatchEvent(new Event("input",{bubbles:true}));}window.ROVOR_OPERATOR_WORKSPACE.navigate("activity");return true');nativeReviewApplied=false;
       nativeReviewVerdict='not_recorded';await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Needs your decision")'),'restore review fixture');
       cancelFixture={id:'gc-rec-cancel-fixture',title:'One queued assignment',employee:'Hank',state:'queued',human_review:'not_recorded',created_at:Date.now()-1000,started_at:null,finished_at:null,output:null,output_sha256:null,error_code:null,owner_queue_cancel_ready:1};
