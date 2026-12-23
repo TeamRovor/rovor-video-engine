@@ -7,6 +7,7 @@ import {intake,validOwnerAssignmentProject,status as workforceStatus} from './ap
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 const SHA=/^[a-f0-9]{40}$/,HASH=/^[a-f0-9]{64}$/,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,REV=/^v(?:[2-9]|[1-9][0-9]+)$/;
 const ret=(status,body)=>({status,body});
+const EMPLOYEES=new Set(['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank']);
 const digest=async job=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit])))),v=>v.toString(16).padStart(2,'0')).join('');
 async function pinnedQueue(env,request,send){
  const source=await getRepoSource(env,request,'coordination/TASK-INTAKE.md');
@@ -27,7 +28,8 @@ async function preview(job,revision){
  return {task_id:job.task_id,revision,title:job.title,employee:job.employee,kind:job.kind,prompt:job.prompt,
   source_commit:job.source_commit,job_id:job.id,packet_sha256:await digest(job)};
 }
-export async function listOwnerCanonicalAssignments(env,request,now,send=fetch){
+export async function listOwnerCanonicalAssignments(env,request,now,send=fetch,employee=null){
+ if(employee!==null&&!EMPLOYEES.has(employee))return ret(400,{error:'invalid_employee_filter'});
  const started=Date.now();
  try{
   const {tasks,routing,commit}=await pinnedQueue(env,request,send);
@@ -36,13 +38,14 @@ export async function listOwnerCanonicalAssignments(env,request,now,send=fetch){
   // Expose only reviewed public, currently unapproved v2+ packets compatible
   // with the exact existing cloud planner, never a raw task list or private data.
   for(const t of tasks.tasks.filter(t=>t?.status==='active'&&t.cloud_inference?.approved_for_cloud===false&&
-    t.cloud_inference.data_class==='public_repository'&&REV.test(t.cloud_inference.revision||'')).slice(0,20)){
+    t.cloud_inference.data_class==='public_repository'&&REV.test(t.cloud_inference.revision||'')&&
+    (employee===null||t.cloud_inference.employee===employee)).slice(0,20)){
    let job;try{job=await planOwnerSelectedJob(tasks,routing,commit,t.id,t.cloud_inference.revision);}catch{continue;}
    if(await env.DB.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first())continue;
    candidates.push(await preview(job,t.cloud_inference.revision));if(candidates.length>=8)break;
   }
   return ret(200,{source:'pinned_public_owner_assignments',source_commit:commit,ready:await readiness(env,now+Math.max(0,Date.now()-started)),
-   candidates,model_call_started:false,mac_required:false});
+   candidates,model_call_started:false,mac_required:false,...(employee!==null?{employee_filter:employee}:{})});
  }catch{return ret(503,{error:'canonical_assignment_readback_unavailable'});}
 }
 export async function queueOwnerCanonicalAssignment(env,request,body,now,send=fetch){

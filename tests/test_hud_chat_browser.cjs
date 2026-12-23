@@ -201,7 +201,8 @@ async function main(){
         assert.deepEqual(value,common);
         canonicalSubmissions++;return respond(res,{id:canonicalItem.job_id,queued:true,execution_started:false,owner_review_required:true},202);
       }
-      return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:[projectTaskMode?projectCanonicalItem:canonicalItem]});
+      const filter=new URL(req.url,'http://127.0.0.1').searchParams.get('employee'),candidate=projectTaskMode?projectCanonicalItem:canonicalItem;
+      return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:!filter||filter===candidate.employee?[candidate]:[],...(filter?{employee_filter:filter}:{})});
     }
     if(route==='/api/hud/workforce/draft/gc-timeline-draft')return respond(res,{id:'gc-timeline-draft',state:'needs_review',human_review:nativeReviewVerdict,output:fixtureFile,output_sha256:fileDigest});
     if(route==='/api/hud/workforce/review'&&req.method==='POST'){

@@ -175,7 +175,7 @@ test('native owner can preview and queue exactly one reviewed public canonical a
   id,title:'Review actual public FAQ '+id,status:'active',owner:'fixture owner',scopes:['public-source'],depends_on:[],
   cloud_inference:{revision,approved_for_cloud,data_class,employee,kind:'plan',prompt:'Analyze the public FAQ structure and suggest one testable improvement.'}
  });
- const tasks={tasks:[packet('new-hank-check'),packet('new-gus-check','Gus'),packet('old-checked','Gus','v1',true),packet('private-task','Gus','v2',false,'private')]};
+ const tasks={tasks:[packet('new-hank-check'),...Array.from({length:8},(_,i)=>packet('hank-extra-'+i)),packet('new-gus-check','Gus'),packet('old-checked','Gus','v1',true),packet('private-task','Gus','v2',false,'private')]};
  const routing={version:1,tasks:Object.fromEntries(tasks.tasks.map(t=>[t.id,{lane:'integration',requires:['github-read']}]))};
  f.env.ASSETS={fetch:async req=>{
   assert.equal(new URL(req.url).pathname,'/rovor-repo-source.json');
@@ -187,16 +187,23 @@ test('native owner can preview and queue exactly one reviewed public canonical a
   assert(url.startsWith('https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+commit+'/coordination/'));
   return Response.json(url.endsWith('/tasks.json')?tasks:routing);
  };
- const req=(method='GET',headers={},b={})=>handle(new Request(origin+path,{method,headers,...(method==='POST'?{body:JSON.stringify(b)}:{})}),f.env,NOW,send);
+ const req=(method='GET',headers={},b={},query='')=>handle(new Request(origin+path+query,{method,headers,...(method==='POST'?{body:JSON.stringify(b)}:{})}),f.env,NOW,send);
  assert.equal((await req()).status,401);
  assert.equal((await req('GET',{Authorization:'Bearer '+reader})).status,403);
  assert.equal((await req('GET',{Authorization:'Bearer '+writer})).status,401);
  assert.equal(reads,0);
  const list=await req('GET',{Cookie:cookie});assert.equal(list.status,200);
  const data=await list.json();assert.equal(data.source,'pinned_public_owner_assignments');assert.equal(data.ready,true);assert.equal(data.model_call_started,false);
- assert.deepEqual(data.candidates.map(x=>x.task_id),['new-hank-check','new-gus-check']);assert.equal(reads,2);
+ assert.equal(data.candidates.length,8);assert.equal(data.candidates[0].task_id,'new-hank-check');assert(data.candidates.every(x=>x.employee==='Hank'));assert.equal(reads,2);
+ // Filter the reviewed roster before the global cap; a busy earlier role
+ // must not starve another role's valid task from its native task picker.
+ const filtered=await req('GET',{Cookie:cookie},{},'?employee=Gus');assert.equal(filtered.status,200);
+ const gus=await filtered.json();assert.equal(gus.employee_filter,'Gus');assert.deepEqual(gus.candidates.map(x=>x.task_id),['new-gus-check']);
+ for(const query of ['?employee=Unknown','?employee=Gus&employee=Hank','?employee=Gus&prompt=private'])assert.equal((await req('GET',{Cookie:cookie},{},query)).status,400);
+ assert.equal((await req('GET',{Authorization:'Bearer '+reader},{},'?employee=Gus')).status,403);
  const body=x=>({confirm:'queue_one_public_canonical_assignment',task_id:x.task_id,revision:x.revision,source_commit:x.source_commit,packet_sha256:x.packet_sha256});
- const a=body(data.candidates[0]),b=body(data.candidates[1]);
+ const a=body(data.candidates[0]),b=body(gus.candidates[0]);
+ assert.equal((await req('POST',{Cookie:cookie,Origin:origin},a,'?employee=Hank')).status,400);
  for(const x of [{...a,confirm:undefined},{...a,prompt:'secret'},{...a,revision:'v1'}])assert.equal((await req('POST',{Cookie:cookie,Origin:origin},x)).status,400);
  assert.equal((await req('POST',{Cookie:cookie,Origin:'https://untrusted.invalid'},a)).status,403);
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...a,source_commit:'c'.repeat(40)})).status,409);
@@ -241,7 +248,7 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs').get().state,'failed');
  assert.equal(f.sqlite.prepare('SELECT error_code FROM hud_cloud_workforce_jobs').get().error_code,'stopped_before_claim');
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},a)).status,409);
- const after=await (await req('GET',{Cookie:cookie})).json();assert.equal(after.ready,false);
+ const after=await (await req('GET',{Cookie:cookie},{},'?employee=Gus')).json();assert.equal(after.ready,false);
  assert.deepEqual(after.candidates.map(x=>x.task_id),['new-gus-check']);
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
