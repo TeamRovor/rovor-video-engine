@@ -729,9 +729,9 @@
           if(editJob&&!brief.value.trim()&&!displayed&&!editBusy)void resultCheck();
         }catch{if(dialog.open&&epoch===historyEpoch){historyList.replaceChildren();historyStatus.textContent='Saved history could not be verified. Open workforce review for recorded results.';}}
       }
-      closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
+      closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{if(dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
       refreshEdit.onclick=resultCheck;
-      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'';if(!resumeBrief)brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
+      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'';if(!resumeBrief)brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
         try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
           area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));const groups=new Map();for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string'){
             const [prefix,...rest]=option.label.split(' · '),label=rest.length?rest.join(' · '):prefix,group=rest.length?prefix:'Mobile layout';
@@ -741,7 +741,7 @@
           if(resumeArea&&Array.from(area.options).some(option=>option.value===resumeArea))area.value=resumeArea;
           area.disabled=false;state.textContent=resumeBrief?'Your unsent change is restored. Review the current source before starting.':'Choose the affected area and describe the improvement.';
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
-        if(dialog.open){void readEditHistory();if(editJob)await resultCheck();editTimer=setInterval(resultCheck,10000);}
+        if(dialog.open){void readEditHistory();const openEpoch=historyEpoch;if(editJob)await resultCheck();if(dialog.open&&historyEpoch===openEpoch)editTimer=setInterval(resultCheck,10000);}
       };
       preview.onclick=async()=>{if(preview.disabled)return;resetEditPreview();editBusy=true;editControls();state.textContent='Reading the current public CSS rule…';const chosen=area.value,objective=brief.value.trim();area.disabled=true;brief.disabled=true;
         try{const p=await rpc('edit-preview',{area:chosen});if(p.area!==chosen||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false)throw Error('source_mismatch');
