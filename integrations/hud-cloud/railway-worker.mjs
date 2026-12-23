@@ -399,10 +399,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const request={model:r.route,stream:false,max_tokens:2048,messages:[{role:'system',content:'Produce the requested bounded employee deliverable as a draft for owner review. No tools, external actions, publication, fabricated execution or private data.'},{role:'user',content:j.prompt}]};
    const answer=await execute(r,request);rotation++;
    if(answer.http_status===429&&config.rotate){
-    // The old route is already in local cooldown. Refresh exact connection/key
-    // admission only; no balances, model quota headers, or usage probes.
-    await refresh();
-    try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:answer.rate_limit,proofs:[...routes.values()].map(p=>p.proof)});}
+    // Record the definitive refusal immediately if a different route already
+    // has a recent exact proof. The server validates current policy/holds and
+    // the next lease must still pass fresh account authorization. Only refresh
+    // when no alternate proof has enough freshness margin for the handoff.
+    const at=clock();
+    let proofs=[...routes.values()].filter(p=>p.provider!==r.provider&&p.connection_id!==r.connection_id&&
+     count(p.proof?.observed_at)&&p.proof.observed_at<=at&&at-p.proof.observed_at<=60000).map(p=>p.proof);
+    if(!proofs.length){await refresh();proofs=[...routes.values()].map(p=>p.proof);}
+    try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:answer.rate_limit,proofs});}
     catch{heldUntil=clock()+120000;return 'employee_rate_limit_unconfirmed';}
     safeLog('employee_rate_limited');
     if(result?.job===null)return 'employee_rate_limited';

@@ -19,7 +19,7 @@ function setup(){
  const sqlite=new DatabaseSync(':memory:');sqlite.exec(fs.readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  const DB={prepare(q){const stmt=sqlite.prepare(q);let args=[];const b={bind(...a){args=a;return b;},async first(){return stmt.get(...args)??null;},async all(){return{results:stmt.all(...args)};},async run(){return{meta:{changes:Number(stmt.run(...args).changes)}};}};return b;},async batch(stmts){sqlite.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());sqlite.exec('COMMIT');return out;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
  const env={DB,HUD_WRITER_TOKEN:writer,HUD_READER_TOKEN:reader,ROVOR_HOSTED_WORKFORCE:'1',ROVOR_HOSTED_ROUTE_POLICY:JSON.stringify([rule,rule2])};
- let now=NOW,remaining=200,secondRemaining=1000,posts=[],fault=null;
+ let now=NOW,remaining=200,secondRemaining=1000,posts=[],fault=null,catalogReads=0;
  const request=(path,body={},auth=writer)=>handle(new Request(HUD+path,{method:'POST',headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:JSON.stringify(body)}),env,now);
  const enqueue=async(i)=>{const id='gc-hosted-test-'+i;const r=await intake(DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id,task_id:'hosted-test-'+i,employee:'Hank',kind:'research',title:'Bounded test job',prompt,source_commit:'a'.repeat(40),data_class:'public_repository'}},now);assert.equal(r.status,201);return id;};
  const send=async(url,opts)=>{
@@ -29,17 +29,18 @@ function setup(){
   if(path==='/api/keys/test-key-id')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:[rule.route,rule2.route],allowedConnections:[rule.connection_id,rule2.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
   if(path==='/api/providers')return Response.json({connections:[{id:rule.connection_id,provider:rule.provider,isActive:true,apiKey:marker},{id:rule2.connection_id,provider:rule2.provider,isActive:true,apiKey:marker}]});
   if(path.startsWith('/api/usage/'))throw Error('quota API must not be called');
-  if(path==='/v1/models?prefix=canonical')return Response.json({data:[{id:rule.route,owned_by:rule.provider},{id:rule2.route,owned_by:rule2.provider}]});
+  if(path==='/v1/models?prefix=canonical'){catalogReads++;return Response.json({data:[{id:rule.route,owned_by:rule.provider},{id:rule2.route,owned_by:rule2.provider}]});}
   assert.equal(path,'/v1/chat/completions');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.headers['X-OmniRoute-No-Cache'],'true');
   const req=JSON.parse(opts.body),r=[rule,rule2].find(x=>x.route===req.model);
   assert.equal(opts.headers['x-omniroute-connection'],r.connection_id);posts.push(r.route);
   if(fault==='429-long')return new Response(JSON.stringify({error:{message:'private upstream text must not persist'}}),{status:429,headers:{'Retry-After':'7200'}});
+  if(fault==='429-first-delay'&&r.provider==='groq'){now+=65000;return new Response('',{status:429});}
   if(fault==='429'||(fault==='429-first'&&r.provider==='groq'))return new Response('',{status:429});
   const headers={'X-OmniRoute-Provider':r.provider,'X-OmniRoute-Model':r.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':fault==='cost'?'0.0000000001':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-'+posts.length};
   return Response.json({model:r.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Concrete review draft'}}]},{headers});
  };
  const conf=readConfig({PRIVATE_HUD_ORIGIN:HUD,HUD_WRITER_TOKEN:writer,OMNIROUTE_API_KEY:key,OMNIROUTE_MANAGEMENT_PASSWORD:password,OMNIROUTE_API_KEY_ID:'test-key-id',ALLOWED_ROUTES:rule.route+','+rule2.route,AUTO_FALLBACK:'1'});
- const worker=createWorker(conf,{send,clock:()=>now});return{DB,sqlite,env,enqueue,request,worker,posts,setNow:v=>now=v,setRemaining:v=>remaining=v,setSecond:v=>secondRemaining=v,setFault:v=>fault=v};
+ const worker=createWorker(conf,{send,clock:()=>now});return{DB,sqlite,env,enqueue,request,worker,posts,setNow:v=>now=v,setRemaining:v=>remaining=v,setSecond:v=>secondRemaining=v,setFault:v=>fault=v,catalogReads:()=>catalogReads};
 }
 const path='/api/hud/workforce/hosted/';
 test('persistent worker renews connection identity without quota or hourly config reset; both transports use actual D1',async()=>{
@@ -67,6 +68,7 @@ test('STOP before claim or immediately after claim means no inference; writer on
 test('no quota endpoints are available; HTTP 429 rotates same job through a new lease and persists cooldown',async()=>{
  const f=setup();const id=await f.enqueue(1);await control(f.DB,true,null,NOW);f.setFault('429-first');
  assert.equal((await f.worker.runOnce()).state,'employee_complete');assert.deepEqual(f.posts,[rule.route,rule2.route]);
+ assert.equal(f.catalogReads(),1,'already fresh alternate needs no second catalog refresh before recording definitive 429');
  const receipt=f.sqlite.prepare('SELECT provider,requested_model FROM hud_workforce_all_usage WHERE job_id=?').get(id);assert.equal(receipt.provider,rule2.provider);
  const rejected=f.sqlite.prepare('SELECT route,rerouted,cooldown_until FROM hud_hosted_workforce_rejections WHERE job_id=?').get(id);
  assert.equal(rejected.route,rule.route);assert.equal(rejected.rerouted,1);assert.equal(rejected.cooldown_until,NOW+120000);
@@ -504,4 +506,12 @@ test('slow fresh account proof cannot consume the one authorized result window',
  assert.equal(saved.status,200);assert.equal((await saved.json()).accepted,true);
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state,'needs_review');
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,1);
+});
+
+test('rate limit after slow response refreshes an older alternate before rotation',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);f.setFault('429-first-delay');
+ assert.equal((await f.worker.runOnce()).state,'employee_complete');
+ assert.deepEqual(f.posts,[rule.route,rule2.route]);assert.equal(f.catalogReads(),2);
+ const saved=f.sqlite.prepare('SELECT provider FROM hud_hosted_workforce_usage WHERE job_id=?').get(id);
+ assert.equal(saved.provider,rule2.provider);
 });
