@@ -371,6 +371,12 @@ async function main(){
     assert(await evaluate('return document.querySelector("#rvc .rvc-library-count").textContent.includes("2 selectable models")'));
     assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("free-route check on send")'));
 
+    await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("Smart · choose one eligible model"));route.click();return true');
+    assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'__rovor_smart_route__');
+    await evaluate('const input=document.querySelector("#rvc textarea");input.value="Use OpenRouter to review the HUD";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("openrouter/example:free")'));
+    assert.equal(submits,0,'explicit Smart route selection only chooses a model, never sends inference');
+    await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
     await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("openrouter/example:free"));route.click();return true');
     assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'openrouter/example:free');
     await evaluate('document.querySelector("#rvc textarea").value="Owner draft, do not send";document.querySelector("#rvc textarea").dispatchEvent(new Event("input",{bubbles:true}));return true');
