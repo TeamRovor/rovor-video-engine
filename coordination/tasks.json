@@ -5987,6 +5987,78 @@
       ]
     },
     {
+      "id": "mike-narrow-phone-drawer-safe-area-20261223",
+      "title": "Fix the small-phone drawer safe area",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor — explicit owner review required",
+      "branch": "main",
+      "scopes": [
+        "subsystem:mike-narrow-phone-drawer-safe-area-20261223-review-only"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-23T16:24:00Z",
+      "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
+      "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
+      "acceptance": "Exact minimal CSS declaration fixing narrow-phone drawer clearance; independent scope check before any source update.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "code_review",
+        "prompt": "You are Mike, improving a real mobile HUD interaction. The public CSS selector #screen .drawer-inner has a narrow breakpoint @media (max-width:390px) with padding-inline:10px!important, which overrides a wider safe-area-aware drawer rule. Produce one minimal CSS replacement for that declaration using CSS env(safe-area-inset-left/right, 0px) and max() so ordinary phones keep 10px while a larger landscape inset is honored. Preserve the media query, selector, existing layout, and !important. Return the exact before and after declaration and two short sentences explaining why the physical left/right insets need care. No credential, network, or repository access required. Do not claim it has been applied."
+      }
+    },
+    {
+      "id": "hank-mobile-dock-clearance-20261223",
+      "title": "Keep mobile navigation reachable around phone cutouts",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor — explicit owner review required",
+      "branch": "main",
+      "scopes": [
+        "subsystem:hank-mobile-dock-clearance-20261223-review-only"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-23T16:24:00Z",
+      "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
+      "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
+      "acceptance": "A concrete owner-reviewable dock CSS improvement with asymmetric inset handling. No automatic write to the native stylesheet.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "code_review",
+        "prompt": "You are Hank. Improve actual usability of the public mobile navigation dock. Current fixed dock uses .rw-nav with left:50%; transform:translateX(-50%); width:min(540px,calc(100% - 18px)); bottom:calc(9px + env(safe-area-inset-bottom)); and a five-column grid. Propose a minimal CSS-only replacement for horizontal positioning and width that keeps it centered within the safe left/right area on iPhone landscape even when notches are asymmetric. Preserve maximum width 540px, 9px minimum edge clearance, the five actions, bottom safe area and desktop behavior. Return exact changed declarations plus a short rationale and any browser compatibility consideration. No file, account, or tool access; do not claim deployment."
+      }
+    },
+    {
+      "id": "walter-pages-artifact-visibility-20261223",
+      "title": "Prevent GitHub Pages deploy failures from artifact visibility lag",
+      "priority": 1,
+      "status": "active",
+      "owner": "TeamRovor — explicit owner review required",
+      "branch": "main",
+      "scopes": [
+        "subsystem:github-pages-deploy-reliability"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-23T16:24:00Z",
+      "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
+      "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
+      "acceptance": "One concrete reviewable YAML change and precise readiness condition; no automatic GitHub API or deployment changes.",
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": false,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "You are Walter. Solve an actual deploy reliability issue in a GitHub Pages workflow: an artifact uploaded successfully can be temporarily absent when the immediately following deploy-pages step queries metadata. The existing public pattern names each artifact github-pages-<run_id>-<run_attempt> to avoid stale rerun artifacts. Produce a small copyable GitHub Actions YAML insertion between artifact upload and deploy that polls for the exact current-attempt artifact metadata with bounded retries, fails closed on timeout or ambiguity, and avoids exposing tokens or changing permissions. The workflow already runs in GitHub Actions; use existing read-only repository metadata access if available, not new secrets. Explain the one condition that permits deployment. Do not create a workflow, call an API, or require a new product."
+      }
+    },
+    {
       "id": "cloud-gemini-website-offer-pilot-20261110",
       "title": "Draft an owner-reviewed ROVOR Digital website offer and discovery call script",
       "priority": 1,
