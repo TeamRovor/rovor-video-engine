@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {createHash} from 'node:crypto';
-import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea} from './github-patch-gateway.mjs';
+import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea,approvedFootnoteSafeArea} from './github-patch-gateway.mjs';
 import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 // A fixed, public-safe projection for the one pre-authorized CSS objective.
@@ -21,11 +21,28 @@ export function scopedHeaderPatchProjection(raw,sourceCommit){
 }
 // Narrow projection of the next real public CSS objective. Do not return
 // noncanonical model prose, names, summaries, prompts or arbitrary fields.
-export function scopedDrawerPatchProjection(raw,sourceCommit){
+function scopedCssPatchProjection(raw,sourceCommit,approved,state){
  const path='dashboard/command-center/native-v8-9/hud-mobile.css';
  let c;try{c=parsePatch(raw,sourceCommit,{ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([path])}).change;}catch{return {state:'schema_or_source_mismatch'};}
- if(!approvedDrawerSafeArea(c))return {state:'not_exact_safe_declaration'};
- return {state:'exact_public_drawer_declaration',source_commit:sourceCommit,blob_sha:c.blob_sha,before:c.before.trim(),after:c.after.trim()};
+ if(!approved(c))return {state:'not_exact_safe_declaration'};
+ return {state,source_commit:sourceCommit,blob_sha:c.blob_sha,before:c.before.trim(),after:c.after.trim()};
+}
+export function scopedDrawerPatchProjection(raw,sourceCommit){
+ return scopedCssPatchProjection(raw,sourceCommit,approvedDrawerSafeArea,'exact_public_drawer_declaration');
+}
+export function scopedFootnotePatchProjection(raw,sourceCommit){
+ return scopedCssPatchProjection(raw,sourceCommit,approvedFootnoteSafeArea,'exact_public_footnote_declaration');
+}
+// Expose only a fixed review format category, never the reason or arbitrary
+// worker response. Distinguish substantive escalation from formatting.
+export function reviewFormat(raw){
+ if(typeof raw!=='string'||!raw.length||raw.length>2000)return null;
+ const value=raw.trim();
+ if(/^ACCEPT\r?\n[^\r\n]{8,800}$/u.test(value))return 'exact_accept';
+ if(/^ESCALATE\r?\n[^\r\n]{8,800}$/u.test(value))return 'explicit_escalation';
+ if(/^ACCEPT\b/u.test(value))return 'accept_format_invalid';
+ if(/^ESCALATE\b/u.test(value))return 'escalation_format_invalid';
+ return 'noncanonical';
 }
 async function inspectScopedArtifact(job,request,projection){
  try{
@@ -309,12 +326,19 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const drawerReceipt=timeline&&drawerJob?verifiedHostedWorkforceReceipt(drawerJob,admission.observed_at):null;
  const drawerPatch=verifyArtifact&&drawerReceipt?await inspectScopedArtifact(drawerJob,request,scopedDrawerPatchProjection):null;
  const drawerWalter=drawerJob&&['walter_accepted','walter_escalated'].includes(drawerJob.walter_verdict)?drawerJob.walter_verdict:null;
+ const footnoteJob=data.items.find(x=>x.title==='Keep mobile status footer readable around phone cutouts'&&x.employee==='Mike');
+ const footnoteState=footnoteJob&&['queued','running','needs_review','failed','uncertain'].includes(footnoteJob.state)?footnoteJob.state:null;
+ const footnoteReceipt=timeline&&footnoteJob?verifiedHostedWorkforceReceipt(footnoteJob,admission.observed_at):null;
+ const footnotePatch=verifyArtifact&&footnoteReceipt?await inspectScopedArtifact(footnoteJob,request,scopedFootnotePatchProjection):null;
+ const footnoteWalter=footnoteJob&&['walter_accepted','walter_escalated'].includes(footnoteJob.walter_verdict)?footnoteJob.walter_verdict:null;
+
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
   writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
   scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,scoped_mobile_header_independently_repaired:headerIndependentlyRepaired,
-  scoped_mobile_drawer_task_state:drawerState,scoped_mobile_drawer_receipt_verified:drawerReceipt,scoped_mobile_drawer_public_patch:drawerPatch,scoped_mobile_drawer_walter_verdict:drawerWalter,
+  scoped_mobile_drawer_task_state:drawerState,scoped_mobile_drawer_receipt_verified:drawerReceipt,scoped_mobile_drawer_public_patch:drawerPatch,scoped_mobile_drawer_walter_verdict:drawerWalter,scoped_mobile_drawer_review_format:reviewFormat(drawerJob?.walter_reason),
+  scoped_mobile_footnote_task_state:footnoteState,scoped_mobile_footnote_receipt_verified:footnoteReceipt,scoped_mobile_footnote_public_patch:footnotePatch,scoped_mobile_footnote_walter_verdict:footnoteWalter,scoped_mobile_footnote_review_format:reviewFormat(footnoteJob?.walter_reason),
   model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,

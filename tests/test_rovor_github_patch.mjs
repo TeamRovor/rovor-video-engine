@@ -397,7 +397,8 @@ test('fresh authorized UI maintenance queues a real distinct narrow-phone issue,
  const fixed=css.replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}')
   .replace('padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;',
     'padding:calc(10px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 11px max(16px,env(safe-area-inset-left,0px))!important;')
-  .replace('padding:16px 14px 32px!important;','padding:16px max(14px, env(safe-area-inset-right,0px)) max(32px, env(safe-area-inset-bottom,0px)) max(14px, env(safe-area-inset-left,0px))!important;');
+  .replace('padding:16px 14px 32px!important;','padding:16px max(14px, env(safe-area-inset-right,0px)) max(32px, env(safe-area-inset-bottom,0px)) max(14px, env(safe-area-inset-left,0px))!important;')
+  .replace('padding:9px 14px calc(11px + env(safe-area-inset-bottom,0px))!important;','padding:9px max(14px, env(safe-area-inset-right,0px)) calc(11px + env(safe-area-inset-bottom,0px)) max(14px, env(safe-area-inset-left,0px))!important;');
  assert.equal(await maintainMobileDraft(resolved.env,NOW,upstream(resolved,resolvedCalls,{source:fixed})),undefined);
  assert.equal(resolved.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
 });
@@ -700,6 +701,22 @@ test('independently released exact drawer proposal retains Walter escalation and
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
 
+test('standing mobile footer objective advances after repaired header and content, requiring exact source and reviewer receipts',async()=>{
+ const s=setup(),source=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+  .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
+ enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const id=(await maintainMobileDraft(s.env,NOW,upstream(s,[],{source}))).body.job_id;
+ assert.equal(s.sqlite.prepare('SELECT title FROM hud_cloud_workforce_jobs WHERE id=?').get(id).title,'Keep mobile status footer readable around phone cutouts');
+ const before='padding:9px 14px calc(11px + env(safe-area-inset-bottom,0px))!important;',after='padding:9px max(14px, env(safe-area-inset-right, 0px)) calc(11px + env(safe-area-inset-bottom,0px)) max(14px, env(safe-area-inset-left, 0px))!important;';
+ const raw=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),hash=digest(raw),verdict='ACCEPT\nKeeps status text inside the visible screen.',vhash=digest(verdict);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(raw,hash,NOW,id);
+ const review=await prepareWalterReview(s.env,id,raw,hash,NOW);assert(review);await review.run();
+ assert.match(s.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).prompt,/exactly two plain-text lines/);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,vhash,'wr-'+id);
+ const receipt=s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','model','model',4,5,?,?,0)");receipt.run(id,hash,NOW,'footer-mike');
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
+ receipt.run('wr-'+id,vhash,NOW,'footer-walter');assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
+});
 test('native workspace edit scope previews only explicit public rules and preserves the full large stylesheet',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css';
  const source=readFileSync(new URL('../'+nativePath,import.meta.url),'utf8');
