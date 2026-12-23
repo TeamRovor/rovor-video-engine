@@ -22,6 +22,55 @@ export function parsePcmWav(bytes){
  if(frames<1||frames>fmt.rate*MAX_WAV_SECONDS)return null;
  return {...fmt,...data,frames,duration:frames/fmt.rate};
 }
+// Bound compressed audio before browser decoding: walk valid MPEG Layer III
+// frames, allow ID3 metadata at the edges, and refuse unknown/free-format or
+// changing frame parameters. This is an admission check, not an audio decoder.
+const MAX_MP3_BYTES=8*1024*1024;
+export function inspectMp3Frames(bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.length<24||bytes.length>MAX_MP3_BYTES)return null;
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),text=(at,n)=>String.fromCharCode(...bytes.subarray(at,at+n));
+ let at=0;
+ if(text(0,3)==='ID3'){
+  if(bytes.length<10||![2,3,4].includes(bytes[3])||bytes.slice(6,10).some(x=>x>127))return null;
+  const size=bytes[6]*2097152+bytes[7]*16384+bytes[8]*128+bytes[9];
+  at=10+size+(bytes[3]===4&&(bytes[5]&16)?10:0);if(at+4>bytes.length)return null;
+ }
+ const rates=[44100,48000,32000],br1=[0,32,40,48,56,64,80,96,112,128,160,192,224,256,320],br2=[0,8,16,24,32,40,48,56,64,80,96,112,128,144,160];
+ let frames=0,samples=0,rate=null,channels=null;
+ while(at<bytes.length){
+  if(bytes.length-at===128&&text(at,3)==='TAG'){at=bytes.length;break;}
+  if(at+4>bytes.length||frames>=20000)return null;
+  const h=v.getUint32(at),version=(h>>>19)&3,layer=(h>>>17)&3,bi=(h>>>12)&15,si=(h>>>10)&3;
+  if((h>>>21)!==2047||version===1||layer!==1||bi===0||bi===15||si===3)return null;
+  const nextRate=rates[si]/(version===3?1:version===2?2:4),nextChannels=((h>>>6)&3)===3?1:2;
+  if((rate!==null&&rate!==nextRate)||(channels!==null&&channels!==nextChannels))return null;
+  rate=nextRate;channels=nextChannels;
+  const bitrate=(version===3?br1:br2)[bi],size=Math.floor((version===3?144000:72000)*bitrate/rate)+((h>>>9)&1);
+  if(size<4||at+size>bytes.length)return null;
+  at+=size;frames++;samples+=version===3?1152:576;
+  if(samples>rate*MAX_WAV_SECONDS)return null;
+ }
+ return frames>=2&&at===bytes.length?{frames,rate,channels,duration:samples/rate}:null;
+}
+function wavOutput(channels,rate,frames){
+ const align=channels*2,length=frames*align;
+ const out=new Uint8Array(44+length),v=new DataView(out.buffer),text=(at,str)=>{for(let i=0;i<str.length;i++)out[at+i]=str.charCodeAt(i);};
+ text(0,'RIFF');v.setUint32(4,36+length,true);text(8,'WAVE');text(12,'fmt ');v.setUint32(16,16,true);
+ v.setUint16(20,1,true);v.setUint16(22,channels,true);v.setUint32(24,rate,true);v.setUint32(28,rate*align,true);
+ v.setUint16(32,align,true);v.setUint16(34,16,true);text(36,'data');v.setUint32(40,length,true);
+ return out;
+}
+export function decodedPcmWav(channelData,rate){
+ if(!Array.isArray(channelData)||![1,2].includes(channelData.length)||!Number.isSafeInteger(rate)||rate<8000||rate>48000||
+    channelData.some(x=>!(x instanceof Float32Array)))return null;
+ const frames=channelData[0].length;if(!frames||frames>rate*MAX_WAV_SECONDS||channelData.some(x=>x.length!==frames))return null;
+ const out=wavOutput(channelData.length,rate,frames),v=new DataView(out.buffer);
+ for(let i=0;i<frames;i++)for(let ch=0;ch<channelData.length;ch++){
+  const sample=channelData[ch][i],x=Number.isFinite(sample)?Math.max(-1,Math.min(1,sample)):0;
+  v.setInt16(44+(i*channelData.length+ch)*2,Math.round(x*(x<0?32768:32767)),true);
+ }
+ return out;
+}
 function wavRange(m,start,end){
  if(!m||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<=start||end>m.duration+1e-9)return null;
  const first=Math.round(start*m.rate),last=Math.min(m.frames,Math.round(end*m.rate));
@@ -29,18 +78,14 @@ function wavRange(m,start,end){
 }
 export function trimPcmWav(bytes,start,end){
  const m=parsePcmWav(bytes),range=wavRange(m,start,end);if(!range)return null;
- const length=range.frames*m.align,out=new Uint8Array(44+length),v=new DataView(out.buffer);
- const text=(at,str)=>{for(let i=0;i<str.length;i++)out[at+i]=str.charCodeAt(i);};
- text(0,'RIFF');v.setUint32(4,36+length,true);text(8,'WAVE');text(12,'fmt ');v.setUint32(16,16,true);
- v.setUint16(20,1,true);v.setUint16(22,m.channels,true);v.setUint32(24,m.rate,true);v.setUint32(28,m.rate*m.align,true);
- v.setUint16(32,m.align,true);v.setUint16(34,16,true);text(36,'data');v.setUint32(40,length,true);
+ const out=wavOutput(m.channels,m.rate,range.frames);
  out.set(bytes.subarray(m.offset+range.first*m.align,m.offset+range.last*m.align),44);return out;
 }
 
 export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isActive,isDestroyed}){
- const audioTool=group(doc,'LOCAL MEDIA TOOL','Trim WAV audio','Choose a PCM 16-bit WAV from your device. Preview and export an exact sample-range copy without uploading audio or calling a provider. Works on supported phone and desktop browsers.');
- const audioPick=make(doc,'input','rw-project-input');audioPick.type='file';audioPick.accept='.wav,audio/wav,audio/x-wav';audioPick.setAttribute('aria-label','Choose WAV audio');
- const audioInfo=make(doc,'p','rw-source','Maximum 120 seconds, mono/stereo, 8–48 kHz. MP3 and cloud audio rendering are not supported by this tool.');
+ const audioTool=group(doc,'LOCAL MEDIA TOOL','Trim audio','Choose WAV or MP3 from your device. Preview and export a selected WAV copy without uploading audio or calling a provider. Works on supported phone and desktop browsers.');
+ const audioPick=make(doc,'input','rw-project-input');audioPick.type='file';audioPick.accept='.wav,.mp3,audio/wav,audio/x-wav,audio/mpeg';audioPick.setAttribute('aria-label','Choose audio file');
+ const audioInfo=make(doc,'p','rw-source','Maximum 120 seconds. PCM16 WAV or supported MP3, output WAV. MP3 is decoded locally, not losslessly trimmed in its original format.');
  const audioControls=make(doc,'div','rw-actions');audioControls.hidden=true;
  const audioStart=make(doc,'input','rw-project-input'),audioEnd=make(doc,'input','rw-project-input');
  for(const [input,label] of [[audioStart,'Start seconds'],[audioEnd,'End seconds']]){input.type='number';input.min='0';input.step='any';input.setAttribute('aria-label',label);const wrap=make(doc,'label','rw-project-field',label);wrap.append(input);audioControls.append(wrap);}
@@ -61,7 +106,7 @@ export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isA
   if(audioContext){const old=audioContext;audioContext=null;void old.close().catch(()=>{});}
   audioPreview.disabled=!audioMeta||!wavRange(audioMeta,Number(audioStart.value),Number(audioEnd.value));
  }
- function clearAudioTool(){audioEpoch++;stopAudioPreview();clearAudioExport();audioData=null;audioMeta=null;audioPick.value='';audioCanvas.hidden=true;audioControls.hidden=true;audioPreview.disabled=audioExport.disabled=true;audioStatus.textContent='';audioInfo.textContent='Maximum 120 seconds, mono/stereo, 8–48 kHz. MP3 and cloud audio rendering are not supported by this tool.';}
+ function clearAudioTool(){audioEpoch++;stopAudioPreview();clearAudioExport();audioData=null;audioMeta=null;audioPick.value='';audioCanvas.hidden=true;audioControls.hidden=true;audioPreview.disabled=audioExport.disabled=true;audioStatus.textContent='';audioInfo.textContent='Maximum 120 seconds. PCM16 WAV or supported MP3, output WAV. MP3 is decoded locally, not losslessly trimmed in its original format.';}
  function drawAudioWaveform(){
   clearAudioExport();stopAudioPreview();
   const m=audioMeta,range=wavRange(m,Number(audioStart.value),Number(audioEnd.value));
@@ -83,16 +128,28 @@ export function mountLocalWavTool({doc,win,creative,group,make,button,linked,isA
  audioStart.addEventListener('input',drawAudioWaveform);audioEnd.addEventListener('input',drawAudioWaveform);
  audioPick.addEventListener('change',async()=>{
   const file=audioPick.files?.[0];clearAudioTool();const epoch=audioEpoch;if(!file)return;
-  if(!/\.wav$/i.test(file.name)||file.size<44||file.size>MAX_WAV_BYTES){audioStatus.textContent='Choose a WAV file under 24 MiB.';return;}
+  const mp3=/\.mp3$/i.test(file.name),wav=/\.wav$/i.test(file.name);
+  if((!mp3&&!wav)||file.size<24||file.size>(mp3?MAX_MP3_BYTES:MAX_WAV_BYTES)){audioStatus.textContent='Choose a WAV under 24 MiB or an MP3 under 8 MiB.';return;}
   audioStatus.textContent='Reading audio locally…';
+  let context=null;
   try{
-   const bytes=new Uint8Array(await file.arrayBuffer()),m=parsePcmWav(bytes);
+   let bytes=new Uint8Array(await file.arrayBuffer());
    if(isDestroyed()||epoch!==audioEpoch||!isActive())return;
-   if(!m)throw Error('unsupported');
+   if(mp3){
+    if(!inspectMp3Frames(bytes))throw Error('unsupported_mp3');
+    const AC=win.AudioContext||win.webkitAudioContext;if(!AC)throw Error('decoder_unavailable');
+    audioStatus.textContent='Decoding verified bounded MP3 frames locally…';
+    context=new AC();const buffer=await context.decodeAudioData(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+    if(isDestroyed()||epoch!==audioEpoch||!isActive())return;
+    if(![1,2].includes(buffer.numberOfChannels)||buffer.duration>MAX_WAV_SECONDS)throw Error('decoded_audio_limit');
+    bytes=decodedPcmWav(Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i)),buffer.sampleRate);
+   }
+   const m=parsePcmWav(bytes);if(!m)throw Error('unsupported');
    audioData=bytes;audioMeta=m;audioControls.hidden=audioCanvas.hidden=false;audioStart.value='0';audioEnd.value=String(m.duration);
-   audioStart.max=audioEnd.max=String(m.duration);audioInfo.textContent=file.name+' · '+m.duration.toFixed(3)+' s · '+m.rate.toLocaleString()+' Hz · '+(m.channels===1?'mono':'stereo')+' · private local file';
+   audioStart.max=audioEnd.max=String(m.duration);audioInfo.textContent=file.name+' · '+m.duration.toFixed(3)+' s · '+m.rate.toLocaleString()+' Hz · '+(m.channels===1?'mono':'stereo')+(mp3?' · decoded MP3 to PCM16 WAV':' · original PCM WAV')+' · private local file';
    drawAudioWaveform();
-  }catch{if(!isDestroyed()&&epoch===audioEpoch)audioStatus.textContent='Unsupported WAV. Use 16-bit PCM mono or stereo, no longer than 120 seconds.';}
+  }catch{if(!isDestroyed()&&epoch===audioEpoch)audioStatus.textContent='Unsupported audio. Use a valid PCM16 WAV or supported MP3 no longer than 120 seconds.';}
+  finally{if(context)await context.close().catch(()=>{});}
  });
  async function playAudioSelection(){
   const m=audioMeta,r=wavRange(m,Number(audioStart.value),Number(audioEnd.value));
