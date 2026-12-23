@@ -262,18 +262,24 @@ jobs:
       - name: Freeze curated GitHub sources at the reviewed main SHA
         run: node build-repo-snapshot.mjs
       - name: Install Wrangler (Cloudflare-owned hosting, no ChatGPT Site publisher)
-        run: npm install --global wrangler@4
+        run: npm install --global wrangler@4.177.0
       - name: Ensure only the existing private telemetry tables exist in the assigned D1
         run: |
           wrangler d1 execute DB --remote --file=schema.sql --config wrangler.github.jsonc
-      - name: Publish original HUD and private telemetry Worker from GitHub
-        run: wrangler deploy --config wrangler.github.jsonc
-      - name: Restore existing HUD tokens, Groq settings, and one-time Gemini activation secrets
+      - name: Publish original HUD and existing private secrets as one Worker version
         shell: bash
         run: |
           set -euo pipefail
-          node private-worker-secret-payload.mjs |
-            wrangler secret bulk --config wrangler.github.jsonc
+          # A separate secret bulk deployment can race asset/version rollout.
+          # Wrangler's official --secrets-file option uploads the same reviewed
+          # protected payload with the code, preserving existing omitted secrets.
+          # Keep credentials outside the checkout and asset directory, never log
+          # values or upload the temporary file as a workflow artifact.
+          umask 077
+          payload="$(mktemp --suffix=.json "$RUNNER_TEMP/rovor-hud-secrets.XXXXXX")"
+          trap 'rm -f "$payload"' EXIT
+          node private-worker-secret-payload.mjs > "$payload"
+          wrangler deploy --config wrangler.github.jsonc --secrets-file "$payload"
       - name: Verify independent GitHub discovery configuration and native D1 readback
         run: node verify-github-app.mjs --worker
       - name: Refresh bounded private GitHub catch-up metadata with writer authentication (no inference)

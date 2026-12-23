@@ -216,7 +216,8 @@ class ControlReportTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", protected)
         self.assertIn("branches: [main]", protected)
         self.assertIn("wrangler deploy --config wrangler.github.jsonc", protected)
-        self.assertIn("wrangler secret bulk --config wrangler.github.jsonc", protected)
+        self.assertIn('wrangler deploy --config wrangler.github.jsonc --secrets-file "$payload"', protected)
+        self.assertNotIn("wrangler secret bulk --config wrangler.github.jsonc", protected)
         self.assertIn("Verify independent GitHub", protected)
 
 
