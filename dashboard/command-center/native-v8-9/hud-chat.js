@@ -507,6 +507,8 @@
     const newChat=el('button',{type:'button',className:'rvc-new',textContent:'＋  New conversation'});
     const exportChat=el('button',{type:'button',className:'rvc-export',textContent:'Export',title:'Download this conversation as text'});
     exportChat.setAttribute('aria-label','Export current conversation');
+    const saveConversation=el('button',{type:'button',className:'rvc-export rvc-save-conversation',textContent:'Save chat to Files',title:'Prepare a private text copy of this conversation',hidden:true});
+    saveConversation.setAttribute('aria-label','Save current conversation to private Files');
     const clear=el('button',{type:'button',textContent:'Clear',title:'Clear this conversation'});
     const mobileMenu=el('button',{type:'button',className:'rvc-mobile-menu',textContent:'☰',title:'Open conversations'});
     mobileMenu.setAttribute('aria-label','Open conversations');
@@ -613,7 +615,7 @@
     const panel=el('section',{id:'rvc'},
       el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
-        exportChat,el('small',{},'Conversation history is stored on this device. Model text is not proof of employee execution.')),
+        exportChat,saveConversation,el('small',{},'Conversation history is stored on this device. Save to Files for a private cloud copy. Model text is not proof of employee execution.')),
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
@@ -1890,10 +1892,23 @@
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};
     drawSessions();
     mobileMenu.onclick=()=>{panel.dataset.sideOpen=String(panel.dataset.sideOpen!=='true');};
-    exportChat.onclick=()=>{
+    function conversationText(){
       const title=(sessions.find(s=>s.id===currentId)?.title||'Conversation').slice(0,80);
       const content=history.map(m=>[(m.role==='user'?'You':m.outcome==='failed'?'Request not confirmed':'Model response'),m.content||''].join(':\n')).join('\n\n');
-      const blob=new Blob([title+'\n\n'+content],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob);
+      return title+'\n\n'+content;
+    }
+    saveConversation.onclick=()=>{
+      if(busy||!history.length||typeof workspaceDraft!=='function'){
+        stateLabel.textContent='No completed conversation is ready to save.';return;
+      }
+      const text=conversationText();
+      if(new TextEncoder().encode(text).length>16384){stateLabel.textContent='This conversation exceeds the 16 KiB private document limit. Use Export for the full original.';return;}
+      if(!workspaceDraft(text,'conversation')){
+        stateLabel.textContent='Finish the existing private document before saving this conversation. Nothing was saved.';
+      }
+    };
+    exportChat.onclick=()=>{
+      const blob=new Blob([conversationText()],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob);
       const a=el('a',{href:url,download:'rovor-conversation.txt'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
     // Only the private workspace host invokes these hooks. Reparent the same
@@ -1901,7 +1916,7 @@
     window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null,preparePrivateText=null)=>{
       if(!slot?.isConnected||slot.ownerDocument!==document)return false;
       if(reviewHost&&!busy&&typeof route==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(route))workspaceRouteIntent=route;
-      workspaceDraft=typeof preparePrivateText==='function'?preparePrivateText:null;
+      workspaceDraft=typeof preparePrivateText==='function'?preparePrivateText:null;saveConversation.hidden=!reviewHost||!workspaceDraft;
       if(workspaceHost===slot){if(!busy)redraw(true);return true;}
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
@@ -1929,7 +1944,7 @@
     };
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
-      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
+      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;saveConversation.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
       footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
