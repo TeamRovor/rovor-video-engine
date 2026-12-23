@@ -551,6 +551,14 @@ test('existing cloud cron reads pinned hosted usage automatically, deduplicates,
  mode='fail';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,503);assert.equal(refreshes,8);
  mode='ok';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,303);assert.equal(refreshes,9);
  assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);
+ const native=new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Origin:origin,Accept:'application/json'}});
+ assert.equal((await requestCounts(native,env.DB,false,now,call)).status,403);
+ let response=await requestCounts(native,env.DB,true,now,call);assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{source:'hosted_omniroute_owner_refresh',state:'reused',observed_at:now,model_call_started:false});
+ now+=120000;mode='false_success';response=await requestCounts(native,env.DB,true,now,call);
+ assert.equal(response.status,503);assert.equal((await response.json()).error,'hosted_reading_unconfirmed');
+ mode='ok';response=await requestCounts(native,env.DB,true,now,call);assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{source:'hosted_omniroute_owner_refresh',state:'refreshed',observed_at:now,model_call_started:false});
 });
 
 test('a sleeping private container gets time to wake before any native login',async()=>{

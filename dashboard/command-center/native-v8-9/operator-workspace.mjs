@@ -535,7 +535,7 @@ export async function canonicalAssignmentEvidence(data,digest){
  return {ready:data.ready,sourceCommit:data.source_commit,items};
 }
 
-export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readWebsite,inspectWebsite,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -707,7 +707,30 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   onInspect(id){win.location.assign(providerLink(id));},onUseModel(model){if(routeView?.state==='selectable'&&now()-routeView.observedAt<=45000&&routeView.models.includes(model))navigate('ai',model);},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','One cloud gateway. Your provider credentials stay in OmniRoute; ROVOR never needs a duplicate key form. A catalog listing does not prove available free inference.');
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
- const hubActions=make(doc,'div','rw-actions');hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions);
+ const hubActions=make(doc,'div','rw-actions'),usageRefreshStatus=make(doc,'p','rw-source');usageRefreshStatus.setAttribute('role','status');usageRefreshStatus.hidden=true;
+ const refreshProviderButton=button(doc,'Refresh provider readings',()=>void refreshProviderReadings(),'rw-button');
+ hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),
+  typeof refreshHostedUsage==='function'?refreshProviderButton:linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions,usageRefreshStatus);
+ let usageRefreshCtl=null,usageEpoch=0;
+ async function refreshProviderReadings(){
+  if(typeof refreshHostedUsage!=='function'||usageRefreshCtl||destroyed||current!=='network')return;
+  const ctl=new AbortController();usageRefreshCtl=ctl;usageEpoch++;refreshProviderButton.disabled=true;usageRefreshStatus.hidden=false;usageRefreshStatus.textContent='Reading the hosted gateway… No model call.';
+  const deadline=win.setTimeout(()=>ctl.abort(),65000);
+  try{
+   const r=await refreshHostedUsage(ctl.signal);
+   if(r?.source!=='hosted_omniroute_owner_refresh'||!['refreshed','reused'].includes(r.state)||r.model_call_started!==false||!Number.isSafeInteger(r.observed_at)||r.observed_at<=0||Math.abs(now()-r.observed_at)>120000)throw Error('hosted_reading_unconfirmed');
+   const report=await readHostedUsage(ctl.signal);
+   if(destroyed||usageRefreshCtl!==ctl||current!=='network')return;
+   // A simultaneous automatic read may be newer; never overwrite it with
+   // a dated acknowledgement. The actual report timestamp must confirm.
+   if(report?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(report.observed_at)||report.observed_at<r.observed_at||report.observed_at>now()+60000)throw Error('hosted_reading_unconfirmed');
+   const rendered=updateUsage(report);
+   if(rendered?.observedAt!==report.observed_at)throw Error('hosted_reading_unconfirmed');
+   usageRefreshStatus.textContent=(r.state==='reused'&&report.observed_at===r.observed_at?'Recent reading reused':'Provider readings updated')+' · '+time(report.observed_at)+'. No inference.';
+  }catch(e){if(!destroyed&&usageRefreshCtl===ctl&&current==='network')usageRefreshStatus.textContent=e?.message==='owner_access_required'?'Existing owner access is required to refresh. Saved readings remain available.':'Could not confirm a fresh reading. Saved readings remain available.';}
+  finally{win.clearTimeout(deadline);if(usageRefreshCtl===ctl){usageRefreshCtl=null;refreshProviderButton.disabled=false;usageEpoch++;}}
+ }
+
  const routeStatus=make(doc,'p','rw-source','Open Ask ROVOR to check currently selectable models.');
  routeStatus.setAttribute('role','status');
  const routeRows=make(doc,'div','rw-actions'),routeCheck=button(doc,'Check live models',()=>void loadLiveRoutes(true),'rw-button');
@@ -2223,7 +2246,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   if(!views.has(id))return;
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
-  if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();}
+  if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();if(usageRefreshCtl){usageRefreshCtl.abort();usageRefreshCtl=null;usageEpoch++;refreshProviderButton.disabled=false;}usageRefreshStatus.hidden=true;}
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;}
@@ -2300,11 +2323,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   networkSummary.hidden=m.attempts===null;
   networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
-  status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;renderCapabilities();
+  status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;renderCapabilities();return m;
  }
  async function refresh(){
   if(destroyed||pending||doc.hidden)return;
-  pending=new AbortController();const signal=pending.signal,epoch=controlEpoch;
+  pending=new AbortController();const signal=pending.signal,epoch=controlEpoch,readingEpoch=usageEpoch;
   const timer=win.setTimeout(()=>pending?.abort(),10000);
   try{
    // Workforce controls must not wait for a slower usage catalog.
@@ -2314,8 +2337,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
      ()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
     typeof readWorkforceOwner==='function'?Promise.resolve().then(()=>readWorkforceOwner(signal)).then(value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=value?.owner_authenticated===true;paintControls();resultControls();}},()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=false;paintControls();resultControls();}}):Promise.resolve(),
     Promise.resolve().then(()=>readHostedUsage(signal)).then(
-     value=>{if(!destroyed)updateUsage(value);},
-     ()=>{if(!destroyed)updateUsage(null);})
+     value=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(value);},
+     ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch)updateUsage(null);})
    ]);
    if(!destroyed){renderEngineering();if(current==='network')void loadAdmission();}
   }finally{win.clearTimeout(timer);pending=null;}
@@ -2335,6 +2358,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFilesCtl?.abort();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }

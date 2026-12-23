@@ -34,6 +34,11 @@ function start(){
  try{
   controller=mountOperatorWorkspace(host,{
    readHostedUsage:signal=>read('/api/hud/omniroute/hosted-usage',signal),
+   refreshHostedUsage:async signal=>{
+    const r=await fetch('/api/hud/owner/omniroute-usage',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'manual',headers:{Accept:'application/json','Content-Type':'application/json'},body:'{}',signal});
+    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(!r.ok)throw Error('hosted_reading_unconfirmed');return r.json();
+   },
    readWorkforce:signal=>read('/api/hud/workforce/status',signal),
    readWorkforceOwner:signal=>read('/api/hud/owner/session',signal),
    readWorkforceDraft:(id,signal)=>{
