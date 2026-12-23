@@ -69,7 +69,8 @@ test('Existing deployment workflow gates activation to one marked main merge and
   const yaml=readFileSync(new URL('../.github/workflows/deploy-private-hud-cloudflare.yml',import.meta.url),'utf8');
   assert.match(yaml,/GEMINI_ACTIVATE_ONCE:[^\n]*github\.event_name == 'push'[^\n]*\[gemini-activate-once\]/);
   assert.match(yaml,/if: env\.GEMINI_ACTIVATE_ONCE == 'true'[\s\S]*?node private-worker-secret-payload\.mjs --preflight/);
-  assert.match(yaml,/node private-worker-secret-payload\.mjs \|[\r\n ]+wrangler secret bulk/);
+  assert.match(yaml,/node private-worker-secret-payload\.mjs > "\$payload"[\r\n ]+wrangler deploy --config wrangler\.github\.jsonc --secrets-file "\$payload"/);
+  assert.match(yaml,/trap 'rm -f "\$payload"' EXIT/);
   assert.match(yaml,/if: env\.GEMINI_ACTIVATE_ONCE == 'true'[\r\n ]+run: node verify-cloud-gemini\.mjs/);
   const checks=yaml.match(/run: node verify-cloud-gemini\.mjs/g)||[];
   assert.equal(checks.length,1);
