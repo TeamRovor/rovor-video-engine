@@ -55,11 +55,11 @@ async function main(){
     if(route==='/'&&new URL(req.url,'http://127.0.0.1').searchParams.has('workspaceFixture')){
       const home=fs.readFileSync(path.join(assets,'index.html'),'utf8');
       const inject='<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>';
-      res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; connect-src 'self'"});
+      res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; media-src blob: 'self'; connect-src 'self'"});
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -1002,6 +1002,16 @@ async function main(){
       assert.equal(conceptSubmits,beforeConcept+1);assert.equal(submits,0,'MP3 decode is local, not model inference');
 
       await evaluate('document.querySelector(".rw-audio-tool").open=false;return true');
+      await evaluate('document.querySelector(".rw-local-video").open=true;const raw=Uint8Array.from(atob("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJLEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggI17AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAf0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIvmGBxw3AYfOcgQAitZyDdW5kiIEAhoVWX1ZQOYOBASPjg4QF9eEA4JCwgUC6gTCagQJVsIRVuYEBElTDZ0B/c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43LjEwM3Nz2mPAi2PFiL5hgccNwGHzZ8ilRaOHRU5DT0RFUkSHmExhdmM2MS4xOS4xMDEgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnVAh+eBAKOugQAAgIJJg0IAA/AC9gA4JBwYSgAAMGAAABO///v9OAAR////+rHWf////kGIAKOTgQBkAIYAQJKcAFAAAAMgAABUcKOTgQDIAIYAQJKcAE7gAAMgAABUcKOTgQEsAIYAQJKcAFAAAAMgAABUcKOTgQGQAIYAQJKcAE1AAAMgAABUcBxTu2uRu4+zgQC3iveBAfGCAajwgQM="),c=>c.charCodeAt(0)),dt=new DataTransfer();dt.items.add(new File([raw],"local-video.webm",{type:"video/webm"}));const f=document.querySelector(".rw-local-video input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true');
+      await waitFor(()=>evaluate('const v=document.querySelector(".rw-local-video video");return !v.hidden&&v.videoWidth===64&&v.videoHeight===48'),'actual chosen video metadata');
+      await evaluate('const t=document.querySelector(".rw-local-video input[type=number]");t.value="0.2";[...document.querySelectorAll(".rw-local-video button")].find(b=>b.textContent==="Go to time").click();return true');
+      await waitFor(()=>evaluate('const v=document.querySelector(".rw-local-video video"),b=[...document.querySelectorAll(".rw-local-video button")].find(b=>b.textContent==="Capture frame");return !v.seeking&&v.readyState>=2&&!b.disabled&&Math.abs(v.currentTime-.2)<.05'),'local video seek completed');
+      await evaluate('[...document.querySelectorAll(".rw-local-video button")].find(b=>b.textContent==="Capture frame").click();return true');
+      await waitFor(()=>evaluate('const a=document.querySelector(".rw-local-video a");return !a.hidden&&a.href.startsWith("blob:")&&a.download.endsWith(".png")'),'actual locally encoded video frame PNG');
+      assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-local-video a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===64&&i.naturalHeight===48})()'));
+      assert.equal(conceptSubmits,beforeConcept+1);assert.equal(submits,0,'video frame capture never calls a provider');
+      await evaluate('document.querySelector(".rw-local-video").open=false;return true');
+
     }
 
 

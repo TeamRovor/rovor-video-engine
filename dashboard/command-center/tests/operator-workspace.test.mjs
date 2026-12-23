@@ -1,3 +1,4 @@
+import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
 import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
 import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
@@ -285,4 +286,11 @@ test('bounded MP3 frame scan accepts synthetic encoded audio and rejects truncat
  const info=parsePcmWav(pcm),v=new DataView(pcm.buffer);assert.equal(info.channels,2);assert.equal(info.frames,3);
  assert.equal(v.getInt16(44,true),-32768);assert.equal(v.getInt16(46,true),16384);assert.equal(v.getInt16(54,true),0);
  assert.equal(decodedPcmWav([new Float32Array(2),new Float32Array(3)],48000),null);
+});
+
+test('local video frame export fits source aspect and never upscales',()=>{
+ assert.deepEqual(videoFrameGeometry(3840,2160),{width:1920,height:1080});
+ assert.deepEqual(videoFrameGeometry(1080,1920),{width:607,height:1080});
+ assert.deepEqual(videoFrameGeometry(64,48),{width:64,height:48});
+ assert.equal(videoFrameGeometry(99999,2160),null);assert.equal(videoFrameGeometry(0,480),null);
 });
