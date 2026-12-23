@@ -1,7 +1,7 @@
 /** Upgrade only the existing authenticated private home; same origin, same
  *  login, same native chat, drawer and review/STOP. Hidden classic DOM remains
  *  the fallback for a module load failure, or explicit ?layout=classic. */
-import {mountOperatorWorkspace} from './operator-workspace.mjs';
+import {mountOperatorWorkspace,SOURCE_REVIEW_FILES} from './operator-workspace.mjs';
 const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev';
 const classic=()=>new URL(location.href).searchParams.get('layout')==='classic';
 async function read(path,signal){
@@ -76,6 +76,25 @@ function start(){
     if(r.status===401||r.status===403)throw Error('owner_access_required');
     if(!r.ok)throw Error('website_tool_unavailable');
     return r.json();
+   },
+   readDeployedSource:(path,signal)=>{
+    if(!SOURCE_REVIEW_FILES.some(x=>x[0]===path))throw Error('source_not_permitted');
+    return read('/api/hud/github/source?'+new URLSearchParams({path}),signal);
+   },
+   readPublicSource:async(path,commit,signal)=>{
+    if(!SOURCE_REVIEW_FILES.some(x=>x[0]===path)||!/^[a-f0-9]{40}$/.test(commit))throw Error('source_not_permitted');
+    const url='https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+commit+'/'+path;
+    const r=await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal});
+    if(!r.ok||!r.body)throw Error('public_file_unavailable');
+    const reader=r.body.getReader(),chunks=[];let size=0;
+    try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;
+     if(size>300000)throw Error('source_too_large');chunks.push(next.value);}}
+    finally{await reader.cancel().catch(()=>{});}
+    if(!size)throw Error('source_empty');
+    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
+    const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    return {source:'public_pinned_github_file',path,commit,sha256,bytes:size,text:text.slice(0,1800),truncated:text.length>1800};
    },
    getEngineering:()=>native.state,
    refreshEngineering:()=>native.refresh(),

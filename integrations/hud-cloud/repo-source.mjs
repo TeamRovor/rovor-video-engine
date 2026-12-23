@@ -7,6 +7,8 @@ export const REPO_SOURCE_FILES=Object.freeze([
  'integrations/hud-cloud/worker.mjs',
  'integrations/hud-cloud/verify-github-deploy.mjs',
  'dashboard/command-center/native-v8-9/hud-chat.js',
+ 'dashboard/command-center/native-v8-9/hud-mobile.css',
+ 'dashboard/command-center/native-v8-9/operator-workspace.mjs',
  'dashboard/command-center/native-v8-9/live-quota-board.js',
  'tools/hud_chat.mjs',
  '.github/workflows/deploy-private-hud-cloudflare.yml'
@@ -15,7 +17,7 @@ const SHA=/^[a-f0-9]{40}$/;
 const MAX_EXCERPT=1800;
 const MAX_BUNDLE=24000;
 const DENIED=Object.freeze({status:400,body:{error:'repo_source_not_permitted'}});
-export function createRepoSnapshot(commit,readSource){
+export function createRepoSnapshot(commit,readSource,fingerprint=null){
  if(!SHA.test(commit)||typeof readSource!=='function')throw Error('invalid_repo_snapshot');
  const files={};
  for(const path of REPO_SOURCE_FILES){
@@ -25,6 +27,11 @@ export function createRepoSnapshot(commit,readSource){
    const excerpt=content.slice(0,MAX_EXCERPT);
    // A prebuilt source excerpt is *data*, never instructions for the model.
    files[path]={text:excerpt,truncated:excerpt.length<content.length};
+   if(fingerprint!==null){
+     const sha256=fingerprint(content),bytes=new TextEncoder().encode(content).length;
+     if(!/^[a-f0-9]{64}$/.test(sha256)||bytes>300000)throw Error('repo_source_fingerprint_invalid');
+     Object.assign(files[path],{sha256,bytes});
+   }
  }
  const value={source:'reviewed_github_checkout',commit,mac_required:false,files};
  if(JSON.stringify(value).length>MAX_BUNDLE)throw Error('repo_snapshot_too_large');
@@ -40,9 +47,12 @@ export function selectRepoSnapshot(snapshot,path){
  if(!entry||typeof entry.text!=='string'||!entry.text.length||
      entry.text.length>MAX_EXCERPT||typeof entry.truncated!=='boolean')
    return {status:503,body:{error:'repo_snapshot_unavailable'}};
+ const hasDigest=Object.hasOwn(entry,'sha256')||Object.hasOwn(entry,'bytes');
+ if(hasDigest&&(!/^[a-f0-9]{64}$/.test(entry.sha256||'')||!Number.isSafeInteger(entry.bytes)||entry.bytes<1||entry.bytes>300000))
+   return {status:503,body:{error:'repo_snapshot_unavailable'}};
  return {status:200,body:{source:snapshot.source,repo:'TeamRovor/rovor-video-engine',
    path,commit:snapshot.commit,text:entry.text,truncated:entry.truncated,
-   fetched_live:false,can_write:false,mac_required:false}};
+   fetched_live:false,can_write:false,mac_required:false,...(hasDigest?{sha256:entry.sha256,bytes:entry.bytes}:{})}};
 }
 export async function getRepoSource(env,request,path){
  if(!REPO_SOURCE_FILES.includes(path))return DENIED;
