@@ -1329,20 +1329,20 @@
         "hosted-ci"
       ]
     },
-    "mike-narrow-phone-drawer-safe-area-20261223": {
-      "lane": "integration",
-      "requires": [
-        "github-read"
-      ]
-    },
-    "hank-mobile-dock-clearance-20261223": {
-      "lane": "integration",
-      "requires": [
-        "github-read"
-      ]
-    },
     "walter-pages-artifact-visibility-20261223": {
       "lane": "coordination",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "mike-copy-exact-model-id-20261223": {
+      "lane": "integration",
+      "requires": [
+        "github-read"
+      ]
+    },
+    "hank-expired-route-selection-feedback-20261223": {
+      "lane": "integration",
       "requires": [
         "github-read"
       ]

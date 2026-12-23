@@ -5987,51 +5987,51 @@
       ]
     },
     {
-      "id": "mike-narrow-phone-drawer-safe-area-20261223",
-      "title": "Fix the small-phone drawer safe area",
+      "id": "mike-copy-exact-model-id-20261223",
+      "title": "Make exact model IDs copyable from the provider directory",
       "priority": 1,
       "status": "active",
       "owner": "TeamRovor — explicit owner review required",
       "branch": "main",
       "scopes": [
-        "subsystem:mike-narrow-phone-drawer-safe-area-20261223-review-only"
+        "subsystem:mike-copy-exact-model-id-20261223-review-only"
       ],
       "depends_on": [],
       "updated_at": "2026-12-23T16:24:00Z",
       "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
       "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
-      "acceptance": "Exact minimal CSS declaration fixing narrow-phone drawer clearance; independent scope check before any source update.",
+      "acceptance": "Concrete exact-ID copy control for the real model directory, with truthful failure handling and no call to any provider.",
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": false,
         "data_class": "public_repository",
         "employee": "Mike",
         "kind": "code_review",
-        "prompt": "You are Mike, improving a real mobile HUD interaction. The public CSS selector #screen .drawer-inner has a narrow breakpoint @media (max-width:390px) with padding-inline:10px!important, which overrides a wider safe-area-aware drawer rule. Produce one minimal CSS replacement for that declaration using CSS env(safe-area-inset-left/right, 0px) and max() so ordinary phones keep 10px while a larger landscape inset is honored. Preserve the media query, selector, existing layout, and !important. Return the exact before and after declaration and two short sentences explaining why the physical left/right insets need care. No credential, network, or repository access required. Do not claim it has been applied."
+        "prompt": "You are Mike. Produce a concrete JavaScript improvement for the public ROVOR model directory (mission-atlas.mjs). Each result currently creates a div.ma-model-item with a strong containing m.id and a small description; it then appends the item to details.modelList. Add a keyboard-accessible Copy ID button for each visible result so a user can copy the exact identifier on phone or desktop without navigating away. Provide a small copyable replacement for the item.append(id,element(doc,'small','',desc));details.modelList.append(item); portion, using the existing DOM element helper and navigator.clipboard.writeText, handling denied/unavailable clipboard honestly without claiming success or sending anything. Keep the literal model ID and unverified/free-tagged status unchanged, avoid innerHTML and any inference. Explain how the action behaves when clipboard access fails. Do not claim deployment."
       }
     },
     {
-      "id": "hank-mobile-dock-clearance-20261223",
-      "title": "Keep mobile navigation reachable around phone cutouts",
+      "id": "hank-expired-route-selection-feedback-20261223",
+      "title": "Explain when an available model selection expires",
       "priority": 1,
       "status": "active",
       "owner": "TeamRovor — explicit owner review required",
       "branch": "main",
       "scopes": [
-        "subsystem:hank-mobile-dock-clearance-20261223-review-only"
+        "subsystem:hank-expired-route-selection-feedback-20261223-review-only"
       ],
       "depends_on": [],
       "updated_at": "2026-12-23T16:24:00Z",
       "next_update": "After owner selects the exact employee packet and receives a real deliverable.",
       "next_action": "Offer the exact request through the existing private HUD assignment chooser. Do not dispatch until owner confirms.",
-      "acceptance": "A concrete owner-reviewable dock CSS improvement with asymmetric inset handling. No automatic write to the native stylesheet.",
+      "acceptance": "A concrete exact route-selection feedback improvement that remains fail-closed without a silent click.",
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": false,
         "data_class": "public_repository",
         "employee": "Hank",
         "kind": "code_review",
-        "prompt": "You are Hank. Improve actual usability of the public mobile navigation dock. Current fixed dock uses .rw-nav with left:50%; transform:translateX(-50%); width:min(540px,calc(100% - 18px)); bottom:calc(9px + env(safe-area-inset-bottom)); and a five-column grid. Propose a minimal CSS-only replacement for horizontal positioning and width that keeps it centered within the safe left/right area on iPhone landscape even when notches are asymmetric. Preserve maximum width 540px, 9px minimum edge clearance, the five actions, bottom safe area and desktop behavior. Return exact changed declarations plus a short rationale and any browser compatibility consideration. No file, account, or tool access; do not claim deployment."
+        "prompt": "You are Hank. Fix a real usability gap in the public provider directory: current live-model buttons only call onUseModel(model) if groupLiveProviderRoutes(liveResult,now()) still contains that exact model. The caller does nothing when the 45-second route evidence goes stale, leaving the user with a silent click. In mission-atlas.mjs, propose a small copyable JS replacement for the live button onclick handler that visibly and accessibly explains stale evidence and directs the user to refresh/reopen Ask AI instead of attempting inference or guessing another model. Keep the existing exact route freshness guard and onUseModel(model) success callback; use plain text and a local role=status element, no external calls or provider fallback. Return exact code and one sentence explaining the user experience. Do not claim changes applied."
       }
     },
     {
