@@ -200,7 +200,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch){
    'If no safe solution exists return an explanation for human FAIL. No markdown fences.\n'+JSON.stringify(packet);
   if(!safeText(prompt,4000))return result(400,{error:'patch_source_packet_too_large'});
   const job=validateJob({id,task_id:'patch-'+id.slice('gc-patch-src-'.length),employee:'Mike',kind:'code_review',
-   title:'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
+   title:body.brief.trim()===mobileLabelObjective?'Improve narrow-phone workload control readability':'Owner-scoped patch: '+scope.path.split('/').at(-1).slice(0,100),prompt,
    source_commit:scope.base_commit,data_class:'public_repository'});
   // Owner has explicitly classified this exact excerpt/brief as suitable
   // for public-model processing. No raw private-repository auto-disclosure.
@@ -390,33 +390,80 @@ export async function prepareWalterReview(env,id,output,hash,now){
 
 const MOBILE='dashboard/command-center/native-v8-9/hud-mobile.css';
 const objective='Fix the mobile workload matrix blocking vertical drawer swipes. Change only the touch-action declaration to allow native vertical scrolling, horizontal panning and pinch zoom. Use just the declaration for before and after, no indentation.';
+// Independently outstanding source issue: the <=390px override lowers the
+// actual workload action labels to 11px. Same previously owner-authorized
+// public hud-mobile.css scope, but a different objective and approved excerpt.
+// Do not replay the exhausted matrix job or manufacture a generic test job.
+const mobileLabelObjective='Improve readability of the workload action labels on phones 390px wide and narrower. The exact narrow-phone override sets 11px. Propose one replacement of that complete selector rule with a readable 12–14px value; keep its important flag, wrapping, touch targets and all other rules. Explain why the chosen size balances readability with narrow space.';
+const NARROW_LABEL='#rovor-workload-popup .wl-button{font-size:11px!important}';
+function approvedNarrowLabel(c){
+ return c.path===MOBILE&&c.before.trim()===NARROW_LABEL&&
+  /^#rovor-workload-popup \.wl-button\{font-size:(12|13|14)px!important\}$/.test(c.after.trim());
+}
+
 async function acceptedMobile(env,job){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
  const c=parsePatch(job.output,job.source_commit,env).change;
- if(c.path!==MOBILE||c.before.trim()!=='touch-action:pan-x;'||
-    !/^touch-action:\s*(auto|manipulation|pan-x pan-y pinch-zoom);$/.test(c.after.trim()))return false;
- const row=await env.DB.prepare(`SELECT w.output,w.output_sha256 FROM hud_cloud_workforce_jobs j
+ const matrix=c.path===MOBILE&&c.before.trim()==='touch-action:pan-x;'&&/^touch-action:\s*(auto|manipulation|pan-x pan-y pinch-zoom);$/.test(c.after.trim());
+ const label=approvedNarrowLabel(c);
+ if(!matrix&&!label)return false;
+ const row=await env.DB.prepare(`SELECT w.output,w.output_sha256,j.prompt,s.snippet FROM hud_cloud_workforce_jobs j
+ JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=? AND s.base_commit=j.source_commit
  JOIN hud_cloud_workforce_jobs w ON w.task_id=j.id AND w.id='wr-'||j.id AND w.revision=j.output_sha256
  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
  WHERE j.id=? AND j.output_sha256=? AND j.employee='Mike' AND w.employee='Walter'
- AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'`).bind(job.id,job.output_sha256).first();
- return !!row&&row.output.startsWith('ACCEPT')&&await digest(row.output)===row.output_sha256;
+ AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'`).bind(MOBILE,job.id,job.output_sha256).first();
+ if(!row||!row.output.startsWith('ACCEPT')||await digest(row.output)!==row.output_sha256)return false;
+ // The additional safe CSS replacement can auto-queue a draft only when
+ // this precise objective was actually authorized with the exact source.
+ if(label){
+  let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return false;}
+  if(packet.objective!==mobileLabelObjective||packet.source_excerpt!==row.snippet||
+     !row.snippet.includes('@media (max-width:390px)')||row.snippet.split(NARROW_LABEL).length!==2)return false;
+ }
+ return true;
 }
 export async function maintainMobileDraft(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!ready(env)||!pathPolicy(env).includes(MOBILE)||!await gate(db))return;
- const prior=await db.prepare(`SELECT j.id,j.output_sha256,j.state FROM hud_cloud_workforce_jobs j
- JOIN hud_github_patch_task_sources s ON s.job_id=j.id WHERE s.path=? AND instr(j.prompt,?)>0 LIMIT 1`).bind(MOBILE,objective).first();
- if(prior){
-  if(prior.state==='needs_review'&&!(await db.prepare('SELECT job_id FROM hud_github_patch_jobs WHERE job_id=?').bind(prior.id).first()))
-   return queueGithubPatch(env,{job_id:prior.id,output_sha256:prior.output_sha256},now);
-  return;
+ // Existing standing scope permits only a fresh exact CSS proposal during
+ // its current approved window. STOP and the worker's free-route admission
+ // still independently apply to every actual model call.
+ const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ if(series?.active!==1||!SHA.test(series.source_commit||'')||!Number.isSafeInteger(series.approved_at)||series.approved_at>now||!Number.isSafeInteger(series.expires_at)||series.expires_at<=now)return;
+ const lookup=brief=>db.prepare(`SELECT j.id,j.output_sha256,j.state FROM hud_cloud_workforce_jobs j
+ JOIN hud_github_patch_task_sources s ON s.job_id=j.id WHERE s.path=? AND instr(j.prompt,?)>0 LIMIT 1`).bind(MOBILE,brief).first();
+ const prior=await lookup(objective);
+ if(prior?.state==='needs_review'&&!(await db.prepare('SELECT job_id FROM hud_github_patch_jobs WHERE job_id=?').bind(prior.id).first())){
+  const result=await queueGithubPatch(env,{job_id:prior.id,output_sha256:prior.output_sha256},now);
+  if(result.status===202)return result;
  }
  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','queued','uncertain') LIMIT 1").first())return;
- const s=await readScopedSource(env,MOBILE,209,216,now,send);
- if(!s.snippet.includes('#rovor-workload-popup .wl-matrix-scroll{')||!s.snippet.includes('touch-action:pan-x;'))return;
+ // The later coarse-pointer rule already permits the matrix's native
+ // gestures. An old declaration is not a currently actionable defect.
+ if(!prior){
+  const matrix=await readScopedSource(env,MOBILE,209,216,now,send);
+  const later=await readScopedSource(env,MOBILE,335,339,now,send);
+  if(matrix.base_commit!==later.base_commit||matrix.blob_sha!==later.blob_sha)return;
+  if(matrix.snippet.includes('#rovor-workload-popup .wl-matrix-scroll{')&&matrix.snippet.includes('touch-action:pan-x;')&&
+     !/#rovor-workload-popup \.wl-matrix-scroll\s*\{\s*touch-action:\s*(?:auto|manipulation|pan-x pan-y pinch-zoom)\s*;/.test(later.snippet)){
+   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=matrix;
+   return queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,
+    brief:objective,confirm:'authorize_public_safe_patch_inference'},now,send);
+  }
+ }
+ // Retain the old job permanently, even if it exhausted its retry budget.
+ // Seed at most ONE distinct, actually present narrow-phone reading task.
+ const earlier=await lookup(mobileLabelObjective);
+ if(earlier){
+  if(earlier.state==='needs_review'&&!(await db.prepare('SELECT job_id FROM hud_github_patch_jobs WHERE job_id=?').bind(earlier.id).first()))
+   return queueGithubPatch(env,{job_id:earlier.id,output_sha256:earlier.output_sha256},now);
+  return;
+ }
+ const s=await readScopedSource(env,MOBILE,223,228,now,send);
+ if(!s.snippet.includes('@media (max-width:390px)')||s.snippet.split(NARROW_LABEL).length!==2)return;
  const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=s;
  return queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,
-  brief:objective,confirm:'authorize_public_safe_patch_inference'},now,send);
+  brief:mobileLabelObjective,confirm:'authorize_public_safe_patch_inference'},now,send);
 }
