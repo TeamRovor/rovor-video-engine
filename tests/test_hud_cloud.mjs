@@ -215,6 +215,24 @@ test('browser sign-in requires same origin, sets private cookie, and reads witho
   const post = await handle(new Request('https://hud.example/mcp', {method: 'POST', headers: {Cookie: cookie.split(';')[0]}, body: '{}'}), env, NOW);
   assert.equal(post.status, 401);
 });
+test('sign-in preserves only allowlisted native workspace deep links with the same login',async()=>{
+ const env=environment(),page=await handle(new Request('https://hud.example/login'),env,NOW),html=await page.text();
+ assert.equal(page.status,200);assert.match(html,/Use your existing ROVOR access key/);assert.match(html,/autocomplete="current-password"/);
+ assert.match(page.headers.get('Content-Security-Policy'),/connect-src 'self'/);
+ assert(!html.includes(READER)&&!html.includes(WRITER));
+ const script=/<script>([\s\S]*?)<\/script>/.exec(html)[1],{runInNewContext}=await import('node:vm');
+ async function redirect(search,hash,ok=true){
+  let target=null,submitted=0;const nodes={login:{},key:{value:'fixture',focus(){}},submit:{disabled:false},status:{}};
+  runInNewContext(script,{document:{getElementById:id=>nodes[id]},URLSearchParams,location:{search,hash,replace:path=>{target=path;}},fetch:async(url,options)=>{submitted++;assert.equal(url,'/login');assert.equal(options.credentials,'same-origin');assert.equal(JSON.parse(options.body).token,'fixture');return {ok};}});
+  await nodes.login.onsubmit({preventDefault(){}});
+  assert.equal(submitted,1);assert.equal(nodes.key.value,'');return {target,status:nodes.status.textContent};
+ }
+ assert.equal((await redirect('','#workspace=network')).target,'/#workspace=network');
+ assert.equal((await redirect('','#workspace=projects')).target,'/#workspace=projects');
+ assert.equal((await redirect('?next=https://evil.invalid','#workspace=network&x=private')).target,'/');
+ assert.equal((await redirect('?next=%2Fusage%3Fview%3Dcloud','#workspace=network')).target,'/usage?view=cloud');
+ const failed=await redirect('','#workspace=ai',false);assert.equal(failed.target,null);assert.match(failed.status,/Sign-in failed/);
+});
 test('original HUD is served behind authentication with automatic same-origin telemetry', async () => {
   const env = environment(); env.ASSETS = {fetch: async () => new Response('<html><body>Original HUD</body></html>', {headers: {'Content-Type': 'text/html'}})};
   assert.equal((await handle(request('/', {token: null}), env, NOW)).status, 303);

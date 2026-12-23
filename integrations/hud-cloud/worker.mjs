@@ -43,11 +43,43 @@ async function cachedGeminiQuota(env,now=Date.now()){
 
 const ROLES = new Set(['walter', 'mike', 'jane', 'jesse', 'gale', 'gus', 'saul', 'hank']);
 const LIMIT = 32768;
-const LOGIN = `<!doctype html><meta name="viewport" content="width=device-width"><title>ROVOR HUD sign in</title>
-<body style="background:#020916;color:#bde5ff;font:16px system-ui;padding:32px"><h1>ROVOR · HUD</h1>
-<p>Sign in with your private viewing key, or your separate owner key to control workforce execution.</p>
-<form id="login"><label>HUD access key <input id="key" type="password" autocomplete="current-password" required></label> <button>Sign in</button></form>
-<p id="status" role="status"></p><script>document.getElementById('login').onsubmit=async e=>{e.preventDefault();const key=document.getElementById('key');try{const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value})});key.value='';if(r.ok){const params=new URLSearchParams(location.search),next=params.get('next');location.replace(['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history'].includes(next)||next==='/api/hud/owner/omniroute'?next:params.get('next')==='/workforce-review.html'?'/workforce-review.html':'/');}else document.getElementById('status').textContent='Sign-in failed.'}catch{document.getElementById('status').textContent='Connection unavailable.'}}</script>`;
+const LOGIN = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><title>ROVOR · Sign in</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#ecf6ff;background:#07101a}*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;padding:max(24px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));background:radial-gradient(ellipse at 50% 0,#12394d 0,transparent 58%),#07101a}
+main{width:min(100%,440px);padding:clamp(22px,6vw,40px);border:1px solid #395c72;border-radius:26px;background:linear-gradient(160deg,#162635,#101a27 75%);box-shadow:0 24px 85px #0006}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:32px}.mark{display:grid;place-items:center;width:44px;height:44px;border-radius:13px;border:1px solid #74c7e0;background:linear-gradient(145deg,#245a75,#11283c);color:#d4f8ff;font-size:24px;font-weight:700}
+.brand span:last-child{font-weight:700;letter-spacing:.12em;font-size:13px}.brand small{display:block;color:#a3b8ca;font-weight:450;letter-spacing:0;margin-top:3px}
+h1{font-size:clamp(28px,6vw,38px);line-height:1.12;letter-spacing:-.045em;margin:0 0 9px}p{color:#b8cbda;line-height:1.5;margin:0 0 26px;font-size:14px}
+label{display:block;font-size:14px;font-weight:650;margin-bottom:8px;color:#e4f2fa}input,button{width:100%;min-height:52px;border-radius:12px;font:inherit;font-size:16px}
+input{padding:10px 14px;border:1px solid #476679;background:#0a1521;color:#f1f8ff;outline:none}input:focus{border-color:#96dfff;box-shadow:0 0 0 3px #96dfff25}
+button{margin-top:15px;border:1px solid #afe7ff;background:#bcecff;color:#102b3b;font-weight:700;cursor:pointer}button:disabled{opacity:.65;cursor:wait}button:focus-visible{outline:2px solid #e2f8ff;outline-offset:4px}
+#status{min-height:22px;color:#f2c994;margin:12px 0 0;overflow-wrap:anywhere}.footer{margin:18px 0 0;padding-top:14px;border-top:1px solid #304453;color:#8faabd;font-size:12px;line-height:1.5}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<div class="brand"><div class="mark" aria-hidden="true">R</div><span>ROVOR DIGITAL<small>Private cloud workspace</small></span></div>
+<h1>Welcome back</h1><p>Use your existing ROVOR access key. Owner access also unlocks provider and workforce controls.</p>
+<form id="login"><label for="key">Access key</label><input id="key" type="password" autocomplete="current-password" required><button id="submit" type="submit">Sign in</button></form>
+<p id="status" role="status" aria-live="polite"></p><p class="footer">Private access · Your key is sent only to this ROVOR workspace.</p></main>
+<script>
+document.getElementById('login').onsubmit=async e=>{
+ e.preventDefault();const key=document.getElementById('key'),submit=document.getElementById('submit'),status=document.getElementById('status');
+ if(submit.disabled)return;
+ submit.disabled=true;submit.textContent='Signing in…';status.textContent='';
+ try{
+  const r=await fetch('/login',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value})});
+  key.value='';
+  if(r.ok){
+   const next=new URLSearchParams(location.search).get('next');
+   const allowed=['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history','/api/hud/owner/omniroute','/workforce-review.html'];
+   const workspace=/^#workspace=(overview|ai|projects|files|creative|website|google|network|work|activity|system)$/.test(location.hash)?location.hash:'';
+   location.replace(allowed.includes(next)?next:'/'+workspace);return;
+  }
+  status.textContent='Sign-in failed. Check your existing key and try again.';
+ }catch{key.value='';status.textContent='Connection unavailable. Try again.';}
+ submit.disabled=false;submit.textContent='Sign in';key.focus();
+};
+</script></body></html>`;
 // The private HUD's static responses are authenticated too. Never let an
 // intermediary or browser reuse an old authenticated stylesheet or script.
 function privateAsset(asset){
@@ -738,7 +770,7 @@ async function changeProjectReport(db,b,now){
 export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   const url = new URL(request.url);
   if (url.pathname === '/login') {
-    if (request.method === 'GET') return new Response(LOGIN, {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'}});
+    if (request.method === 'GET') return new Response(LOGIN, {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
     if (request.method !== 'POST') return response(405, {error: 'method_not_allowed'});
     if (request.headers.get('Origin') !== url.origin) return response(403, {error: 'origin_denied'});
     let token;
