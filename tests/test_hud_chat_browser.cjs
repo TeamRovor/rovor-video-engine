@@ -253,7 +253,7 @@ async function main(){
       polls++;job.polls++;
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
-        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:'a'.repeat(64),model_attribution:'exact_hosted_receipt',output:'Confirmed mocked backend response. '+job.model});}
+        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update('Confirmed mocked backend response. '+job.model).digest('hex'),model_attribution:'exact_hosted_receipt',output:'Confirmed mocked backend response. '+job.model});}
     if(route.startsWith('/api/hud/chat/cancel/'))return respond(res,{cancelled:false,error:'request_already_running'},409);
     if(route==='/api/chat'){res.writeHead(200,{'Content-Type':'text/event-stream'});
       return res.end('data: {"choices":[{"delta":{"content":"Cloud reply"}}]}\n\ndata: [DONE]\n\n');}
@@ -914,8 +914,21 @@ async function main(){
   assert.equal(submits,3,'opening, selecting and typing native chat must not submit');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'native Send enabled');
   await evaluate('document.querySelector("#rvc form").requestSubmit();return true');
-  await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'),'native exact hosted receipt',200);
+  await waitFor(()=>evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")||"[]")[0]?.history.some(x=>x.outcome==="pending"&&x.receipt)'),'durably remembered accepted hosted request');
   assert.equal(submits,4);
+  // Reload after the acknowledged submission. Only status GETs may recover it.
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
+  await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'restored native workspace');
+  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  await waitFor(()=>evaluate('return !!document.querySelector("#rvc .rvc-recover")'),'recoverable same-browser request');
+  for(let i=0;i<3;i++){
+    await evaluate('document.querySelector("#rvc .rvc-recover")?.click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-recover")||!document.querySelector("#rvc .rvc-recover").disabled'),'settled existing receipt check');
+    if(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'))break;
+  }
+  await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'),'native recovered exact hosted receipt',200);
+  assert.equal(submits,4,'recovery must not submit a second model request');
+  assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
   assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:'Native explicit test prompt'}],context:false,confirm_send:'selected_hosted_provider_v1'});
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');

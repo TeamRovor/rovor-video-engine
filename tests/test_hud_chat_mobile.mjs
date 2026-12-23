@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {createHash,webcrypto} from 'node:crypto';
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
@@ -432,4 +433,16 @@ test('native Ask AI uses authoritative pending count, avoids unfocused wakeups a
  assert.match(src,/if\(reviewHost&&!document\.hasFocus\(\)\)return/);
  assert.match(src,/window\.addEventListener\('focus',\(\)=>\{if\(reviewHost&&panel\.dataset\.open==='true'&&!busy&&!document\.hidden\)\{load\(\{background:true\}\)/);
  assert.match(src,/payload\.confirm_send='selected_hosted_provider_v1'/);
+});
+
+test('live and recovered native inference accepts only exact digest, provider, positive tokens and $0',async()=>{
+  const start=src.indexOf('  const hostedJobId='),end=src.indexOf('  // A pin is',start);
+  const {verifyHostedReply,hostedJobId}=vm.runInNewContext(src.slice(start,end)+'\n({verifyHostedReply,hostedJobId})',{crypto:webcrypto,TextEncoder});
+  const output='Actual UTF-8 receipt 🎬',route='groq/model',hash=createHash('sha256').update(output).digest('hex');
+  const receipt={state:'complete',requested_model:route,model_attribution:'exact_hosted_receipt',provider:'groq',actual_model:'model',output,output_sha256:hash,tokens_input:4,tokens_output:5,cost_usd:0};
+  assert.equal((await verifyHostedReply(receipt,route)).tokens_output,5);
+  for(const bad of [{...receipt,output:'changed'}, {...receipt,output_sha256:'a'.repeat(64)}, {...receipt,cost_usd:0.001}, {...receipt,tokens_input:0}, {...receipt,provider:'other'}, {...receipt,requested_model:'other/model'}, {...receipt,output:' '}])
+    await assert.rejects(()=>verifyHostedReply(bad,route),/invalid_receipt/);
+  assert.equal(hostedJobId('051bf69b-cc2d-4453-825e-8d10f16556b3'),true);
+  assert.equal(hostedJobId('../another'),false);
 });
