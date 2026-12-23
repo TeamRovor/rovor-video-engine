@@ -778,7 +778,7 @@ async function main(){
     if(width===390){
       await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-limited]").click();return true');
       await waitFor(()=>evaluate('const d=document.querySelector(".rw-job-inspector");return d.open&&d.textContent.includes("Recorded rate-limit refusals")&&d.textContent.includes("Recorded reroutes")&&d.textContent.includes("Recorded retry not before")'),'exact failed assignment inspected natively');
-      assert(await evaluate('return document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Open result").hidden'));
+      assert(await evaluate('return document.querySelector(".rw-job-inspector").textContent.includes("3 recorded refusals")&&document.querySelector(".rw-job-inspector [data-job-inspector-result]").hidden'));
       assert.equal(submits,0,'job inspection never starts inference');
       await evaluate('[...document.querySelectorAll(".rw-job-inspector button")].find(b=>b.textContent==="Close").click();return true');
     }

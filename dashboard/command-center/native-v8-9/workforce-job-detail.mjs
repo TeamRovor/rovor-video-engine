@@ -23,7 +23,7 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
  const dialog=make(doc,'dialog','rw-job-inspector');dialog.setAttribute('aria-label','Recorded employee assignment');
  const title=make(doc,'h2','','Assignment status'),close=button(doc,'Close',()=>stop(),'rw-button'),header=make(doc,'header','rw-assign-head');header.append(title,close);
  const state=make(doc,'p','rw-source'),rows=make(doc,'div','rw-tool-list'),message=make(doc,'p','rw-source');message.setAttribute('role','status');
- const refresh=button(doc,'Refresh recorded status',()=>void read(),'rw-button'),result=button(doc,'Open result',()=>openCurrent(),'rw-button rw-primary');result.hidden=true;
+ const refresh=button(doc,'Refresh recorded status',()=>void read(),'rw-button'),result=button(doc,'Open result',()=>openCurrent(),'rw-button rw-primary');result.hidden=true;result.dataset.jobInspectorResult='true';
  const desk=linked(doc,'Open complete review desk','/workforce-review.html','rw-button');
  const actions=make(doc,'div','rw-actions');actions.append(refresh,result,desk);dialog.append(header,state,rows,message,actions);root.append(dialog);
  let selected=null,current=null,trigger=null,ctl=null,busy=false,epoch=0;
