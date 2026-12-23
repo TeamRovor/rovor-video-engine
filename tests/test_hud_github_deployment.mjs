@@ -156,7 +156,7 @@ test('readback requires actual auth and live assets, not mere deploy success', a
     if (path === '/') return new Response('<html><body>ROVOR_START_OMNIROUTE<script src="/hud-quota.js"></script></body></html>');
     if (path === '/hud-quota.js')
       return new Response(actualNineMeterAsset, {headers:{'Content-Type':'text/javascript'}});
-    if(path==='/api/hud/ideas'&&new URL(url).searchParams.get('view')==='saved')return Response.json({error:'owner_access_required'},{status:403});
+    if(path==='/api/hud/ideas'&&['saved','archived'].includes(new URL(url).searchParams.get('view')))return Response.json({error:'owner_access_required'},{status:403});
     if(path==='/api/hud/ideas')return Response.json({source:'private_rovor_idea_inbox',
       execution_authorized:false,mac_required:false,items:[]});
     if (path === '/api/hud/status') {
@@ -334,7 +334,7 @@ test('deployment readback validates the exact Ask ROVOR release even while Mac t
           path:'coordination/TASK-INTAKE.md',commit:'a'.repeat(40),
           text:'Reviewed source excerpt for testing',truncated:false,
           can_write:false,fetched_live:false,mac_required:false});
-      if(resource==='/api/hud/ideas'&&new URL(url).searchParams.get('view')==='saved')return Response.json({error:'owner_access_required'},{status:403});
+      if(resource==='/api/hud/ideas'&&['saved','archived'].includes(new URL(url).searchParams.get('view')))return Response.json({error:'owner_access_required'},{status:403});
       if(resource==='/api/hud/ideas')return oldIdeas?Response.json({error:'not_found'},{status:404}):
         Response.json({source:'private_rovor_idea_inbox',execution_authorized:false,mac_required:false,items:[]});
       if(resource==='/api/hud/status')return Response.json(report);
@@ -407,7 +407,7 @@ test('asset deployment reports degraded rather than false live when two fresh Ma
     if(path==='/hud-quota.js')return new Response(actualNineMeterAsset);
     if(path==='/hud-chat.js')return new Response(currentChat);
     if(path==='/api/hud/chat/models')return Response.json({source:'omniroute_outbound_bridge',online:false,models:[]});
-    if(path==='/api/hud/ideas'&&new URL(url).searchParams.get('view')==='saved')return Response.json({error:'owner_access_required'},{status:403});
+    if(path==='/api/hud/ideas'&&['saved','archived'].includes(new URL(url).searchParams.get('view')))return Response.json({error:'owner_access_required'},{status:403});
     if(path==='/api/hud/ideas')return Response.json({source:'private_rovor_idea_inbox',
       execution_authorized:false,mac_required:false,items:[]});
     if(path==='/api/hud/status')return Response.json(status);

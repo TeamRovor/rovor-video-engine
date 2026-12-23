@@ -558,8 +558,12 @@
     const ideaList=el('div',{className:'rvc-idea-list'});
     const ideaPageStatus=el('small',{textContent:''});ideaPageStatus.setAttribute('role','status');
     const ideaNewer=el('button',{type:'button',textContent:'Newer ideas',disabled:true}),ideaOlder=el('button',{type:'button',textContent:'Older ideas',disabled:true});
+    const ideaArchiveToggle=el('button',{type:'button',textContent:'View archive'});
+    const ideaActionStatus=el('small',{textContent:''});ideaActionStatus.setAttribute('role','status');
+    const ideaToolbar=el('div',{className:'rvc-idea-pager',hidden:!reviewHost},ideaArchiveToggle,ideaActionStatus);
     const ideaPager=el('div',{className:'rvc-idea-pager',hidden:!reviewHost},ideaNewer,ideaOlder,ideaPageStatus);
-    const ideaInbox=el('details',{className:'rvc-idea-inbox'},el('summary',{textContent:reviewHost?'Saved ideas':'Cloud ideas & automatic findings · pending owner review'}),ideaList,ideaPager);
+    const ideaSummary=el('summary',{textContent:reviewHost?'Saved ideas':'Cloud ideas & automatic findings · pending owner review'});
+    const ideaInbox=el('details',{className:'rvc-idea-inbox'},ideaSummary,ideaToolbar,ideaList,ideaPager);
     if(reviewHost)ideaInbox.append(el('a',{href:'/workforce-review.html#github-discovery-state',textContent:'Open automatic GitHub findings'}));
     // Separate Cloudflare pilot ledger. It does not replace or sync the
     // original owner-private ChatGPT Site review queue.
@@ -1819,51 +1823,76 @@
     }
     workforceDetails.addEventListener('toggle',()=>{if(workforceDetails.open)void refreshCloudWorkforce();});
 
-    let ideaStack=[null],ideaPage=null,ideaEpoch=0;
+    let ideaStack=[null],ideaPage=null,ideaEpoch=0,ideaArchived=false,ideaChanging=false;
     async function refreshIdeaInbox(reset=false){
       if(!ideaInbox.open)return;
       if(reset)ideaStack=[null];const epoch=++ideaEpoch;ideaPage=null;ideaNewer.disabled=ideaOlder.disabled=true;
       ideaList.textContent='Reading the private cloud inbox…';ideaPageStatus.textContent='';
       try{
-        const cursor=ideaStack.at(-1),params=new URLSearchParams({view:'saved'});
+        const cursor=ideaStack.at(-1),params=new URLSearchParams({view:ideaArchived?'archived':'saved'});
         if(cursor){params.set('before_at',String(cursor.at));params.set('before_id',cursor.id);}
         const reply=await fetch('/api/hud/ideas'+(reviewHost?'?'+params.toString():''),{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
         if(epoch!==ideaEpoch||!ideaInbox.open)return;
         if(reviewHost&&reply.status===403){ideaList.replaceChildren(el('a',{href:'/login#workspace=ai',textContent:'Use your existing owner access to read saved ideas.'}));return;}
         if(!reply.ok)throw Error('not_available');
         const data=await reply.json();if(epoch!==ideaEpoch||!ideaInbox.open)return;
-        const expected=reviewHost?'private_rovor_saved_ideas':'private_rovor_idea_inbox';
+        const expected=reviewHost?(ideaArchived?'private_rovor_archived_ideas':'private_rovor_saved_ideas'):'private_rovor_idea_inbox';
+        const expectedState=ideaArchived?'archived':'pending_review';
         if(data.source!==expected||!Array.isArray(data.items)||data.items.length>20)throw Error('invalid_inbox');
         if(reviewHost){
           if(data.execution_authorized!==false||data.mac_required!==false||typeof data.more!=='boolean'||!Number.isSafeInteger(data.unreadable)||data.unreadable<0||data.unreadable+data.items.length>20||
             !(data.next===null||data.more&&Number.isSafeInteger(data.next?.at)&&data.next.at>0&&/^[a-f0-9-]{36}$/i.test(data.next.id))||
-            data.items.some(e=>e?.source!=='ask_rovor'||e.state!=='pending_review'||!/^[a-f0-9-]{36}$/i.test(e.id)||typeof e.text!=='string'||e.text.length<8||e.text.length>1600||!Number.isFinite(Date.parse(e.created_at))))throw Error('invalid_saved_inbox');
+            data.items.some(e=>e?.source!=='ask_rovor'||e.state!==expectedState||!/^[a-f0-9-]{36}$/i.test(e.id)||typeof e.text!=='string'||e.text.length<8||e.text.length>1600||!Number.isFinite(Date.parse(e.created_at))))throw Error('invalid_saved_inbox');
           if(data.next&&ideaStack.some(x=>x&&x.at===data.next.at&&x.id===data.next.id))throw Error('repeated cursor');
           ideaPage=data;ideaNewer.disabled=ideaStack.length<2;ideaOlder.disabled=!data.next;
-          ideaPageStatus.textContent='Page '+ideaStack.length+' · '+data.items.length+' saved'+(data.unreadable?' · '+data.unreadable+' unreadable':'')+(data.more&&!data.next?' · older records unavailable':'');
+          ideaPageStatus.textContent='Page '+ideaStack.length+' · '+data.items.length+(ideaArchived?' archived':' saved')+(data.unreadable?' · '+data.unreadable+' unreadable':'')+(data.more&&!data.next?' · older records unavailable':'');
         }
         ideaList.textContent='';
-        if(!data.items.length){ideaList.textContent=reviewHost?'No saved ideas on this page.':'No ideas queued yet.';return;}
+        if(!data.items.length){ideaList.textContent=reviewHost?(ideaArchived?'No archived ideas.':'No saved ideas on this page.'):'No ideas queued yet.';return;}
         for(const entry of data.items){
-          if(entry?.state!=='pending_review'||typeof entry.text!=='string')continue;
+          if(entry?.state!==expectedState||typeof entry.text!=='string')continue;
           const row=el('div',{className:'rvc-idea-row'},
             el('div',{textContent:entry.text.slice(0,1600)}),
-            el('small',{textContent:(entry.source==='autonomous_discovery'?'AUTOMATIC GITHUB FINDING':'USER-SUBMITTED IDEA')+' · PENDING OWNER REVIEW · '+(entry.created_at?new Date(entry.created_at).toLocaleString():'time unknown')+' · no AI or GitHub job started'}));
-          if(reviewHost&&workspaceIdea&&entry.source==='ask_rovor'){
+            el('small',{textContent:(entry.source==='autonomous_discovery'?'AUTOMATIC GITHUB FINDING':'USER-SUBMITTED IDEA')+(ideaArchived?' · ARCHIVED · ':' · PENDING OWNER REVIEW · ')+(entry.created_at?new Date(entry.created_at).toLocaleString():'time unknown')+' · no AI or GitHub job started'}));
+          if(reviewHost&&entry.source==='ask_rovor'){
             const actions=el('div',{className:'rvc-idea-pager'});
             const use=(action,label)=>el('button',{type:'button',textContent:label,onclick:()=>{
-              if(busy||!workspaceIdea)return;
+              if(busy||ideaChanging||!workspaceIdea)return;
               if(!workspaceIdea(entry,action))ideaFeedback.textContent='Use existing owner access and finish unsaved project or file edits first. Your idea is unchanged.';
             }});
-            if(entry.text.length<=1200)actions.append(use('project','Create project'));
-            actions.append(use('file','Save private file'));row.append(actions);
+            if(!ideaArchived&&workspaceIdea){
+              if(entry.text.length<=1200)actions.append(use('project','Create project'));
+              actions.append(use('file','Save private file'));
+            }
+            actions.append(el('button',{type:'button',textContent:ideaArchived?'Restore':'Archive',onclick:()=>void changeIdeaArchive(entry,ideaArchived?'restore':'archive')}));
+            row.append(actions);
           }
           ideaList.append(row);
         }
       }catch{if(epoch===ideaEpoch&&ideaInbox.open)ideaList.textContent='Private idea inbox is unavailable. This does not mean cloud inference is offline.';}
     }
-    ideaNewer.onclick=()=>{if(ideaStack.length>1){ideaStack.pop();void refreshIdeaInbox();}};
-    ideaOlder.onclick=()=>{if(ideaPage?.next){ideaStack.push(ideaPage.next);void refreshIdeaInbox();}};
+    async function changeIdeaArchive(entry,action){
+      if(!reviewHost||ideaChanging||!ideaInbox.open||!ideaPage?.items.some(x=>x.id===entry.id))return;
+      ideaChanging=true;ideaList.inert=true;ideaArchiveToggle.disabled=true;
+      ideaActionStatus.textContent=action==='archive'?'Archiving idea…':'Restoring idea…';
+      try{
+        const result=await fetch('/api/hud/ideas/archive',{method:'POST',credentials:'same-origin',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({id:entry.id,action}),
+          signal:AbortSignal.timeout(10000)});
+        const receipt=await result.json();
+        if(!result.ok||receipt?.id!==entry.id||receipt.archived!==(action==='archive')||
+          receipt.execution_authorized!==false||receipt.model_call_started!==false)throw Error('not_confirmed');
+        ideaActionStatus.textContent=action==='archive'?'Archived. Restore it anytime.':'Restored to saved ideas.';
+      }catch{ideaActionStatus.textContent='Change not confirmed. Refreshing the saved list; no job was started.';}
+      finally{await refreshIdeaInbox(true);ideaChanging=false;ideaList.inert=false;ideaArchiveToggle.disabled=false;}
+    }
+    ideaArchiveToggle.onclick=()=>{
+      if(!reviewHost||ideaChanging)return;
+      ideaArchived=!ideaArchived;ideaSummary.textContent=ideaArchived?'Archived ideas':'Saved ideas';ideaArchiveToggle.textContent=ideaArchived?'Back to saved ideas':'View archive';
+      ideaActionStatus.textContent='';void refreshIdeaInbox(true);
+    };
+    ideaNewer.onclick=()=>{if(!ideaChanging&&ideaStack.length>1){ideaStack.pop();void refreshIdeaInbox();}};
+    ideaOlder.onclick=()=>{if(!ideaChanging&&ideaPage?.next){ideaStack.push(ideaPage.next);void refreshIdeaInbox();}};
     ideaInbox.addEventListener('toggle',()=>{if(ideaInbox.open)void refreshIdeaInbox(true);else ideaEpoch++;});
     let queuingIdea=false;
     queueIdea.onclick=async()=>{

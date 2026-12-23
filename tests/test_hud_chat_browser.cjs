@@ -14,7 +14,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[];
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[],archivedIdeas=new Set();
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
@@ -325,14 +325,25 @@ async function main(){
     if(route==='/api/hud/omniroute')return respond(res,{snapshot_at:new Date().toISOString(),
       transport:{connection:'fresh'},connections:['gemini','groq','nvidia','mistral','cohere','sambanova',
         'cloudflare-ai','openrouter','huggingface'].map(provider=>({provider,name:provider,enabled_count:1,connection_count:1}))});
+    if(route==='/api/hud/ideas/archive'){
+      if(!ownerSessionValid)return respond(res,{error:'owner_access_required'},403);
+      let raw='';for await(const part of req)raw+=part.toString();const {id,action}=JSON.parse(raw);
+      assert(ideas.some(x=>x.id===id));assert(['archive','restore'].includes(action));
+      if(action==='archive')archivedIdeas.add(id);else archivedIdeas.delete(id);
+      return respond(res,{id,archived:action==='archive',execution_authorized:false,model_call_started:false});
+    }
     if(route==='/api/hud/ideas'){
       if(req.method==='POST'){let raw='';for await(const part of req)raw+=part.toString();const {text}=JSON.parse(raw);ideas.push({id:'aaaaaaaa-aaaa-4aaa-aaaa-'+String(ideas.length+1).padStart(12,'0'),text,state:'pending_review',source:'ask_rovor',created_at:new Date().toISOString()});return respond(res,{state:'pending_review',model_call_started:false},202);}
       const q=new URL(req.url,'http://127.0.0.1').searchParams;
+      if(q.get('view')==='archived'){
+        if(!ownerSessionValid)return respond(res,{error:'owner_access_required'},403);
+        return respond(res,{source:'private_rovor_archived_ideas',execution_authorized:false,mac_required:false,items:ideas.filter(x=>archivedIdeas.has(x.id)).map(x=>({...x,state:'archived'})),more:false,next:null,unreadable:0});
+      }
       if(q.get('view')==='saved'){
         if(!ownerSessionValid)return respond(res,{error:'owner_access_required'},403);
         const older={id:'aaaaaaaa-aaaa-4aaa-aaaa-000000000000',text:('A previously saved real project idea fixture '+ 'Detailed private planning. '.repeat(50)).trim(),state:'pending_review',source:'ask_rovor',created_at:new Date(Date.now()-86400000).toISOString()};
-        const items=q.has('before_at')?[older]:ideas;
-        return respond(res,{source:'private_rovor_saved_ideas',execution_authorized:false,mac_required:false,items,more:!q.has('before_at')&&ideas.length>0,next:!q.has('before_at')&&ideas.length?{at:Date.parse(ideas.at(-1).created_at),id:ideas.at(-1).id}:null,unreadable:0});
+        const items=q.has('before_at')?[older]:ideas.filter(x=>!archivedIdeas.has(x.id));
+        return respond(res,{source:'private_rovor_saved_ideas',execution_authorized:false,mac_required:false,items,more:!q.has('before_at')&&items.length>0,next:!q.has('before_at')&&items.length?{at:Date.parse(items.at(-1).created_at),id:items.at(-1).id}:null,unreadable:0});
       }
       return respond(res,{source:'private_rovor_idea_inbox',items:ideas});
     }
@@ -633,6 +644,17 @@ async function main(){
       assert.equal(ideas.length,1);
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-idea-inbox").open=true;return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'saved idea readback');
+      await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-list button")].find(b=>b.textContent==="Archive").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("No saved ideas")&&!document.querySelector("#rvc .rvc-idea-list").inert'),'archived original hidden from saved list');
+      assert.equal(archivedIdeas.size,1);assert.equal(ideas.length,1);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-pager button")].find(b=>b.textContent==="View archive").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'archived idea still readable');
+      assert(await evaluate('return ![...document.querySelectorAll("#rvc .rvc-idea-list button")].some(b=>b.textContent==="Create project")'));
+      await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-list button")].find(b=>b.textContent==="Restore").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("No archived ideas")&&!document.querySelector("#rvc .rvc-idea-list").inert'),'restored idea removed from archive');
+      assert.equal(archivedIdeas.size,0);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-pager button")].find(b=>b.textContent==="Back to saved ideas").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'restored original reappears');
       await evaluate('[...document.querySelectorAll("#rvc .rvc-idea-pager button")].find(b=>b.textContent==="Older ideas").click();return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("previously saved real project idea")'),'older manual saved ideas accessible');
       assert(await evaluate('return ![...document.querySelectorAll("#rvc .rvc-idea-list button")].some(b=>b.textContent==="Create project")'),'long idea cannot be silently truncated into objective');
