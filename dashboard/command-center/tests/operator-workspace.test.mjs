@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
+import {recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -244,4 +244,16 @@ test('provider admission visibility never invents quota or makes stale proof sel
  assert.equal(hostedAdmissionEvidence(owned,at).rows.find(x=>x.provider==='groq').pausedAt,at-100);
  assert.equal(hostedAdmissionEvidence({...owned,providers:owned.providers.map(x=>x.provider==='groq'?{...x,selectable_routes:1}:x)},at),null);
 
+});
+
+test('lost queue response recognizes only fresh exact durable records, never absence or a mismatched source',()=>{
+ const item={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical',employee:'Mike',kind:'code_review',title:'Review source',source_commit:'c'.repeat(40),packet_sha256:'d'.repeat(64)};
+ const row={id:item.job_id,task_id:item.task_id,employee:item.employee,kind:item.kind,title:item.title,source_commit:item.source_commit,state:'queued',human_review:'not_recorded',created_at:now-100};
+ const doc={...snapshot,items:[row]};
+ assert.deepEqual(recoveredCanonicalAssignments(doc,[item],now-200,now),[{id:item.job_id,state:'queued'}]);
+ assert.deepEqual(recoveredCanonicalAssignments({...doc,items:[{...row,source_commit:'e'.repeat(40)}]},[item],now-200,now),[]);
+ assert.deepEqual(recoveredCanonicalAssignments({...doc,items:[]},[item],now-200,now),[]);
+ assert.equal(recoveredCanonicalAssignments(doc,[item],now+6000,now+6000),null);
+ assert.equal(recoveredCanonicalAssignments(doc,[item],now-200,now+61000),null);
+ assert.equal(recoveredCanonicalAssignments(doc,[item,item],now-200,now),null);
 });
