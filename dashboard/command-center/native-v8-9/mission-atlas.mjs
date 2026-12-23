@@ -414,8 +414,8 @@ export function appendEmployeeUsage(doc,make,row,r,time,expanded){
  details.append(make(doc,'summary','','Models used for employee work'));
  const list=make(doc,'div','rw-tool-list');
  for(const m of r.receiptModels){
-  const item=make(doc,'div','rw-tool-row'),name=make(doc,'strong','',m.model),usage=make(doc,'small','',m.outputs+' completed · '+m.input_tokens.toLocaleString()+' input / '+m.output_tokens.toLocaleString()+' output tokens');
-  item.style.cssText='grid-template-columns:minmax(0,1fr);min-height:0;gap:4px;padding:8px 0';name.style.overflowWrap='anywhere';usage.style.cssText='grid-column:1;grid-row:auto;justify-self:start';item.append(name,usage);list.append(item);
+  const item=make(doc,'div','rw-employee-model-row'),name=make(doc,'strong','',m.model),usage=make(doc,'small','',m.outputs+' completed · '+m.input_tokens.toLocaleString()+' input / '+m.output_tokens.toLocaleString()+' output tokens');
+  item.style.cssText='display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:8px 0;border-top:1px solid var(--rw-border,#2d4052)';name.style.overflowWrap='anywhere';usage.style.cssText='grid-column:1;grid-row:auto;justify-self:start';item.append(name,usage);list.append(item);
  }
  details.append(list);row.append(details);
 }
