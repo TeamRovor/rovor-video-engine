@@ -75,7 +75,7 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const groqImport = "import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';";
   const groqProbeImport = "import {probeGroqCatalogue} from './groq-quota-monitor.mjs';";
   const groqCatalogImport = "import {groqCatalogEvidence,recordGroqCompletionQuota,groqCompletionQuotaEvidence} from './groq-quota-monitor.mjs';";
-  const ideaImport = "import {submitIdea,listIdeas,listSavedIdeas} from './idea-inbox.mjs';";
+  const ideaImport = "import {submitIdea,listIdeas,listSavedIdeas,setIdeaArchive} from './idea-inbox.mjs';";
   const discoveryImport = "import {submitDiscovery,discoveryStatus} from './discovery-inbox.mjs';";
   const sourceImport = "import {getRepoSource} from './repo-source.mjs';";
   const nativeDiscoveryImport = "import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discovery.mjs';";
@@ -134,8 +134,8 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const sourceSrc = fs.readFileSync(path.join(here,'repo-source.mjs'),'utf8');
   if(discoverySrc.split(discoveryValidatorImport).length!==2)
     throw Error('Unexpected discovery validation import');
-  const idea = 'const {submitIdea,listIdeas,listSavedIdeas,validateIdea} = (() => {\n'+
-    plain(ideaSrc)+'\nreturn {submitIdea,listIdeas,listSavedIdeas,validateIdea};})();\n';
+  const idea = 'const {submitIdea,listIdeas,listSavedIdeas,setIdeaArchive,validateIdea} = (() => {\n'+
+    plain(ideaSrc)+'\nreturn {submitIdea,listIdeas,listSavedIdeas,setIdeaArchive,validateIdea};})();\n';
   const discovery = 'const {submitDiscovery,discoveryStatus} = (() => {\n'+
     plain(discoverySrc.replace(discoveryValidatorImport,''))+
     '\nreturn {submitDiscovery,discoveryStatus};})();\n';

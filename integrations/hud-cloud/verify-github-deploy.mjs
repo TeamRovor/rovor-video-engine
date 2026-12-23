@@ -379,6 +379,7 @@ export async function verifyGithubHud({origin, readerToken, send = fetch, expect
         !Number.isFinite(Date.parse(row.created_at||''))))
     throw Error('private_idea_inbox_invalid');
   if((await read('/api/hud/ideas?view=saved',false)).status!==401||(await read('/api/hud/ideas?view=saved',true)).status!==403)throw Error('owner_saved_idea_history_exposed');
+  if((await read('/api/hud/ideas?view=archived',false)).status!==401||(await read('/api/hud/ideas?view=archived',true)).status!==403)throw Error('owner_archived_idea_history_exposed');
   const status = await read('/api/hud/status?period=24h', true);
   if (status.status !== 200) throw Error('private_D1_status_unavailable');
   const telemetry = await status.json();

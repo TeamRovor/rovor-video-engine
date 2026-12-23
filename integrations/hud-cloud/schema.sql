@@ -120,6 +120,13 @@ CREATE TABLE IF NOT EXISTS hud_idea_inbox (
 CREATE INDEX IF NOT EXISTS hud_idea_inbox_recent
   ON hud_idea_inbox(created_at DESC);
 
+-- Owner-only reversible organization; the original idea remains immutable.
+-- Deliberately separate from the legacy Site's combined recent inbox.
+CREATE TABLE IF NOT EXISTS hud_idea_archive (
+  id TEXT PRIMARY KEY REFERENCES hud_idea_inbox(id),
+  archived_at INTEGER NOT NULL CHECK(archived_at>0)
+);
+
 -- Evidence-backed GitHub proposals. One immutable source key per finding,
 -- with a durable six-per-UTC-day limit, independent of visible inbox length.
 -- Never a provider job or approval. Writer-only admission.

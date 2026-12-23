@@ -56,17 +56,36 @@ export async function listIdeas(db){
 const IDEA_ID=/^[a-f0-9-]{36}$/i;
 export async function listSavedIdeas(db,params){
  const keys=[...params.keys()].sort().join(','),raw=params.get('before_at'),id=params.get('before_id');
- if(params.get('view')!=='saved'||!['view','before_at,before_id,view'].includes(keys)||
+ const archived=params.get('view')==='archived';
+ if(!['saved','archived'].includes(params.get('view'))||!['view','before_at,before_id,view'].includes(keys)||
     (keys!=='view'&&(!/^[1-9][0-9]{0,15}$/.test(raw||'')||!Number.isSafeInteger(Number(raw))||!IDEA_ID.test(id||''))))return invalid();
  try{
-  const where=keys==='view'?'':' AND (created_at,id)<(?,?)';
-  const query=db.prepare(`SELECT id,created_at,content,state,source FROM hud_idea_inbox
-   WHERE source='ask_rovor' AND state='pending_review'${where} ORDER BY created_at DESC,id DESC LIMIT 21`);
+  const where=keys==='view'?'':' AND (i.created_at,i.id)<(?,?)';
+  const query=db.prepare(`SELECT i.id,i.created_at,i.content,i.state,i.source FROM hud_idea_inbox i
+   WHERE i.source='ask_rovor' AND i.state='pending_review' AND ${archived?'':'NOT '}EXISTS
+   (SELECT 1 FROM hud_idea_archive a WHERE a.id=i.id)${where} ORDER BY i.created_at DESC,i.id DESC LIMIT 21`);
   const rows=(await query.bind(...(keys==='view'?[]:[Number(raw),id])).all()).results||[];
   const page=rows.slice(0,20),last=page.at(-1),more=rows.length>20;
   const items=page.filter(r=>IDEA_ID.test(r.id)&&Number.isSafeInteger(r.created_at)&&r.created_at>0&&typeof r.content==='string'&&r.content.length>=8&&r.content.length<=MAX_TEXT)
-   .map(r=>({id:r.id,created_at:new Date(r.created_at).toISOString(),text:r.content,state:r.state,source:r.source}));
+   .map(r=>({id:r.id,created_at:new Date(r.created_at).toISOString(),text:r.content,state:archived?'archived':r.state,source:r.source}));
   const next=more&&last&&IDEA_ID.test(last.id)&&Number.isSafeInteger(last.created_at)&&last.created_at>0?{at:last.created_at,id:last.id}:null;
-  return {status:200,body:{source:'private_rovor_saved_ideas',execution_authorized:false,mac_required:false,items,more,next,unreadable:page.length-items.length}};
+  return {status:200,body:{source:archived?'private_rovor_archived_ideas':'private_rovor_saved_ideas',execution_authorized:false,mac_required:false,items,more,next,unreadable:page.length-items.length}};
+ }catch{return {status:503,body:{error:'idea_inbox_unavailable'}};}
+}
+
+// Explicit per-idea owner action. Only the archive marker changes; the original
+// text, intake limits, model queue, and automatic discovery remain untouched.
+export async function setIdeaArchive(db,body,now=Date.now()){
+ if(!body||typeof body!=='object'||Array.isArray(body)||
+    Object.keys(body).sort().join(',')!=='action,id'||typeof body.id!=='string'||!IDEA_ID.test(body.id)||
+    !['archive','restore'].includes(body.action)||!Number.isSafeInteger(now)||now<=0)return invalid();
+ const archived=body.action==='archive';
+ try{
+  const result=archived?await db.prepare(`INSERT INTO hud_idea_archive(id,archived_at)
+    SELECT id,? FROM hud_idea_inbox WHERE id=? AND source='ask_rovor' AND state='pending_review'
+    ON CONFLICT(id) DO UPDATE SET archived_at=hud_idea_archive.archived_at RETURNING id`).bind(now,body.id).first()
+   :await db.prepare('DELETE FROM hud_idea_archive WHERE id=? RETURNING id').bind(body.id).first();
+  if(result?.id!==body.id)return {status:404,body:{error:'saved_idea_not_found'}};
+  return {status:200,body:{id:body.id,archived,execution_authorized:false,model_call_started:false}};
  }catch{return {status:503,body:{error:'idea_inbox_unavailable'}};}
 }

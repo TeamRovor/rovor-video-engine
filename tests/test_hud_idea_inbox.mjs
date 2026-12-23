@@ -128,3 +128,43 @@ test('Ask ROVOR exposes a separate Queue idea control, not model dispatch disgui
  assert.match(source,/signal:AbortSignal\.timeout\(12000\)/);
  assert.doesNotMatch(source,/fetch\(['"]https?:\/\//);
 });
+
+
+test('owner archives one manual idea reversibly without changing original content, other ideas, discovery or intake',async()=>{
+ const e=env(),owner='o'.repeat(40);e.HUD_OWNER_TOKEN=owner;
+ const upstream=()=>{throw Error('archive cannot call upstream');};
+ const post=await handle(req('POST','/api/hud/ideas',idea),e,NOW,upstream);
+ const {id}=await post.json(),other=await submitIdea(e.DB,{text:'Keep this separate manual idea.'},NOW+5000);
+ const original=await e.DB.prepare('SELECT * FROM hud_idea_inbox WHERE id=?').bind(id).first();
+ const beforeLimit=await e.DB.prepare('SELECT * FROM hud_idea_intake_limits').bind().first();
+ const finding='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+ await e.DB.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES(?,?,1,?,?,1)").bind(finding,'fixture',NOW,'Automatic finding only').run();
+ const login=await handle(new Request('https://hud.test/login',{method:'POST',headers:{Origin:'https://hud.test','Content-Type':'application/json'},body:JSON.stringify({token:owner})}),e,NOW+6000,upstream);
+ const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const base='/api/hud/ideas',archive=base+'/archive';
+ const run=(method,path,body,origin='https://hud.test')=>handle(new Request('https://hud.test'+path,{method,headers:{Cookie:cookie,...(method==='POST'?{Origin:origin,'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),e,NOW+6000,upstream);
+ const body={id,action:'archive'};
+ assert.equal((await handle(req('GET',base+'?view=archived',undefined,false),e,NOW)).status,401);
+ assert.equal((await handle(req('GET',base+'?view=archived'),e,NOW)).status,403);
+ assert.equal((await handle(req('POST',archive,body,false),e,NOW)).status,401);
+ assert.equal((await handle(req('POST',archive,body),e,NOW)).status,403);
+ assert.equal((await handle(new Request('https://hud.test'+archive,{method:'POST',headers:{Authorization:'Bearer '+WRITER,Origin:'https://hud.test','Content-Type':'application/json'},body:JSON.stringify(body)}),e,NOW)).status,401);
+ assert.equal((await run('POST',archive,body,'https://attacker.test')).status,403);
+ for(const bad of [{id,action:'delete'},{id,action:'archive',text:'replace'},{id:'not-an-id',action:'archive'}])assert.equal((await run('POST',archive,bad)).status,400);
+ assert.equal((await run('POST',archive,{id:finding,action:'archive'})).status,404);
+ assert.equal((await run('POST',archive+'?x=1',body)).status,400);
+ assert.deepEqual(await(await run('POST',archive,body)).json(),{id,archived:true,execution_authorized:false,model_call_started:false});
+ assert.equal((await run('POST',archive,body)).status,200,'duplicate archive is idempotent');
+ const saved=await(await run('GET',base+'?view=saved')).json(),archived=await(await run('GET',base+'?view=archived')).json();
+ assert.deepEqual(saved.items.map(x=>x.id),[other.body.id]);
+ assert.equal(archived.source,'private_rovor_archived_ideas');assert.deepEqual(archived.items.map(x=>[x.id,x.text,x.state]),[[id,idea.text,'archived']]);
+ assert.equal(archived.execution_authorized,false);
+ const recent=await(await run('GET',base)).json();assert.equal(recent.items.length,3,'legacy combined history is unchanged');
+ assert.deepEqual(await e.DB.prepare('SELECT * FROM hud_idea_inbox WHERE id=?').bind(id).first(),original);
+ assert.deepEqual(await e.DB.prepare('SELECT * FROM hud_idea_intake_limits').bind().first(),beforeLimit);
+ assert.deepEqual(await(await run('POST',archive,{id,action:'restore'})).json(),{id,archived:false,execution_authorized:false,model_call_started:false});
+ assert.equal((await(await run('GET',base+'?view=archived')).json()).items.length,0);
+ const restored=await(await run('GET',base+'?view=saved')).json();
+ assert.deepEqual(restored.items.map(x=>x.id),[other.body.id,id]);assert.equal(restored.items[1].text,idea.text);
+ assert.deepEqual(await e.DB.prepare('SELECT * FROM hud_idea_inbox WHERE id=?').bind(id).first(),original);
+});
