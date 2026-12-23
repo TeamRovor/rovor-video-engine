@@ -7,10 +7,12 @@ const fs=require('node:fs');
 const os=require('node:os');
 const path=require('node:path');
 const http=require('node:http');
+const {createHash}=require('node:crypto');
 const {spawn,spawnSync}=require('node:child_process');
 const js=fs.readFileSync(path.resolve(__dirname,'../dashboard/command-center/native-v8-9/hud-chat.js'),'utf8');
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
+const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,hostedCatalogVerified=true,ideas=[];
 let server,chrome,ws,tmp,serial=0,submits=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null;
@@ -60,6 +62,15 @@ async function main(){
        model_details:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
+    if(route==='/api/hud/workforce/artifacts'){
+      const params=new URL(req.url,'http://127.0.0.1').searchParams,q=(params.get('q')||'').trim(),cursor=params.get('before_id');
+      const all=[{id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',human_review:'not_recorded',finished_at:fileStamp,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)},
+       ...Array.from({length:24},(_,i)=>({id:'gc-older-'+String(i).padStart(2,'0'),title:'Older project '+i,employee:'Gale',human_review:'passed',finished_at:fileStamp-(i+1)*1000,output_sha256:fileDigest,bytes:Buffer.byteLength(fixtureFile)}))]
+       .filter(r=>!q||(r.title+' '+r.employee+' '+r.id).toLowerCase().includes(q.toLowerCase()));
+      const start=cursor?all.findIndex(r=>r.id===cursor)+1:0,items=all.slice(start,start+24),last=items.at(-1);
+      return respond(res,{source:'private_d1_artifact_index',observed_at:Date.now(),query:q,items,next:start+24<all.length?{before_at:last.finished_at,before_id:last.id}:null});
+    }
+    if(route==='/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest){res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':fileDigest});return res.end(fixtureFile);}
     if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
       enabled:false,execution_transport:'hosted_omniroute',recurring_execution_authorized:false,
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
@@ -276,13 +287,19 @@ async function main(){
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("System"));b.click();return true');
     await evaluate('const b=[...document.querySelectorAll(".rw-launch")].find(x=>x.textContent==="FilesWorkspace");b.click();return true');
     assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"files");
-    assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row").length'),1);
+    await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row").length===24'),'server artifact index');
     assert(await evaluate('return document.querySelector(".rw-file-row").textContent.includes("Review a scoped change")'));
-    assert(await evaluate('return document.querySelector(".rw-file-row [data-file-action=download]").getAttribute("href")==="/api/hud/workforce/artifact/gc-timeline-draft/"+"a".repeat(64)'));
+    assert(await evaluate('return document.querySelector(".rw-file-row [data-file-action=download]").getAttribute("href")==='+JSON.stringify('/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest)));
+    await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'digest-checked inert text preview');
+    assert(await evaluate('return !document.querySelector(".rw-file-preview script")'));
+    await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Close preview").click();return true');
+    await evaluate('const b=[...document.querySelectorAll(".rw [data-view-section=files] button")].find(x=>x.textContent==="Next");b.click();return true');
+    await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row").length===1 && document.querySelector(".rw-file-row").textContent.includes("Older project 23")'),'keyset next page');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Hank";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
-    assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row").length'),0);
+    await waitFor(()=>evaluate('return document.querySelector(".rw-file-list").textContent.includes("No matching deliverables")'),'server no match');
     await evaluate('const field=document.querySelector(".rw-search");field.value="Mike";field.dispatchEvent(new Event("input",{bubbles:true}));return true');
-    assert.equal(await evaluate('return document.querySelectorAll(".rw-file-row").length'),1);
+    await waitFor(()=>evaluate('return document.querySelectorAll(".rw-file-row").length===1 && document.querySelector(".rw-file-row").textContent.includes("Mike")'),'server employee search');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'files overflow '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'file touch targets '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Workforce"));b.click();return true');

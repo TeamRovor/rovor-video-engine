@@ -671,3 +671,31 @@ test('private artifact export authenticates, pins exact SHA, returns inert UTF-8
  assert.equal((await handle(jsonRequest(path,reader),s.env,now+20,fetcher)).status,409);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
 });
+
+test('private artifact index searches beyond the status slice, pages tied timestamps, excludes incomplete files and keeps content private',async()=>{
+ const s=setup(),stamp=now+1000,output='A private result 🎬 <script>inert</script>',sha='a'.repeat(64),route='/api/hud/workforce/artifacts';
+ const insert=s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,finished_at,state,output,output_sha256)
+  VALUES(?,?,?,'research',?,'SENSITIVE PROMPT',?,'v2',?,?,'needs_review',?,?)`);
+ for(let i=0;i<63;i++){const id='gc-file-'+String(i).padStart(3,'0');insert.run(id,id,i===0?'Hank':'Mike',i===0?'Old project brief':'Review '+i,'a'.repeat(40),now,stamp,output,sha);}
+ insert.run('gc-file-invalid','invalid','Hank','Invalid checksum','a'.repeat(40),now,stamp,output,'x'.repeat(64));
+ const fetcher=()=>{throw Error('no upstream calls')},read=async url=>handle(jsonRequest(url,reader),s.env,stamp+10,fetcher);
+ assert.equal((await handle(jsonRequest(route,null),s.env,stamp+10,fetcher)).status,401);
+ assert.equal((await handle(jsonRequest(route,writer),s.env,stamp+10,fetcher)).status,401);
+ assert.equal((await handle(jsonRequest(route,reader,'POST',{}),s.env,stamp+10,fetcher)).status,405);
+ const seen=new Set();let page=await(await read(route)).json();
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ assert(artifactPage(page,'',stamp+10));assert.equal(page.items.length,24);
+ do{
+  for(const row of page.items){assert(!seen.has(row.id));seen.add(row.id);assert.equal(row.bytes,Buffer.byteLength(output));assert(!JSON.stringify(row).includes(output));assert(!JSON.stringify(row).includes('SENSITIVE PROMPT'));}
+  if(!page.next)break;
+  page=await(await read(route+'?'+new URLSearchParams(page.next))).json();
+  assert(artifactPage(page,'',stamp+10));
+ }while(true);
+ assert.equal(seen.size,63);
+ const search=await(await read(route+'?q=Hank')).json();assert.equal(search.items.length,1);assert.equal(search.items[0].id,'gc-file-000');
+ assert.equal((await(await read(route+'?q='+encodeURIComponent("%' OR 1=1 --"))).json()).items.length,0);
+ for(const suffix of ['?q=x&q=y','?before_at=1','?before_id=id','?unexpected=yes','?q='+ 'a'.repeat(81)])assert.equal((await read(route+suffix)).status,400);
+ const cookie=await handle(new Request(origin+route,{headers:{Cookie:'rovor_hud_reader='+reader}}),s.env,stamp+10,fetcher);
+ assert.equal(cookie.status,200);assert.equal((await cookie.json()).items.length,24);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,64);
+});

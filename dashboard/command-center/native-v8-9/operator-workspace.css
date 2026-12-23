@@ -347,3 +347,5 @@ body.rw-active #rvc[data-workspace=true] .rvc-provider-inspect{margin:0 10px}
 .rw-resource-tile .rw-source{margin:0;line-height:1.4}
 .rw-resource-meter{width:100%;height:12px;accent-color:#90dfe3;margin-top:4px}
 @media(max-width:480px){.rw-resource-grid{grid-template-columns:minmax(0,1fr)}.rw-resource-tile{padding:12px}}
+
+.rw-file-preview{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;padding:14px;border:1px solid var(--rw-line,#283b4c);border-radius:12px;font:13px/1.6 ui-monospace,monospace;color:inherit;background:rgba(0,0,0,.22)}
