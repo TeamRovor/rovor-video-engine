@@ -512,22 +512,42 @@ test('existing cloud cron reads pinned hosted usage automatically, deduplicates,
  assert.deepEqual(both.map(x=>x.state).sort(),['not_due','refreshed']);assert.equal(refreshes,1);
  const first=await hostedUsageSnapshot(env.DB,now);assert.equal(first.observed_at,now);assert.equal(first.providers[0].limits[0].left,19);assert(nativeReads>0);
  now+=5*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,1);
- remaining=17;now+=5*60000+1;mode='false_success';
+ // Presence, a queue, and failed chat do not manufacture actual usage.
+ await env.DB.prepare("INSERT INTO hud_hosted_chat_presence(id,demand_until,models) VALUES(1,?,'[]')").bind(now+60000).run();
+ await env.DB.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at,finished_at) VALUES('fixture-failure','failed','groq/example',?,?)").bind(now-1000,now).run();
+ await env.DB.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at) VALUES('fixture-queued','queued','groq/example',?)").bind(now).run();
+ now+=5*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,1);
+ now+=19*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,1);
+ remaining=17;now+=60000+1;mode='false_success';
  assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'unconfirmed');assert.equal(refreshes,2);
  assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,first.observed_at);
+ const chatReceipt=async(id)=>env.DB.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at,finished_at,provider,actual_model,output_sha256,tokens_input,tokens_output,cost_usd,request_id) VALUES(?,'complete','groq/example',?,?,'groq','example',?,12,25,0,?)").bind(id,now-1000,now,'a'.repeat(64),id+'-request').run();
+ // Even an actual new completion cannot cut short a failed read's backoff.
+ await chatReceipt('fixture-complete-after-failure');
  mode='redirect';now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');
  now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'unconfirmed');assert.equal(refreshes,3);
  assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,first.observed_at,'redirect must not advance saved reading');
  now+=20*60000;mode='ok';assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'refreshed');assert.equal(refreshes,4);
  const latest=await hostedUsageSnapshot(env.DB,now);assert.equal(latest.observed_at,now);assert.equal(latest.providers[0].limits[0].left,17);
+ now+=2*60000;await chatReceipt('fixture-new-chat');
+ now+=3*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');
+ now+=5*60000;const accelerated=await Promise.all([scheduledHostedUsage(env.DB,now,call),scheduledHostedUsage(env.DB,now,call)]);
+ assert.deepEqual(accelerated.map(x=>x.state).sort(),['not_due','refreshed']);assert.equal(refreshes,5);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);
+ // The existing employee receipt path also accelerates after a successful idle lease.
+ now+=1000;
+ await env.DB.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('fixture-employee','fixture','Mike','code_review','CSS','edit',?,'v1',?,'needs_review')").bind('b'.repeat(40),now).run();
+ await env.DB.prepare("INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd) VALUES('fixture-employee',?,'groq','groq/example','example',12,25,?,'fixture-employee-request',0)").bind('b'.repeat(64),now).run();
+ now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'refreshed');assert.equal(refreshes,6);
+ const afterEmployee=await hostedUsageSnapshot(env.DB,now);assert.equal(afterEmployee.observed_at,now);
  await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
- now+=30*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,4);
+ now+=30*60000;assert.equal((await scheduledHostedUsage(env.DB,now,call)).state,'not_due');assert.equal(refreshes,6);
  const req=new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Origin:origin}});
- assert.equal((await requestCounts(req,env.DB,false,now,call)).status,403);assert.equal(refreshes,4);
- mode='redirect';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,503);assert.equal(refreshes,5);
- assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,latest.observed_at);
- mode='fail';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,503);assert.equal(refreshes,6);
- mode='ok';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,303);assert.equal(refreshes,7);
+ assert.equal((await requestCounts(req,env.DB,false,now,call)).status,403);assert.equal(refreshes,6);
+ mode='redirect';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,503);assert.equal(refreshes,7);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,afterEmployee.observed_at);
+ mode='fail';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,503);assert.equal(refreshes,8);
+ mode='ok';assert.equal((await requestCounts(req,env.DB,true,now,call)).status,303);assert.equal(refreshes,9);
  assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);
 });
 
