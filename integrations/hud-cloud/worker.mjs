@@ -1,6 +1,6 @@
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
-import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery} from './project-library.mjs';
+import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
@@ -1257,6 +1257,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       const match=/^\/api\/hud\/tools\/concept-image\/([a-f0-9-]{36})\/([a-f0-9]{64})$/.exec(url.pathname);
       if(!match)return response(400,{error:'invalid_image_reference'});
       const result=await conceptFile(env.DB,match[1],match[2]);return result instanceof Response?result:response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/projects/revision'){
+      if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
+      const result=await readProjectRevision(env.DB,url.searchParams);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects/documents'){
       if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});

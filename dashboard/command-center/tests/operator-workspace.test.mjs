@@ -1,3 +1,4 @@
+import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
@@ -345,4 +346,13 @@ test('selected page HTML evidence rejects wrong target and missing exact source 
  assert.equal(websitePageEvidence(packet,now,'/wrong'),null);
  assert.equal(websitePageEvidence({...packet,receipt:{actor:'owner',result:{...r,sample_sha256:'bad'}}},now),null);
  assert.equal(websiteLinkEvidence(packet,now),null);
+});
+
+test('earlier plan snapshot binds exact current and historic revisions, never artifact or job links',()=>{
+ const id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',p={id,revision:2},plan={title:'Earlier plan',objective:'Read source',next_action:'',priority:'normal',stage:'draft',milestones:[{title:'Plan',done:false,due_date:'2028-02-29'}]};
+ const packet={source:'private_d1_project_revision',id,revision:1,current_revision:2,updated_at:now,plan};
+ assert.deepEqual(projectRevisionSnapshot(packet,p,1),plan);
+ assert.equal(projectRevisionSnapshot(packet,{...p,revision:3},1),null);
+ assert.equal(projectRevisionSnapshot({...packet,plan:{...plan,artifact:null}},p,1),null);
+ assert.equal(projectRevisionSnapshot({...packet,plan:{...plan,milestones:[{title:'X',done:false,due_date:'2027-02-29'}]}},p,1),null);
 });

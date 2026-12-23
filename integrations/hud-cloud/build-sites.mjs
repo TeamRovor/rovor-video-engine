@@ -54,9 +54,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const conceptImport="import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';";
   if(core.split(conceptImport).length!==2)throw Error('Unexpected concept image import');
   const conceptUnavailable='const conceptIndex=__cloudflareOnlyWorkforce,generateConcept=__cloudflareOnlyWorkforce,conceptFile=__cloudflareOnlyWorkforce;\n';
-  const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery} from './project-library.mjs';";
+  const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision} from './project-library.mjs';";
   if(core.split(projectImport).length!==2)throw Error('Unexpected project library import');
-  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce;\n';
+  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce,readProjectRevision=__cloudflareOnlyWorkforce;\n';
   const documentsImport="import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';";
   if(core.split(documentsImport).length!==2)throw Error('Unexpected owner documents import');
   const documentsUnavailable='const ownerDocumentIndex=__cloudflareOnlyWorkforce,saveOwnerDocument=__cloudflareOnlyWorkforce,removeOwnerDocument=__cloudflareOnlyWorkforce,ownerDocumentFile=__cloudflareOnlyWorkforce,readProjectDocuments=__cloudflareOnlyWorkforce,changeProjectDocument=__cloudflareOnlyWorkforce;\n';

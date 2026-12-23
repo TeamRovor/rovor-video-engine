@@ -120,7 +120,7 @@ test('protected verifier checks anonymous denial and exact saved file bytes with
 test('protected project index exposes no private plan and rejects reader mutation',async()=>{
  const id='abcde123-1234-4123-8123-123456789abc',title='Private fixture project';
  const reply=({anon=false,write=false,content=false}={})=>verifyWorkforce({now,token,verifyProjects:true,send:async(url,init)=>{
-  if(url.includes('/api/hud/owner/document')||url.includes('/api/hud/projects/documents')||url.endsWith('/api/hud/owner/canonical-assignments'))return new Response(null,{status:init.headers.Authorization?403:401});
+  if(url.includes('/api/hud/owner/document')||url.includes('/api/hud/projects/documents')||url.includes('/api/hud/projects/revision')||url.endsWith('/api/hud/owner/canonical-assignments'))return new Response(null,{status:init.headers.Authorization?403:401});
   if(url.includes('/api/hud/projects/reports')){
    if(!init.headers.Authorization)return new Response(null,{status:401});
    if(init.method==='POST')return new Response(null,{status:403});

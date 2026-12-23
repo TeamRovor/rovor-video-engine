@@ -108,6 +108,18 @@ export async function readProjects(db,params,now=Date.now()){
    ON r.id=h.id AND r.revision=h.revision ORDER BY r.updated_at DESC,r.id DESC LIMIT ${LIMIT}`).all();
  return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT});
 }
+// Historical plans are owner-only on the native route. No historical file,
+ // knowledge, assignment or report contents/links are returned or restored.
+export async function readProjectRevision(db,params){
+ const names=[...params.keys()].sort().join(','),id=params.get('id'),rev=params.get('revision'),current=params.get('current_revision');
+ if(names!=='current_revision,id,revision'||!UUID.test(id||'')||!/^\d{1,5}$/.test(rev||'')||!/^\d{1,5}$/.test(current||'')||
+    +rev<1||+current>10000||+rev>=+current)return ret(400,{error:'invalid_project_revision_query'});
+ const [p,h]=await db.batch([latestQuery(db,id),db.prepare('SELECT * FROM hud_project_revisions WHERE id=? AND revision=?').bind(id,+rev)]);
+ if(p.results?.[0]?.revision!==+current)return ret(409,{error:'project_revision_conflict'});
+ const r=h.results?.[0];if(!r)return ret(404,{error:'project_revision_not_found'});
+ const {title,objective,next_action,priority,stage,milestones}=details(r);
+ return ret(200,{source:'private_d1_project_revision',id,revision:+rev,current_revision:+current,updated_at:r.updated_at,plan:{title,objective,next_action,priority,stage,milestones}});
+}
 async function verifiedArtifact(db,artifact){
  if(artifact===null)return true;
  if(!keys(artifact,'id,sha256')||!ID.test(artifact.id)||!HASH.test(artifact.sha256))return false;

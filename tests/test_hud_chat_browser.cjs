@@ -59,7 +59,7 @@ async function main(){
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
       return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/project-milestones.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -205,6 +205,12 @@ async function main(){
       const assignment={id:b.job_id,title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:'not_recorded',error_code:null,output_sha256:fileDigest,linked_at:Date.now()};
       const rows=b.action==='link'?[assignment]:[];fixtureAssignmentLinks.set(b.project_id,rows);
       return respond(res,{source:'private_d1_project_library',project_id:b.project_id,assignments:rows,observed_at:Date.now()});
+    }
+    if(route==='/api/hud/projects/revision'){
+      const q=new URL(req.url,'http://127.0.0.1').searchParams,id=q.get('id'),revision=Number(q.get('revision')),current_revision=Number(q.get('current_revision')),rows=fixtureProjects.get(id)||[];
+      if(rows[0]?.revision!==current_revision)return respond(res,{error:'project_revision_conflict'},409);
+      const r=rows.find(x=>x.revision===revision);if(!r)return respond(res,{error:'project_revision_not_found'},404);
+      const {title,objective,next_action,priority,stage,milestones}=r;return respond(res,{source:'private_d1_project_revision',id,revision,current_revision,updated_at:r.updated_at,plan:{title,objective,next_action,priority,stage,milestones}});
     }
     if(route==='/api/hud/projects'){
       const q=new URL(req.url,'http://127.0.0.1').searchParams,id=q.get('id'),source='private_d1_project_library';
@@ -812,8 +818,8 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-file-row[data-file-id]").textContent.includes("Review a scoped change")'));
     assert(await evaluate('return document.querySelector(".rw-file-row [data-file-action=download]").getAttribute("href")==='+JSON.stringify('/api/hud/workforce/artifact/gc-timeline-draft/'+fileDigest)));
     await evaluate('document.querySelector(".rw-file-row [data-file-action=preview]").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'digest-checked inert text preview');
-    assert(await evaluate('return !document.querySelector(".rw-file-preview script")'));
+    await waitFor(()=>evaluate('return document.querySelector("[data-view-section=files] .rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'digest-checked inert text preview');
+    assert(await evaluate('return !document.querySelector("[data-view-section=files] .rw-file-preview script")'));
     if(width===320){
       await waitFor(()=>evaluate('return !document.querySelector(".rw-owner-create").hidden'),'owner private document ready for result copy');
       await evaluate('[...document.querySelectorAll(".rw [data-view-section=files] button")].find(b=>b.textContent==="Edit private copy").click();return true');
@@ -978,6 +984,17 @@ async function main(){
     assert(await evaluate('return document.querySelector("[aria-label=Objective]").value.includes("<script>inert</script>") && !document.querySelector(".rw-project-editor script")'));
     assert(await evaluate('return document.querySelector("[aria-label=\'Milestone done\']").checked && document.querySelector("[aria-label=Stage]").value==="review"'));
     assert(await evaluate('return document.querySelector("[aria-label=\'Milestone due date\']").value==="2050-12-31"&&document.querySelector(".rw-project-milestone [role=status]").textContent==="Completed"'));
+    if(width===320){
+      await evaluate('document.querySelector(".rw-project-revisions").open=true;[...document.querySelectorAll(".rw-project-revisions button")].find(b=>b.textContent==="Inspect earlier plan").click();return true');
+      await waitFor(()=>evaluate('return !document.querySelector(".rw-project-revisions pre").hidden&&document.querySelector(".rw-project-revisions pre").textContent.includes("Stage: draft")'),'exact former plan loaded');
+      assert(await evaluate('return document.querySelector("[aria-label=Stage]").value==="review"'));
+      await evaluate('[...document.querySelectorAll(".rw-project-revisions button")].find(b=>b.textContent==="Use earlier plan").click();return true');
+      assert(await evaluate('return document.querySelector("[aria-label=Stage]").value==="draft"&&!document.querySelector("[aria-label=\'Milestone done\']").checked'));
+      const saved=[...fixtureProjects.values()].find(rows=>rows[0].title===fixtureTitle);assert.equal(saved.length,2);assert.equal(saved[0].stage,'review');assert.deepEqual(saved[0].artifact,{id:'gc-timeline-draft',sha256:fileDigest});
+      await evaluate('[...document.querySelectorAll(".rw-project-form button")].find(b=>b.textContent==="Discard unsaved edits").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[aria-label=Stage]").value==="review"&&document.querySelector("[aria-label=\'Milestone done\']").checked'),'discard staged restore retains saved revision');
+    }
+
 
     assert(await evaluate('return [...document.querySelectorAll(".rw-project-editor a")].some(a=>a.href.endsWith('+JSON.stringify('/gc-timeline-draft/'+fileDigest)+'))'));
     await evaluate('document.querySelector("[aria-label=\'Find existing assignment\']").value="Mike";[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Find assignment").click();return true');
@@ -1098,7 +1115,7 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("Review a scoped change") && document.querySelector(".rw-spot-results").textContent.includes("recorded jobs")'),'Spotlight actual private fixture job and employee');
     assert(await evaluate('const d=document.querySelector(".rw-spotlight").getBoundingClientRect();return d.left>=0&&d.right<=innerWidth+2'));
     await evaluate('[...document.querySelectorAll(".rw-spot-row button")].find(x=>x.textContent==="File").click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files" && document.querySelector(".rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'Spotlight deep-link original file');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files" && document.querySelector("[data-view-section=files] .rw-file-preview").textContent==='+JSON.stringify(fixtureFile)),'Spotlight deep-link original file');
     await evaluate('document.querySelector("[aria-label=\'Find in ROVOR\']").click();const f=document.querySelector("[aria-label=\'Search ROVOR records\']");f.value="model-a";f.dispatchEvent(new Event("input",{bubbles:true}));return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw-spot-results").textContent.includes("gr/model-a")'),'Spotlight saved model catalog');
     await evaluate('[...document.querySelectorAll(".rw-spot-result")].find(x=>x.textContent.includes("gr/model-a")&&!x.textContent.includes("high")).click();return true');
