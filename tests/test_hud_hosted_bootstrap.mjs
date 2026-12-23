@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE,recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {status} from '../integrations/hud-cloud/approved-workforce.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,hostedDemand} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.parse('2026-12-22T08:26Z'),MODEL='google/gemma-4-31b-it:free',connection='fixture-connection',mask='sk-or-v1****1234';
@@ -135,7 +135,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  const second={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-fixture',connection_key_marker_sha256:secondMarker,
  hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
  f.env.ROVOR_HOSTED_WORKFORCE='1';f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([second]);
- let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[];
+ let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[],nativeReads=0,policyReads=0,omitDemand=false;
  const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
  const all=[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter'},{id:second.route,owned_by:second.provider},{id:'groq/not-approved',owned_by:'groq'}];
  const send=async(url,opt)=>{
@@ -143,7 +143,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
    const op=url.split('/').at(-1),body=JSON.parse(opt.body);let r;
    if(op==='bootstrap')r=await prepareBootstrap(f.env,body,now,priceAvailable?price():async()=>{throw Error('price unavailable');});
    else if(op==='activate')r=await activateBootstrap(f.env,body,now);
-   else if(op==='policy')r=await policyResponse(f.env,now);
+   else if(op==='policy'){policyReads++;r=await policyResponse(f.env,now);if(omitDemand)delete r.body.work_demand;}
    else if(op==='claim')r=await claimHosted(f.env,body,now);
    else if(op==='authorize')r=await authorizeHosted(f.env,body,now);
    else if(op==='retry')r=await retryHosted(f.env,body,now);
@@ -151,6 +151,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
    else throw Error('unexpected worker op');
    return Response.json(r.body,{status:r.status});
   }
+  nativeReads++;
   if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}}); 
   if(url.endsWith('/api/providers'))return Response.json({connections:[{id:connection,provider:'openrouter',isActive:true,apiKey:mask},{id:second.connection_id,provider:'groq',isActive:true,apiKey:secondMask}]});
   if(url.endsWith('/api/models/catalog?configuredOnly=1&prefix=canonical'))return Response.json({catalog:{openrouter:{models:[{id:MODEL,type:'chat'}]},groq:{models:[{id:second.actual_model,type:'chat'},{id:'not-approved',type:'chat'}]}}});
@@ -181,8 +182,20 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  assert.deepEqual(await worker.listEligible(),[BOOTSTRAP_ROUTE,second.route]);
  assert.deepEqual(created,[[BOOTSTRAP_ROUTE,second.route]]);assert.equal(posts.length,0);
  f.sqlite.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
+ const reads=nativeReads,polls=policyReads;
+ assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ now+=10000;
+ assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ assert.equal(nativeReads,reads);assert.equal(policyReads,polls+2);
+ // Older servers without a hint keep the original refresh behaviour.
+ omitDemand=true;
+ assert.equal((await worker.runOnce()).state,'idle');assert(nativeReads>reads);
+ omitDemand=false;
+ now+=10000;
+ assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ const idleReads=nativeReads;
  const job='gc-multi-bootstrap-test';f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(job,'test','Hank','research','Public test','Draft a public engineering brief.','a'.repeat(40),'v2',NOW);
- assert.equal((await worker.runOnce()).state,'employee_complete');assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route]);
+ assert.equal((await worker.runOnce()).state,'employee_complete');assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route]);assert(nativeReads>idleReads);
  assert.equal(f.sqlite.prepare('SELECT provider FROM hud_hosted_workforce_usage WHERE job_id=?').get(job).provider,'groq');
  priceAvailable=false;now+=241000;
  assert.deepEqual(await worker.listEligible(),[second.route]);
@@ -231,4 +244,49 @@ test('registered worker runtime samples are exact, bounded, throttled and read b
  assert.equal((await readHostedRuntime(f.DB,clock+61000)).observed_at,clock);
  assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);assert.equal(calls,3);
+});
+
+test('idle demand is read-only, wakes for fresh discovery or queued work, reconciles expired leases independently',async()=>{
+ const f=setup(),db=f.sqlite;
+ await prepareBootstrap(f.env,proof,NOW,price());
+ await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'idle');
+ db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES('old','issue-1',1,?,'{}',1),('new','issue-2',1,?,'{}',1)").run(NOW-37*3600000,NOW);
+ assert.equal(await hostedDemand(f.DB,NOW),'idle');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),NOW-1000,NOW+3600000);
+ assert.equal(await hostedDemand(f.DB,NOW),'pending');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('gc-hint-test','cloud-discovery-issue-2','Hank','research','Public test','Draft',?,'v2',?,'queued')").run('a'.repeat(40),NOW);
+ assert.equal(await hostedDemand(f.DB,NOW),'pending');
+ db.exec("UPDATE hud_cloud_workforce_jobs SET state='running'");
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run('gc-hint-test','a'.repeat(64),NOW+1000,BOOTSTRAP_ROUTE,'openrouter',MODEL,connection,NOW);
+ assert.equal(await hostedDemand(f.DB,NOW),'idle');
+ assert.equal(await hostedDemand(f.DB,NOW+1001),'reconcile');
+ assert.equal((await claimHosted(f.env,{proofs:[]},NOW+1001)).body.job,null);
+ assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs').get().state,'uncertain');
+ assert.equal(await hostedDemand(f.DB,NOW+1001),'idle');
+ assert.equal(await hostedDemand(f.DB,NOW+3600001),'reconcile');
+ assert.equal((await claimHosted(f.env,{proofs:[]},NOW+3600001)).body.state,'standing_approval_expired');
+ assert.equal(db.prepare('SELECT enabled FROM hud_cloud_workforce_control').get().enabled,0);
+ assert.equal(await hostedDemand({prepare(){throw Error('unavailable');}},NOW),null);
+});
+
+test('scoped worker reconciles expired standing approval without contacting OmniRoute or sending a proof',async()=>{
+ const f=setup(),db=f.sqlite;
+ await prepareBootstrap(f.env,proof,NOW,price());
+ await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),NOW-10000,NOW-1);
+ const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ const calls=[],worker=createWorker(cfg,{clock:()=>NOW,send:async(url,opt)=>{
+  assert(url.includes('/api/hud/hosted-worker/'));
+  const op=url.split('/').at(-1),body=JSON.parse(opt.body);calls.push(op);
+  if(op==='policy')return Response.json((await policyResponse(f.env,NOW)).body);
+  assert.equal(op,'claim');assert.deepEqual(body,{proofs:[]});
+  const result=await claimHosted(f.env,body,NOW);return Response.json(result.body,{status:result.status});
+ }});
+ assert.equal((await worker.runOnce()).state,'standing_approval_expired');
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
+ assert.deepEqual(calls,['policy','claim','policy']);
 });
