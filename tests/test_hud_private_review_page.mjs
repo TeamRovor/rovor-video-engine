@@ -214,7 +214,7 @@ test('first GitHub draft PR progress uses verified scope and real D1 PR, not con
  assert.match(pageJS,/write_scope_verified_at_deployment/);
  assert.match(pageJS,/A previous GitHub write has an uncertain outcome/);
  assert.match(pageJS,/An engineering proposal awaits PASS or FAIL/);
- assert.match(pageJS,/An actual ROVOR draft PR is recorded/);
+ assert.match(pageJS,/An actual ROVOR draft PR was created/);assert.match(pageJS,/An actual workforce-created PR has merged and its exact source is verified on main/);
  assert.match(pageJS,/rolling_day_attempt_limit/);
  const first=html.indexOf('<section id="patch-preparation"');
  const advanced=html.indexOf('Workforce status &amp; advanced controls');

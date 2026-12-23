@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -701,8 +701,16 @@ test('independently released exact drawer proposal retains Walter escalation and
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
 
+// Historical footer fixtures retain the original known defect even after
+// the real employee-generated repair is released to production.
+function mobileCssWithHistoricalFooterDefect(){
+ const css=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8');
+ const footer=/(#screen \.drawer \.drawer-footnote\{[^}]*?)(padding:[^;]+;)/g;
+ assert.equal([...css.matchAll(footer)].length,1);
+ return css.replace(footer,(_,prefix)=>prefix+'padding:9px 14px calc(11px + env(safe-area-inset-bottom,0px))!important;');
+}
 test('standing mobile footer objective advances after repaired header and content, requiring exact source and reviewer receipts',async()=>{
- const s=setup(),source=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-mobile.css',import.meta.url),'utf8')
+ const s=setup(),source=mobileCssWithHistoricalFooterDefect()
   .replace('.wl-button{font-size:11px!important}','.wl-button{font-size:13px!important}');
  enable(s);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const id=(await maintainMobileDraft(s.env,NOW,upstream(s,[],{source}))).body.job_id;
@@ -716,6 +724,29 @@ test('standing mobile footer objective advances after repaired header and conten
  const receipt=s.sqlite.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','model','model',4,5,?,?,0)");receipt.run(id,hash,NOW,'footer-mike');
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
  receipt.run('wr-'+id,vhash,NOW,'footer-walter');assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
+ // The application records its original commit, then trusted engineering
+ // may append QA before merging that same PR. Only exact merged-source proof
+ // can claim the model-authored content is actually on main.
+ s.sqlite.prepare("UPDATE hud_github_patch_jobs SET state='opened',commit_sha=?,pr_number=99 WHERE job_id=?").run(commit,id);
+ const branch=s.sqlite.prepare('SELECT branch FROM hud_github_patch_jobs WHERE job_id=?').get(id).branch;
+ const calls=[];let merged=false,ancestor=false;
+ const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/git/trees/'+aheadTree+'?recursive=1')return Response.json({sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:changedBlob}]});
+  if(route==='/git/blobs/'+changedBlob){const text=source.replace(before,after);return Response.json({sha:changedBlob,encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')});}
+  if(route==='/pulls/99')return Response.json({number:99,merged,merge_commit_sha:ahead,base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},head:{sha:movedAgain,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}}});
+  if(route==='/compare/'+commit+'...'+movedAgain+'?per_page=1')return Response.json({status:ancestor?'ahead':'diverged',base_commit:{sha:commit},merge_base_commit:{sha:ancestor?commit:base}});
+  return upstream(s,calls,{source,rebase:true})(url,init);
+ };
+ const applied=()=>s.sqlite.prepare('SELECT * FROM hud_github_patch_applied_sources WHERE job_id=?').get(id);
+ await maintainStandingFootnoteApplied(s.env,NOW,send);assert.equal(applied(),undefined,'unmerged PR is not applied');
+ merged=true;await maintainStandingFootnoteApplied(s.env,NOW,send);assert.equal(applied(),undefined,'unrelated PR head is not provenance');
+ ancestor=true;await maintainStandingFootnoteApplied(s.env,NOW,send);
+ assert.equal(applied().commit_sha,ahead);assert.equal(applied().output_sha256,hash);
+ assert.equal(s.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+ assert.equal(s.sqlite.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+id).error_code,'walter_accepted');
+ const patch=await githubPatchStatus(s.env),observed=patch.items.find(x=>x.job_id===id);assert.equal(observed.applied_commit,ahead);assert.equal(observed.pr_number,99);
+ assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
 test('native workspace edit scope previews only explicit public rules and preserves the full large stylesheet',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css';

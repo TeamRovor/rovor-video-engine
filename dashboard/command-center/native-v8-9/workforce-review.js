@@ -360,11 +360,20 @@ function firstPrProgress(patch){
   note.textContent='Private GitHub draft-PR status is unavailable. No write or permission is assumed.';
   return;
  }
+ const applied=Array.isArray(patch.items)?patch.items.find(x=>x.state==='opened'&&Number.isSafeInteger(x.pr_number)&&x.pr_number>0&&
+  /^[a-f0-9]{40}$/.test(x.applied_commit||'')&&Number.isSafeInteger(x.applied_at)&&x.applied_at>0):null;
+ if(applied){
+  note.textContent='An actual workforce-created PR has merged and its exact source is verified on main. Live deployment is verified separately.';
+  const link=make('a','','Open merged PR #'+applied.pr_number);
+  link.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+applied.pr_number;
+  link.rel='noreferrer';link.target='_blank';firstPrState.append(link);
+  return;
+ }
  const opens=Array.isArray(patch.items)?patch.items.find(x=>x.state==='opened'&&
   Number.isSafeInteger(x.pr_number)&&x.pr_number>0):null;
  if(opens){
-  note.textContent='An actual ROVOR draft PR is recorded. It remains a draft: tests and separate human merge approval are required.';
-  const link=make('a','','Open draft PR #'+opens.pr_number);
+  note.textContent='An actual ROVOR draft PR was created. Its current merge and exact source are not yet verified here.';
+  const link=make('a','','Open PR #'+opens.pr_number);
   link.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+opens.pr_number;
   link.rel='noreferrer';link.target='_blank';firstPrState.append(link);
   return;
@@ -382,8 +391,8 @@ function firstPrProgress(patch){
   return;
  }
  const work=latestWorkforce?.items?.find(x=>typeof x.id==='string'&&x.id.startsWith('gc-patch-src-')&&
-   (['queued','running'].includes(x.state)||(x.state==='needs_review'&&x.human_review==='not_recorded')||
-    (x.state==='needs_review'&&x.human_review==='passed')));
+   (['queued','running'].includes(x.state)||(x.state==='needs_review'&&!sourceApplied(x)&&!sourceSuperseded(x)&&x.human_review==='not_recorded')||
+    (x.state==='needs_review'&&!sourceApplied(x)&&!sourceSuperseded(x)&&x.human_review==='passed')));
  if(work){
   note.textContent=work.human_review==='passed'?
    'An engineering proposal was accepted. Inspect it in Past reviews, then separately authorize one draft PR.':
