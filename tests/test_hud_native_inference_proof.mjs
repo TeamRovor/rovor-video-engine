@@ -204,7 +204,7 @@ test('protected header artifact projection exposes only exact public-safe declar
  const proposal={version:1,base_commit:source,title:'DO NOT EMIT MODEL TITLE',summary:'DO NOT EMIT MODEL SUMMARY',change:{path,blob_sha:'b'.repeat(40),before,after}};
  const body=JSON.stringify(proposal);
  const valid=scopedHeaderPatchProjection(body,source);
- assert.deepEqual(valid,{state:'exact_public_header_declaration',format:'json',source_commit:source,blob_sha:'b'.repeat(40),before,after});
+ assert.deepEqual(valid,{state:'exact_public_header_declaration',format:'json',variant:'strict',source_commit:source,blob_sha:'b'.repeat(40),before,after});
  assert(!JSON.stringify(valid).includes('DO NOT EMIT'));
  const fenced=scopedHeaderPatchProjection('```json\n'+body+'\n```',source);
  assert.equal(fenced.format,'fenced_json');assert.equal(fenced.state,valid.state);
@@ -220,4 +220,13 @@ test('protected header artifact projection exposes only exact public-safe declar
  const escaped=scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,before:'#screen .drawer header{\\n'+before+'\\n}',after:'#screen .drawer header{\\n'+after+'\\n}'}}),source);
  assert.equal(escaped.state,'exact_public_header_declaration');assert.equal(escaped.before_rule_sha256,full.before_rule_sha256);
  assert.equal(scopedHeaderPatchProjection(JSON.stringify({...proposal,change:{...proposal.change,path:'.github/workflows/private.yml'}}),source).state,'schema_or_source_mismatch');
+ const simple=scopedHeaderPatchProjection('```json\n'+JSON.stringify({before,after})+'\n```',source);
+ assert.deepEqual(simple,{state:'exact_public_header_declaration',format:'fenced_json',variant:'bounded_before_after',source_commit:source,blob_sha:null,before,after});
+ const nested=scopedHeaderPatchProjection(JSON.stringify({change:{before,after,path}}),source);
+ assert.equal(nested.state,'exact_public_header_declaration');
+ const unique=scopedHeaderPatchProjection(JSON.stringify({previous_padding:before,proposed_padding:after}),source);
+ assert.equal(unique.state,'exact_public_header_declaration');assert.equal(unique.variant,'bounded_unique_literals');
+ const conflict=scopedHeaderPatchProjection(JSON.stringify({previous_padding:before,proposed_padding:after,alternate:after.replace('max(16px,','calc(16px + ').replace('max(16px,','calc(16px + ')}),source);
+ assert.notEqual(conflict.state,'exact_public_header_declaration');
+ for(const malformed of [{before,after,path:'.github/workflows/private.yml'},{before,after,base_commit:'f'.repeat(40)},{before,after,change:{before,after}}])assert.equal(scopedHeaderPatchProjection(JSON.stringify(malformed),source).state,'schema_or_source_mismatch');
 });
