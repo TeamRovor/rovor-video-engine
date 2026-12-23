@@ -195,7 +195,20 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  assert.equal((await worker.runOnce()).state,'idle_no_demand');
  const idleReads=nativeReads;
  const job='gc-multi-bootstrap-test';f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(job,'test','Hank','research','Public test','Draft a public engineering brief.','a'.repeat(40),'v2',NOW);
- assert.equal((await worker.runOnce()).state,'employee_complete');assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route]);assert(nativeReads>idleReads);
+ // A full rolling budget previously woke the gateway repeatedly even though
+ // the atomic claim could never issue a lease. Keep contact, preserve queue.
+ const seed=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,'failed',?,?)");
+ for(let i=0;i<24;i++)seed.run('gc-budget-'+i,'budget-'+i,'a'.repeat(40),NOW,NOW,NOW);
+ assert.equal((await policyResponse(f.env,now)).body.work_demand,'idle');
+ assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ assert.equal(nativeReads,idleReads);assert.equal(posts.length,0);
+ now+=30000;assert.equal((await worker.runOnce()).state,'idle_no_demand');assert.equal(nativeReads,idleReads);
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job).state,'queued');
+ // Aging out recorded attempts reopens the same exact queued job without a
+ // restart or model/key permission change. Leave room for real 429 rotation.
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET started_at=? WHERE id LIKE 'gc-budget-%'").run(now-86400001);
+ assert.equal((await policyResponse(f.env,now)).body.work_demand,'pending');
+  assert.equal((await worker.runOnce()).state,'employee_complete');assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route]);assert(nativeReads>idleReads);
  assert.equal(f.sqlite.prepare('SELECT provider FROM hud_hosted_workforce_usage WHERE job_id=?').get(job).provider,'groq');
  priceAvailable=false;now+=241000;
  assert.deepEqual(await worker.listEligible(),[second.route]);
@@ -244,6 +257,23 @@ test('registered worker runtime samples are exact, bounded, throttled and read b
  assert.equal((await readHostedRuntime(f.DB,clock+61000)).observed_at,clock);
  assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);assert.equal(calls,3);
+});
+
+test('rolling budget hint counts rerouted attempts and keeps separate Ask AI demand visible',async()=>{
+ const f=setup(),db=f.sqlite;
+ await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const seed=db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?, ?,?)");
+ for(let i=0;i<23;i++)seed.run('gc-cap-'+i,'cap-'+i,'a'.repeat(40),NOW,'failed',NOW);
+ seed.run('gc-cap-wait','cap-wait','a'.repeat(40),NOW,'queued',null);
+ db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run('gc-cap-0','route','provider','connection',NOW,NOW+120000);
+ assert.equal(await hostedDemand(f.DB,NOW),'idle');
+ db.prepare("INSERT INTO hud_hosted_chat_presence(id,demand_until,models) VALUES(1,?,'[]') ON CONFLICT(id) DO UPDATE SET demand_until=excluded.demand_until").run(NOW+60000);
+ const state=(await policyResponse(f.env,NOW)).body;
+ assert.equal(state.work_demand,'idle');assert.equal(state.chat_demand,true);
+ assert.equal(await hostedDemand(f.DB,NOW+86400000),'idle','inclusive rolling limit');
+ assert.equal(await hostedDemand(f.DB,NOW+86400001),'pending','automatically eligible when first attempt leaves the window');
+ assert.equal(db.prepare("SELECT state FROM hud_cloud_workforce_jobs WHERE id='gc-cap-wait'").get().state,'queued');
 });
 
 test('idle demand is read-only, wakes for fresh discovery or queued work, reconciles expired leases independently',async()=>{
