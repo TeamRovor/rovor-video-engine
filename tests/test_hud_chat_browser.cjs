@@ -106,7 +106,7 @@ async function main(){
       discoveryReceipt={id:'fixture-discovery',started_at:at,finished_at:at,result:{source:'rovor_public_search_discovery',observed_at:at,files:[{kind:'robots',url:'https://www.rovordigital.com/robots.txt',state:'observed_robots',http_status:200,bytes:74,sha256:'a'.repeat(64),wildcard_agent:true,root_disallow_directive:false,declares_site_sitemap:true,sitemap_directives:1},{kind:'sitemap',url:'https://www.rovordigital.com/sitemap.xml',state:'observed_sitemap',http_status:200,bytes:172,sha256:'b'.repeat(64),document_type:'urlset',location_elements:1,homepage_listed:true}]}};
       return respond(res,{source:'rovor_search_discovery_receipts',receipt:discoveryReceipt,in_progress:false,reused:false});
     }
-    if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,...(websiteReceipt?{comparison:{source:'private_saved_website_comparison',previous_observed_at:websiteReceipt.result.observed_at-3600000,previous_http_status:200,content:'changed_prefix'}}:{})});
+    if(route==='/api/hud/tools/website')return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,maintenance:{state:'waiting',next_eligible_at:Date.now()+12*3600000},...(websiteReceipt?{comparison:{source:'private_saved_website_comparison',previous_observed_at:websiteReceipt.result.observed_at-3600000,previous_http_status:200,content:'changed_prefix'}}:{})});
     if(route==='/api/hud/tools/website-link')return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false});
     if(route==='/api/hud/owner/website-link-check'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);assert.deepEqual(value,value.mode==='html'?{path:'/services',mode:'html'}:{path:'/services'});websiteLinkChecks++;const at=Date.now();
@@ -117,7 +117,7 @@ async function main(){
     }
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
       websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
-      return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,reused:false,comparison:{source:'private_saved_website_comparison',previous_observed_at:websiteReceipt.result.observed_at-3600000,previous_http_status:200,content:'changed_prefix'}});
+      return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,maintenance:{state:'waiting',next_eligible_at:Date.now()+12*3600000},reused:false,comparison:{source:'private_saved_website_comparison',previous_observed_at:websiteReceipt.result.observed_at-3600000,previous_http_status:200,content:'changed_prefix'}});
     }
     if(route==='/api/hud/owner/omniroute-provider'){
       assert.equal(req.method,'POST');let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);
@@ -1178,6 +1178,7 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Test website") && document.querySelector("[data-view-section=website]").textContent.includes("partial HTML inspection") && document.querySelector("[data-view-section=website]").textContent.includes("not whole page")'),'owner actual website inspection UI');
     await waitFor(()=>websiteInspections===beforeWebsite+1,'new website inspection request received');
     assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Sampled prefix changed")&&document.querySelector("[data-view-section=website]").textContent.includes("Owner-requested inspection")'),'actual saved comparison and actor are shown');
+    assert(await evaluate('return document.querySelector("[data-view-section=website]").textContent.includes("Next automatic inspection eligible after")'),'actual maintenance schedule shown without another inspection');
 
     assert.equal(websiteInspections,beforeWebsite+1);
     await waitFor(()=>evaluate('return !document.querySelector(".rw-website-navigation").hidden'),'actual navigation receipt shown');

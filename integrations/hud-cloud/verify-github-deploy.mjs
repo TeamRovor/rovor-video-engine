@@ -488,6 +488,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const readTool=async()=>{const r=await fetch(toolRead,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('private_website_tool_readback');return r.json();};
       let tool=await readTool();
       if(tool.source!=='rovor_website_receipts')throw Error('website_tool_invalid_readback');
+      const schedule=tool.maintenance;if(!schedule||!['paused','inactive','expired','ends_before_next','unavailable','waiting','due'].includes(schedule.state)||(['waiting','due'].includes(schedule.state)?!Number.isSafeInteger(schedule.next_eligible_at)||schedule.next_eligible_at<1:schedule.next_eligible_at!==null))throw Error('website_maintenance_readback_missing');
       // Exactly one real public read if the existing authorized worker permits it.
       // Already persisted observations are reused, no inference or production write.
       const oldSizeFailure=tool.receipt?.result?.state==='body_too_large'&&Number.isSafeInteger(tool.receipt.started_at)&&tool.receipt.started_at<=Date.now()-15*60000;
@@ -526,7 +527,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if(deniedAudit.status!==403)throw Error('search_discovery_reader_mutation_not_denied');
       const websiteTool=tool.receipt?.result,verifiedWebsite=!!(tool.receipt&&websiteTool?.source==='rovor_public_website_tool'&&websiteTool.tool==='website.inspect_home');
       if(tool.receipt&&!verifiedWebsite)throw Error('website_tool_receipt_invalid');
-      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,website_tool_receipt_verified:verifiedWebsite,search_discovery_private_readback_verified:true,tool_report_index_verified:true,tool_report_original_verified:!!savedReport,
+      console.log(JSON.stringify({...result,omniroute_owner_boundary_verified:true,private_usage_page_verified:true,website_tool_receipt_verified:verifiedWebsite,website_maintenance_readback_verified:true,search_discovery_private_readback_verified:true,tool_report_index_verified:true,tool_report_original_verified:!!savedReport,
         website_tool_result:verifiedWebsite?websiteTool.state:null,website_tool_http_status:verifiedWebsite?websiteTool.http_status:null,website_tool_observed_at:verifiedWebsite&&Number.isSafeInteger(websiteTool.observed_at)?websiteTool.observed_at:null,website_tool_actor:verifiedWebsite&&['owner','worker'].includes(tool.receipt.actor)?tool.receipt.actor:null,website_tool_title_observed:verifiedWebsite&&typeof websiteTool.title==='string'&&websiteTool.title.length>0,website_tool_head_complete:verifiedWebsite&&websiteTool.head_complete===true,
         snapshot_received:history.includes('Snapshot ending'),cloud_usage_view:true,hosted_inventory_complete:hosted.includes('9 of 9 connections'),
         cloud_usage_labels:['requests per day','tokens per minute','daily neurons','API budget'].filter(label=>hosted.includes('class="allowance">'+label))}));

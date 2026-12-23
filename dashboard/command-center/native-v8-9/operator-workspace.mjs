@@ -2,7 +2,7 @@
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
 import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
-import {mountWebsiteLinkChecker} from './studio-web-links.mjs';
+import {mountWebsiteLinkChecker,websiteMaintenanceLabel} from './studio-web-links.mjs';
 import {mountWorkforceJobInspector,savedResultProof} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {mountProjectDocumentLinks} from './project-documents.mjs';
@@ -1959,6 +1959,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const website=views.get('website'),webTools=group(doc,'SOURCE & REVIEW','Website changes','Prepare scoped changes for review; production publishing remains unverified.');
  const websiteTool=group(doc,'CLOUD WEB TOOL','Inspect public website','Read the ROVOR Digital home page from the cloud. No model call, no publishing, no Mac required.');
  const websiteState=make(doc,'p','rw-source','No saved inspection loaded.'),websiteFacts=make(doc,'div','rw-tool-list');
+ const websiteSchedule=make(doc,'p','rw-source');websiteSchedule.hidden=true;
  const websiteNavigation=make(doc,'details','rw-website-navigation');websiteNavigation.hidden=true;
  const websiteLink=mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,checkWebsiteLink,now,isActive:()=>current==='website',isDestroyed:()=>destroyed});
  websiteState.setAttribute('role','status');
@@ -1967,6 +1968,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const askDiscovery=button(doc,'Ask AI about these results',()=>openPublicContext(discoveryPrompt,'search-discovery'),'rw-button');
  askWebsite.hidden=askDiscovery.hidden=true;
  function renderWebsiteReceipt(doc){
+  websiteSchedule.textContent=websiteMaintenanceLabel(doc,now(),time);websiteSchedule.hidden=!websiteSchedule.textContent;
   websiteNavigation.hidden=true;websiteNavigation.replaceChildren();websiteLink.setPaths([]);
   websitePrompt=publicWebsitePrompt('website',doc,now());askWebsite.hidden=!websitePrompt||typeof stageChatContext!=='function';
   const receipt=doc?.source==='rovor_website_receipts'?doc.receipt:null;
@@ -2025,11 +2027,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const timer=win.setTimeout(()=>websiteController?.abort(),22000);
   if(run)websiteState.textContent='Inspecting the public site…';
   try{const result=await (run?inspectWebsite:readWebsite)(websiteController.signal);if(!destroyed)renderWebsiteReceipt(result);}
-  catch(err){if(!destroyed)websiteState.textContent=err?.message==='owner_access_required'?'Owner access is needed to start an inspection. Saved results remain available.':'Website tool is unavailable. No result is assumed.';}
+  catch(err){websiteSchedule.hidden=true;if(!destroyed)websiteState.textContent=err?.message==='owner_access_required'?'Owner access is needed to start an inspection. Saved results remain available.':'Website tool is unavailable. No result is assumed.';}
   finally{win.clearTimeout(timer);websitePending=false;websiteController=null;websiteButton.disabled=typeof inspectWebsite!=='function';}
  }
  const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
- websiteTool.append(websiteButton,websiteState,websiteFacts,websiteNavigation,askWebsite,make(doc,'small','rw-source','Checks sampled HTML, including language, zoom declarations and simple same-site navigation paths. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
+ websiteTool.append(websiteButton,websiteState,websiteSchedule,websiteFacts,websiteNavigation,askWebsite,make(doc,'small','rw-source','Checks sampled HTML, including language, zoom declarations and simple same-site navigation paths. Not a rendered accessibility or WCAG conformance audit, link crawl or deployment verification.'));
  website.append(websiteTool);
  const discoveryTool=group(doc,'SEARCH DISCOVERY','Check robots & sitemap','Read the two public discovery files, with exact response evidence. Does not submit URLs, crawl pages, or prove Google indexing.');
  const discoveryState=make(doc,'p','rw-source','No saved audit yet.'),discoveryRows=make(doc,'div','rw-discovery-results');discoveryState.setAttribute('role','status');

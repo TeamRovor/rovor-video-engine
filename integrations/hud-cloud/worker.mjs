@@ -649,10 +649,30 @@ async function latestWebsiteInspection(db,now){
  let comparison=null;try{if(prior)comparison=compareWebsiteObservations(result,JSON.parse(prior.report));}catch{}
  return {source:'rovor_website_receipts',in_progress:busy,receipt:{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,actor:saved.actor,result},...(comparison?{comparison}:{})};
 }
-async function websiteWorkerAllowed(db,now){
+async function websiteMaintenanceGate(db,now){
  const enabled=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
  const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
- return enabled?.enabled===1&&plan?.active===1&&Number.isSafeInteger(plan.expires_at)&&plan.expires_at>now;
+ if(enabled?.enabled!==1)return {state:'paused'};
+ if(plan?.active!==1||!Number.isSafeInteger(plan.expires_at))return {state:'inactive'};
+ if(plan.expires_at<=now)return {state:'expired'};
+ return {state:'active',expires_at:plan.expires_at};
+}
+async function websiteWorkerAllowed(db,now){
+ return (await websiteMaintenanceGate(db,now)).state==='active';
+}
+// The same lease time and authorization gate drive both cron and the private
+// schedule readback. An eligible window is not a promised execution time.
+async function websiteMaintenanceStatus(db,now){
+ const gate=await websiteMaintenanceGate(db,now);
+ if(gate.state!=='active')return {state:gate.state,next_eligible_at:null};
+ const row=await db.prepare(`SELECT started_at FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
+ const next=row?row.started_at+WEBSITE_MAINTENANCE_INTERVAL:now;
+ if(!Number.isSafeInteger(next)||next<1)return {state:'unavailable',next_eligible_at:null};
+ if(next>=gate.expires_at)return {state:'ends_before_next',next_eligible_at:null};
+ return {state:next<=now?'due':'waiting',next_eligible_at:next};
+}
+async function websiteInspectionWithSchedule(db,now,result=null){
+ return {...(result??await latestWebsiteInspection(db,now)),maintenance:await websiteMaintenanceStatus(db,now)};
 }
 async function runWebsiteInspection(db,actor,now,send,interval=WEBSITE_TOOL_INTERVAL){
  const id=crypto.randomUUID(),wallStarted=Date.now(),clock=()=>now+Math.max(0,Date.now()-wallStarted);
@@ -677,9 +697,10 @@ async function runWebsiteInspection(db,actor,now,send,interval=WEBSITE_TOOL_INTE
 // tool grant. At most one automatic observation per 12h while the standing
 // plan is active and STOP open. Owner-requested inspection remains separate.
 export async function scheduledWebsiteInspection(env,now=Date.now(),send=fetch){
- if(!env.DB||!Number.isSafeInteger(now)||now<1||!await websiteWorkerAllowed(env.DB,now))return {state:'not_authorized'};
- const latest=await env.DB.prepare(`SELECT started_at FROM hud_website_tool_receipts WHERE ${HOME_RECEIPT_FILTER} ORDER BY started_at DESC LIMIT 1`).first();
- if(latest&&latest.started_at>now-WEBSITE_MAINTENANCE_INTERVAL)return {state:'not_due'};
+ if(!env.DB||!Number.isSafeInteger(now)||now<1)return {state:'not_authorized'};
+ const maintenance=await websiteMaintenanceStatus(env.DB,now);
+ if(['paused','inactive','expired','unavailable'].includes(maintenance.state))return {state:'not_authorized'};
+ if(maintenance.state!=='due')return {state:'not_due'};
  const result=await runWebsiteInspection(env.DB,'worker',now,send,WEBSITE_MAINTENANCE_INTERVAL);
  return {state:result.reused?'reused':'recorded',receipt:result.receipt??null};
 }
@@ -1038,7 +1059,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(url.pathname==='/api/hud/tools/website'&&!url.search){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
-      return response(200,await latestWebsiteInspection(env.DB,now));
+      return response(200,await websiteInspectionWithSchedule(env.DB,now));
     }
     if(['/api/hud/owner/website-inspect','/api/hud/workforce/tools/website-inspect'].includes(url.pathname)){
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
@@ -1052,7 +1073,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       }
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
       if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).length!==0)return response(400,{error:'invalid_tool_request'});
-      return response(200,await runWebsiteInspection(env.DB,isOwner?'owner':'worker',now,fetcher));
+      return response(200,await websiteInspectionWithSchedule(env.DB,now,await runWebsiteInspection(env.DB,isOwner?'owner':'worker',now,fetcher)));
     }
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/route-admission'&&!url.search){

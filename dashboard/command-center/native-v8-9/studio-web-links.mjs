@@ -81,3 +81,15 @@ export function mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,che
  function clear(){ctl?.abort();ctl=null;busy=false;facts.replaceChildren();setPaths([]);}
  return {root,setPaths,load,clear};
 }
+
+// A private scheduler status is advisory, not a promise that cron ran.
+export function websiteMaintenanceLabel(packet,now=Date.now(),format=v=>new Date(v).toLocaleString()){
+ const m=packet?.source==='rovor_website_receipts'?packet.maintenance:null;
+ const states={paused:'Automatic inspection paused by STOP.',inactive:'Automatic inspection is not authorized by an active plan.',expired:'Automatic inspection plan expired.',ends_before_next:'The approved plan ends before the next automatic inspection.',unavailable:'Automatic inspection schedule unavailable.'};
+ if(!m)return '';
+ if(Object.hasOwn(states,m.state)&&m.next_eligible_at===null)return states[m.state];
+ if(!Number.isSafeInteger(m.next_eligible_at)||m.next_eligible_at<1)return '';
+ if(m.state==='due'&&m.next_eligible_at<=now+5000)return 'Automatic inspection due at the next eligible cloud check.';
+ if(m.state==='waiting')return m.next_eligible_at<=now?'Automatic inspection due; waiting for the cloud check.':'Next automatic inspection eligible after '+format(m.next_eligible_at)+'.';
+ return '';
+}
