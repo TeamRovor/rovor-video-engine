@@ -1418,9 +1418,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  ownerCreateForm.append(make(doc,'p','rw-muted','Create a new text file directly. No upload, model or external service is involved.'),ownerTitle,ownerText,ownerTextSize,ownerSaveText);
  ownerCreate.append(make(doc,'summary','','Create a text document'),ownerCreateForm);ownerCreate.hidden=true;
  const ownerPreview=group(doc,'PRIVATE ORIGINAL','Document preview'),ownerPreviewName=make(doc,'p','rw-source'),ownerPreviewBody=make(doc,'pre','rw-file-preview');
- ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
+ const copyOwnerDocument=button(doc,'Edit a copy',()=>stageOwnerDocumentCopy(),'rw-button rw-primary');copyOwnerDocument.disabled=true;
+ ownerPreviewBody.setAttribute('tabindex','0');ownerPreview.append(ownerPreviewName,ownerPreviewBody,copyOwnerDocument,button(doc,'Close document preview',()=>closeOwnerPreview(true)));ownerPreview.hidden=true;
  ownerForm.append(pickFile,saveOwnerFile);ownerFiles.append(ownerMeta,ownerRows,ownerPreview,ownerCreate,ownerForm,ownerRefresh,ownerNotice);files.insertBefore(ownerFiles,storage);
- let ownerCtl=null,ownerMutation=null,ownerReady=false,ownerCapacity=false,pendingOwnerFile=null,pendingOwnerText=null,removeArmed=null,ownerPreviewCtl=null,ownerPreviewTrigger=null,ownerPreviewId=null;
+ let ownerCtl=null,ownerMutation=null,ownerReady=false,ownerCapacity=false,pendingOwnerFile=null,pendingOwnerText=null,removeArmed=null,ownerPreviewCtl=null,ownerPreviewTrigger=null,ownerPreviewId=null,ownerPreviewOriginal=null;
  const docId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
  const docName=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
  const validDoc=x=>x&&docId.test(x.id)&&docName.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&/^[a-f0-9]{64}$/.test(x.sha256)&&Number.isSafeInteger(x.created_at)&&x.href==='/api/hud/owner/document/'+x.id+'/'+x.sha256;
@@ -1441,12 +1442,22 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const bytes=new TextEncoder().encode(ownerText.value).length;
   ownerTextSize.textContent=bytes.toLocaleString()+' / 16,384 UTF-8 bytes'+(!ownerCapacity&&ownerReady?' · Storage limit reached':'');
   saveOwnerFile.disabled=!ownerReady||!ownerCapacity||!!ownerMutation||!pickFile.files?.[0]||typeof changeOwnerDocument!=='function';
+  copyOwnerDocument.disabled=!ownerReady||!ownerCapacity||!!ownerMutation||!ownerPreviewOriginal||typeof changeOwnerDocument!=='function';
   ownerSaveText.disabled=!ownerReady||!ownerCapacity||!!ownerMutation||!docName.test(ownerTitle.value)||bytes<1||bytes>16384||
    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(ownerText.value)||typeof changeOwnerDocument!=='function';
  }
  for(const field of [ownerTitle,ownerText])field.addEventListener('input',()=>{pendingOwnerText=null;ownerNotice.textContent='';ownerFormState();});
+ function stageOwnerDocumentCopy(){
+  if(copyOwnerDocument.disabled||!ownerPreviewOriginal||ownerMutation)return;
+  if(ownerTitle.value||ownerText.value){ownerNotice.textContent='Finish or clear the current private document before editing a copy.';return;}
+  const {file,text}=ownerPreviewOriginal,ext=file.name.match(/\.(?:txt|md|json)$/i)?.[0];
+  if(!ext||new TextEncoder().encode(text).length!==file.bytes)return;
+  ownerTitle.value=file.name.slice(0,-ext.length).slice(0,65)+'-copy'+ext;ownerText.value=text;pendingOwnerText=null;
+  ownerCreate.open=true;ownerFormState();ownerNotice.textContent='Editable copy of '+file.name+'. The original stays unchanged; nothing is saved until you choose Save private text.';
+  ownerTitle.focus({preventScroll:true});ownerCreate.scrollIntoView({block:'nearest'});
+ }
  function closeOwnerPreview(focus=false){
-  ownerPreviewCtl?.abort();ownerPreviewCtl=null;ownerPreviewId=null;ownerPreviewBody.textContent='';ownerPreviewName.textContent='';ownerPreview.hidden=true;
+  ownerPreviewCtl?.abort();ownerPreviewCtl=null;ownerPreviewId=null;ownerPreviewOriginal=null;copyOwnerDocument.disabled=true;ownerPreviewBody.textContent='';ownerPreviewName.textContent='';ownerPreview.hidden=true;
   if(focus&&ownerPreviewTrigger?.isConnected)ownerPreviewTrigger.focus({preventScroll:true});ownerPreviewTrigger=null;
  }
  async function openOwnerPreview(x,trigger){
@@ -1456,7 +1467,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const ctl=new AbortController();ownerPreviewCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
   try{
    const text=await readOwnerDocument(x.href,x.sha256,ctl.signal);
-   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewBody.textContent=text;ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});}
+   if(!destroyed&&ownerPreviewCtl===ctl&&current==='files'&&ownerReady){ownerPreviewOriginal={file:x,text};ownerPreviewBody.textContent=text;ownerFormState();ownerPreviewBody.focus({preventScroll:true});ownerPreview.scrollIntoView({block:'nearest'});}
   }catch{if(!destroyed&&ownerPreviewCtl===ctl)ownerPreviewBody.textContent='The original could not be verified.';}
   finally{win.clearTimeout(timer);}
  }
