@@ -46,3 +46,13 @@ export function mountProjectRevisions({doc,win,make,button,canStage,stagePlan}){
  }
  return {box,load,clear};
 }
+
+// Manual idea text is copied only after the owner chooses an action. A
+// longer idea fits the existing private file library, not a truncated plan.
+export function ideaProjectFields(entry){
+ if(!entry||entry.source!=='ask_rovor'||entry.state!=='pending_review'||!ID.test(entry.id||'')||
+    !Number.isFinite(Date.parse(entry.created_at))||typeof entry.text!=='string'||entry.text!==entry.text.trim()||entry.text.length<8||entry.text.length>1600||
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(entry.text))return null;
+ const title=entry.text.replace(/\s+/g,' ').slice(0,120).trim();
+ return {text:entry.text,project:entry.text.length<=1200?{title,objective:entry.text}:null};
+}

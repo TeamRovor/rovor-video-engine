@@ -485,3 +485,11 @@ test('a refresh requested during an in-flight read is coalesced and not lost',as
  reads[1]({configured:true,owner_authenticated:true});await new Promise(setImmediate);
  assert.deepEqual(states,[false,true]);assert.equal(c.pending,null);
 });
+
+test('a saved manual idea becomes a private project plan or intact file without truncating its text',async()=>{
+ const {ideaProjectFields}=await import('../native-v8-9/project-revisions.mjs');
+ const entry={id:'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',source:'ask_rovor',state:'pending_review',created_at:new Date(now).toISOString(),text:'Build the useful project\nKeep this exact objective.'};
+ const result=ideaProjectFields(entry);assert.deepEqual(result,{text:entry.text,project:{title:'Build the useful project Keep this exact objective.',objective:entry.text}});
+ const long='A'.repeat(1300);assert.deepEqual(ideaProjectFields({...entry,text:long}),{text:long,project:null});
+ for(const v of [{...entry,source:'autonomous_discovery'},{...entry,state:'approved'},{...entry,text:'A'.repeat(1601)},{...entry,id:'not-uuid'}])assert.equal(ideaProjectFields(v),null);
+});

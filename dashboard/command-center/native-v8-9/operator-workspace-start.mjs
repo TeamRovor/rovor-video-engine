@@ -182,7 +182,7 @@ function start(){
    },
    getEngineering:()=>native.state,
    refreshEngineering:()=>native.refresh(),
-   mountChat:(slot,route,prepareText)=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot,route,prepareText)===true,
+   mountChat:(slot,route,prepareText,prepareIdea)=>window.ROVOR_HUD_CHAT?.mountWorkspace?.(slot,route,prepareText,prepareIdea)===true,
    unmountChat:()=>window.ROVOR_HUD_CHAT?.unmountWorkspace?.(),
    isConversationArchive:text=>window.ROVOR_HUD_CHAT?.isConversationArchive?.(text)===true,
    restoreConversation:text=>window.ROVOR_HUD_CHAT?.restoreConversation?.(text)===true,

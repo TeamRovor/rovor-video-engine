@@ -83,3 +83,72 @@ export function savedResultProof(d,selected,now=Date.now()){
   usage={label:d.requested_model,input:d.tokens_input,output:d.tokens_output};
  return {source,usage};
 }
+
+// Authoritative workforce state and owner control readback, shared with the native workspace.
+const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
+function time(value){return new Date(value).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});}
+export function workforceEvidence(doc,now=Date.now()){
+ const a=doc?.admission;
+ if(doc?.source!=='existing_cloudflare_hud_gemini_workforce'||doc.mac_required!==false||
+    typeof doc.enabled!=='boolean'||a?.source!=='read_only_private_D1'||!Number.isSafeInteger(a.observed_at)||
+    Math.abs(now-a.observed_at)>300000||
+    ![a.queued_jobs,a.running_or_uncertain,a.pending_reviews].every(numeric))return null;
+ const h=doc.hosted_presence,r=doc.start_readiness;
+ const transport=['hosted_omniroute','direct_gemini'].includes(doc.execution_transport)?doc.execution_transport:null;
+ const contactAt=transport==='hosted_omniroute'&&h?.source==='authenticated_private_hosted_policy'&&
+  Number.isSafeInteger(h.last_contact_at)&&h.last_contact_at>0&&h.last_contact_at<=now&&h.inference_proven===false?h.last_contact_at:null;
+ const contact=transport==='hosted_omniroute'?(contactAt===null?'unknown':
+  h.contact_fresh===true&&now-contactAt<=120000?'fresh':'stale'):null;
+ const readinessKeys=['prior_owner_pass','stopped','standing_inactive','queue_clear','review_slot_available','attempt_slot_available'];
+ const attempts=numeric(a.rolling_day_attempts)&&numeric(a.rolling_day_limit)&&a.rolling_day_limit>0&&
+  (a.rolling_day_attempts<a.rolling_day_limit?a.earliest_rolling_slot_at===null:Number.isSafeInteger(a.earliest_rolling_slot_at)&&a.earliest_rolling_slot_at>a.observed_at&&a.earliest_rolling_slot_at<=a.observed_at+86400001)
+  ?{used:a.rolling_day_attempts,limit:a.rolling_day_limit,nextAt:a.earliest_rolling_slot_at}:null;
+ const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
+  readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
+ return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
+  reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
+  recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
+  transport,contact,contactAt,readiness,...(attempts?{attempts}:{}),
+  discoveries:numeric(a.fresh_unattempted_discoveries)?a.fresh_unattempted_discoveries:null};
+}
+// The registered companion reports its own process/container resources.
+// No estimate of hosting cost, provider quota, or other Railway services.
+export function runtimeEvidence(doc,now=Date.now()){
+ if(!workforceEvidence(doc,now))return null;
+ const r=doc.hosted_runtime,bytes=2**40,n=(v,max,min=0)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+ if(doc.execution_transport!=='hosted_omniroute'||!r||r.source!=='registered_railway_worker_process'||r.version!==1||
+  !n(r.observed_at,now,1)||now-r.observed_at>180000||!n(r.rss_bytes,bytes)||!n(r.heap_used_bytes,bytes)||!n(r.uptime_seconds,315360000)||
+  !((r.cpu_millicores===null&&r.cpu_interval_ms===null)||(n(r.cpu_millicores,64000)&&n(r.cpu_interval_ms,180000,1000)))||
+  !((r.cgroup_memory_bytes===null&&r.cgroup_limit_bytes===null)||(n(r.cgroup_memory_bytes,bytes)&&n(r.cgroup_limit_bytes,bytes,1))))return null;
+ return {observedAt:r.observed_at,uptime:r.uptime_seconds,rss:r.rss_bytes,heap:r.heap_used_bytes,cpu:r.cpu_millicores,
+  interval:r.cpu_interval_ms,container:r.cgroup_memory_bytes,containerLimit:r.cgroup_limit_bytes};
+}
+/** A next action derived from authoritative evidence, not a dispatch toggle. */
+export function workforceNext(model){
+ if(!model)return {title:'Check workforce',detail:'Private job state is unavailable. No activity is assumed.',action:'Open review desk'};
+ if(model.running>0)return {title:'Work in flight',detail:'Check the active or uncertain job before making changes.',action:'Inspect job status'};
+ const reviewAction='Review '+model.reviews+' '+(model.reviews===1?'result':'results');
+ if(model.readiness?.review_slot_available===false||
+    model.reviewLimit!==null&&model.reviews>=model.reviewLimit)return {
+  title:'Review queue full',detail:'Review a result to free capacity. No new recurring jobs can be claimed.',action:reviewAction};
+ if(!model.enabled){
+  if(model.readiness&&['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>model.readiness[k]))
+   return {title:'Ready for owner START',detail:'Authorize bounded recurring work here or in the review desk. Provider checks still apply.',action:'Open START / STOP'};
+  return {title:'Workforce paused',detail:'STOP is active. Open the review desk to check the remaining start requirements.',action:model.reviews>0?reviewAction:'Open START / STOP'};
+ }
+ if(model.recurring!==true)return {title:'Recurring work not confirmed',detail:'STOP is off, but a current recurring authorization is not confirmed.',action:'Open START / STOP'};
+ if(model.transport==='hosted_omniroute'&&model.contact!=='fresh')return {
+  title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
+ if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
+ if(model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
+ if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
+ return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Create a task; free-route checks apply.',action:'Assign task',href:'/workforce-review.html#canonical-assignment'};
+}
+/** Match the authoritative owner endpoint and independent D1 readback. */
+export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
+ if(!workforceEvidence(check,now))return false;
+ if(action==='stop')return saved?.enabled===false&&check.enabled===false&&check.recurring_execution_authorized===false;
+ return action==='start'&&saved?.enabled===true&&saved.recurring_authorized===true&&check.enabled===true&&
+  check.recurring_execution_authorized===true&&Number.isSafeInteger(saved.expires_at)&&saved.expires_at>now&&
+  check.standing_plan?.expires_at===saved.expires_at;
+}
