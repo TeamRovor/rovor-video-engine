@@ -426,6 +426,15 @@ CREATE TABLE IF NOT EXISTS hud_website_tool_receipts(
 );
 CREATE INDEX IF NOT EXISTS hud_website_tool_recent ON hud_website_tool_receipts(started_at DESC);
 
+-- Owner-initiated bounded search discovery audits, distinct from employee jobs.
+CREATE TABLE IF NOT EXISTS hud_search_discovery_audits(
+ id TEXT PRIMARY KEY,
+ started_at INTEGER NOT NULL,
+ finished_at INTEGER,
+ report TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_search_discovery_recent ON hud_search_discovery_audits(started_at DESC);
+
 -- Latest numeric runtime sample from the registered Railway companion.
 CREATE TABLE IF NOT EXISTS hud_hosted_runtime_sample(
  id INTEGER PRIMARY KEY CHECK(id=1),
