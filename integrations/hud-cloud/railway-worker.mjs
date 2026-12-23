@@ -94,7 +94,7 @@ export function completionReceipt(doc,headers,route){
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
- let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0;
+ let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const hud=(path,body)=>{
@@ -338,7 +338,21 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const timestamp=clock(),runtime=config.scoped&&(runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000)?sampleRuntime():null;
    const policy=await rpc(PREFIX+'policy',runtime?{runtime}:{});
    if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
-   if(!policy.enabled||!policy.stop_open){routes.clear();lastRefresh=0;return {state:'stopped_or_disabled'};}
+   if(!policy.enabled||!policy.stop_open){routes.clear();lastRefresh=0;demandIdle=false;return {state:'stopped_or_disabled'};}
+   // Scoped employee-only transport can skip idle refreshes. Direct chat
+   // mode still needs its own queue. Reconciliation may return a checkpointed
+   // tool job, so use the existing employee resume path with no route proofs.
+   if(config.scoped&&policy.work_demand==='idle'){
+    routes.clear();lastRefresh=0;
+    if(!demandIdle)safeLog('worker_idle_no_demand');
+    demandIdle=true;return {state:'idle_no_demand'};
+   }
+   if(config.scoped&&policy.work_demand==='reconcile'){
+    routes.clear();lastRefresh=0;demandIdle=false;
+    return {state:await employee()};
+   }
+   if(demandIdle)safeLog('worker_gateway_refresh_resumed');
+   demandIdle=false;
    if(!lastRefresh||clock()-lastRefresh>=25000)await refresh();
    // Alternate priority to avoid starving either queue. Cloudflare STOP is
    // checked by claim + immediate authorization; chat is an explicit user request.

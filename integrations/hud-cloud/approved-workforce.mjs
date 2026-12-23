@@ -169,17 +169,23 @@ export function discoveryPrompt(key,priority){
 // Refill only from fresh, already-recorded GitHub discovery evidence.
 // One unique task per GitHub source across all activation windows; no catch-up
 // or repeated inference about the same evidence. Limit review/backlog pressure.
-export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
- if(!series||series.active!==1||!/^[a-f0-9]{40}$/.test(series.source_commit||'')||
-    !Number.isSafeInteger(series.approved_at)||series.approved_at>now||
-    !Number.isSafeInteger(series.expires_at)||series.expires_at<=now)
-  return {queued:false,reason:'standing_approval_inactive'};
- const row=await db.prepare(`SELECT discovery_key,priority FROM hud_auto_discovery_inbox d
+export function activeDiscoverySeries(series,now){
+ return !!series&&series.active===1&&/^[a-f0-9]{40}$/.test(series.source_commit||'')&&
+    Number.isSafeInteger(series.approved_at)&&series.approved_at<=now&&
+    Number.isSafeInteger(series.expires_at)&&series.expires_at>now;
+}
+export async function freshDiscovery(db,now){
+ return db.prepare(`SELECT discovery_key,priority FROM hud_auto_discovery_inbox d
    WHERE created_at>=? AND created_at<=?
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
      WHERE j.task_id='cloud-discovery-'||d.discovery_key)
    ORDER BY priority DESC,created_at DESC,discovery_key LIMIT 1`)
   .bind(now-DISCOVERY_MAX_AGE,now).first();
+}
+export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
+ if(!activeDiscoverySeries(series,now))
+  return {queued:false,reason:'standing_approval_inactive'};
+ const row=await freshDiscovery(db,now);
  if(!row)return {queued:false,reason:'no_fresh_unattempted_discovery'};
  if(!DISCOVERY_KEY.test(row.discovery_key||'')||!Number.isInteger(row.priority)||
     row.priority<1||row.priority>100)

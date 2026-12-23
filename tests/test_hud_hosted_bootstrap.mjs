@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {status} from '../integrations/hud-cloud/approved-workforce.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,hostedDemand} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.parse('2026-12-22T08:26Z'),MODEL='google/gemma-4-31b-it:free',connection='fixture-connection',mask='sk-or-v1****1234';
@@ -68,4 +68,49 @@ test('registered worker runtime samples are exact, bounded, throttled and read b
  assert.equal((await readHostedRuntime(f.DB,clock+61000)).observed_at,clock);
  assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);assert.equal(calls,3);
+});
+
+test('idle demand is read-only, wakes for fresh discovery or queued work, reconciles expired leases independently',async()=>{
+ const f=setup(),db=f.sqlite;
+ f.env.ROVOR_HOSTED_WORKFORCE='1';
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'idle');
+ db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES('old','issue-1',1,?,'{}',1),('new','issue-2',1,?,'{}',1)").run(NOW-37*3600000,NOW);
+ assert.equal(await hostedDemand(f.DB,NOW),'idle');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),NOW-1000,NOW+3600000);
+ assert.equal(await hostedDemand(f.DB,NOW),'pending');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('gc-hint-test','cloud-discovery-issue-2','Hank','research','Public test','Draft',?,'v2',?,'queued')").run('a'.repeat(40),NOW);
+ assert.equal(await hostedDemand(f.DB,NOW),'pending');
+ db.exec("UPDATE hud_cloud_workforce_jobs SET state='running'");
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run('gc-hint-test','a'.repeat(64),NOW+1000,'openrouter/'+MODEL,'openrouter',MODEL,connection,NOW);
+ assert.equal(await hostedDemand(f.DB,NOW),'idle');
+ assert.equal(await hostedDemand(f.DB,NOW+1001),'reconcile');
+ assert.equal((await claimHosted(f.env,{proofs:[]},NOW+1001)).body.job,null);
+ assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs').get().state,'uncertain');
+ assert.equal(await hostedDemand(f.DB,NOW+1001),'idle');
+ assert.equal(await hostedDemand(f.DB,NOW+3600001),'reconcile');
+ assert.equal((await claimHosted(f.env,{proofs:[]},NOW+3600001)).body.state,'standing_approval_expired');
+ assert.equal(db.prepare('SELECT enabled FROM hud_cloud_workforce_control').get().enabled,0);
+ assert.equal(await hostedDemand({prepare(){throw Error('unavailable');}},NOW),null);
+});
+
+
+test('static scoped worker skips native traffic when idle and reconciles standing expiry with empty proofs',async()=>{
+ const f=setup(),db=f.sqlite;
+ f.env.ROVOR_HOSTED_WORKFORCE='1';
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const cfg=readConfig({ROVOR_SCOPED_WRITER:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),OMNIROUTE_API_KEY:'k'.repeat(48),OMNIROUTE_API_KEY_ID:'fixture-key',ALLOWED_ROUTES:'policy'});
+ const calls=[],worker=createWorker(cfg,{clock:()=>NOW,send:async(url,opt)=>{
+  assert(url.includes('/api/hud/hosted-worker/'));
+  const op=url.split('/').at(-1),body=JSON.parse(opt.body);calls.push(op);
+  if(op==='policy')return Response.json((await policyResponse(f.env,NOW)).body);
+  assert.equal(op,'claim');assert.deepEqual(body,{proofs:[]});
+  const result=await claimHosted(f.env,body,NOW);return Response.json(result.body,{status:result.status});
+ }});
+ assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),NOW-10000,NOW-1);
+ assert.equal((await worker.runOnce()).state,'standing_approval_expired');
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
+ assert.deepEqual(calls,['policy','policy','claim','policy']);
 });
