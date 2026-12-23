@@ -9,6 +9,29 @@ export function conversationArchiveFilename(text,stamp){
  const label=typeof title==='string'?title.replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40):'';
  return 'rovor-conversation-'+(label?label+'-':'')+stamp+'.json';
 }
+// A chat archive is stored as the exact portable JSON, but the owner does
+// not have to read or edit JSON to save it. The transcript is presentation
+// only and is never substituted for the bytes used to restore/download.
+export function conversationArchiveTranscript(text){
+ let value;try{value=JSON.parse(text);}catch{return null;}
+ if(value?.source!=='rovor_private_conversation_v1'||typeof value.title!=='string'||!Array.isArray(value.messages)||value.messages.length<1||value.messages.length>30)return null;
+ if(!value.messages.every(x=>x&&['user','assistant'].includes(x.role)&&typeof x.content==='string'))return null;
+ return value.title+'\n\n'+value.messages.map(m=>(m.role==='user'?'You':m.state==='reply'?'Saved reply':'Saved request status')+':\n'+m.content).join('\n\n');
+}
+export function mountArchiveDraft({doc,make,button,field,submit,description,summary,onDiscard}){
+ const box=make(doc,'div','rw-tool-list'),note=make(doc,'p','rw-source'),preview=make(doc,'details','rw-owner-archive-preview');
+ const transcript=make(doc,'pre','rw-file-preview');
+ preview.append(make(doc,'summary','','Read saved transcript'),transcript);
+ const discard=button(doc,'Discard unsaved archive',onDiscard);box.append(note,preview,discard);box.hidden=true;
+ function paint(active,busy){
+  const text=active?conversationArchiveTranscript(field.value):null,show=typeof text==='string';
+  box.hidden=!show;field.hidden=show;description.hidden=show;discard.disabled=busy;
+  submit.textContent=show?'Save conversation':'Save private text';summary.textContent=show?'Save conversation archive':'Create a text document';
+  if(show){note.textContent='Private conversation snapshot · resume it from Files on another signed-in device. No model request is sent.';transcript.textContent=text;}
+  else{preview.open=false;transcript.textContent='';}
+ }
+ return {box,paint};
+}
 export function mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerDocuments,canWrite}){
  const box=make(doc,'section','rw-project-assignments rw-project-documents'),rows=make(doc,'div','rw-project-rows'),notice=make(doc,'p','rw-source');notice.setAttribute('role','status');
  const select=make(doc,'select','rw-project-input');select.setAttribute('aria-label','Document to attach');select.hidden=true;
