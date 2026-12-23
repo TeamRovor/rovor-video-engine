@@ -4,6 +4,8 @@ on:
     paths:
       - 'integrations/hud-cloud/**'
       - 'integrations/ghost-cloud/owner-selected-job.mjs'
+      - 'coordination/tasks.json'
+      - 'coordination/work-routing.json'
       - 'tests/test_hud_native_inference_proof.mjs'
       - 'dashboard/command-center/native-v8-9/**'
       - 'tests/test_hud_cloud.mjs'
@@ -57,6 +59,8 @@ on:
     paths:
       - 'integrations/hud-cloud/**'
       - 'integrations/ghost-cloud/owner-selected-job.mjs'
+      - 'coordination/tasks.json'
+      - 'coordination/work-routing.json'
       - 'tests/test_hud_native_inference_proof.mjs'
       - 'dashboard/command-center/native-v8-9/**'
       - 'tests/test_hud_cloud.mjs'
