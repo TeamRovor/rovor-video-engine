@@ -20,7 +20,7 @@ import {reviewEvidence} from './review-evidence.mjs';
 import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
-  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick}
+  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce}
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
@@ -1033,6 +1033,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
           return response(400,{error:'explicit_patch_authorization_required'});
         const queued=await queueGithubPatch(env,{job_id:body.job_id,output_sha256:body.output_sha256},now);
         return response(queued.status,queued.body);
+      }
+      if(body.action==='cancel_queued'){
+        if(Object.keys(body).sort().join(',')!=='action,confirm,job_id'||body.confirm!=='cancel_one_queued_assignment')
+          return response(400,{error:'explicit_queued_cancel_required'});
+        const out=await cancelQueuedWorkforce(env.DB,body.job_id,now);return response(out.status,out.body);
       }
       if(body.action==='close_uncertain'){
         if(Object.keys(body).sort().join(',')!=='action,confirm,job_id'||body.confirm!=='close_unknown_without_replay')

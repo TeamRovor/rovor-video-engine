@@ -20,7 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
-let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0;
+let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewWrites=0,cancelFixture=null,cancelWrites=0;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
 canonicalItem.packet_sha256=createHash('sha256').update(JSON.stringify([canonicalItem.job_id,canonicalItem.task_id,canonicalItem.employee,canonicalItem.kind,canonicalItem.title,canonicalItem.prompt,canonicalItem.source_commit])).digest('hex');
@@ -204,6 +204,7 @@ async function main(){
       const filter=new URL(req.url,'http://127.0.0.1').searchParams.get('employee'),candidate=projectTaskMode?projectCanonicalItem:canonicalItem;
       return respond(res,{source:'pinned_public_owner_assignments',mac_required:false,model_call_started:false,source_commit:canonicalItem.source_commit,ready:canonicalEnabled,candidates:!filter||filter===candidate.employee?[candidate]:[],...(filter?{employee_filter:filter}:{})});
     }
+    if(route==='/api/hud/workforce/draft/gc-rec-cancel-fixture'&&cancelFixture)return respond(res,cancelFixture);
     if(route==='/api/hud/workforce/draft/gc-timeline-draft')return respond(res,{id:'gc-timeline-draft',state:'needs_review',human_review:nativeReviewVerdict,output:fixtureFile,output_sha256:fileDigest});
     if(route==='/api/hud/workforce/review'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
@@ -214,6 +215,12 @@ async function main(){
     if(route==='/api/hud/owner/session')return respond(res,{configured:true,owner_authenticated:true});
     if(route==='/api/hud/owner/workforce'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const value=JSON.parse(raw);
+      if(value.action==='cancel_queued'){
+        assert.deepEqual(value,{action:'cancel_queued',job_id:'gc-rec-cancel-fixture',confirm:'cancel_one_queued_assignment'});
+        assert.equal(cancelFixture?.state,'queued');cancelWrites++;const finished=Date.now();
+        cancelFixture={...cancelFixture,state:'failed',finished_at:finished,error_code:'owner_cancelled_before_claim',owner_queue_cancel_ready:0};
+        return respond(res,{job_id:value.job_id,state:'failed',error_code:'owner_cancelled_before_claim',cancelled_at:finished,no_new_claim:true,replayed:false});
+      }
       controlWrites.push(value);
       if(value.action==='start'){assert(controlReady&&!canonicalEnabled);assert.deepEqual(value,{action:'start',confirm:'authorize_7_day_discovery'});canonicalEnabled=true;
        return respond(res,{enabled:true,recurring_authorized:true,expires_at:controlExpiry});}
@@ -225,9 +232,10 @@ async function main(){
       start_readiness:{source:'read_only_private_D1',observed_at:observed,prior_owner_pass:true,stopped:!canonicalEnabled,standing_inactive:!canonicalEnabled,queue_clear:true,review_slot_available:controlReady||canonicalEnabled,attempt_slot_available:true},
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
       hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
-      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:0,running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
+      admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:cancelFixture?.state==='queued'?1:0,running_or_uncertain:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:nativeReviewVerdict,created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,reviewed_at:nativeReviewVerdict==='passed'?Date.now()-500:null,output_sha256:fileDigest,actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7},
-       {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'}
+       {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,finished_at:Date.now()-4000,error_code:'chat_rate_limited'},
+       ...(cancelFixture?[cancelFixture]:[])
       ]});}
     if(route==='/home-layout'){
       const assets=path.resolve(__dirname,'../dashboard/command-center/native-v8-9');
@@ -592,6 +600,23 @@ async function main(){
       await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Close").click();return true');
       nativeReviewVerdict='not_recorded';await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-timeline-draft]").textContent.includes("Needs your decision")'),'restore review fixture');
+      cancelFixture={id:'gc-rec-cancel-fixture',title:'One queued assignment',employee:'Hank',state:'queued',human_review:'not_recorded',created_at:Date.now()-1000,started_at:null,finished_at:null,output:null,output_sha256:null,error_code:null,owner_queue_cancel_ready:1};
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !!document.querySelector("[data-view-section=activity] [data-job-id=gc-rec-cancel-fixture]")'),'exact queued job row');
+      await evaluate('document.querySelector("[data-view-section=activity] [data-job-id=gc-rec-cancel-fixture]").click();return true');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll(".rw-result-dialog button")].some(b=>b.textContent==="Cancel queued task"&&!b.disabled&&!b.hidden)'),'native exact queued cancellation option');
+      assert.equal(cancelWrites,0,'reading current queue does not cancel');
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Cancel queued task").click();return true');
+      assert.equal(cancelWrites,0,'arming cancellation does not write');
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Confirm cancellation").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-result-dialog [role=status]").textContent.includes("Cancellation confirmed in D1")'),'verified single cancellation readback');
+      assert.equal(cancelWrites,1);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll(".rw-result-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector("[data-view-section=activity] [data-job-id=gc-rec-cancel-fixture]")?.textContent.includes("Cancelled by owner")'),'actual cancelled queue row');
+      cancelFixture=null;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !document.querySelector("[data-view-section=activity] [data-job-id=gc-rec-cancel-fixture]")'),'restore queue fixture');
+
     }
 
     await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="problem";f.dispatchEvent(new Event("change",{bubbles:true}));return true');

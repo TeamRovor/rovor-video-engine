@@ -39,6 +39,38 @@ const priorOwnerPassSql=`j.state='needs_review' AND j.human_review='passed'
      AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at
      AND u.recorded_at=j.finished_at AND j.reviewed_at>=u.recorded_at))`;
 
+// Shared queue predicate: only known immutable owner-approved/public-source
+// jobs which have no current claim or saved/authorized result can be removed
+// from dispatch. A previously refused/requeued job may retain its history.
+const queuedOwnerCancellationSql=`j.state='queued' AND j.started_at IS NULL AND j.finished_at IS NULL
+ AND j.human_review='not_recorded' AND j.reviewed_at IS NULL
+ AND j.output IS NULL AND j.output_sha256 IS NULL AND j.actual_model IS NULL
+ AND j.id NOT LIKE 'wr-%'
+ AND ((j.id LIKE 'gc-rec-%' AND j.task_id LIKE 'cloud-discovery-%')
+   OR (j.id LIKE 'gc-patch-src-%' AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
+   OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id))
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)`;
+
+export async function cancelQueuedWorkforce(db,id,now=Date.now()){
+ if(!validId(id)||!Number.isSafeInteger(now)||now<=0)return {status:400,body:{error:'invalid_queued_assignment'}};
+ try{
+  // Competes atomically with the existing claim UPDATE. Once a job becomes
+  // running (or otherwise changes state), this owner action cannot touch it.
+  const cancel=db.prepare(`UPDATE hud_cloud_workforce_jobs AS j
+   SET state='failed',finished_at=?,error_code='owner_cancelled_before_claim'
+   WHERE j.id=? AND ${queuedOwnerCancellationSql}`).bind(now,id);
+  const edit=db.prepare(`UPDATE hud_github_patch_chat_edits SET cancelled_at=?
+    WHERE job_id=? AND cancelled_at IS NULL AND changes()=1
+     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='failed'
+       AND finished_at=? AND error_code='owner_cancelled_before_claim')`).bind(now,id,id,now);
+  const out=await db.batch([cancel,edit]);
+  if(out[0].meta?.changes!==1)return {status:409,body:{error:'queued_assignment_no_longer_cancellable'}};
+  return {status:200,body:{job_id:id,state:'failed',error_code:'owner_cancelled_before_claim',cancelled_at:now,no_new_claim:true,replayed:false}};
+ }catch{return {status:503,body:{error:'queued_assignment_cancellation_unconfirmed'}};}
+}
 const digest=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),
  b=>b.toString(16).padStart(2,'0')).join('');
 
@@ -311,6 +343,7 @@ export async function status(db,now=Date.now(),hosted=false){
     ?counts.oldest_attempt+DAY:null;
   const rows=await db.prepare(`SELECT j.id,j.task_id,j.employee,j.kind,j.title,j.source_commit,j.created_at,
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
+    CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,
     w.error_code AS walter_verdict,w.state AS walter_state,w.id AS walter_id,w.output AS walter_reason,
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
@@ -340,7 +373,7 @@ export async function status(db,now=Date.now(),hosted=false){
     LEFT JOIN hud_hosted_rate_limit_evidence lim ON lim.rowid=(SELECT e.rowid FROM hud_hosted_rate_limit_evidence e
       WHERE e.job_id=j.id AND j.error_code='chat_rate_limited' ORDER BY e.rejected_at DESC LIMIT 1)
     WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL) ORDER BY CASE
-      WHEN j.state IN ('running','uncertain') THEN 0
+      WHEN j.state IN ('queued','running','uncertain') THEN 0
       WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
        AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
@@ -379,7 +412,9 @@ export async function draft(db,id){
  if(!validId(id))return {status:400,body:{error:'invalid_job_id'}};
  try{
   const row=await db.prepare(`SELECT j.id,j.employee,j.title,j.state,j.output,j.output_sha256,
-    j.human_review,j.reviewed_at,j.error_code,u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
+    j.human_review,j.reviewed_at,j.error_code,j.finished_at,
+    CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,
+    u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error

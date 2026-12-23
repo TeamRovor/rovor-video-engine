@@ -252,12 +252,13 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(saved&&['queued','running'].includes(x.walter_state)){category='active';label='Walter review pending';}
   else if(saved){category='result';label='Saved draft';}
   else if(x.state==='needs_review')label='Result receipt unavailable';
+  else if(x.error_code==='owner_cancelled_before_claim')label='Cancelled by owner';
   else if(x.error_code==='chat_rate_limited')label='Rate limited'+(numeric(x.hosted_429_receipts)&&x.hosted_429_receipts>0?' · '+x.hosted_429_receipts+' recorded refusal'+(x.hosted_429_receipts===1?'':'s'):'');
   else if(x.error_code==='discovery_no_longer_actionable'&&x.started_at==null)label='Skipped · outdated before inference';
   const usage=saved&&typeof x.actual_model==='string'&&x.actual_model.length<=200&&typeof x.provider==='string'&&x.provider.length<=60&&
    numeric(x.tokens_input)&&x.tokens_input>0&&numeric(x.tokens_output)&&x.tokens_output>0?
    {model:x.actual_model,provider:x.provider,input:x.tokens_input,output:x.tokens_output}:null;
-  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,verifiedHosted,digest:saved?x.output_sha256:null,
+  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,verifiedHosted,digest:saved?x.output_sha256:null,queueCancellable:x.state==='queued'&&x.owner_queue_cancel_ready===1,
    at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
  }
  return {observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
@@ -370,6 +371,7 @@ export function projectKnowledge(rows,now=Date.now()){
  return rows;
 }
 function assignmentStatus(x){
+ if(x.error_code==='owner_cancelled_before_claim')return 'Cancelled by owner';
  return x.state==='failed'?(x.error_code==='chat_rate_limited'?'Provider rate limited':'Not completed'):
  x.state==='uncertain'?'Outcome unknown':x.state==='queued'?'Queued':x.state==='running'?'In progress':
  x.human_review==='passed'?'Owner accepted':x.human_review==='failed'?'Owner rejected':'Awaiting review';
@@ -1380,7 +1382,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   const active=doc.activeElement,focusedId=target.contains(active)?active?.closest?.('[data-job-id]')?.dataset.jobId:null;
   const children=(rows||[]).map(j=>{
    const link=linked(doc,'','/workforce-review.html#job-'+j.id,'rw-job-row');link.dataset.jobId=j.id;
-   if(j.saved&&typeof readWorkforceDraft==='function')link.addEventListener('click',event=>{
+   if((j.saved||j.queueCancellable)&&typeof readWorkforceDraft==='function')link.addEventListener('click',event=>{
     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
     event.preventDefault();void openNativeResult(j,link);
    });
@@ -1777,19 +1779,22 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
  resultHeader.append(resultTitle,resultClose);
  const resultMeta=make(doc,'p','rw-source'),resultBody=make(doc,'pre','rw-source-excerpt'),resultNote=make(doc,'p','rw-source');resultNote.setAttribute('role','status');
  const resultActions=make(doc,'div','rw-actions');
- const resultKeep=button(doc,'Keep work',()=>void decideNativeResult('passed'),'rw-button rw-primary'),resultReject=button(doc,'Reject work',()=>void decideNativeResult('failed'),'rw-button rw-stop-workforce');
+ const resultKeep=button(doc,'Keep work',()=>void decideNativeResult('passed'),'rw-button rw-primary'),resultReject=button(doc,'Reject work',()=>void decideNativeResult('failed'),'rw-button rw-stop-workforce'),resultCancel=button(doc,'Cancel queued task',()=>void cancelNativeQueued(),'rw-button rw-stop-workforce');
  const resultLater=button(doc,'Review later',()=>closeNativeResult()),resultDownload=linked(doc,'Download exact result','#','rw-button'),resultDesk=linked(doc,'Full review details','/workforce-review.html','rw-button');
- resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultLater,resultDownload,resultDesk);
+ resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultDesk);
  resultDialog.append(resultHeader,resultMeta,resultBody,resultNote,resultActions);root.append(resultDialog);
  let resultJob=null,resultLoaded=false,resultBusy=false,resultWriting=false,resultArmed=null,resultCtrl=null,resultReturn=null;
  const resultCanDecide=()=>resultLoaded&&!resultBusy&&controlsOwner&&typeof saveWorkforceDecision==='function'&&resultJob?.category==='review';
+ const resultCanCancel=()=>resultLoaded&&!resultBusy&&controlsOwner&&typeof writeWorkforceControl==='function'&&resultJob?.queueCancellable===true;
  function resultControls(){
   const can=resultCanDecide();
   resultKeep.hidden=resultReject.hidden=!resultJob||resultJob.category!=='review';
   resultKeep.disabled=resultReject.disabled=!can;
   resultKeep.textContent=resultArmed==='passed'?'Confirm keep':'Keep work';
   resultReject.textContent=resultArmed==='failed'?'Confirm reject':'Reject work';
-  resultDownload.hidden=!resultLoaded;resultClose.disabled=resultLater.disabled=resultWriting;
+  resultCancel.hidden=resultJob?.queueCancellable!==true;resultCancel.disabled=!resultCanCancel();
+  resultCancel.textContent=resultArmed==='cancel'?'Confirm cancellation':'Cancel queued task';
+  resultBody.hidden=!resultJob?.saved;resultDownload.hidden=!resultLoaded||!resultJob?.saved;resultLater.hidden=!resultJob?.saved;resultClose.disabled=resultLater.disabled=resultWriting;
  }
  async function verifiedResult(job,signal){
   const d=await readWorkforceDraft(job.id,signal);
@@ -1799,20 +1804,33 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
   if(hash!==job.digest)throw Error('result_digest_mismatch');
   return d;
  }
+ async function currentQueuedResult(job,signal){
+  const d=await readWorkforceDraft(job.id,signal);
+  if(d?.id!==job.id||d.title!==job.title||d.employee!==job.employee||d.state!=='queued'||
+     d.owner_queue_cancel_ready!==1||d.human_review!=='not_recorded'||d.output!==null||d.output_sha256!==null)throw Error('queue_changed');
+  return d;
+ }
  async function openNativeResult(job,trigger){
-  if(resultDialog.open||!job.saved||!activityId.test(job.id)||!activityHash.test(job.digest||''))return;
+  if(resultDialog.open||!activityId.test(job.id)||(!job.saved&&!job.queueCancellable)||(job.saved&&!activityHash.test(job.digest||'')))return;
   resultJob=job;resultReturn=trigger;resultLoaded=false;resultBusy=true;resultArmed=null;
-  resultTitle.textContent=job.title;resultMeta.textContent=job.employee+' · '+job.label;resultBody.textContent='';resultNote.textContent='Reading the exact saved result…';
-  resultDesk.href='/workforce-review.html#job-'+job.id;resultDownload.href='/api/hud/workforce/artifact/'+job.id+'/'+job.digest;
+  resultDialog.setAttribute('aria-label',job.saved?'Employee result':'Queued employee assignment');
+  resultTitle.textContent=job.title;resultMeta.textContent=job.employee+' · '+job.label;resultBody.textContent='';resultNote.textContent=job.saved?'Reading the exact saved result…':'Checking whether this assignment is still queued…';
+  resultDesk.href='/workforce-review.html#job-'+job.id;resultDownload.href=job.saved?'/api/hud/workforce/artifact/'+job.id+'/'+job.digest:'#';
   resultDialog.showModal();resultControls();
   const ctl=new AbortController();resultCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),12000);
   try{
-   const d=await verifiedResult(job,ctl.signal);
-   if(destroyed||resultCtrl!==ctl||!resultDialog.open)return;
-   resultBody.textContent=d.output;resultLoaded=true;
-   if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit)resultJob={...job,category:'result'};
-   resultNote.textContent='Exact saved AI output verified. Claims and proposed changes still require independent review.';
-  }catch{if(!destroyed&&resultCtrl===ctl)resultNote.textContent='The saved result could not be verified. No decision is available.';}
+   if(job.queueCancellable){
+    await currentQueuedResult(job,ctl.signal);
+    if(destroyed||resultCtrl!==ctl||!resultDialog.open)return;
+    resultLoaded=true;resultNote.textContent='Still queued. You can cancel this assignment without changing STOP or any other job.';
+   }else{
+    const d=await verifiedResult(job,ctl.signal);
+    if(destroyed||resultCtrl!==ctl||!resultDialog.open)return;
+    resultBody.textContent=d.output;resultLoaded=true;
+    if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit)resultJob={...job,category:'result'};
+    resultNote.textContent='Exact saved AI output verified. Claims and proposed changes still require independent review.';
+   }
+  }catch{if(!destroyed&&resultCtrl===ctl)resultNote.textContent=job.queueCancellable?'This assignment is no longer confirmed queued. Close and refresh to inspect its current state.':'The saved result could not be verified. No decision is available.';}
   finally{win.clearTimeout(timer);if(resultCtrl===ctl){resultCtrl=null;resultBusy=false;resultControls();}}
  }
  async function decideNativeResult(verdict){
@@ -1836,6 +1854,28 @@ export function mountOperatorWorkspace(host,{readHostedUsage,readWorkforce,readW
    resultNote.textContent=verdict==='passed'?'Keep confirmed in D1. Any scoped patch still requires its separate release checks.':'Reject confirmed in D1. No retry was started.';
    void refresh();
   }catch{if(!destroyed&&resultCtrl===ctl){resultLoaded=false;resultNote.textContent='Decision not confirmed. Close and reopen the current result before trying again.';void refresh();}}
+  finally{win.clearTimeout(timer);if(resultCtrl===ctl){resultCtrl=null;resultBusy=resultWriting=false;resultArmed=null;resultControls();}}
+ }
+ async function cancelNativeQueued(){
+  if(!resultCanCancel())return;
+  if(resultArmed!=='cancel'){
+   resultArmed='cancel';resultNote.textContent='Cancel only this queued assignment? No further claim will be allowed for it. Other assignments and STOP stay unchanged.';resultControls();return;
+  }
+  const job=resultJob,ctl=new AbortController();resultCtrl=ctl;resultBusy=resultWriting=true;resultControls();resultNote.textContent='Checking the current queue and cancelling…';
+  const timer=win.setTimeout(()=>ctl.abort(),15000);
+  try{
+   await currentQueuedResult(job,ctl.signal);
+   const saved=await writeWorkforceControl({action:'cancel_queued',job_id:job.id,confirm:'cancel_one_queued_assignment'},ctl.signal);
+   const check=await readWorkforceDraft(job.id,ctl.signal);
+   if(saved?.job_id!==job.id||saved.state!=='failed'||saved.error_code!=='owner_cancelled_before_claim'||saved.no_new_claim!==true||saved.replayed!==false||
+    !Number.isSafeInteger(saved.cancelled_at)||saved.cancelled_at<=0||check?.id!==job.id||check.state!=='failed'||
+    check.finished_at!==saved.cancelled_at||check.error_code!=='owner_cancelled_before_claim'||check.owner_queue_cancel_ready!==0||check.human_review!=='not_recorded'||check.output!==null)
+    throw Error('cancel_unconfirmed');
+   if(destroyed||resultCtrl!==ctl)return;
+   resultJob={...job,queueCancellable:false,category:'problem'};resultMeta.textContent=job.employee+' · Cancelled by owner';
+   resultNote.textContent='Cancellation confirmed in D1. No further claim or replay. Other assignments are unchanged.';
+   void refresh();
+  }catch{if(!destroyed&&resultCtrl===ctl){resultLoaded=false;resultNote.textContent='Cancellation not confirmed. The job may have been claimed. Close and refresh before trying again.';void refresh();}}
   finally{win.clearTimeout(timer);if(resultCtrl===ctl){resultCtrl=null;resultBusy=resultWriting=false;resultArmed=null;resultControls();}}
  }
  function closeNativeResult(){
