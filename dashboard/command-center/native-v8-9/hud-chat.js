@@ -1870,6 +1870,23 @@
       advanced.append(teamRow,repoRow,workforceDetails,ideaInbox);
       toggle(true);if(!busy)redraw(true);return true;
     };
+    // The native Projects action stages a new conversation with the reviewed
+    // public plan only. Never append an old/private transcript or overwrite
+    // the owner's unsent text; this never invokes a model.
+    window.ROVOR_HUD_CHAT.stagePublicContext=text=>{
+      if(!reviewHost||!workspaceHost||busy||input.value.trim()){
+        if(reviewHost&&workspaceHost)stateLabel.textContent='Existing conversation or draft preserved. Finish it before opening the public plan.';
+        return false;
+      }
+      if(typeof text!=='string'||!text.trim()||text.length>5200)return false;
+      save();currentId=crypto.randomUUID();history=[];
+      sessions.unshift({id:currentId,title:'ROVOR public mission',source:'omniroute',model:null,history:[]});
+      sessions=sessions.slice(0,16);workspaceRouteIntent=null;panel.dataset.sideOpen='false';
+      sourceSelect.value='omniroute';input.value=text;save();drawSessions();redraw();
+      input.dispatchEvent(new Event('input',{bubbles:true}));load();updatePlan();
+      if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
+      return true;
+    };
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
       workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
