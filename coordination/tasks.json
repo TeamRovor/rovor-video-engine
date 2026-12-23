@@ -6783,9 +6783,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-23T06:36:56Z",
+      "updated_at": "2026-12-23T07:06:45Z",
       "next_update": "Keep immutable scoped retry ceiling, existing Mac-free host and STOP, no paid fallback. Await independent account evidence.",
-      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh, no demand or matched inference; exhausted scoped work must not replay. Exact per-job provider selection and atomic holds now prevent wasted claims on previously rejected routes; independent Cloudflare entitlement awaits owner confirmation.",
+      "next_action": "Establish independent current account-bound $0 commercial route and real hosted employee output/private chat. Worker contact fresh, no demand or matched inference; exhausted scope must not replay. Runnable-job selector now skips only job-specific route exclusions and preserves blocked jobs without attempt consumption. Independent Cloudflare entitlement awaits owner confirmation.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -6897,7 +6897,7 @@
         "os_measured_only_deploy_job": 158041264258,
         "os_measured_only_note": "Exact recent account allowance only; omit blank, expired or estimated gauges and separate connections/catalog and activity. Private readbacks verified; native OpenRouter account counter unavailable, zero new hosted matched inference.",
         "product_scope_register": {
-          "revision": "2026-12-23-r9",
+          "revision": "2026-12-23-r10",
           "scope": "Owner-approved comprehensive ROVOR OS direction, including the detailed Organize AI Providers product vision. Implementation and live acceptance remain separate. One completed employee assignment is baseline functioning, not the end goal. Preserve all open features and do not replace the active task.",
           "roadmap": [
             {
@@ -6930,7 +6930,7 @@
                 [
                   "queue",
                   "One durable scheduler, task claims, dependencies, recurring objectives, automatic refill and bounded retries",
-                  "partial; existing durable D1 queue, live Railway claim attempts, idle-aware demand and immutable bounded retry guards verified. Latest scoped mobile job exhausted three refusals and two requeues, no fresh demand; first successful employee delivery not proven. Exact job-specific route selection and atomic pre-claim cooldown checks prevent invalid leases after an earlier rotated rejection; scoped requeue requires a usable admitted route, without changing provider admission or retry caps.",
+                  "partial; existing durable D1 queue, live Railway claim attempts, idle-aware demand and immutable bounded retry guards verified. Latest scoped mobile job exhausted three refusals and two requeues, no fresh demand; first successful employee delivery not proven. Exact job-specific route selection and atomic pre-claim cooldown checks prevent invalid leases after an earlier rotated rejection; scoped requeue requires a usable admitted route, without changing provider admission or retry caps. Runnable-only hosted queue selection preserves blocked jobs without consuming attempts and does not starve later eligible assignments.",
                   "fresh useful job claims, resumes and completes without duplicate"
                 ],
                 [
@@ -7351,6 +7351,14 @@
           "deploy_job": 158363827563,
           "observed_at": "2026-12-23T06:36:56Z",
           "proof": "Both exact PR workflows and protected production deployment passed. Claim selects independently admitted route after exact queued job is selected, rechecks per-job exclusions and account cooldown atomically; if no eligible route job is not consumed. Scoped terminal 429 requeue waits for a currently eligible route that remains after removing only the expired terminal rejection, preserves other route refusals, attempts, STOP and existing evidence. 157 broader local checks and final additional SQLite race test passed, protected responsive browser tests green. No new route or job created; no production replay or inference. Actual D1 26 recorded jobs, 13/24 rolling attempts, zero queue/running/review/fresh discovery; scoped 3 refusals/2 requeues and 4 other immutable refusals unchanged, contact fresh and no matched inference."
+        },
+        "runnable_queue_20261223_0706": {
+          "pr": 586,
+          "merge": "c1894280d5071a71539ed12049ee252e7edb1779",
+          "protected_run": 51272221776,
+          "deploy_job": 158380057712,
+          "observed_at": "2026-12-23T07:06:45Z",
+          "proof": "Five exact PR workflows and protected deployment passed. Prior global policy could leave an older queued job with no eligible route blocking later independently runnable work. Server selects only jobs with at least one currently verified route not excluded by exact-job preceding rejection or global account hold, prioritizing existing review then timestamp order within runnable jobs. A blocked job stays queued with no attempt or lease. Direct Gemini selector, discovery freshness, STOP, single active job, retry and admission bounds unchanged; atomic pre-claim check remains. Uses documented D1 json_each parameterized array. 97 targeted local tests, including blocked first and runnable second, later first with independent route, and global cooldown, passed. Protected production 26 jobs, 13/24 attempts, no queue/running/review/fresh discovery; scoped three refusals/two requeues and other four recorded 429s unchanged, contact fresh, zero matched inference. No synthetic production jobs, route activation or replay."
         }
       }
     }
