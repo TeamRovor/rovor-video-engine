@@ -22,7 +22,7 @@ const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=n
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
-let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0;
+let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
@@ -316,12 +316,12 @@ async function main(){
        return respond(res,{enabled:true,recurring_authorized:true,expires_at:controlExpiry});}
       assert.deepEqual(value,{action:'stop'});assert(canonicalEnabled);canonicalEnabled=false;return respond(res,{enabled:false});
     }
-    if(route==='/api/hud/workforce/status'){const observed=Date.now();return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
+    if(route==='/api/hud/workforce/status'){workforceStatusReads++;const observed=Date.now();return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
       enabled:canonicalEnabled,execution_transport:'hosted_omniroute',recurring_execution_authorized:canonicalEnabled,
       standing_plan:{expires_at:canonicalEnabled?controlExpiry:null},
       start_readiness:{source:'read_only_private_D1',observed_at:observed,prior_owner_pass:true,stopped:!canonicalEnabled,standing_inactive:!canonicalEnabled,queue_clear:!uncertainFixture,review_slot_available:controlReady||canonicalEnabled,attempt_slot_available:true},
       hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:Date.now()-1000,contact_fresh:true,inference_proven:false},
-      hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:41943040,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
+      hosted_runtime:{source:'registered_railway_worker_process',version:1,observed_at:Date.now()-1000,rss_bytes:runtimeRss,heap_used_bytes:10485760,uptime_seconds:600,cpu_millicores:20,cpu_interval_ms:60000,cgroup_memory_bytes:62914560,cgroup_limit_bytes:268435456},
       admission:{source:'read_only_private_D1',observed_at:observed,queued_jobs:(cancelFixture?.state==='queued'?1:0)+(batchFixtureMode&&batchSubmissions?batchFixtureItems.length:0),running_or_uncertain:uncertainFixture?1:0,pending_reviews:canonicalEnabled||controlReady?0:3,pending_review_limit:3,rolling_day_attempts:reserveFixture?29:7,rolling_day_limit:reserveFixture?48:24,earliest_rolling_slot_at:null,...(reserveFixture?{background_attempt_limit:24,priority_attempt_limit:48,priority_reserve_active:true,priority_queued_jobs:0,background_queued_jobs:0,earliest_background_slot_at:observed+3600000}:{}),...(sourceWaitFixture?{source_requests_waiting:2,oldest_source_request_at:observed-1000}:{})},items:[
        {id:'gc-timeline-draft',title:'Review a scoped change',employee:'Mike',state:'needs_review',human_review:nativeReviewVerdict,created_at:Date.now()-5000,started_at:Date.now()-4000,finished_at:Date.now()-2000,reviewed_at:nativeReviewVerdict==='passed'?Date.now()-500:null,output_sha256:fileDigest,actual_model:'openai/gpt-oss-20b',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',transport:'hosted_omniroute',tokens_input:5,tokens_output:7,...(nativeReviewApplied?{applied_commit:'c'.repeat(40),applied_at:Date.now()-500}:{})},
        {id:'gc-timeline-limited',title:'Retry was rate limited',employee:'Hank',state:'failed',human_review:'not_recorded',created_at:Date.now()-7000,started_at:Date.now()-6000,finished_at:Date.now()-4000,error_code:'chat_rate_limited',hosted_429_receipts:3,hosted_requeues:2,hosted_latest_429_at:Date.now()-4500,rate_retry_not_before:Date.now()+60000},
@@ -750,7 +750,15 @@ async function main(){
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
+      await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid")?.textContent.includes("40 MiB")'),'initial worker meter rendered off previous workspace');
+      const beforeAIRefresh=workforceStatusReads;runtimeRss=50331648;
+      await evaluate('window.rovorHiddenRuntime=document.querySelector(".rw-resource-grid").firstElementChild;return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
+      await waitFor(()=>workforceStatusReads>beforeAIRefresh,'signed-in workforce status still refreshes during chat');
+      await delay(250);
+      assert(await evaluate('return document.querySelector(".rw-resource-grid").firstElementChild===window.rovorHiddenRuntime'),'typing workspace does not rebuild hidden resource meter');
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-review-link").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid").textContent.includes("48 MiB")'),'leaving chat applies the latest actual worker reading');
+      runtimeRss=41943040;await evaluate('return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
       assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
       await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
