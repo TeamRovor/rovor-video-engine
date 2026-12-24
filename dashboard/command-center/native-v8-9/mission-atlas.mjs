@@ -263,6 +263,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const attempts=stat('Logged calls'),successes=stat('Logged successes'),rate=stat('Logged success rate'),tokens=stat('Recorded tokens'),share=stat('Share of calls');
     const allowances=element(doc,'div','ma-allowances');
     const liveModels=element(doc,'section','ma-allowances');liveModels.hidden=true;
+    const liveStatus=element(doc,'p','ma-model-note');liveStatus.setAttribute('role','status');liveStatus.setAttribute('aria-live','polite');
     const modelDetails=element(doc,'details','ma-model-details'),modelSummary=element(doc,'summary','','Model usage & catalog');
     const modelTabs=element(doc,'div','ma-model-tabs'),logged=element(doc,'button','ma-model-tab','Logged usage'),catalog=element(doc,'button','ma-model-tab','Gateway catalog');
     logged.type=catalog.type='button';modelTabs.append(logged,catalog);
@@ -275,8 +276,8 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const source=element(doc,'p','ma-inspector-source','Current source unavailable.');
     const inspection=element(doc,'button','ma-inspector-open','View provider report');inspection.type='button';
     inspection.addEventListener('click',()=>onInspect(selected));
-    description.append(provider,state,liveModels,stats,allowances,modelDetails,source,inspection,guidance);inspector.append(description);
-    details={provider,state,attempts,successes,rate,tokens,share,allowances,liveModels,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection,guidance,guidanceText,guidanceDate,guidanceLink};
+    description.append(provider,state,liveModels,liveStatus,stats,allowances,modelDetails,source,inspection,guidance);inspector.append(description);
+    details={provider,state,attempts,successes,rate,tokens,share,allowances,liveModels,liveStatus,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection,guidance,guidanceText,guidanceDate,guidanceLink};
     logged.addEventListener('click',()=>{modelTab='logged';modelLimit=30;renderModels();});
     catalog.addEventListener('click',()=>{modelTab='catalog';modelLimit=30;renderModels();});
     input.addEventListener('input',()=>{modelLimit=30;renderModels();});
@@ -348,7 +349,10 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
         for(const model of routes.slice(0,12)){
          const b=element(doc,'button','ma-model-more',model);b.type='button';
          b.setAttribute('aria-label','Open '+model+' in Ask AI');
-         b.onclick=()=>{const fresh=groupLiveProviderRoutes(liveResult,now());if(fresh?.groups.get(row.id).includes(model))onUseModel(model);};
+         b.onclick=()=>{const fresh=groupLiveProviderRoutes(liveResult,now());
+          if(fresh?.groups.get(row.id).includes(model)&&onUseModel(model)!==false){details.liveStatus.textContent='';return;}
+          details.liveStatus.textContent='This model’s live availability has expired or changed. Refresh provider readings or reopen Ask AI to select a current free route.';
+         };
          details.liveModels.append(b);
         }
         if(routes.length>12)details.liveModels.append(element(doc,'small','','Open Ask AI for the remaining models.'));
@@ -378,7 +382,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
         ' · '+current.coverage+' coverage. Connection checks excluded in hosted reports. Quota and eligibility are separate.':'No current authenticated activity report. A missing reading is not zero or offline.';
     }
   }
-  function select(id){if(!byId.has(id))return;selected=id;paint();onSelect(id);}
+  function select(id){if(!byId.has(id))return;if(details&&selected!==id)details.liveStatus.textContent='';selected=id;paint();onSelect(id);}
   return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();return current;},select,
     openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};

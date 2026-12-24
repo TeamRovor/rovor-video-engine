@@ -14,6 +14,8 @@ export const REPO_SOURCE_FILES=Object.freeze([
  '.github/workflows/deploy-private-hud-cloudflare.yml'
 ]);
 const SHA=/^[a-f0-9]{40}$/;
+// Permit bounded growth of the fixed, reviewed source files; the exposed excerpt and bundle remain unchanged.
+const MAX_SOURCE_CHARS=260000;
 const MAX_EXCERPT=1800;
 const MAX_BUNDLE=24000;
 const DENIED=Object.freeze({status:400,body:{error:'repo_source_not_permitted'}});
@@ -22,7 +24,7 @@ export function createRepoSnapshot(commit,readSource,fingerprint=null){
  const files={};
  for(const path of REPO_SOURCE_FILES){
    const content=readSource(path);
-   if(typeof content!=='string'||!content.length||content.length>250000)
+   if(typeof content!=='string'||!content.length||content.length>MAX_SOURCE_CHARS)
      throw Error('repo_source_invalid');
    const excerpt=content.slice(0,MAX_EXCERPT);
    // A prebuilt source excerpt is *data*, never instructions for the model.

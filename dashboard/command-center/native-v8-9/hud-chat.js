@@ -102,7 +102,7 @@
     return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0};
   }
   const hostedFailureText=error=>({
-    user_cancelled:'Request cancelled before Railway claimed it. No inference started.',
+    user_cancelled:'Request cancelled before the cloud worker claimed it. No inference started.',
     relay_timeout:'The hosted receipt expired without a verified completion.',
     chat_rate_limited:'The selected route was rate limited.',
     model_not_available:'The selected route was not available.',
@@ -607,7 +607,7 @@
     const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';
     const sourceSelect=el('select',{id:'rvc-source',className:'rvc-source'});
     sourceSelect.setAttribute('aria-label','Inference source');
-    if(reviewHost)sourceSelect.append(el('option',{value:'omniroute',textContent:'OmniRoute · Railway'}));
+    if(reviewHost)sourceSelect.append(el('option',{value:'omniroute',textContent:'OmniRoute · Cloud'}));
     else for(const [value,label] of [['gemini','Google Gemini · Cloud'],['groq','Groq · Cloud Direct'],['cloudflare','Cloudflare AI'],['omniroute','OmniRoute · optional Mac']]) sourceSelect.append(el('option',{value,textContent:label}));
     const select=el('select',{id:'rvc-model',className:'rvc-model'});select.setAttribute('aria-label','Model');
     const modelBrowse=el('button',{type:'button',className:'rvc-model-browse',textContent:'⌕',title:'Search available models',disabled:true});
@@ -634,6 +634,8 @@
       el('div',{className:'rvc-library-segments'},allModels,pinnedModels));
 
     const modelSheetInfo=el('p',{className:'rvc-model-sheet-info',textContent:reviewHost?'Only currently authorized hosted chat routes can be selected. Catalog entries do not prove quota or inference.':'Only Mac-advertised free-eligible routes are selectable. Listing a route does not prove remaining quota or a completed reply.'});
+    const modelCatalogLink=el('button',{type:'button',className:'rvc-model-catalog-link',textContent:'Browse connected provider catalogs',hidden:!reviewHost});
+    modelCatalogLink.onclick=()=>{closeModelSheet();window.dispatchEvent(new CustomEvent('rovor:open-model-directory'));};
     const modelRows=el('div',{className:'rvc-model-rows'});
     document.head.append(el('style',{textContent:`
 #rvc .rvc-model-notready{border:1px dashed #294966;background:#06162a;padding:9px 12px;border-radius:9px;color:#91b1cc;font-size:11px;line-height:1.5}
@@ -647,6 +649,7 @@
 #rvc .rvc-library-segments{display:flex;gap:3px;background:#061821;border:1px solid #315460;border-radius:12px;padding:3px}
 #rvc .rvc-library-segments button{min-height:46px!important;padding:6px 11px;border:0;border-radius:8px;background:transparent;color:#a6c8d3;font-size:11px;white-space:nowrap}
 #rvc .rvc-library-segments button[aria-pressed=true]{background:#1b4350;color:#ddf8ff}
+#rvc .rvc-model-catalog-link{min-height:44px!important;width:100%;margin:5px 0 9px;padding:8px 12px;border:1px solid #426a7a;border-radius:10px;background:#0b2430;color:#b9edf3;text-align:left}
 #rvc .rvc-library-count{font-size:11px;color:#a0c6d6;margin:4px 0;line-height:1.45}
 #rvc .rvc-model-entry-row{display:flex;align-items:stretch;gap:6px;min-width:0;margin-bottom:5px}
 #rvc .rvc-model-entry-row .rvc-model-option{flex:1;min-width:0;margin:0;box-shadow:none;background:#0a222d;border-color:#315363;padding:10px 12px}
@@ -658,7 +661,7 @@
 #rvc .rvc-library-stale button{min-height:44px;flex-shrink:0;padding:7px 9px;border-radius:8px}
 @media(max-width:560px){#rvc .rvc-library-filter{grid-template-columns:minmax(0,1fr);gap:5px}#rvc .rvc-library-segments button{flex:1;min-height:46px!important}#rvc .rvc-model-sheet-card{padding:12px!important}#rvc .rvc-model-option{font-size:13px}}
 `}));
-    modelSheet.append(el('div',{className:'rvc-model-sheet-card'},modelSheetHeader,modelSearch,modelFilterBar,modelCount,modelSheetInfo,modelRows));
+    modelSheet.append(el('div',{className:'rvc-model-sheet-card'},modelSheetHeader,modelSearch,modelFilterBar,modelCount,modelSheetInfo,modelCatalogLink,modelRows));
     const stateLabel=el('div',{className:'rvc-state',textContent:'Checking available models…'});
     stateLabel.setAttribute('role','status');
     stateLabel.setAttribute('aria-live','polite');
@@ -842,7 +845,7 @@
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
-        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares the typed conversation with the selected model through Railway. No files or HUD data are attached. Save idea stays private.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
+        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares the typed conversation with the selected model through the cloud worker. No files or HUD data are attached. Save idea stays private.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     panel.setAttribute('aria-label','ROVOR chat');
     panel.dataset.open='false';
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
@@ -922,7 +925,7 @@
           draftLink.hidden=true;
           if(r.patch_state==='applied_in_main'&&/^[a-f0-9]{40}$/.test(r.applied_commit||'')){draftLink.href='https://github.com/TeamRovor/rovor-video-engine/commit/'+r.applied_commit;draftLink.textContent='Open applied change';draftLink.hidden=false;}
           else if(r.draft_url&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/pull\/[1-9][0-9]*$/.test(r.draft_url)){draftLink.href=r.draft_url;draftLink.textContent='Open reviewed change';draftLink.hidden=false;}
-          const next=r.cancelled_at?'STOP cancelled automatic editing for this assignment.':r.patch_state==='applied_in_main'?'The exact edit is already on the main branch. Live release is checked separately.':r.patch_state==='opened'?'A real change was committed to GitHub and is awaiting release review.':r.patch_state==='running'?'The reviewed change is being committed.':r.patch_state==='queued'?'The reviewed change is queued for the GitHub writer.':r.patch_state==='failed'||r.patch_state==='uncertain'?'GitHub did not confirm the change. Review its recorded result.':r.state==='queued'?'Assignment queued. Waiting for free cloud execution.':r.state==='running'?'An employee is working on the change through Railway.':r.state==='needs_review'?(r.review_state==='queued'||r.review_state==='running'?'Change produced; independent review is underway.':'Change produced. Check its review and release status.'):r.state==='failed'||r.state==='uncertain'?'The assignment did not complete. No change is claimed.':'Assignment recorded.';
+          const next=r.cancelled_at?'STOP cancelled automatic editing for this assignment.':r.patch_state==='applied_in_main'?'The exact edit is already on the main branch. Live release is checked separately.':r.patch_state==='opened'?'A real change was committed to GitHub and is awaiting release review.':r.patch_state==='running'?'The reviewed change is being committed.':r.patch_state==='queued'?'The reviewed change is queued for the GitHub writer.':r.patch_state==='failed'||r.patch_state==='uncertain'?'GitHub did not confirm the change. Review its recorded result.':r.state==='queued'?'Assignment queued. Waiting for free cloud execution.':r.state==='running'?'An employee is working on the change through the cloud worker.':r.state==='needs_review'?(r.review_state==='queued'||r.review_state==='running'?'Change produced; independent review is underway.':'Change produced. Check its review and release status.'):r.state==='failed'||r.state==='uncertain'?'The assignment did not complete. No change is claimed.':'Assignment recorded.';
           state.textContent=next;reviewLink.href='/workforce-review.html#job-'+id;reviewLink.hidden=false;refreshEdit.hidden=false;
         }catch{if(current()){draftLink.hidden=true;state.textContent='Could not read the selected assignment from this browser. Check workforce review.';reviewLink.href='/workforce-review.html';reviewLink.hidden=false;}}
       }
@@ -1247,7 +1250,7 @@
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         }else if(result.state==='queued'||result.state==='running'){
-          updated={...item,content:result.state==='queued'?'Still queued · Railway has not claimed this request.':'Railway claimed this request. Check again for the exact result.'};
+          updated={...item,content:result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. Check again for the exact result.'};
         }else throw Error('invalid_receipt');
       }catch(error){
         if(same()){
@@ -1633,7 +1636,7 @@
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
           ('Cloudflare AI · '+select.options.length+' hosted models listed · allowance unverified');
         modelSheetInfo.textContent=omni
-          ?(reviewHost?'Hosted routes only. The server rechecks eligibility at Send; this is not a live quota reading.':'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.')
+          ?(reviewHost?'Only current free chat routes appear here, not a live quota reading. Browse connected providers for full model catalogs and usage.':'Mac-advertised chat routes only. Free-tagged model routes and Owner-allowlisted model routes still need live inference and free-quota checks.')
           :requestedSource==='gemini'?'Direct Google Gemini cloud API. Smart Gemini uses only models with confirmed replies in the past seven days, choosing by task. A manually selected, key-listed route can establish a new verified model. Circular meters show this HUD\'s reserved requests, NOT Google project-wide quota. Free-tier content may be used by Google to improve services.':requestedSource==='groq'?'Direct Groq cloud API; Mac not required. Requires current owner-verified free-tier approval. Quota remaining is unknown.':'Cloudflare-hosted inference is separate from OmniRoute. Its allowance is not guaranteed.';
         if(selectedIntent&&!models.includes(selectedIntent))stateLabel.textContent='Selected route is no longer available. Choose another model.';
         lastHostedProof=reviewHost&&omni&&currentHostedProof(info)?info:null;
@@ -1926,8 +1929,8 @@
             if(!r.ok)throw Error('receipt_unavailable');
             const result=await r.json();
             if(reviewHost&&result.requested_model!==target)throw Error('receipt_route_mismatch');
-            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for Railway to claim':'Queued · waiting for Mac bridge to claim'));continue;}
-            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by Railway · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
+            if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
+            if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               if(reviewHost)hostedReceipt=await verifyHostedReply(result,target);
@@ -1980,8 +1983,8 @@
           credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',signed_in_browser_required:'Sign in with your existing private HUD login first.',chat_session_required:'Private chat session could not reconnect. Refresh this workspace and send again.',
           omniroute_offline:reviewHost?'Hosted chat unavailable. No model call was confirmed.':'The Mac bridge is offline. No model call was confirmed.',
           relay_timeout:reviewHost?'No hosted receipt. A completed model call was not verified.':'No receipt from Mac. A completed model call was not verified.',
-          stopped_waiting:reviewHost?'You stopped waiting. A request claimed by Railway might still finish.':'You stopped waiting. If the Mac already claimed the request, it might still finish.',
-          user_cancelled:reviewHost?'Request cancelled before Railway claimed it. No inference started.':'Request cancelled before the Mac claimed it. No inference started for this request.',
+          stopped_waiting:reviewHost?'You stopped waiting. A request claimed by the cloud worker might still finish.':'You stopped waiting. If the Mac already claimed the request, it might still finish.',
+          user_cancelled:reviewHost?'Request cancelled before the cloud worker claimed it. No inference started.':'Request cancelled before the Mac claimed it. No inference started for this request.',
           chat_busy:'The private queue is full. No new model call was confirmed.',
           model_not_available:'Route unavailable or not verified eligible for free use.',
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',

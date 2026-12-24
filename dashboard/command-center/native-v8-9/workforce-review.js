@@ -259,7 +259,7 @@ canonicalSubmit.addEventListener('click',async()=>{
    confirm:'queue_one_public_canonical_assignment',task_id:x.task_id,revision:x.revision,source_commit:x.source_commit,packet_sha256:x.packet_sha256}});
   if(value.id!==x.job_id||value.queued!==true||value.execution_started!==false||value.owner_review_required!==true)
    throw Error('canonical_intake_unconfirmed');
-  resetCanonical();canonicalStatus.textContent='Assignment queued. Railway will check free routes; review the result when it completes.';
+  resetCanonical();canonicalStatus.textContent='Assignment queued. The cloud worker will check free routes; review the result when it completes.';
   void refresh(false);
  }catch{resetCanonical();canonicalStatus.textContent='Assignment not confirmed. Reload available tasks before another attempt.';}
  finally{canonicalBusy=false;canonicalControls();}
@@ -876,7 +876,7 @@ async function refresh(clearNotice=true){
    const observed=h?.source==='authenticated_private_hosted_policy'&&Number.isSafeInteger(h.last_contact_at)&&
      h.last_contact_at>0&&h.last_contact_at<=now&&h.inference_proven===false;
    const live=observed&&h.contact_fresh===true&&now-h.last_contact_at<=120000;
-   nativeClock.textContent=live?(data.enabled?'RAILWAY ONLINE':'RAILWAY ONLINE · STOP'):observed?'CONTACT STALE':'WAITING FOR HOST';
+   nativeClock.textContent=live?(data.enabled?'CLOUD WORKER ONLINE':'CLOUD WORKER ONLINE · STOP'):observed?'CONTACT STALE':'WAITING FOR HOST';
    nativeDetail.textContent=observed?'Private policy contact '+formatTime(h.last_contact_at)+(live?' · worker polling':' · not current'):'No authenticated hosted contact recorded';
    const cf=h?.route==='cloudflare-ai/@cf/zai-org/glm-4.7-flash',or=h?.route==='openrouter/google/gemma-4-31b-it:free';
    if((cf||or)&&Number.isSafeInteger(h.last_route_verified_at)&&h.last_route_verified_at>0&&h.last_route_verified_at<=now)

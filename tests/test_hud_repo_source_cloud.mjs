@@ -26,6 +26,11 @@ test('Snapshot builder only accepts verified exact git checkout and fixed source
   assert.throws(()=>buildAtCheckout(SHA,()=>('b'.repeat(40)),()=>''),/snapshot_not_trusted_checkout/);
   assert.throws(()=>buildAtCheckout('definitely-not-a-sha',()=>SHA,()=>''),/snapshot_not_trusted_checkout/);
   assert.throws(()=>createRepoSnapshot(SHA,()=>''),/repo_source_invalid/);
+  const bounded=createRepoSnapshot(SHA,()=>('x'.repeat(250260)));
+  assert.equal(bounded.files[DOC].text.length,1800);
+  assert.equal(bounded.files[DOC].truncated,true);
+  assert.throws(()=>createRepoSnapshot(SHA,()=>('x'.repeat(260001))),/repo_source_invalid/);
+  assert.throws(()=>createRepoSnapshot(SHA,()=>('é'.repeat(180000)),()=>('a'.repeat(64))),/repo_source_fingerprint_invalid/);
 });
 test('Source is read-only, bounded and carries exact reviewed commit, not a live Github claim',()=>{
   const snap=sample();
