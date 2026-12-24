@@ -511,6 +511,10 @@ async function main(){
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
       assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
       await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+      ownerSessionValid=false;const accessReads=ownerSessionReads;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>ownerSessionReads>accessReads,'normal-key browser session checked without admin authorization');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/api/hud/owner/omniroute"&&a.hidden)'),'normal login confirmed, credential editor remains restricted');
       await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Assign a task");b.click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native task chooser');
       await evaluate('document.querySelector(".rw-assign-choice").click();document.querySelector(".rw-assign-consent input").click();return true');
@@ -560,6 +564,7 @@ async function main(){
       await evaluate('document.querySelector("[data-view-section=work] .rw-stop-workforce").click();return true');
       await waitFor(()=>evaluate('return document.querySelector("[data-view-section=work] .rw-control-note").textContent.includes("STOP confirmed")'),'native confirmed STOP');
       assert.equal(controlWrites.length,2);assert(!canonicalEnabled);
+      ownerSessionValid=true;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       controlReady=false;
       await evaluate('document.querySelector("[data-nav=overview]").click();window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-attention h2").textContent==="Review queue full"'),'restored capacity state');
