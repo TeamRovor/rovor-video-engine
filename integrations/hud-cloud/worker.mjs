@@ -477,7 +477,7 @@ async function continueAccess(request,env,now){
  if(request.method!=='POST'||request.headers.get('Origin')!==origin||!ownerConfigured(env)||!await chatBrowser(request,env))
   return response(403,{error:'access_session_required'});
  let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_access_link'});}
- if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).join(',')!=='token'||!(/^[a-f0-9]{64}$/).test(body.token||''))
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).join(',')!=='token'||typeof body.token!=='string'||!(/^[a-f0-9]{64}$/).test(body.token))
   return response(400,{error:'invalid_access_link'});
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body.token))),b=>b.toString(16).padStart(2,'0')).join('');
  const signed=await newOwnerSession(env,now);
