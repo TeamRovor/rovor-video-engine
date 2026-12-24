@@ -664,10 +664,10 @@ test('conversational progress and read questions select live private reads, not 
  const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
  const decide=vm.runInNewContext(src.slice(start,end)+'\ngroundedIntent');
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
- for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files']])assert.equal(decide(q)?.kind,k,q);
+ for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
  assert.equal(decide('what about providers','overview').kind,'providers');
- for(const q of ['Open my projects','Compare AI providers','How do I create a project?', 'What is a provider?', 'Write a project plan','Have Mike audit the queue','Do not show files'])assert.equal(decide(q),null,q);
+ for(const q of ['Open my projects','Compare AI providers','How do I create a project?', 'What is a provider?', 'Write a project plan','Have Mike audit the queue','Do not show files','What are commits?','What is a pull request?','Explain GitHub changes','Edit GitHub'])assert.equal(decide(q),null,q);
 });
 test('private workspace reads use only existing same-origin read routes, truthful current data, and no inference',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
@@ -710,6 +710,26 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.equal(stale.unavailable,true);assert.match(stale.text,/could not verify/);assert.doesNotMatch(stale.text,/ROVOR Workspace/);
  const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
  assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
+});
+test('natural GitHub status reads one authenticated saved checkpoint and safely separates history from live deployment',async()=>{
+ const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({groundedGithub,readGroundedWorkspace})',{AbortSignal});
+ const now=Date.now(),head='a'.repeat(40),previous='b'.repeat(40),calls=[];
+ const snap={source:'rovor_private_repo_catchup',state:'ready',checked_at:now,observed_at:now-1000,snapshot_freshness:'fresh',private_reader_required:true,mac_required:false,model_called:false,repository_written:false,
+   snapshot:{head_sha:head,recent_commit_shas:[head,previous],scanned_commit_count:2,changed_paths:['dashboard/apple.css','integrations/hud-cloud/worker.mjs'],changed_paths_truncated:false,failed_run_ids:[7],recent_success_run_ids:[8],open_issue_numbers:[],open_pr_numbers:[12]}};
+ const fetcher=async(path,options)=>{calls.push([path,options]);return {ok:true,json:async()=>snap};};
+ const result=await api.readGroundedWorkspace({kind:'github'},fetcher,now);
+ assert.equal(result.unavailable,false);
+ assert.match(result.text,/Latest saved GitHub main-branch checkpoint/);
+ assert.match(result.text,/dashboard\/apple.css/);assert.match(result.text,/not an unresolved-failure count/);assert.match(result.text,/do not by themselves prove a live HUD deployment/);
+ assert.equal(result.links[0].href,'https://github.com/TeamRovor/rovor-video-engine/commit/'+head);
+ assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/hud/workforce/repo-catchup');assert.equal(calls[0][1].method,'GET');assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].body,undefined);
+ const stale=api.groundedGithub({...snap,state:'read_unavailable',observed_at:now-3*3600000,snapshot_freshness:'stale'},now);
+ assert.equal(stale.unavailable,true);assert.match(stale.text,/current repository state is not verified/);assert.doesNotMatch(stale.text,/Latest saved/);
+ assert.throws(()=>api.groundedGithub({...snap,snapshot:{...snap.snapshot,head_sha:'javascript:alert(1)'}},now),/github_snapshot_unavailable/);
+ assert.throws(()=>api.groundedGithub({...snap,model_called:true},now),/github_snapshot_unavailable/);
+ assert.throws(()=>api.groundedGithub({...snap,snapshot:{...snap.snapshot,changed_paths:['bad\npath']}},now),/github_snapshot_unavailable/);
+ const denied=await api.readGroundedWorkspace({kind:'github'},async()=>({ok:false}),now);assert.equal(denied.unavailable,true);assert.equal(denied.links.length,0);
 });
 test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);

@@ -444,15 +444,20 @@
     if(status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
     if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
     if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
-      if(!['overview','projects','workforce','providers','files'].includes(previous))return null;
+      if(!['overview','projects','workforce','providers','files','github'].includes(previous))return null;
     }
     // Restrict these to questions or read/list requests about real HUD data.
     // Generic coding/educational prompts (e.g. "how do I build a queue?")
     // remain regular chat.
     const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q);
     const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|files?|documents?|deliverables?|artifacts?)$/.test(q);
-    if(!read&&!bare)return null;
+    if(!read&&!bare&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
     if(/\b(?:how does|how do i|in general|tutorial|example|sample|recommend|should i|would you recommend|explain)\b/.test(q)||/^what (?:is (?:a|an)|are) (?:ai )?(?:models?|providers?|projects?|employees?|files?|documents?|workforce|tasks?|queues?)$/.test(q))return null;
+    // Read the saved GitHub-main checkpoint; never interpret a repository
+    // edit instruction or generic Git question as a private status request.
+    if(/\b(?:github|repo(?:sitory)?|main branch|pull requests?|commits?|ci runs?)\b/.test(q)&&
+       /\b(?:status|progress|changes?|changed|updates?|updated|commits?|latest|recent|merged|made|done|working|fail(?:ed|ures?)?|passed|open|what about|and)\b/.test(q)&&
+       !/\b(?:how to|best|better|recommend|compare|which should|what is (?:a|an))\b/.test(q)&&!/^what are (?:pull requests?|commits?|ci runs?)$/.test(q))return {kind:'github'};
     if(/\b(?:projects?|milestones?|deadlines?)\b/.test(q))return {kind:'projects'};
     if(/\b(?:employees?|workers?|workforce|tasks?|jobs?|reviews?|queue)\b/.test(q)||/\b(?:walter|mike|jane|jesse|gale|gus|saul|hank)\b/.test(q)){
       const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
@@ -575,6 +580,27 @@
       (data.next?'\nMore records are available in Files.':'')+'\nRead from the private file index at '+groundedStamp(data.observed_at)+'.',
       links:shown.map(f=>({label:groundedText(f.title),href:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}))};
   }
+  function groundedGithub(data,now){
+    const snap=data?.snapshot,sha=/^[a-f0-9]{40}$/,ids=v=>Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(v).size===v.length;
+    if(data?.source!=='rovor_private_repo_catchup'||data.private_reader_required!==true||data.mac_required!==false||data.model_called!==false||data.repository_written!==false||
+       !['ready','read_unavailable'].includes(data.state)||!groundedTime(data.observed_at,now)||!groundedTime(data.checked_at,now)||data.checked_at<data.observed_at||
+       !sha.test(snap?.head_sha||'')||!Array.isArray(snap.recent_commit_shas)||snap.recent_commit_shas.length<1||snap.recent_commit_shas.length>4||
+       snap.recent_commit_shas[0]!==snap.head_sha||!snap.recent_commit_shas.every(v=>sha.test(v))||new Set(snap.recent_commit_shas).size!==snap.recent_commit_shas.length||
+       snap.scanned_commit_count!==snap.recent_commit_shas.length||!Array.isArray(snap.changed_paths)||snap.changed_paths.length>24||
+       !snap.changed_paths.every(p=>typeof p==='string'&&p.length>0&&p.length<=200&&!/[\u0000-\u001f\u007f]/.test(p))||typeof snap.changed_paths_truncated!=='boolean'||
+       !ids(snap.failed_run_ids)||!ids(snap.recent_success_run_ids)||!ids(snap.open_issue_numbers)||!ids(snap.open_pr_numbers))
+      throw Error('github_snapshot_unavailable');
+    const fresh=data.state==='ready'&&groundedRecent(data.observed_at,now,7200000)&&data.snapshot_freshness==='fresh';
+    const lines=[fresh?'Latest saved GitHub main-branch checkpoint.':'Last successful GitHub checkpoint (current repository state is not verified).',
+      'Main: '+snap.head_sha.slice(0,12)+' · '+snap.scanned_commit_count+' recent commits inspected.',
+      'Recent changed files:'+(!snap.changed_paths.length?' none returned.':'')];
+    for(const path of snap.changed_paths.slice(0,7))lines.push('• '+path);
+    if(snap.changed_paths_truncated||snap.changed_paths.length>7)lines.push('Additional paths are not shown; open the commit for the full diff.');
+    lines.push('Recent sampled GitHub runs: '+snap.recent_success_run_ids.length+' successful and '+snap.failed_run_ids.length+' failed. Failed runs may have been superseded; this is not an unresolved-failure count.',
+      'Open issues: '+snap.open_issue_numbers.length+' sampled; open pull requests: '+snap.open_pr_numbers.length+' sampled.',
+      'Last successful read: '+new Date(data.observed_at).toLocaleString()+'. GitHub commits do not by themselves prove a live HUD deployment.');
+    return {text:lines.join('\n'),unavailable:!fresh,links:snap.recent_commit_shas.map((id,i)=>({label:(i===0?'Open main commit ':'Open commit ')+id.slice(0,12),href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+id}))};
+  }
   async function readGroundedWorkspace(intent,fetcher=fetch,now=Date.now()){
     const get=async path=>{
       const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -591,6 +617,7 @@
           return {text:groundedProviders(d,u,now,c)};
         }
         if(kind==='files')return groundedFiles(await get('/api/hud/workforce/artifacts'),now);
+        if(kind==='github')return groundedGithub(await get('/api/hud/workforce/repo-catchup'),now);
       }catch{}
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
@@ -1482,6 +1509,7 @@
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-zA-Z0-9_-]{1,120}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
           else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){

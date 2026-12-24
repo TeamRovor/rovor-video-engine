@@ -75,6 +75,12 @@ async function main(){
     if(route==='/fixture-github/tasks')return respond(res,{tasks:[missionFixture]});
     if(route==='/fixture-github/routing')return respond(res,{tasks:{}});
     if(route==='/fixture-github/source'){res.writeHead(200,{'Content-Type':'text/plain'});return res.end(sourceText);}
+    if(route==='/api/hud/workforce/repo-catchup'){
+      assert.equal(req.method,'GET');
+      const at=Date.now(),head='b'.repeat(40),prior='a'.repeat(40);
+      return respond(res,{source:'rovor_private_repo_catchup',state:'ready',checked_at:at,observed_at:at-1000,snapshot_freshness:'fresh',private_reader_required:true,mac_required:false,model_called:false,repository_written:false,
+        snapshot:{head_sha:head,recent_commit_shas:[head,prior],scanned_commit_count:2,changed_paths:['dashboard/command-center/native-v8-9/hud-chat.js'],changed_paths_truncated:false,failed_run_ids:[7],recent_success_run_ids:[8],open_issue_numbers:[],open_pr_numbers:[12]}});
+    }
     if(route==='/api/hud/github/source'){
       const file=new URL(req.url,'http://127.0.0.1').searchParams.get('path');
       return respond(res,{source:'reviewed_github_checkout',repo:'TeamRovor/rovor-video-engine',path:file,commit:'a'.repeat(40),text:sourceText,truncated:false,sha256:sourceDigest,bytes:Buffer.byteLength(sourceText),fetched_live:false,can_write:false,mac_required:false});
@@ -665,6 +671,9 @@ async function main(){
       await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log .rvc-work-message")].some(x=>x.textContent.includes("private project library"))'),'natural-language reads actual projects in chat');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
       assert.equal(submits,0,'private reads and navigation do not send inference');
+      await runAction('What changed in GitHub?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Latest saved GitHub main-branch checkpoint")&&document.querySelector("#rvc-log").textContent.includes("hud-chat.js")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/commit/"+"b".repeat(40))'),'natural GitHub checkpoint and exact commit link');
+      assert.equal(submits,0,'GitHub status does not send a model call');assert.equal(typedWorkSubmissions,0,'GitHub status does not assign a task');
       await runAction('Open my projects');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'explicit open still navigates');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');

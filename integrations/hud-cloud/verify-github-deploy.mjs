@@ -7,6 +7,7 @@ import {searchDiscoveryEvidence} from '../../dashboard/command-center/native-v8-
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {groqCloudReady} from './groq-cloud-chat.mjs';
+import {verifyDeployedRepoCatchup} from './verify-github-app.mjs';
 
 export function verifiedOrigin(raw) {
   if (typeof raw !== 'string') throw Error('explicit_private_hud_origin_required');
@@ -503,6 +504,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if(!hosted.includes('Refresh cloud usage')||!history.includes('Saved connection history'))throw Error('usage_view_mismatch');
       const toolOrigin=verifiedOrigin(process.env.ROVOR_HUD_DEPLOY_ORIGIN),toolRead=toolOrigin+'/api/hud/tools/website';
       const toolHeaders={Authorization:'Bearer '+process.env.ROVOR_HUD_READER_TOKEN};
+      // Exercise the ordinary browser reader cookie, not a separate owner
+      // login or writer token. This read never refreshes or changes GitHub.
+      const gitCheckpoint=await verifyDeployedRepoCatchup(process.env,(url,options)=>{
+       const auth=options.headers?.Authorization;
+       return fetch(url,{...options,headers:auth?{Cookie:'rovor_hud_reader='+encodeURIComponent(process.env.ROVOR_HUD_READER_TOKEN)}:{}});
+      });
+      console.log(JSON.stringify({github_checkpoint_normal_key_verified:gitCheckpoint.private_auth_verified,github_checkpoint_present:gitCheckpoint.checkpoint_present,
+       github_checkpoint_state:gitCheckpoint.state,github_checkpoint_freshness:gitCheckpoint.snapshot_freshness,
+       github_checkpoint_recent_commits:gitCheckpoint.recent_commit_count,github_checkpoint_changed_paths:gitCheckpoint.changed_path_count,
+       github_checkpoint_inference_sent:false,github_checkpoint_repository_written:false}));
+
       if((await fetch(toolRead,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('website_tool_anonymous_access');
       const readTool=async()=>{const r=await fetch(toolRead,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('private_website_tool_readback');return r.json();};
       let tool=await readTool();
