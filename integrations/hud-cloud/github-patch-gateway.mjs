@@ -97,6 +97,27 @@ export function safeChatCssChange(change){
  return !!a&&!!b&&a.property===b.property&&a.important===b.important&&a.semicolon===b.semicolon&&a.value!==b.value;
 }
 
+// A normal-key user's explicitly requested native visual repair may publish
+// itself after independent review. This is deliberately narrower than draft
+// admission: bounded, non-executable numeric typography and spacing only.
+export function nativeVisualReleaseChange(c){
+ if(c?.path!==NATIVE||!safeChatCssChange(c))return false;
+ const area=Object.values(HUD_EDIT_AREAS).find(a=>a.path===NATIVE&&c.after.startsWith(a.anchor));
+ if(!area)return false;
+ const a=c.before.slice(area.anchor.length,-1).split(';'),b=c.after.slice(area.anchor.length,-1).split(';');
+ const changed=b.find((line,index)=>line!==a[index]),m=/^([a-z-]+):\s*([^!]+?)(?:\s*!important)?$/.exec(changed?.trim()||'');
+ if(!m)return false;
+ const [_,property,value]=m,number=/^([1-9][0-9]?)px$/.exec(value.trim()),n=number?Number(number[1]):null;
+ if(property==='font-size')return n!==null&&n>=12&&n<=24;
+ if(property==='font-weight')return /^(400|500|600|700)$/.test(value.trim());
+ if(property==='line-height')return /^(?:1\.[2-9][0-9]?|2(?:\.0)?)$/.test(value.trim())||n!==null&&n>=16&&n<=36;
+ if(['gap','row-gap','column-gap','padding','padding-inline','padding-block','border-radius'].includes(property)){
+  const values=value.trim().split(/ +/);
+  return values.length>=1&&values.length<=4&&values.every(x=>/^([1-9][0-9]?)px$/.test(x)&&Number(x.slice(0,-2))>=4&&Number(x.slice(0,-2))<=32);
+ }
+ return false;
+}
+
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&
  Object.keys(value).sort().join(',')===keys;
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(value))),
@@ -1020,18 +1041,28 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  // Any lost release claim blocks new automatic mutations. Read-only
  // deployment observation above may continue, but no blind retry.
  if(await db.prepare("SELECT job_id FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 1").first())return {state:'release_reconciliation_required'};
- const row=await db.prepare(`SELECT p.*,j.prompt,j.created_at,s.start_line,s.end_line FROM hud_github_patch_jobs p
-  JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id JOIN hud_github_patch_task_sources s ON s.job_id=j.id
-  WHERE p.state='opened' AND p.path=? AND instr(j.prompt,'"autonomous_native":true')>0 AND j.created_at>=?
-  AND p.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
-  ORDER BY p.authorized_at LIMIT 1`).bind(NATIVE,series.approved_at,now).first();
- if(!row||!SHA.test(row.commit_sha||'')||!Number.isSafeInteger(row.pr_number)||row.pr_number<1)return {state:'no_eligible_draft'};
+ const candidates=await db.prepare(`SELECT p.*,j.prompt,j.created_at,s.start_line,s.end_line,a.area AS chat_area,a.authorized_at AS chat_authorized
+  FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
+  JOIN hud_github_patch_task_sources s ON s.job_id=j.id
+  LEFT JOIN hud_github_patch_chat_edits a ON a.job_id=p.job_id
+  WHERE p.state='opened' AND p.path=? AND (instr(j.prompt,'"autonomous_native":true')>0 OR (a.cancelled_at IS NULL AND a.authorized_at>=? AND a.job_id IS NOT NULL))
+  AND j.created_at>=? AND p.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
+  ORDER BY p.authorized_at LIMIT 12`).bind(NATIVE,series.approved_at,series.approved_at,now).all();
+ let row=null;
+ for(const candidate of candidates.results||[]){
+  if(!SHA.test(candidate.commit_sha||'')||!Number.isSafeInteger(candidate.pr_number)||candidate.pr_number<1)continue;
+  if(!candidate.chat_area){row=candidate;break;}
+  try{const job=await reviewedJob(db,candidate.job_id,candidate.output_sha256,env),proposal=parsePatch(job.output,job.source_commit,env);
+   if(nativeVisualReleaseChange(proposal.change)){row=candidate;break;}}catch{}
+ }
+ if(!row)return {state:'no_eligible_draft'};
+ const requestActive=()=>row.chat_area?db.prepare("SELECT job_id FROM hud_github_patch_chat_edits WHERE job_id=? AND area=? AND authorized_at=? AND cancelled_at IS NULL").bind(row.job_id,row.chat_area,row.chat_authorized).first():Promise.resolve(true);
  let claimed=false,wrote=false,mergeSha=null;
  try{
   const job=await reviewedJob(db,row.job_id,row.output_sha256,env);
   if(job.human_review!=='not_recorded'||!await acceptedCuratedCss(env,job))return {state:'exact_review_required'};
   const p=parsePatch(job.output,job.source_commit,env),c=p.change,packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));
-  if(packet.base_commit!==job.source_commit||!matchesNativeStanding(packet,c)||row.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))return {state:'exact_native_scope_required'};
+  if(packet.base_commit!==job.source_commit||!(row.chat_area?nativeVisualReleaseChange(c):matchesNativeStanding(packet,c))||!await requestActive()||row.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))return {state:'exact_native_scope_required'};
   await verifyApprovedSourceScope(db,job.id,p);
   const read=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
@@ -1053,7 +1084,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   if(head.sha!==row.commit_sha||!SHA.test(head.tree?.sha)||head.parents?.length!==1||!SHA.test(head.parents[0].sha||''))return {state:'pr_head_invalid'};
   const tree=await read('/git/trees/'+head.tree.sha+'?recursive=1');
   if(tree.sha!==head.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree)||!tree.tree.some(x=>x.path===NATIVE&&x.mode==='100644'&&x.type==='blob'&&x.sha===files[0].sha))return {state:'pr_tree_invalid'};
-  if(!await active())return {state:'stopped_or_expired'};
+  if(!await active()||!await requestActive())return {state:'stopped_or_expired'};
   const writeToken=await mintGithubPatchToken(env,now,send),write=client(writeToken,send);
   const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state)
    SELECT ?,?,?,?,'claimed' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
@@ -1062,14 +1093,14 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
    .bind(row.job_id,row.commit_sha,row.pr_number,now,series.approved_at,series.source_commit,now).run();
   if(inserted.meta?.changes!==1)return {state:'release_already_claimed'};
   claimed=true;
-  if(!await active())throw Error('native_release_stopped');
+  if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const latest=await read('/pulls/'+row.pr_number);
   if(!exactNativePr(latest,row)||latest.base.sha!==source.base_commit)throw Error('native_release_pr_changed');
   if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
-  if(!await active())throw Error('native_release_stopped');
+  if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');
   if(!exactNativePr(final,row)||final.draft!==false||final.base.sha!==source.base_commit||main.object?.sha!==source.base_commit)throw Error('native_release_pr_changed');
-  if(!await active())throw Error('native_release_stopped');
+  if(!await active()||!await requestActive())throw Error('native_release_stopped');
   wrote=true;
   const merged=await write('/pulls/'+row.pr_number+'/merge','PUT',{sha:row.commit_sha,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#'+row.pr_number+')'});
   if(merged.merged!==true||!SHA.test(merged.sha||''))throw Error('native_release_merge_unconfirmed');
