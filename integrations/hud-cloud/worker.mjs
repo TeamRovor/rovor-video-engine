@@ -59,7 +59,7 @@ button{margin-top:15px;border:1px solid #afe7ff;background:#bcecff;color:#102b3b
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><main>
 <div class="brand"><div class="mark" aria-hidden="true">R</div><span>ROVOR DIGITAL<small>Private cloud workspace</small></span></div>
-<h1>Welcome back</h1><p>Use your existing ROVOR access key. Owner access also unlocks provider and workforce controls.</p>
+<h1>Welcome back</h1><p>Use your existing ROVOR access key to open Ask ROVOR, provider controls and the workforce. No second sign-in is needed.</p>
 <form id="login"><label for="key">Access key</label><input id="key" type="password" autocomplete="current-password" required><button id="submit" type="submit">Sign in</button></form>
 <p id="status" role="status" aria-live="polite"></p><p class="footer">Private access · Your key is sent only to this ROVOR workspace.</p></main>
 <script>
