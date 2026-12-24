@@ -909,6 +909,35 @@ test('existing cron can produce real bounded company website receipts only under
  assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').first()).n,0,'tool observations are not model employee completions');
 });
 
+test('automatic worker HEAD maintenance checks only observed safe paths within STOP and bounded lease',async()=>{
+ const {scheduledWebsiteInspection,scheduledWebsiteLinkMaintenance}=await import('../integrations/hud-cloud/worker.mjs');
+ const env=environment(),hour=3600000,calls=[];
+ const send=async(url,opts)=>{
+  calls.push([url,opts.method]);assert.equal(opts.redirect,'manual');assert.equal(new Headers(opts.headers).has('Authorization'),false);
+  if(opts.method==='GET')return new Response('<html><head><title>Home</title></head><body><nav><a href="/about">About</a><a href="/services">Services</a><a href="/admin">Admin</a><a href="https://example.org/out">External</a></nav></body></html>',{headers:{'Content-Type':'text/html'}});
+  assert.equal(opts.method,'HEAD');return new Response(null,{status:url.endsWith('/about')?404:200});
+ };
+ assert.equal((await scheduledWebsiteLinkMaintenance(env,NOW,send)).state,'not_authorized');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await env.DB.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').bind('a'.repeat(40),NOW-1000,NOW+48*hour).run();
+ assert.equal((await scheduledWebsiteLinkMaintenance(env,NOW,send)).state,'no_recent_home_paths');
+ assert.equal((await scheduledWebsiteInspection(env,NOW,send)).state,'recorded');
+ const first=await scheduledWebsiteLinkMaintenance(env,NOW+1000,send);
+ assert.equal(first.state,'recorded');assert.equal(first.receipt.actor,'worker');assert.equal(first.receipt.result.path,'/about');assert.equal(first.receipt.result.http_status,404);
+ assert.equal((await scheduledWebsiteLinkMaintenance(env,NOW+2000,send)).state,'not_due');
+ const results=await Promise.all([scheduledWebsiteLinkMaintenance(env,NOW+3*hour+1000,send),scheduledWebsiteLinkMaintenance(env,NOW+3*hour+1000,send)]);
+ assert.equal(results.filter(r=>r.state==='recorded').length,1);
+ assert.deepEqual(calls,[['https://rovordigital.com/','GET'],['https://rovordigital.com/about','HEAD'],['https://rovordigital.com/services','HEAD']]);
+ assert.equal((await scheduledWebsiteLinkMaintenance(env,NOW+6*hour+1000,send)).state,'nothing_unchecked');
+ const reports=await(await handle(request('/api/hud/tools/reports'),env,NOW+6*hour+1000)).json();
+ assert.equal(reports.items.length,3);assert.equal(reports.unreadable,0);
+ const saved=await(await handle(request('/api/hud/tools/website-link'),env,NOW+6*hour+1000)).json();
+ assert.equal(saved.receipt.actor,'worker');assert.equal(saved.receipt.result.path,'/services');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await scheduledWebsiteLinkMaintenance(env,NOW+9*hour,send)).state,'not_authorized');
+ assert.equal(calls.length,3);assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').first()).n,0);
+});
+
 test('website maintenance readback follows the actual lease, STOP and plan expiry without running a tool',async()=>{
  const env=environment(),hour=3600000;
  const status=async(t)=> (await(await handle(request('/api/hud/tools/website'),env,t)).json()).maintenance;

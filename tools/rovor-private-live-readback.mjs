@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,validArtworkProvenance} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 import {hostedAdmissionEvidence} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
+import {websiteLinkEvidence,websitePageEvidence} from '../dashboard/command-center/native-v8-9/studio-web-links.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
 const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e9;
@@ -11,7 +12,7 @@ const at=(x,now)=>Number.isSafeInteger(x)&&x>0&&x<=now+5000;
 const nativeAreas=new Map([['Improve tool connection status legibility','app_status'],['Make fallback conversation text match focused chat size','chat_messages'],['Improve fallback chat connection status legibility','chat_status'],['Make provider allowance readings easier to read','provider_allowance'],['Make provider model metadata easier to read','provider_model_metadata'],['Improve readability of saved file metadata','file_metadata']]);
 const artStates=['artwork_disabled_or_account_unbound','artwork_entitlement_or_stop_hold','artwork_storage_or_preflight_unavailable','recipe_invalid','brand_reference_invalid','idle_or_safety_limited','artwork_claim_unconfirmed','artwork_generated','failed','uncertain','artwork_result_unconfirmed','review_image_unconfirmed','review_safety_limited','shortlisted','rejected','unconfirmed','review_result_unconfirmed','review_recovered','artwork_tick_unconfirmed'];
 const diagnostics=['accepted','missing_text','empty','review_too_long','label_line_count','duplicate_or_embedded_label','unexpected_label_or_line','score_missing_or_invalid','reason_missing','verdict_conflict','positive_use_missing','review_schema','score_or_verdict_invalid','reason_length_or_type','use_length_or_type','text_control_characters','response_digest_unconfirmed'];
-const paths=new Set(['/api/hud/release','/api/hud/workforce/status','/api/hud/omniroute/route-admission','/api/hud/workforce/github-patch','/api/hud/tools/artwork']);
+const paths=new Set(['/api/hud/release','/api/hud/workforce/status','/api/hud/omniroute/route-admission','/api/hud/workforce/github-patch','/api/hud/tools/artwork','/api/hud/tools/website-link']);
 const imagePath=/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/;
 export async function observePrivateHud({token,send=fetch,clock=Date.now}={}){
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('reader_missing');
@@ -23,7 +24,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now}={}){
   return JSON.parse(raw);
  };
  // Use exact current private evidence, never infer availability from counts.
- const [release,work,route,patch,art]=await Promise.all([...paths].map(path=>read(path,path.endsWith('/artwork')?100000:60000)));
+ const [release,work,route,patch,art,web]=await Promise.all([...paths].map(path=>read(path,path.endsWith('/artwork')?100000:60000)));
  const now=clock(),timeline=workforceTimeline(work,now),model=workforceEvidence(work,now),admission=hostedAdmissionEvidence(route,now);
  if(release?.source!=='private_hud_release'||!SHA.test(release.release_sha||'')||!timeline||!model||!admission||
     Math.abs(now-admission.observedAt)>120000||work.items.some(x=>Object.hasOwn(x,'prompt')||Object.hasOwn(x,'output')))throw Error('private_evidence_invalid');
@@ -34,6 +35,9 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now}={}){
     ![art.artwork_count,art.shortlisted_count,art.review_attempt_count,art.review_format_failures,art.review_recovered_count,art.reserved_neuron_estimate_today].every(num)||
     art.shortlisted_count>art.artwork_count||art.review_format_failures>art.review_attempt_count||art.review_recovered_count>art.review_format_failures||
     art.provider_usage_verified!==false)throw Error('art_evidence_invalid');
+ if(web?.source!=='rovor_website_link_receipts'||typeof web.in_progress!=='boolean')throw Error('website_evidence_invalid');
+ const link=web.receipt==null?null:websiteLinkEvidence(web,now)||websitePageEvidence(web,now);
+ if(web.receipt!=null&&!link)throw Error('website_evidence_invalid');
  const saved=art.items.filter(x=>x?.state==='saved');
  if(saved.some(x=>!validArtworkProvenance({...x,mime:x.image_mime,feedback_category:x.feedback_category??undefined})||!DIGEST.test(x.image_sha256||'')||!imagePath.test(x.href||'')||!x.href.endsWith('/'+x.image_sha256)||!num(x.size)||!x.size||x.size>512000))throw Error('art_saved_evidence_invalid');
  let sampleVerified=false;
@@ -53,6 +57,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now}={}){
   workforce:{observed_at:model.observedAt,enabled:model.enabled,contact_fresh:model.contact==='fresh',contact_at:model.contactAt,queued:model.queued,running_or_uncertain:model.running,pending_reviews:model.reviews,rolling_attempts:model.attempts?.used??null,rolling_attempt_limit:model.attempts?.limit??null,background_next_at:model.attempts?.backgroundNextAt??null,source_waiting:model.sourceWaiting,outputs_30d:admission.rows.reduce((total,r)=>total+r.outputCount,0),visible_receipts:timeline.hostedOutputs.count,visible_applied:timeline.hostedOutputs.applied},
   provider_admission:{observed_at:admission.observedAt,policy_providers:admission.rows.filter(r=>r.policy>0).length,selectable_provider_count:admission.catalogAt===null?null:admission.rows.filter(r=>r.state==='selectable').length,states:admission.rows.map(r=>({provider:r.provider,state:r.state,output_count_30d:r.outputCount}))},
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_public_release_prs:releases,native_readability_repairs:native,
+  website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
   artwork:{artwork_count:art.artwork_count,recent_saved:saved.length,recent_reviewed:saved.filter(x=>['shortlisted','rejected'].includes(x.review_state)).length,shortlisted:art.shortlisted_count,attempt_count:art.review_attempt_count,format_failures:art.review_format_failures,recovered_count:art.review_recovered_count,latest_recovered_at:at(art.latest_review_recovered_at,now)?art.latest_review_recovered_at:null,unresolved_content_diagnosis:diagnostics.includes(art.unresolved_content_review_diagnosis)?art.unresolved_content_review_diagnosis:null,reservation_estimate:art.reserved_neuron_estimate_today,original_sample_verified:sampleVerified,last_tick_state:artStates.includes(art.last_tick?.state)?art.last_tick.state:null,last_tick_at:at(art.last_tick?.observed_at,now)?art.last_tick.observed_at:null}};
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
