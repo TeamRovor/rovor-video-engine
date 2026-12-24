@@ -198,9 +198,6 @@
   function workspaceIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
       .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
-    // Role-specific commands open the genuine reviewed assignment list.
-    // The requested task wording remains local in the composer; the owner
-    // chooses an actual currently reviewed task rather than inventing one.
     const roleNames='(walter|gus|mike|jesse|gale|jane|saul|hank)';
     const roleCommand=[
       new RegExp('^assign (?:a (?:task|job) to |work to )?(?:employee )?'+roleNames+'(?:$| )'),
@@ -262,9 +259,6 @@
     // Broad/multiple requests are not silently converted to one unrelated CSS rule.
     return found.length===1&&Array.isArray(available)&&available.includes(found[0])?found[0]:null;
   }
-  // Only clear commands become employee work. Ordinary conversational
-  // questions, explanations, and negative requests stay regular chat.
-
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
     if(sourceFollowup(q)&&previous){const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];}
@@ -610,6 +604,15 @@
     };
     const scores=new Map(routes.map(id=>[id,score(id)]));
     const sorted=[...routes].sort((a,b)=>scores.get(b)-scores.get(a)||a.localeCompare(b));
+    // Verified speed breaks equal-fit automatic ties; unknowns keep their slots.
+    if(hosted&&!manual&&!named.length&&['speed','general'].includes(category)){
+      const latency=new Map(sorted.map(id=>[id,hostedLatency(id)]));
+      for(const score of new Set(scores.values())){
+        const slots=sorted.map((id,i)=>scores.get(id)===score&&latency.get(id)!==null?i:-1).filter(i=>i>=0);
+        const ranked=slots.map(i=>sorted[i]).sort((a,b)=>latency.get(a)-latency.get(b)||a.localeCompare(b));
+        slots.forEach((at,i)=>{sorted[at]=ranked[i];});
+      }
+    }
     const explicit=[];
     for(const provider of named.slice(0,!hosted&&allowTeam?2:1)){
       const route=sorted.find(id=>providerOf(id)===provider&&!explicit.includes(id));
@@ -675,6 +678,20 @@
       localStorage.setItem(STATS_KEY,JSON.stringify(Object.fromEntries(recent)));
     }catch{}
   }
+  // Small same-browser, verified short-reply samples only. No prompt,
+  // upstream key, background employee output or synthetic timing.
+  const SPEED_KEY='rovor_hosted_short_reply_latency_v1',speedStats=Object.create(null);
+  const sampleOK=(v,at)=>v&&hostedJobId(v.id)&&Number.isSafeInteger(v.ms)&&v.ms>=0&&v.ms<=120000&&Number.isSafeInteger(v.at)&&v.at<=at&&at-v.at<STATS_MAX_AGE;
+  try{const raw=JSON.parse(localStorage.getItem(SPEED_KEY)||'{}');for(const [id,rows] of Object.entries(raw).slice(0,60))if(exactRoute(id)&&Array.isArray(rows))speedStats[id]=rows.slice(-8).filter(v=>sampleOK(v,Date.now()));}catch{}
+  function hostedLatency(id){const values=(speedStats[id]||[]).filter(v=>sampleOK(v,Date.now())).map(v=>v.ms).sort((a,b)=>a-b);return values.length>=3?values[Math.floor(values.length/2)]:null;}
+  function recordHostedTiming(id,receipt,job){
+    if(!exactRoute(id)||!hostedJobId(job)||receipt?.provider+'/'+receipt?.actual_model!==id||receipt.cost_usd!==0||
+      !Number.isSafeInteger(receipt.tokens_input)||receipt.tokens_input<1||receipt.tokens_input>2000||!Number.isSafeInteger(receipt.tokens_output)||receipt.tokens_output<1||receipt.tokens_output>512)return;
+    const at=Date.now(),sample={id:job,ms:receipt.timing?.response_ms,at};
+    if(!sampleOK(sample,at))return;const old=(speedStats[id]||[]).filter(v=>sampleOK(v,at));if(old.some(v=>v.id===job))return;
+    speedStats[id]=[...old,sample].slice(-8);
+    try{localStorage.setItem(SPEED_KEY,JSON.stringify(Object.fromEntries(Object.entries(speedStats).slice(-60))));}catch{}
+  }
   function modelEvidenceHint(id){
     if(id===AUTO_ROUTE)return 'Task-aware name heuristics only · always check model eligibility';
     const name=id.toLowerCase(),hints=[];
@@ -683,10 +700,11 @@
     if(/flash|fast|lite|small|mini/.test(name))hints.push('quick-response');
     if(/vision|multimodal|[-/]vl\b/.test(name))hints.push('visual-model name; this chat sends text only');
     const evidence=localEvidence(id);
+    const latency=hostedLatency(id);
     const observed=evidence?'This device: '+evidence.ok+'/'+(evidence.ok+evidence.failed)+' confirmed replies over 7 days; end-to-end time includes queue'
       :'Not enough recent confirmed local receipts';
     return 'Name-only task clues: '+(hints.join(', ')||'none verified')+
-      ' · Weaknesses unknown until tested; free quota/reset and actual fallback unverified. '+observed+'.';
+      ' · Weaknesses unknown until tested; free quota/reset and actual fallback unverified. '+observed+'.'+(latency===null?'':' Recent verified short replies: '+(latency/1000).toFixed(1)+'s median response, excluding queue.');
   }
   const css=`
 #rvc-fab{position:fixed;right:18px;bottom:18px;z-index:2147483000;background:#06233d;color:#bde5ff;border:1px solid #2f7fb8;border-radius:999px;padding:11px 18px;font:600 13px system-ui;letter-spacing:.08em;cursor:pointer;box-shadow:0 4px 18px #0008}
@@ -1651,7 +1669,7 @@
       }finally{
         if(same()&&updated){
           const changed=item.content!==updated.content||item.outcome!==updated.outcome;Object.assign(item,updated);if(changed){save();redraw(true);}
-          if(updated.outcome==='complete'&&verifiedHash)void acknowledgeSavedReply(item,verifiedHash);
+          if(updated.outcome==='complete'&&verifiedHash){recordHostedTiming(item.model,item.hosted_receipt,item.receipt);void acknowledgeSavedReply(item,verifiedHash);}
           stateLabel.textContent=updated.outcome==='complete'?'Recovered verified reply · '+item.model+' · $0 inference':updated.outcome==='failed'?'Existing request ended · no verified reply':'Existing request still pending · no new inference submitted';
         }
         receiptChecks.delete(checkedId);if(button?.isConnected){button.disabled=false;button.textContent='Check response';}
@@ -2362,6 +2380,7 @@
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               if(reviewHost){hostedReceipt=await verifyHostedReply(result,target);hostedOutputHash=result.output_sha256;}
               recordReceipt(target,'complete',Date.now()-singleStarted);
+              if(reviewHost)recordHostedTiming(target,hostedReceipt,pendingJob.id);
               reply=result.output;break;
             }
             if(result.state==='failed'){
