@@ -386,6 +386,7 @@ test('website link evidence is exact observed company path, owner or automatic w
  const r={source:'rovor_public_website_tool',tool:'website.check_link',path:'/about',requested_url:'https://rovordigital.com/about',state:'redirect_observed',http_status:302,observed_at:now};
  const value={source:'rovor_website_link_receipts',in_progress:false,receipt:{actor:'owner',result:r}};
  assert.equal(websiteLinkEvidence(value,now,'/about').status,302);
+ assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:{...r,requested_url:'https://www.rovordigital.com/about'}}},now).status,302);
  assert.equal(websiteLinkEvidence(value,now,'/other'),null);
  assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:r}},now).actor,'worker');
  const stopped={...r,state:'stopped_before_fetch',http_status:null};

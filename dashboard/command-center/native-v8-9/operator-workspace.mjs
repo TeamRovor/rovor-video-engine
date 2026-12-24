@@ -141,7 +141,7 @@ export function searchDiscoveryEvidence(data,now=Date.now()){
   }else if(!errors.has(x.state))return null;
   rows.push(result);
  }
- return {receipt:{observedAt:v.observed_at,files:rows},inProgress:data.in_progress};
+ return {receipt:{observedAt:v.observed_at,files:rows,actor:r.actor==='worker'&&v.actor==='worker'?'worker':'owner'},inProgress:data.in_progress};
 }
 /** Availability is about the exact action, never a blanket claim that an
  * integration or an employee can execute. Missing evidence stays unknown.
@@ -2126,7 +2126,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const report=searchDiscoveryEvidence(value,now());discoveryPrompt=publicWebsitePrompt('search-discovery',value,now());askDiscovery.hidden=!discoveryPrompt||typeof stageChatContext!=='function';discoveryRows.replaceChildren();
   if(!report){discoveryState.textContent='Audit unavailable. No result is assumed.';return;}
   if(!report.receipt){discoveryState.textContent=report.inProgress?'Audit in progress.':'No audit saved. Run a check when needed.';return;}
-  discoveryState.textContent='Observed '+time(report.receipt.observedAt)+(value.reused?' · recent receipt reused':'')+(report.inProgress?' · newer audit in progress':'');
+  discoveryState.textContent='Observed '+time(report.receipt.observedAt)+(report.receipt.actor==='worker'?' · automatic worker audit':'')+(value.reused?' · recent receipt reused':'')+(report.inProgress?' · newer audit in progress':'');
   const descriptions={observed_robots:'Robots directives observed',observed_sitemap:'Sitemap structure observed',redirect_rejected:'Unexpected redirect rejected',http_error:'HTTP error',unexpected_content_type:'Unexpected content type',size_limit:'File exceeded the 64 KiB limit',unavailable:'Unable to read',invalid_text:'Invalid UTF-8',empty:'Empty file',unexpected_document:'Unexpected document',unrecognized_robots:'No recognizable robots directives',unrecognized_sitemap:'Unrecognized sitemap structure'};
   for(const f of report.receipt.files){
    const block=make(doc,'article','rw-discovery-file'),link=linked(doc,f.kind==='robots'?'robots.txt ↗':'sitemap.xml ↗',f.url);

@@ -6,7 +6,7 @@ export function websiteLinkEvidence(value,now=Date.now(),expectedPath=null){
  const receipt=value?.receipt,r=receipt?.result;
  if(value?.source!=='rovor_website_link_receipts'||typeof value.in_progress!=='boolean'||!['owner','worker'].includes(receipt?.actor)||
     r?.source!=='rovor_public_website_tool'||r.tool!=='website.check_link'||!safePath(r.path)||
-    r.requested_url!=='https://rovordigital.com'+r.path||(expectedPath!==null&&r.path!==expectedPath)||
+    !['https://rovordigital.com'+r.path,'https://www.rovordigital.com'+r.path].includes(r.requested_url)||(expectedPath!==null&&r.path!==expectedPath)||
     !Number.isSafeInteger(r.observed_at)||r.observed_at<1||r.observed_at>now+5000||
     !['reachable','redirect_observed','redirect_rejected','http_error','unavailable','stopped_before_fetch'].includes(r.state)||
     !(r.http_status===null||Number.isInteger(r.http_status)&&r.http_status>=100&&r.http_status<=599))return null;
@@ -19,7 +19,7 @@ export function websitePageEvidence(value,now=Date.now(),expectedPath=null){
  const receipt=value?.receipt,r=receipt?.result;
  if(value?.source!=='rovor_website_link_receipts'||typeof value.in_progress!=='boolean'||receipt?.actor!=='owner'||
     r?.source!=='rovor_public_website_tool'||r.tool!=='website.inspect_page'||!safePath(r.path)||
-    r.requested_url!=='https://rovordigital.com'+r.path||r.final_url!==r.requested_url||(expectedPath!==null&&r.path!==expectedPath)||
+    !['https://rovordigital.com'+r.path,'https://www.rovordigital.com'+r.path].includes(r.requested_url)||r.final_url!==r.requested_url||(expectedPath!==null&&r.path!==expectedPath)||
     !Number.isSafeInteger(r.observed_at)||r.observed_at<1||r.observed_at>now+5000||
     !['inspected','inspected_prefix','redirect_observed','redirect_rejected','http_error','not_html','unavailable'].includes(r.state)||
     !(r.http_status===null||Number.isInteger(r.http_status)&&r.http_status>=100&&r.http_status<=599))return null;
