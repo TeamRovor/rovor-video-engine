@@ -2,14 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script>
-if(location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&new URL(location.href).searchParams.get('layout')!=='classic'){
- document.documentElement.classList.add('private-workspace');
- for(const href of ['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs']){
-  const link=document.createElement('link');link.rel='modulepreload';link.href=href;document.head.append(link);
- }
-}
-</script>
+
 <style>
 html.private-workspace{background:#18181b}
 .private-workspace #hud,.private-workspace #rvc-fab,.private-workspace body:not(.rw-active)>:not(#workspace-start):not(#rovor-workspace-host):not(script):not(style){display:none!important}
@@ -2029,7 +2022,7 @@ body{background:radial-gradient(ellipse at 50% 22%,#0d2837 0,#061019 28%,#03070c
 </head>
 <body>
 <div id="workspace-start" role="status">ROVOR Digital<a hidden id="workspace-reload" href="">Reload workspace</a></div>
-<script>if(document.documentElement.classList.contains('private-workspace'))setTimeout(()=>{if(!document.body.classList.contains('rw-active'))document.getElementById('workspace-reload').hidden=false;},9000);</script>
+
 <div class="hud" id="hud">
 <svg class="hud-chrome" viewBox="0 0 1536 1024" preserveAspectRatio="none" aria-hidden="true" focusable="false">
  <g class="trim-soft">
