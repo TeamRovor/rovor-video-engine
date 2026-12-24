@@ -1,3 +1,4 @@
+import {chooseHostedTaskRoute} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -624,4 +625,16 @@ test('full background budget still dispatches real pinned source work using boun
  g.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Real repair','Public code',?,'v2',?,'queued','not_recorded')").run(candidate,'full-source','a'.repeat(40),NOW);
  g.sqlite.prepare('INSERT INTO hud_github_patch_task_sources(job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at) VALUES(?,?,?,?,?,?,?,?,?)').run(candidate,'dashboard/command-center/native-v8-9/hud-chat.js','a'.repeat(40),'b'.repeat(40),'c'.repeat(64),'public excerpt',1,1,NOW);
  assert.equal((await(await g.request(path+'claim',{proofs:[proof()]})).json()).job,null);
+});
+
+test('workforce chooses fit among exact available free routes and prefers an independent review provider',()=>{
+ const groq={route:'groq/openai/gpt-oss-20b',provider:'groq'},cf={route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',provider:'cloudflare-ai'},gemini={route:'gemini/gemini-3.5-flash-lite',provider:'gemini'},openrouter={route:'openrouter/google/gemma-4-31b-it:free',provider:'openrouter'};
+ const mike={id:'gc-patch-src-fixture',employee:'Mike',kind:'code_review'};
+ assert.equal(chooseHostedTaskRoute(mike,[openrouter,gemini,groq,cf]),groq);
+ assert.equal(chooseHostedTaskRoute(mike,[cf,groq,gemini,openrouter]),cf,'equally capable preserve rotation');
+ const walter={id:'wr-gc-patch-src-fixture',employee:'Walter',kind:'code_review'};
+ assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq'),cf);
+ assert.equal(chooseHostedTaskRoute(walter,[groq], 'groq'),groq,'only admitted route may still independently review');
+ assert.equal(chooseHostedTaskRoute({employee:'Saul',kind:'plan'},[groq,openrouter]),openrouter);
+ assert.equal(chooseHostedTaskRoute(mike,[]),null);
 });
