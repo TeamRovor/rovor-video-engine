@@ -612,8 +612,10 @@ async function main(){
 
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
     assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'omniroute');
-    assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'__rovor_smart_route__');
-    assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),false);
+    if(width===320)assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'__rovor_smart_route__','first conversation defaults to Smart');
+    await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&!document.querySelector("#rvc form button[type=submit]").disabled'),'new conversation defaults to Smart regardless of last manual model');
+    assert.equal(submits,0,'opening a new conversation does not invoke inference');
     assert(await evaluate('return !document.querySelector("#rvc .rvc-state").textContent.includes("Mac")'));
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
     assert(await evaluate('return !document.querySelector("#rvc .rvc-model-sheet").hidden'));
