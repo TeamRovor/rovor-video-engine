@@ -435,6 +435,13 @@ CREATE TABLE IF NOT EXISTS hud_hosted_rate_limit_evidence(
 
 -- Private first-route activation, independent of STOP and job authorization.
 -- Private proof of a no-billing Gemini project and exact hosted key marker.
+-- Last real automatic Gemini binding outcome, without keys, model payload,
+-- project identity, account, connection or other private identifiers.
+CREATE TABLE IF NOT EXISTS hud_hosted_gemini_setup_status (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ state TEXT NOT NULL CHECK(state IN ('connection_identity_mismatch','metadata_token_unavailable','free_status_token_unavailable','key_lookup_unavailable','key_lookup_mismatch','free_status_unavailable','project_identity_unavailable','project_identity_mismatch','project_not_unbilled','catalog_unavailable','model_not_listed','proof_unconfirmed','verified')),
+ checked_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_gemini_binding (
  id INTEGER PRIMARY KEY CHECK(id=1),
  connection_id TEXT NOT NULL,
