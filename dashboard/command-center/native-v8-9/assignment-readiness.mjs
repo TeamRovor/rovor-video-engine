@@ -90,7 +90,7 @@ export function mountAssignmentPreview({doc,win,make,button,group,read,digest,op
  clear();return {root,load,clear};
 }
 
-export function buildAssignmentDialog({doc,make,button,linked,root,closeAssignment,submitAssignment,addReviewedTask,submitAssignmentBatch,loadAssignments,ownerLink,mountChat,navigate,openAsk,customize,loginUnavailable}){
+export function buildAssignmentDialog({doc,make,button,linked,root,closeAssignment,submitAssignment,addReviewedTask,submitAssignmentBatch,loadAssignments,mountChat,navigate,openAsk,customize}){
  const assignDialog=make(doc,'dialog','rw-assign-dialog');assignDialog.setAttribute('aria-label','Assign a task');
  const assignHead=make(doc,'div','rw-assign-head'),assignTitle=make(doc,'h2','','Assign a task'),assignClose=button(doc,'Close',()=>closeAssignment(),'rw-button');
  assignHead.append(assignTitle,assignClose);
@@ -113,16 +113,13 @@ export function buildAssignmentDialog({doc,make,button,linked,root,closeAssignme
  assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit,assignAddBatch);
  const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
  const assignRecovery=make(doc,'div','rw-actions');assignRecovery.hidden=true;
- const assignLogin=ownerLink('work');
- assignRecovery.append(assignLogin,
+ assignRecovery.append(
   button(doc,'Ask a model',()=>{closeAssignment();if(mountChat)navigate('ai');else openAsk();}),
   button(doc,'Choose model',()=>{closeAssignment();navigate('network');}),
   button(doc,'Customize HUD',()=>{closeAssignment();customize.click();}));
  function recoverOwnerAccess(){
   assignIntro.hidden=true;assignRecovery.hidden=false;
-  assignLogin.hidden=loginUnavailable();
-  assignStatus.textContent=assignLogin.hidden?'Restricted assignment authorization is unavailable. Chat and provider controls are still available.':
-   'Queueing employee tasks needs separate authorization. Chat and provider controls work with your existing HUD sign-in.';
+  assignStatus.textContent='The HUD session could not be verified. Refresh your existing signed-in HUD and reload tasks.';
   assignReload.textContent='Check access again';
  }
  assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignRecovery,assignList,assignDetail,assignBatch,assignReload,assignReview);root.append(assignDialog);
