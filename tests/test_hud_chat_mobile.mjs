@@ -268,6 +268,19 @@ test('native Smart is strictly one exact hosted route, does not mistake provider
  assert.equal(plan('Fix the code',routes,routes[2],{hosted:true}).routes[0],routes[2]);
  assert.match(plan('Fix the code',[],auto,{hosted:true}).error,/hosted model/);
 });
+test('native Smart respects a qualified model rather than merely its provider',()=>{
+ const plan=taskPlanner(),auto='__rovor_smart_route__';
+ const routes=['groq/openai/gpt-oss-20b','groq/openai/gpt-oss-120b','cloudflare-ai/@cf/zai-org/glm-4.7-flash'];
+ const opts={hosted:true,allowTeam:true};
+ assert.equal(plan('Use groq/openai/gpt-oss-20b to investigate the architecture',routes,auto,opts).routes.join(','),routes[0]);
+ assert.equal(plan('Ask `CLOUDFLARE-AI/@cf/zai-org/glm-4.7-flash` to summarize this',routes,auto,opts).routes.join(','),routes[2]);
+ assert.equal(plan('Use groq/openai/gpt-oss-80b to write code',routes,auto,opts).routes.join(','),'');
+ assert.equal(plan('Use groq/openai/gpt-oss-20b and use groq/openai/gpt-oss-120b',routes,auto,opts).routes.join(','),'');
+ assert.equal(plan('Use groq/openai/gpt-oss-20b and groq/openai/gpt-oss-120b',routes,auto,opts).routes.join(','),'');
+ assert.equal(plan('Use groq/openai/gpt-oss-20b and Cloudflare',routes,auto,opts).routes.join(','),'');
+ assert.equal(plan('Compare groq/openai/gpt-oss-20b and Cloudflare models',routes,auto,opts).routes.length,1);
+ assert.equal(plan('Use groq/openai/gpt-oss-20b',routes,routes[1],opts).routes.join(','),routes[1]);
+});
 test('Smart adapts to the actual task and short follow-ups without invoking another model',()=>{
  const plan=taskPlanner(),auto='__rovor_smart_route__',routes=['groq/openai/gpt-oss-20b','cloudflare-ai/@cf/zai-org/glm-4.7-flash','openrouter/google/gemma-4-31b-it:free','openrouter/qwen-coder:free'];
  const choose=(prompt,previousPrompt='')=>plan(prompt,routes,auto,{hosted:true,previousPrompt});

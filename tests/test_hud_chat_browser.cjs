@@ -654,6 +654,12 @@ async function main(){
     assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("openrouter/example:free")'));
     assert.equal(await evaluate('return document.querySelector("#rvc-model").selectedOptions[0].textContent'),'Smart · example','actual Smart choice visible in single model selector');
     assert.equal(submits,0,'explicit Smart route selection only chooses a model, never sends inference');
+    await evaluate('const input=document.querySelector("#rvc textarea");input.value="Use mistral/owner-approved-test-route to investigate this code";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert.equal(await evaluate('return document.querySelector("#rvc-model").selectedOptions[0].textContent'),'Smart · owner-approved-test-route','qualified model wins over generic task fit');
+    await evaluate('const input=document.querySelector("#rvc textarea");input.value="Use mistral/unknown-exact-model to summarize this";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
+    assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&document.querySelector("#rvc .rvc-routing-note").textContent.includes("requested exact model")'),'unavailable exact model does not silently switch');
+    assert.equal(submits,0,'typed qualified route never sends implicitly');
+
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
     await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("openrouter/example:free"));route.click();return true');
     assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'openrouter/example:free');

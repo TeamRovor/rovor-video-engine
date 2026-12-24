@@ -257,6 +257,23 @@
     if((hosted&&/\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text))||
        !hosted&&(named.length>2||/\b(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text)))
       return {routes:[],reason:'Request exceeds per-message safeguard',error:hosted?'Smart sends to one selected hosted model. Choose a single provider. Nothing was sent.':'At most two distinct model routes per request. Please split this into smaller requests.'};
+    // Qualified model names in a direct instruction are stronger than a
+    // provider preference or task-fit ranking. A catalog miss must never
+    // quietly send the conversation to a different model on that provider.
+    if(hosted){
+      const exactRequests=[...text.matchAll(/\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf)\/[a-z0-9._:/+@-]{1,180})/g)]
+        .map(match=>match[1]);
+      if(exactRequests.length){
+        for(const match of text.matchAll(/\b(?:and|plus)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf)\/[a-z0-9._:/+@-]{1,180})/g))exactRequests.push(match[1]);
+      }
+      const requested=[...new Set(exactRequests)];
+      if(requested.length>1||requested.length&&named.length>1)return {routes:[],reason:'Multiple models requested',error:'Smart sends to one hosted model. Choose a single model; nothing was sent.'};
+      if(requested.length===1){
+        const match=routes.filter(id=>id.toLowerCase()===requested[0]||id.toLowerCase()===requested[0].replace(/[.]$/,''));
+        if(match.length!==1)return {routes:[],reason:'Exact requested model unavailable',error:'The requested exact model is not currently selectable. Nothing was sent; choose an available model.'};
+        return {routes:match,reason:'Explicit exact model · requested in your message',mode:'smart'};
+      }
+    }
     const providerOf=id=>{
       const prefix=id.split('/')[0].toLowerCase();
       if(['gemini','google'].includes(prefix))return 'gemini';
