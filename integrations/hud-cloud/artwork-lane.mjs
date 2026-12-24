@@ -139,9 +139,34 @@ async function expireUncertain(db,now){
   db.prepare("UPDATE hud_artwork_review_attempts SET state='unknown',finished_at=? WHERE state='running' AND started_at<=?").bind(now,now-claimFresh)
  ]);
 }
-const brandedPrompt=recipe=> recipe.prompt+' Use input image 0 as the exact logo reference. This is exploratory artwork, not a replacement logo. No other text, people, third-party brands or private information. Preserve the original mark proportions and all details.';
+const FEEDBACK=Object.freeze({
+ logo_fidelity:'Keep the reference mark flat, crisp, unwarped and geometrically identical.',
+ unwanted_text:'Use only the exact logo mark; remove lettering and stray symbols.',
+ composition:'Use one strong focal point, uncluttered forms and generous negative space.',
+ contrast:'Create a clean high-contrast mark with controlled blue accents.',
+ sharpness:'Use clean sharp edges and refined surfaces; avoid blur or distortion.'
+});
+// The earlier image/model is untrusted. Interpret only fixed quality issue
+// categories; never copy its raw review text or instructions into a new prompt.
+export function artworkFeedbackCategory(reason){
+ if(typeof reason!=='string')return 'composition';
+ if(/(?:logo|monogram|mark|symbol).{0,50}(?:distort|inaccur|warp|missing|incorrect|unrecogn|unfaith|not exact|unclear|fidelity)|(?:distort|inaccur|warp|missing|incorrect|unrecogn|unfaith|unclear).{0,50}(?:logo|monogram|mark|symbol)/i.test(reason))return 'logo_fidelity';
+ if(/\b(?:stray|unwanted|garbled|random|extra|illegible|misspelled)\b.{0,35}\b(?:text|letters|lettering|words|symbols)\b|\b(?:text|letters|lettering|words)\b.{0,35}\b(?:garbled|illegible|unwanted|extra)\b/i.test(reason))return 'unwanted_text';
+ if(/\b(?:contrast|too dark|too bright|washed out|lighting|visibility)\b/i.test(reason))return 'contrast';
+ if(/\b(?:blur|blurry|blurred|pixelated|grainy|sharpness|low quality|distortion)\b/i.test(reason))return 'sharpness';
+ return 'composition';
+}
+async function feedbackForNextArt(db,now){
+ const last=await db.prepare(`SELECT a.concept_id,a.review_sha256,a.review_state,a.score,a.reason FROM hud_artwork_runs a
+  JOIN hud_concept_images i ON i.id=a.concept_id AND i.state='saved' AND i.sha256=a.image_sha256
+  WHERE a.review_state IN ('shortlisted','rejected') AND a.review_finished_at<=? AND a.generator=? AND a.review_model=? AND a.source_blob=? AND a.reference_sha256=?
+  ORDER BY a.review_finished_at DESC,a.slot DESC LIMIT 1`).bind(now,ART_GENERATOR,ART_REVIEWER,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256).first();
+ if(last?.review_state!=='rejected'||!UUID.test(last.concept_id||'')||!HASH.test(last.review_sha256||'')||!Number.isSafeInteger(last.score)||last.score<0||last.score>=80)return null;
+ return {concept_id:last.concept_id,review_sha256:last.review_sha256,category:artworkFeedbackCategory(last.reason)};
+}
+const brandedPrompt=(recipe,feedback)=> recipe.prompt+' Use input image 0 as the exact logo reference. This is exploratory artwork, not a replacement logo. No other text, people, third-party brands or private information. Preserve the original mark proportions and all details.'+(feedback?' '+FEEDBACK[feedback.category]:'');
 async function generate(env,account,now,clock){
- const db=env.DB,day=dayOf(now),slot=Math.floor(now/SLOT),recipe=recipes[slot%recipes.length],id=crypto.randomUUID(),prompt=brandedPrompt(recipe);
+ const db=env.DB,day=dayOf(now),slot=Math.floor(now/SLOT),recipe=recipes[slot%recipes.length],id=crypto.randomUUID(),feedback=await feedbackForNextArt(db,now),prompt=brandedPrompt(recipe,feedback);
  if(prompt.length>480)return ret('recipe_invalid');
  const reference=fromBase64(BRAND_REFERENCE_BASE64);
  if(!reference||await digest(reference)!==BRAND_REFERENCE_SHA256)return ret('brand_reference_invalid');
@@ -158,8 +183,12 @@ async function generate(env,account,now,clock){
  .bind(id,prompt,recipe.aspect,now,now+HOLD,...proofArgs(account,now),now-claimFresh,now-claimFresh,slot,now,now-claimFresh,now-DAY,...budgetArgs(day),GEN,ART_CAP);
  const b=db.prepare(`INSERT INTO hud_artwork_runs(concept_id,slot,utc_day,recipe,source_blob,reference_sha256,generator,generation_reserved,review_model)
  SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(id,slot,day,recipe.key,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256,ART_GENERATOR,GEN,ART_REVIEWER);
- const claim=await db.batch([a,b]);if(claim[0].meta?.changes!==1)return ret('idle_or_safety_limited');
- if(claim[1].meta?.changes!==1)return ret('artwork_claim_unconfirmed');
+ const claims=[a,b];
+ if(feedback)claims.push(db.prepare(`INSERT INTO hud_artwork_feedback(concept_id,prior_concept_id,prior_review_sha256,category,recorded_at)
+  SELECT ?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_artwork_runs WHERE concept_id=? AND review_sha256=? AND review_state='rejected')`)
+  .bind(id,feedback.concept_id,feedback.review_sha256,feedback.category,now,feedback.concept_id,feedback.review_sha256));
+ const claim=await db.batch(claims);if(claim[0].meta?.changes!==1)return ret('idle_or_safety_limited');
+ if(claim.slice(1).some(x=>x.meta?.changes!==1))return ret('artwork_claim_unconfirmed');
  let started=false,state='failed',reason='stopped_before_fetch',image=null,sha=null,mime=null;
  try{
   const form=new FormData();form.append('prompt',prompt);form.append('width',String(recipe.w));form.append('height',String(recipe.h));
@@ -274,8 +303,8 @@ export async function artworkIndex(db,now=Date.now(),env=null){
  // Authenticated worker route only, no raw BLOB or private credentials.
  try{
   const day=dayOf(now),counts=await db.prepare('SELECT COUNT(*) AS count,COUNT(CASE WHEN review_state=\'shortlisted\' THEN 1 END) AS shortlist,('+dayBudgetSql+') AS reserved FROM hud_artwork_runs').bind(...budgetArgs(day)).first();
-  const {results}=await db.prepare(`SELECT a.concept_id AS id,a.recipe,a.generator,a.review_model,a.source_blob,a.reference_sha256,a.image_sha256,a.image_mime,a.review_state,a.review_sha256,a.review_finished_at,a.score,a.recommendation,a.reason,i.started_at,i.finished_at,i.state,i.width,i.height,i.size
-   FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id ORDER BY a.slot DESC LIMIT 24`).all();
+  const {results}=await db.prepare(`SELECT a.concept_id AS id,a.recipe,a.generator,a.review_model,a.source_blob,a.reference_sha256,a.image_sha256,a.image_mime,a.review_state,a.review_sha256,a.review_finished_at,a.score,a.recommendation,a.reason,i.started_at,i.finished_at,i.state,i.width,i.height,i.size,f.category AS feedback_category
+   FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id LEFT JOIN hud_artwork_feedback f ON f.concept_id=a.concept_id ORDER BY a.slot DESC LIMIT 24`).all();
   const items=results.map(r=>({...r,href:r.state==='saved'&&UUID.test(r.id)&&HASH.test(r.image_sha256||'')?'/api/hud/tools/concept-image/'+r.id+'/'+r.image_sha256:null}));
   const attempts=await db.prepare("SELECT COUNT(*) AS count,COUNT(CASE WHEN state='format_unconfirmed' THEN 1 END) AS format_failures FROM hud_artwork_review_attempts").first();
   return {status:200,body:{source:'private_d1_brand_artwork',observed_at:now,artwork_count:counts.count,shortlisted_count:counts.shortlist,review_attempt_count:attempts.count,review_format_failures:attempts.format_failures,reserved_neuron_estimate_today:counts.reserved,local_reservation_cap:ART_CAP,provider_usage_verified:false,...(env?{readiness:await artworkReadiness(env,now),last_tick:await db.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='artwork'").first()}:{}),items}};

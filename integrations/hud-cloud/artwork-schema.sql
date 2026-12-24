@@ -41,3 +41,14 @@ CREATE TABLE IF NOT EXISTS hud_artwork_review_attempts (
 );
 CREATE INDEX IF NOT EXISTS hud_artwork_review_attempt_day ON hud_artwork_review_attempts(started_at);
 
+-- A rejected reviewed concept may guide the next generation via a fixed
+-- remediation category. Never feed free-form model/image instructions back.
+CREATE TABLE IF NOT EXISTS hud_artwork_feedback (
+ concept_id TEXT PRIMARY KEY REFERENCES hud_artwork_runs(concept_id),
+ prior_concept_id TEXT NOT NULL REFERENCES hud_artwork_runs(concept_id),
+ prior_review_sha256 TEXT NOT NULL CHECK(length(prior_review_sha256)=64),
+ category TEXT NOT NULL CHECK(category IN ('logo_fidelity','unwanted_text','composition','contrast','sharpness')),
+ recorded_at INTEGER NOT NULL
+);
+
+
