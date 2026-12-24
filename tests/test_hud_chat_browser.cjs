@@ -1508,7 +1508,10 @@ async function main(){
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'native hosted catalog ready');
   await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new native conversation catalog');
-  await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value="Native explicit test prompt";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value="x".repeat(20001);box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&!document.querySelector("#rvc .rvc-prompt-notice").hidden&&document.querySelector("#rvc .rvc-prompt-notice").textContent.includes("20,000")'),'oversize draft stays intact and has a visible reason');
+  const nativeLongPrompt='Native explicit test prompt '+ 'x'.repeat(6200)+' EXACT TAIL';
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(nativeLongPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   assert.equal(submits,3,'opening, selecting and typing native chat must not submit');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'native Send enabled');
   const hotReadyRequests=readinessRequests;
@@ -1530,7 +1533,7 @@ async function main(){
   assert.equal(submits,4,'recovery must not submit a second model request');
   assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
-  assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:'Native explicit test prompt'}],context:false,confirm_send:'selected_hosted_provider_v1'});
+  assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'});
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');
   await evaluate('document.querySelector("#rvc .rvc-save-text").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-owner-create").hidden'),'model response staged in private Files');
