@@ -271,21 +271,29 @@ export async function recoverArtworkReview(env,now){
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider='cloudflare-ai')
   AND EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND activated_at>0 AND account_sha256=?)`).bind(now,now,account).first();
  if(!ready)return null;
- const rows=(await db.prepare(`SELECT a.concept_id,a.image_sha256,a.image_mime,a.review_model,a.review_finished_at,
-  i.content,i.size,i.width,i.height,i.sha256,r.attempt_no,r.response_sha256,r.response_text,r.finished_at
+ // The later alternate may definitively return no answer at all. That
+ // does not invalidate an earlier exact completed response. Fall back only
+ // across missing-text format failures, never a later content-bearing,
+ // unknown, approved, rejected or still-running review.
+ const rows=(await db.prepare(`SELECT a.concept_id,a.image_sha256,a.image_mime,e.review_model,a.review_finished_at AS latest_finished_at,
+  i.content,i.size,i.width,i.height,i.sha256,r.attempt_no,r.response_sha256,r.response_text,r.started_at,r.finished_at
   FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id
-  JOIN hud_artwork_review_attempts r ON r.concept_id=a.concept_id AND r.finished_at=a.review_finished_at
-  JOIN hud_artwork_review_engines e ON e.concept_id=r.concept_id AND e.attempt_no=r.attempt_no AND e.review_model=a.review_model
+  JOIN hud_artwork_review_attempts latest ON latest.concept_id=a.concept_id AND latest.finished_at=a.review_finished_at AND latest.state='format_unconfirmed'
+  JOIN hud_artwork_review_engines le ON le.concept_id=latest.concept_id AND le.attempt_no=latest.attempt_no AND le.review_model=a.review_model
+  JOIN hud_artwork_review_attempts r ON r.concept_id=a.concept_id AND r.response_text IS NOT NULL
+  JOIN hud_artwork_review_engines e ON e.concept_id=r.concept_id AND e.attempt_no=r.attempt_no
   WHERE a.review_state='unconfirmed' AND a.reason='review_format_unconfirmed' AND i.state='saved'
   AND a.generator=? AND a.source_blob=? AND a.reference_sha256=? AND r.state='format_unconfirmed'
-  AND r.attempt_no=(SELECT MAX(t.attempt_no) FROM hud_artwork_review_attempts t WHERE t.concept_id=a.concept_id)
+  AND latest.attempt_no=(SELECT MAX(t.attempt_no) FROM hud_artwork_review_attempts t WHERE t.concept_id=a.concept_id)
+  AND NOT EXISTS(SELECT 1 FROM hud_artwork_review_attempts t WHERE t.concept_id=r.concept_id AND t.attempt_no>r.attempt_no
+    AND (t.state<>'format_unconfirmed' OR t.response_text IS NOT NULL OR t.response_sha256 IS NOT NULL))
   AND NOT EXISTS(SELECT 1 FROM hud_artwork_review_recoveries v WHERE v.concept_id=a.concept_id)
   ORDER BY r.finished_at DESC LIMIT 4`).bind(ART_GENERATOR,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256).all()).results||[];
  for(const row of rows){
   const parsed=parseArtworkReview(row.response_text);
   if(!parsed||!UUID.test(row.concept_id||'')||!HASH.test(row.response_sha256||'')||
      await digest(utf8(row.response_text))!==row.response_sha256||![ART_REVIEWER,ART_REVIEWER_ALT].includes(row.review_model)||
-     !Number.isSafeInteger(row.finished_at)||row.finished_at>now||!HASH.test(row.image_sha256||''))continue;
+     !Number.isSafeInteger(row.started_at)||!Number.isSafeInteger(row.finished_at)||row.started_at>row.finished_at||row.finished_at>now||!HASH.test(row.image_sha256||''))continue;
   const bytes=row.content&&new Uint8Array(row.content),header=bytes&&artworkImageHeader(bytes);
   if(!header||row.sha256!==row.image_sha256||await digest(bytes)!==row.image_sha256||header.mime!==row.image_mime||
     header.width!==row.width||header.height!==row.height||row.size!==bytes.length)continue;
@@ -294,14 +302,19 @@ export async function recoverArtworkReview(env,now){
    db.prepare(`INSERT OR IGNORE INTO hud_artwork_review_recoveries(concept_id,attempt_no,response_sha256,image_sha256,review_sha256,recovered_at)
     SELECT a.concept_id,r.attempt_no,r.response_sha256,a.image_sha256,?,? FROM hud_artwork_runs a
     JOIN hud_artwork_review_attempts r ON r.concept_id=a.concept_id AND r.attempt_no=? AND r.state='format_unconfirmed'
-    WHERE a.concept_id=? AND a.review_state='unconfirmed' AND a.reason='review_format_unconfirmed' AND a.review_finished_at=r.finished_at
-    AND r.response_sha256=? AND a.image_sha256=? AND r.attempt_no=(SELECT MAX(t.attempt_no) FROM hud_artwork_review_attempts t WHERE t.concept_id=a.concept_id)
+    JOIN hud_artwork_review_engines e ON e.concept_id=r.concept_id AND e.attempt_no=r.attempt_no AND e.review_model=?
+    JOIN hud_artwork_review_attempts latest ON latest.concept_id=a.concept_id AND latest.finished_at=a.review_finished_at AND latest.state='format_unconfirmed'
+    JOIN hud_artwork_review_engines le ON le.concept_id=latest.concept_id AND le.attempt_no=latest.attempt_no AND le.review_model=a.review_model
+    WHERE a.concept_id=? AND a.review_state='unconfirmed' AND a.reason='review_format_unconfirmed' AND a.review_finished_at=?
+    AND r.response_sha256=? AND a.image_sha256=? AND latest.attempt_no=(SELECT MAX(t.attempt_no) FROM hud_artwork_review_attempts t WHERE t.concept_id=a.concept_id)
+    AND NOT EXISTS(SELECT 1 FROM hud_artwork_review_attempts t WHERE t.concept_id=r.concept_id AND t.attempt_no>r.attempt_no
+      AND (t.state<>'format_unconfirmed' OR t.response_text IS NOT NULL OR t.response_sha256 IS NOT NULL))
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
-    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider='cloudflare-ai')`).bind(reviewSha,now,row.attempt_no,row.concept_id,row.response_sha256,row.image_sha256,now),
-   db.prepare(`UPDATE hud_artwork_runs SET review_state=?,review_sha256=?,score=?,recommendation=?,reason=?
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider='cloudflare-ai')`).bind(reviewSha,now,row.attempt_no,row.review_model,row.concept_id,row.latest_finished_at,row.response_sha256,row.image_sha256,now),
+   db.prepare(`UPDATE hud_artwork_runs SET review_state=?,review_sha256=?,score=?,recommendation=?,reason=?,review_model=?,review_started_at=?,review_finished_at=?
     WHERE concept_id=? AND review_state='unconfirmed' AND reason='review_format_unconfirmed' AND image_sha256=? AND changes()=1`)
-    .bind(state,reviewSha,parsed.score,parsed.recommended_use,parsed.reason,row.concept_id,row.image_sha256)
+    .bind(state,reviewSha,parsed.score,parsed.recommended_use,parsed.reason,row.review_model,row.started_at,row.finished_at,row.concept_id,row.image_sha256)
   ]);
   if(saved.every(x=>x.meta?.changes===1))return ret('review_recovered',{concept_id:row.concept_id,review_sha256:reviewSha,provider_call_started:false});
  }
