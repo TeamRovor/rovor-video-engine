@@ -166,18 +166,30 @@ export function createModelRegistry({catalogs = [], admissions = [], reviews = [
     else evidence.set(key, item);
   }
 
-  const feedback = new Map(), receiptIds = new Set();
+  // The same immutable receipt may be delivered more than once. Identical
+  // repeats count once; contradictory records must never bias model ranking
+  // based on their arrival order.
+  const feedback = new Map(), receiptRecords = new Map(), conflictingReceipts = new Set();
   for (const review of reviews) {
     if (!review || !PROVIDER_SET.has(review.provider) || !safeID(review.model_id) ||
         !TASK_SET.has(review.task_family) || !['accepted', 'rejected'].includes(review.outcome) ||
-        !RECEIPT_ID.test(review.receipt_ref ?? '') ||
-        !fresh(review.finished_at_ms, now_ms, REGISTRY_LIMITS.reviewAgeMs) ||
-        receiptIds.has(review.receipt_ref)) continue;
-    receiptIds.add(review.receipt_ref);
+        typeof review.receipt_ref !== 'string' || !RECEIPT_ID.test(review.receipt_ref) ||
+        !fresh(review.finished_at_ms, now_ms, REGISTRY_LIMITS.reviewAgeMs)) continue;
     const k = scoreKey(review.provider, review.model_id, review.task_family);
-    const old = feedback.get(k) || {accepted: 0, rejected: 0};
-    old[review.outcome]++;
-    feedback.set(k, old);
+    const prior = receiptRecords.get(review.receipt_ref);
+    if (prior) {
+      if (prior.key !== k || prior.outcome !== review.outcome ||
+          prior.finished_at_ms !== review.finished_at_ms) conflictingReceipts.add(review.receipt_ref);
+    } else {
+      receiptRecords.set(review.receipt_ref, {key: k, outcome: review.outcome,
+        finished_at_ms: review.finished_at_ms});
+    }
+  }
+  for (const [receiptRef, record] of receiptRecords) {
+    if (conflictingReceipts.has(receiptRef)) continue;
+    const counts = feedback.get(record.key) || {accepted: 0, rejected: 0};
+    counts[record.outcome]++;
+    feedback.set(record.key, counts);
   }
 
   const providers = PROVIDER_IDS.map(provider => {

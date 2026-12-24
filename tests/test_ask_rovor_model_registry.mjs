@@ -273,3 +273,32 @@ test('provider-specific model identities must match the actual pinned executor c
     assert.equal(entry(r,m.provider,m.id).selectable,true);
   }
 });
+
+test('conflicting owner-review receipt identities are excluded regardless of arrival order', () => {
+  const base = Array.from({length:4}, (_,i) => reviewed(GROQ,'classification','accepted',i));
+  const disputed = reviewed(GROQ,'classification','accepted',5);
+  const alternatives = [
+    {...disputed, outcome:'rejected'},
+    {...disputed, provider:GEMINI.provider, model_id:GEMINI.id},
+    {...disputed, task_family:'code'},
+    {...disputed, finished_at_ms:disputed.finished_at_ms-1},
+  ];
+  for (const conflict of alternatives) {
+    const build = reviews => snapshot([catalog(GROQ),catalog(GEMINI)],
+      [admission(GROQ),admission(GEMINI)], reviews);
+    const forward = build([...base,disputed,conflict,disputed]);
+    const reverse = build([conflict,disputed,...base]);
+    assert.deepEqual(forward,reverse);
+    const quality = entry(forward,GROQ.provider,GROQ.id).measured_quality_by_task;
+    assert.deepEqual(quality,{classification:{samples:4,accepted:4,accepted_rate:null}});
+    assert.deepEqual(entry(forward,GEMINI.provider,GEMINI.id).measured_quality_by_task,{});
+  }
+});
+
+test('coercible non-string review receipt references cannot manufacture quality samples', () => {
+  const base = Array.from({length:4}, (_,i) => reviewed(GROQ,'classification','accepted',i));
+  const malformed = {...reviewed(GROQ,'classification','accepted',5),receipt_ref:['private-review-malformed']};
+  const r = snapshot([catalog(GROQ)],[admission(GROQ)],[...base,malformed,{...malformed,receipt_ref:['private-review-malformed']}]);
+  assert.deepEqual(entry(r,GROQ.provider,GROQ.id).measured_quality_by_task.classification,
+    {samples:4,accepted:4,accepted_rate:null});
+});
