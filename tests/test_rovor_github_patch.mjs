@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,nativeStandingCandidate,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,nativeStandingCandidate,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -883,4 +883,99 @@ test('native standing scan fails closed on ambiguous anchors, stale scope and re
  const revoked=async(url,opts)=>{s.sqlite.exec('UPDATE hud_cloud_workforce_series SET active=0');return read(url,opts);};
  assert.equal((await maintainNativeDraft(s.env,NOW,revoked)).status,409);
  assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
+});
+
+
+test('trusted native publisher promotes only exact reviewed CSS after protected CI and records actual merge and deploy',async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=nativeStandingCandidate(before).after,expected=source.replace(before,after);
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const id=(await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).body.job_id;
+ const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nOnly the font-size changed.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
+ assert.equal((await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).status,202);
+ assert.equal((await githubPatchTick(s.env,NOW,upstream(s,[],{source,expectedSource:expected,sourcePath:nativePath}))).state,'opened');
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+ let draftFlag=true,merged=false,green=false,tampered=false;const calls=[];
+ const finalSha='9'.repeat(40),finalTree='8'.repeat(40),headBlob='7'.repeat(40),protectedId=398705089;
+ const doc=(value,state=200)=>Response.json(value,{status:state});
+ const send=async(url,init)=>{
+  calls.push({url,method:init.method});
+  if(url.endsWith('/access_tokens'))return upstream(s,[],{source,sourcePath:nativePath})(url,init);
+  if(url==='https://api.github.com/graphql'){
+   assert(green&&!tampered&&!merged);assert(draftFlag);draftFlag=false;
+   return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});
+  }
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
+  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
+  if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
+  if(route==='/pulls/99/files?per_page=2')return doc([{filename:nativePath,status:'modified',sha:headBlob}]);
+  if(route==='/git/ref/heads/main')return doc({object:{sha:merged?finalSha:base}});
+  if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
+  if(route==='/git/commits/'+commit)return doc({sha:commit,tree:{sha:newTree},parents:[{sha:base}]});
+  if(route==='/git/commits/'+finalSha)return doc({sha:finalSha,tree:{sha:finalTree}});
+  if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path:nativePath,mode:'100644',type:'blob',sha:blob}]});
+  if(route==='/git/trees/'+newTree+'?recursive=1'||route==='/git/trees/'+finalTree+'?recursive=1')return doc({sha:route.includes(finalTree)?finalTree:newTree,truncated:false,tree:[{path:nativePath,mode:'100644',type:'blob',sha:headBlob}]});
+  if(route==='/git/blobs/'+blob||route==='/git/blobs/'+headBlob){const data=route.endsWith(blob)?source:tampered?expected+'/* unexpected */':expected;return doc({sha:route.endsWith(blob)?blob:headBlob,encoding:'base64',size:Buffer.byteLength(data),content:Buffer.from(data).toString('base64')});}
+  if(route==='/pulls/99/merge'){assert.equal(init.method,'PUT');assert.deepEqual(JSON.parse(init.body),{sha:commit,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#99)'});assert(!draftFlag);merged=true;return doc({merged:true,sha:finalSha});}
+  throw Error('unexpected release route '+route);
+ };
+ assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'exact_ci_not_green');
+ assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
+ green=true;tampered=true;
+ assert.equal((await releaseNativeHudDraft(s.env,NOW+2,send)).state,'pr_blob_mismatch');
+ assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
+ tampered=false;
+ const result=await releaseNativeHudDraft(s.env,NOW+3,send);
+ assert.equal(result.state,'merged_pending_protected_deploy');assert.equal(result.merge_sha,finalSha);
+ const saved=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
+ assert.equal(saved.state,'merged');assert.equal(saved.deployed_at,null);
+ assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
+ assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
+ assert.equal(db.prepare('SELECT deployment_run_id FROM hud_github_native_releases WHERE job_id=?').get(id).deployment_run_id,1002);
+ assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,1);
+ assert.equal(calls.filter(x=>x.url.endsWith('/graphql')).length,1);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ const count=calls.length;assert.equal((await releaseNativeHudDraft(s.env,NOW+5,send)).state,'disabled_or_stopped');assert.equal(calls.length,count);
+});
+
+test('natural keyboard complaint pins real source, checks standing and STOP, and queues only a code patch',async()=>{
+ const {queueDirectHudRepair,directHudRepairTarget}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n',snippet=source.split('\n').slice(1,5).join('\n');
+ const text='Fix the mobile keyboard covering the chat composer.',req={confirm:'assign_public_hud_source_v1',text};
+ assert.equal(directHudRepairTarget(text).id,'keyboard');
+ assert.equal(directHudRepairTarget('Please fix the chat scrolling').id,'scroll');
+ assert.equal(directHudRepairTarget('Improve the model selector').id,'model');
+ assert.equal(directHudRepairTarget('Fix the workforce job details').id,'job');
+ assert.equal(directHudRepairTarget('Improve the worker resource meter').id,'runtime');
+ assert.equal(directHudRepairTarget('Do not fix the keyboard'),null);
+ assert.equal(directHudRepairTarget('Fix keyboard and model selector'),null);
+ const s=setup(),db=s.sqlite,calls=[];s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([codePath]);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const send=upstream(s,calls,{source,sourcePath:codePath});
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.error,'workforce_stopped');
+ enable(s);
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.error,'standing_authorization_inactive');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ assert.equal((await queueDirectHudRepair(s.env,{...req,path:codePath},session,NOW,send)).status,400);
+ assert.equal((await queueDirectHudRepair(s.env,{...req,text:'Fix keyboard and model selector'},session,NOW,send)).body.error,'hud_repair_target_unclear');
+ assert.equal((await queueDirectHudRepair(s.env,req,'invalid',NOW,send)).status,400);
+ assert.equal(calls.length,0);
+ const duplicateAnchor=upstream(s,[],{source:source+source,sourcePath:codePath});
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,duplicateAnchor)).body.error,'patch_source_scope_invalid');
+ const queued=await queueDirectHudRepair(s.env,req,session,NOW,send);
+ assert.equal(queued.status,202,JSON.stringify(queued.body));
+ assert.equal(queued.body.deliverable,'source_patch');assert.equal(queued.body.github_written,false);
+ assert.equal(queued.body.snippet_sha256,digest(snippet));
+ const job=db.prepare('SELECT employee,kind,prompt,state FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id);
+ assert.equal(job.employee,'Mike');assert.equal(job.kind,'code_review');assert.equal(job.state,'queued');assert(job.prompt.includes(JSON.stringify(snippet)));assert(!job.prompt.includes('before\\n'));
+ assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(queued.body.job_id).snippet,snippet);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.error,'patch_task_duplicate_or_queue_busy');
 });

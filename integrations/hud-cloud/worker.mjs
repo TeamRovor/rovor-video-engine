@@ -17,7 +17,7 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork}
@@ -1296,7 +1296,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       }
       if(url.pathname==='/api/hud/chat/work-queue'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_typed_work'});}
-        const work=await queueNaturalWork(env,data,session,now);return response(work.status,work.body);
+        const work=data?.confirm==='assign_public_hud_source_v1'?await queueDirectHudRepair(env,data,session,now,fetcher):await queueNaturalWork(env,data,session,now);return response(work.status,work.body);
       }
       let result;
       if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){

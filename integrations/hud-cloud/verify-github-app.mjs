@@ -247,19 +247,21 @@ export async function verifyGithubPatchWorker(env,send=fetch,{attempts=16,pause=
    data.readiness==='write_scope_verified_at_deployment'&&
    data.write_scope_verified_at===Number(expectedProof):
    data.write_scope_verified_at===null);
-  if(data.configured===expectedEnabled&&proofMatches&&
+  const nativeExpected=expectedEnabled&&expectedPaths.includes('dashboard/command-center/native-v8-9/operator-workspace.css');
+  const nativeMatches=nativeExpected?data.trusted_native_release===true&&Array.isArray(data.native_releases)&&data.native_releases.length<=12:data.trusted_native_release!==true;
+  if(data.configured===expectedEnabled&&proofMatches&&nativeMatches&&
      JSON.stringify(data.allowed_paths)===JSON.stringify(expectedPaths))
    return {private_auth_verified:true,configured:data.configured,
     deployment_write_scope_readback_verified:enforceProof&&expectedEnabled,
     allowed_path_count:data.allowed_paths.length,allowlist_matches_deployment:true,
-    permitted_action:'owner_approved_draft_pr_only',merges_allowed:false,
+    permitted_action:nativeExpected?'owner_approved_drafts_and_exact_native_trusted_release':'owner_approved_draft_pr_only',merges_allowed:false,trusted_native_release:nativeExpected,
     repository_written_by_verifier:false};
   // Cloudflare secret-bulk creates an independent version. Wait for exact
   // edge readback (never accept an old scope timestamp or loosen allowlists).
   // Fixed safe booleans make a real mismatch diagnosable without paths/keys.
   if(attempt===attempts-1){
    const readiness=['write_scope_verified_at_deployment','configuration_complete_write_scope_unverified','write_scope_unavailable','disabled_by_owner','app_credentials_missing','allowlist_missing_or_invalid'].includes(data.readiness)?data.readiness:'unknown';
-   throw Error('github_patch_worker_config_mismatch configured='+String(data.configured===expectedEnabled)+' proof='+String(proofMatches)+' allowlist='+String(JSON.stringify(data.allowed_paths)===JSON.stringify(expectedPaths))+' readiness='+readiness);
+   throw Error('github_patch_worker_config_mismatch configured='+String(data.configured===expectedEnabled)+' proof='+String(proofMatches)+' allowlist='+String(JSON.stringify(data.allowed_paths)===JSON.stringify(expectedPaths))+' readiness='+readiness+(nativeMatches?'':' native_release_policy_mismatch'));
   }
   await pause(intervalMs);
  }

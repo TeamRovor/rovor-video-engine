@@ -319,7 +319,7 @@ async function main(){
     if(route==='/api/hud/chat/edit-options')return respond(res,{source:'rovor_hud_css_edit',configured:true,areas:[{id:'header',label:'Mobile panel headers'}],draft_only:true});
     if(route==='/api/hud/chat/edit-preview'){let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{area:'header'});return respond(res,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,snippet:editFixtureSource,start_line:1,end_line:3,github_written:false,provider_called:false});}
     if(route==='/api/hud/chat/edit-queue'){let raw='';for await(const part of req)raw+=part.toString();editPayload=JSON.parse(raw);editQueues++;return respond(res,{state:'queued',job_id:editFixtureId,snippet_sha256:editFixtureHash,github_written:false,route_policy:'hosted_verified_free'},202);}
-    if(route==='/api/hud/chat/work-queue'){let raw='';for await(const part of req)raw+=part.toString();typedWorkPayload=JSON.parse(raw);typedWorkSubmissions++;return respond(res,{job_id:'gc-chat-task-'+'c'.repeat(40),employee:'Mike',state:'queued',execution_started:false,deliverable:'written_work',mac_required:false},201);}
+    if(route==='/api/hud/chat/work-queue'){let raw='';for await(const part of req)raw+=part.toString();typedWorkPayload=JSON.parse(raw);typedWorkSubmissions++;if(typedWorkPayload.confirm==='assign_public_hud_source_v1')return respond(res,{job_id:'gc-patch-src-'+'d'.repeat(40),employee:'Mike',state:'queued',deliverable:'source_patch',source_commit:'a'.repeat(40),snippet_sha256:'b'.repeat(64),github_written:false},202);return respond(res,{job_id:'gc-chat-task-'+'c'.repeat(40),employee:'Mike',state:'queued',execution_started:false,deliverable:'written_work',mac_required:false},201);}
     if(route==='/api/hud/chat/edit-history')return respond(res,{source:'rovor_hud_css_edit_history',draft_only:true,more:false,items:editQueues?[{id:editFixtureId,area:'header',label:'Mobile panel headers',authorized_at:Date.now()-1000,state:'queued',patch_state:null,cancelled:false}]:[]});
     if(route==='/api/hud/chat/edit-status/'+editFixtureId)return respond(res,{id:editFixtureId,source:'rovor_hud_css_edit',state:'queued',draft_only:true});
     if(route==='/api/hud/chat/models')return respond(res,{online:true,models:providerPauseAt===null?[model,otherModel]:[model],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()-(routeCatalogStale?60000:0)}:{source:'omniroute_outbound_bridge'})});
@@ -1117,7 +1117,7 @@ async function main(){
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector("[data-employee-role=Mike]").click();[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Give Mike a task").click();return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Have Mike "&&!document.querySelector(".rw-assign-dialog")?.open'),'role prefix is staged without submission');
       assert.equal(canonicalSubmissions,1,'viewing a role never queues another task');
-      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="Owner draft, do not send";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');
     }
     await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=work] .rw-job-row").length'),1);
@@ -1738,6 +1738,14 @@ async function main(){
   assert.equal(editQueues,beforeDirect+1);assert.equal(submits,beforeProposal+1);
   assert.equal(editPayload.area,'header');assert.equal(editPayload.brief,naturalEdit);
   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
+  const beforeRepair=submits;
+  const naturalRepair='When I type on my iPhone the keyboard covers the composer. Fix it.';
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(naturalRepair)+';box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").textContent'),'Repair HUD');
+  await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("exact current HUD source is pinned for a code patch")'),'natural keyboard complaint routes to real source repair');
+  assert.equal(typedWorkPayload.confirm,'assign_public_hud_source_v1');assert.equal(typedWorkPayload.text,naturalRepair);
+  assert.equal(submits,beforeRepair,'repair requests do not go to ordinary model chat');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

@@ -717,3 +717,14 @@ test('safe message formatting uses text nodes only and jump control occupies its
  assert.match(src,/\.rvc-log-shell\{display:flex;flex-direction:column/);
  assert.match(src,/\.rvc-jump-latest\{position:static;flex:none/);
 });
+
+test('natural source repair and local follow-up recognize complaints but not ordinary explanatory questions',()=>{
+ const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
+ const c={};vm.runInNewContext(src.slice(start,end)+'\nthis.repair=naturalSourceIntent;',c);
+ assert.equal(c.repair('Fix the iPhone keyboard covering the composer')[0],'work-source');
+ assert.equal(c.repair('The chat keyboard is broken')[0],'work-source');
+ assert.equal(c.repair('fix it','The chat keyboard is broken')[2],'The chat keyboard is broken');
+ assert.equal(c.repair('fix it','Tell me a story'),null);
+ assert.equal(c.repair('How does the keyboard work?'),null);
+ assert.equal(c.repair('Do not fix the keyboard'),null);
+});
