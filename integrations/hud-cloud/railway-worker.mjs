@@ -30,6 +30,13 @@ const count=x=>Number.isSafeInteger(x)&&x>=0;
 const secret=s=>typeof s==='string'&&s.length>=32&&s.length<=2048&&/^[!-~]+$/.test(s);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const failure=error=>({state:'failed',error});
+// Authorization grants a 120s result window. Measure conservatively from
+// before the authorization RPC rather than assuming its reply arrived instantly.
+// Keep 25s for the final durable write (15s RPC plus 10s margin).
+export function employeeInferenceBudget(start,now){
+ const elapsed=now-start;
+ return Number.isSafeInteger(elapsed)&&elapsed>=0?Math.max(0,Math.min(90000,95000-elapsed)):0;
+}
 // Public product behavior only. No account data, secrets, private files,
 // telemetry or new model tools are attached to this instruction.
 const SYSTEM=[
@@ -416,12 +423,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     log({event:'bootstrap_blocked',reason});
    }else safeLog('admission_unavailable');}
  }
- async function execute(route,request){
-  let r;
+ async function execute(route,request,timeout=75000){
+  let r,phase='request_or_headers';
   try{
    const adjusted=providerRequest(route,request);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
-   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},75000);
+   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},timeout);
+   phase='response_body';
    if(!r.ok){
     if(r.status===429){
      const rate_limit=await readHostedRateLimit(r,route.provider,clock());
@@ -442,7 +450,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       ...(reason==='response_text_missing'?{finish_reason:finish,reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{})});
    }
    return answer;
-  }catch{return {state:'uncertain',error:'chat_upstream_unavailable'};}
+  }catch{log({event:'upstream_outcome_unknown',provider:route.provider,phase});return {state:'uncertain',error:'chat_upstream_unavailable'};}
  }
  async function employee(){
   const options=[...routes.values()];
@@ -459,19 +467,24 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(!JOB.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||r.connection_id!==j.route.connection_id||typeof j.prompt!=='string'||!j.prompt.trim()||j.prompt.length>4000){heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
    const lease={job_id:j.id,lease_token:j.lease_token};
    let proof=null;try{proof=await connectionProof(r);}catch{}
+   const authorizationStarted=clock();
    let auth;try{auth=await rpc(PREFIX+'authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'employee_authorization_unconfirmed';}
    if(auth.authorized!==true)return 'employee_not_authorized';
    const request={model:r.route,stream:false,max_tokens:2048,messages:[{role:'system',content:'Produce the requested bounded employee deliverable as a draft for owner review. No tools, external actions, publication, fabricated execution or private data.'},{role:'user',content:j.prompt}]};
-   const answer=await execute(r,request);rotation++;
+   const budget=employeeInferenceBudget(authorizationStarted,clock());
+   // No provider request if the result reserve cannot be preserved.
+   if(budget<1000)safeLog('employee_lease_budget_exhausted');
+   const answer=budget>=1000?await execute(r,request,budget):failure('chat_upstream_failed');rotation++;
    if(answer.http_status===429&&config.rotate){
-    // Record the definitive refusal immediately if a different route already
-    // has a recent exact proof. The server validates current policy/holds and
-    // the next lease must still pass fresh account authorization. Only refresh
-    // when no alternate proof has enough freshness margin for the handoff.
+    // A definitive 429 must be persisted before the authorized lease expires.
+    // Existing proofs may rotate only within the server's 90s freshness bound
+    // minus the 15s result RPC. Never run a multi-request catalog/bootstrap
+    // refresh while holding an authorized lease: a slow refresh could turn a
+    // known refusal into an unknown result that stops the entire queue.
     const at=clock();
-    let proofs=[...routes.values()].filter(p=>p.provider!==r.provider&&p.connection_id!==r.connection_id&&
-     count(p.proof?.observed_at)&&p.proof.observed_at<=at&&at-p.proof.observed_at<=60000).map(p=>p.proof);
-    if(!proofs.length){await refresh();proofs=[...routes.values()].map(p=>p.proof);}
+    const proofs=[...routes.values()].filter(p=>p.provider!==r.provider&&p.connection_id!==r.connection_id&&
+     count(p.proof?.observed_at)&&p.proof.observed_at<=at&&at-p.proof.observed_at<=75000).map(p=>p.proof);
+    lastRefresh=0;
     try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:answer.rate_limit,proofs});}
     catch{heldUntil=clock()+120000;return 'employee_rate_limit_unconfirmed';}
     safeLog('employee_rate_limited');
@@ -485,7 +498,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     return 'employee_rate_limited';
    }
    try{const done=await rpc(PREFIX+'result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'employee_result_unconfirmed';}
-   lastRefresh=0;safeLog(answer.state==='complete'?'employee_completed':'employee_failed');
+   lastRefresh=0;safeLog(answer.state==='complete'?'employee_completed':answer.state==='uncertain'?'employee_uncertain':'employee_failed');
    return 'employee_'+answer.state;
   }
   heldUntil=clock()+120000;return 'employee_rotation_exhausted';
