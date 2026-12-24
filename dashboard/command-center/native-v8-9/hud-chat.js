@@ -2671,6 +2671,10 @@
       stateLabel.textContent='RESTORED CONVERSATION · no request sent';
       return true;
     };
+    // Updates cannot discard an unsent instruction, in-flight model call,
+    // failed local history save, or staged advanced edit.
+    window.ROVOR_HUD_CHAT.canReloadForUpdate=()=>!busy&&!historyPersistenceFailed&&!input.value.trim()&&
+      !panel.querySelector('dialog[open]')&&!panel.querySelector('#rvc-edit-brief')?.value?.trim();
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
       workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;

@@ -537,6 +537,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }
       // No inference: prove the real private artwork index and one saved image
       // byte-for-byte when available. Publish only counts, never prompts/images.
+      const releasePath=toolOrigin+'/api/hud/release';
+      if((await fetch(releasePath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_release_marker_exposed');
+      const markerRead=await fetch(releasePath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
+      const marker=await markerRead.json();
+      if(!markerRead.ok||marker.source!=='private_hud_release'||marker.release_sha!==process.env.GITHUB_SHA)throw Error('release_marker_not_exact_deploy');
       const artPath=toolOrigin+'/api/hud/tools/artwork';
       if((await fetch(artPath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_artwork_exposed');
       const artRead=await fetch(artPath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
