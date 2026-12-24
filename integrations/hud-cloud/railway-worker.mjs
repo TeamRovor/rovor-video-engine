@@ -64,13 +64,16 @@ async function json(r,max=1024*1024){
  const bytes=new Uint8Array(size);let pos=0;for(const c of chunks){bytes.set(c,pos);pos+=c.byteLength;}
  return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
 }
+// The native owner composer will admit longer individual prompts after the
+// worker is deployed. Existing aggregate and transport bounds remain intact.
+const HOSTED_CHAT_MESSAGE_CHARS=20000;
 export function validatedRequest(job){
  if(!job||!UUID.test(job.id||'')||!ID.test(job.model||'')||job.request?.model!==job.model)return null;
  const q=job.request;
  if(q.repo_file!==undefined||q.context===true)return {error:'repo_context_unavailable'};
  if(!Array.isArray(q.messages)||!q.messages.length||q.messages.length>30||q.messages.at(-1)?.role!=='user')return null;
  let chars=0;const messages=[];
- for(const m of q.messages){if(!['user','assistant'].includes(m?.role)||typeof m.content!=='string'||!m.content.trim()||m.content.length>6000)return null;chars+=m.content.length;if(chars>40000)return null;messages.push({role:m.role,content:m.content});}
+ for(const m of q.messages){if(!['user','assistant'].includes(m?.role)||typeof m.content!=='string'||!m.content.trim()||m.content.length>HOSTED_CHAT_MESSAGE_CHARS)return null;chars+=m.content.length;if(chars>40000)return null;messages.push({role:m.role,content:m.content});}
  // Give explicitly substantial written tasks more room without an extra
  // model call. Keep a bounded limit and all existing account/receipt checks.
  const last=messages.at(-1).content;
