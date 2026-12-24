@@ -1,4 +1,5 @@
 import {geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
+import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 // Explicit private-browser-submitted conversations only. Never imports historical Mac
 // queued requests, files, telemetry, private projects, or employee prompts.
 // Registered Railway worker receives one selected-model job under an expiring
@@ -167,9 +168,13 @@ export async function authorizeHostedChat(db,b,routes,now){
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses p WHERE p.provider=hud_hosted_chat_jobs.provider)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
-  ${geminiAuthorizeSql}`,
-  now,now+LEASE,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now)).run();
+  ${geminiAuthorizeSql}
+  ${cloudflareAuthorizeSql}`,
+  now,now+LEASE,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now)).run();
  const authorized=r.meta?.changes===1;
+ // A rejected final gate never sent an inference. Clear the exact unstarted
+ // chat immediately, but do not change another request's authorized lease.
+ if(!authorized)await sql(db,"UPDATE hud_hosted_chat_jobs SET state='failed',error='model_not_available',request_body=NULL,finished_at=? WHERE id=? AND lease_digest=? AND authorized_at IS NULL AND state='running'",now,j.id,j.lease_digest).run();
  await recordHostedChatTransition(db,now,authorized?'authorize_accepted':'authorize_denied');
  return ret(200,{authorized});
 }
