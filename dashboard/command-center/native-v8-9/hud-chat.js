@@ -259,7 +259,8 @@
   function naturalWorkIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
-    const explicit=/^(?:task\s*:|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
+    if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
+    const explicit=/^(?:task\s*:\s*\S|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
       intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take) )/.test(q);
     const edit=intent?.[0]==='edit'||intent?.[0]==='github-edit'||explicit||
       /^(?:edit|fix|change|improve|update|redesign|make)\b/.test(q);
@@ -1354,7 +1355,7 @@
         const actions=el('div',{className:'rvc-quick-actions'});
         actions.setAttribute('aria-label','ROVOR workspace actions');
         for(const [key,title,detail] of [
-          ['work','Assign a task','Put an employee to work'],
+          ['work','Describe a task','Tell the workforce what to do'],
           ['report','Workforce report','See actual progress and results'],
           ['projects','Open projects','Continue existing work'],
           ['edit','Edit HUD','Review a visual improvement'],

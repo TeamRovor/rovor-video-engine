@@ -516,8 +516,14 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>ownerSessionReads>accessReads,'normal-key browser session checked without admin authorization');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/api/hud/owner/omniroute"&&a.hidden)'),'normal login confirmed, credential editor remains restricted');
-      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Assign a task");b.click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native task chooser');
+      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Describe work");b.click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc form textarea").value==="Task: "'),'overview assignment opens the normal composer');
+      assert(await evaluate('return !document.querySelector(".rw-assign-dialog")?.open'));
+      assert.equal(canonicalSubmissions,0);assert.equal(typedWorkSubmissions,0);assert.equal(submits,0);
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="Keep this unsent draft";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Describe work").click();return true');
+      assert.equal(await evaluate('return document.querySelector("#rvc form textarea").value'),'Keep this unsent draft','assignment shortcut does not overwrite a real draft');
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'explicit advanced exact-source chooser remains available');
       await evaluate('document.querySelector(".rw-assign-choice").click();document.querySelector(".rw-assign-consent input").click();return true');
       assert(await evaluate('return document.querySelector(".rw-assign-dialog .rw-source-excerpt").textContent.includes("Review only the supplied public source")'));
       assert(await evaluate('return [...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Queue task").disabled'));
@@ -536,8 +542,8 @@ async function main(){
       assert.equal(canonicalSubmissions,1);assert.equal(submits,0);
       await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
       batchFixtureMode=true;
-      await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Assign a task");b.click();return true');
-      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-assign-choice").length===2'),'batch eligible public task chooser');
+      await evaluate('document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll(".rw-assign-choice").length===2'),'advanced batch eligible public task chooser');
       await evaluate('document.querySelectorAll(".rw-assign-choice")[0].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
       assert.equal(batchSubmissions,0,'reviewing and staging tasks does not queue');
       await evaluate('document.querySelectorAll(".rw-assign-choice")[1].click();document.querySelector(".rw-assign-detail .rw-assign-consent input").click();[...document.querySelectorAll(".rw-assign-detail button")].find(b=>b.textContent==="Add reviewed task to batch").click();return true');
@@ -548,7 +554,7 @@ async function main(){
       assert.equal(batchSubmissions,1);assert.equal(submits,0);
       await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
       batchFixtureMode=false;
-      canonicalEnabled=false;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      canonicalEnabled=false;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore initial STOP state');
       assert(await evaluate('return document.querySelector(".rw-attention .rw-start-workforce").disabled'));
       controlReady=true;
@@ -609,8 +615,8 @@ async function main(){
       await waitFor(()=>evaluate('return !!document.querySelector(".rw-local-report[open] .rw-ledger")'),'welcome report opens real ledger');
       await evaluate('document.querySelector(".rw-local-report").close();return true');
       await clickWelcome('work');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'welcome assignment opens real review');
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Task: "&&!document.querySelector(".rw-assign-dialog")?.open'),'welcome assignment stages the normal composer only');
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));return true');
       await clickWelcome('edit');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog")?.open'),'welcome editor opens real review');
       await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
@@ -643,10 +649,10 @@ async function main(){
       assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'', 'confirmed assignment clears the composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
       assert(await evaluate('return !document.querySelector(".rw-assign-dialog")?.open'));
-      await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;[...document.querySelectorAll("#rvc .rw-ai-resources button")].find(b=>b.textContent==="Assign employee jobs").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'real task assignment available from Ask AI tools');
+      await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;[...document.querySelectorAll("#rvc .rw-ai-resources button")].find(b=>b.textContent==="Describe a task in chat").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Task: "&&!document.querySelector(".rw-assign-dialog")?.open'),'Ask AI tools use the same composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-review-link").click();return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
@@ -913,16 +919,14 @@ async function main(){
     assert(await evaluate(`return !!document.querySelector('.rw [data-view-section=work] a[href="/workforce-review.html"]')`));
     if(width===320){
       const before=canonicalSubmissions;
-      await waitFor(()=>evaluate('return document.querySelector("[data-assignment-preview]")?.textContent.includes("Review public HUD source")&&document.querySelector(".rw-assignment-preview [role=status]").textContent.includes("STOP is active")'),'actual reviewed task preview with STOP blocker');
-      await evaluate('document.querySelector("[data-assignment-preview]").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&!document.querySelector(".rw-assign-detail").hidden&&document.querySelector(".rw-assign-detail pre").textContent.includes("Review only the supplied public source")'),'task preview opens independently refreshed exact packet');
-      assert(await evaluate('return !document.querySelector(".rw-assign-consent input").checked&&[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Queue task").disabled'));
+      assert(await evaluate('return !document.querySelector("[data-assignment-preview]")&&!document.querySelector("[data-view-section=work]").textContent.includes("Assignments awaiting approval")&&document.querySelector("[data-view-section=work]").textContent.includes("Workforce instructions")'));
+      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Describe work in chat").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog")?.open'),'Workforce directly opens natural composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Assign a task").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("STOP is active")'),'Workforce direct reviewed chooser with actual STOP blocker');
-      assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector(".rw-advanced-source").open=true;[...document.querySelectorAll(".rw-advanced-source button")].find(b=>b.textContent==="Review exact repository tasks").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("STOP is active")'),'advanced exact-packet workflow preserves STOP');
       assert(await evaluate('return [...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Queue task").disabled'));
+      assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
       await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
     }
 
@@ -1108,15 +1112,12 @@ async function main(){
     if(width===320){
       await evaluate('document.querySelector("[data-employee-role=Jane]").click();return true');
       assert(await evaluate('return document.querySelector("[data-view-section=work] .rw-job-list").textContent.includes("No recent assignments match this role")'));
-      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Assign Jane").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog [role=status]").textContent.includes("No reviewed public assignments")'),'role-specific real task filter');
-      assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-choice").length'),0);
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
-      await evaluate('document.querySelector("[data-employee-role=Mike]").click();[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Assign Mike").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'role-specific existing task selection');
-      assert.equal(await evaluate('return document.querySelectorAll(".rw-assign-choice").length'),1);
+      await evaluate('[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Give Jane a task").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector(".rw-assign-dialog")?.open'),'role CTA opens real chat');
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");document.querySelector("[data-employee-role=Mike]").click();[...document.querySelectorAll("[data-view-section=work] button")].find(b=>b.textContent==="Give Mike a task").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Have Mike "&&!document.querySelector(".rw-assign-dialog")?.open'),'role prefix is staged without submission');
       assert.equal(canonicalSubmissions,1,'viewing a role never queues another task');
-      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));window.ROVOR_OPERATOR_WORKSPACE.navigate("work");return true');
     }
     await evaluate(`const f=document.querySelector('[aria-label="Filter by employee"]');f.value="Hank";f.dispatchEvent(new Event("change",{bubbles:true}));return true`);
     assert.equal(await evaluate('return document.querySelectorAll("[data-view-section=work] .rw-job-row").length'),1);
@@ -1250,7 +1251,7 @@ async function main(){
       canonicalEnabled=true;projectTaskMode=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state").textContent.includes("Dispatch enabled")'),'project assignment dispatch readiness');
-      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Assign reviewed task").click();return true');
+      await evaluate('[...document.querySelectorAll(".rw-project-assignments button")].find(x=>x.textContent==="Advanced reviewed task link").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'native project assignment chooser');
       assert(await evaluate('return document.querySelector(".rw-assign-dialog").textContent.includes("The link stays private")'));
       await evaluate('document.querySelector(".rw-assign-choice").click();return true');

@@ -8,7 +8,7 @@ import {mountLazyMedia} from './studio-media-loader.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions,ideaProjectFields} from './project-revisions.mjs';
-import {buildAssignmentDialog,canonicalAssignmentEvidence,assignmentReadinessMessage,mountAssignmentPreview,matchingAssignmentPreview,assignmentPreviewReadinessKey} from './assignment-readiness.mjs';
+import {buildAssignmentDialog,canonicalAssignmentEvidence,assignmentReadinessMessage,matchingAssignmentPreview} from './assignment-readiness.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export {workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl};
@@ -191,7 +191,7 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
  const source=engineering&&/^[a-f0-9]{7,8}$/i.test(engineering.sha||'')?engineering:null;
  return [
   {id:'ai',name:'AI & conversations',group:'owner',state:catalog?(catalog.fresh?'usage_reported':'usage_dated'):'unverified',detail:'Open the inline composer and private idea inbox; live private chat needs a verified hosted route.',action:'chat'},
-  {id:'assign',name:'Assign repository work',group:'owner',state:ledger?'owner_gate':'unverified',detail:'Prepare a bounded source task for the existing approved workforce.',action:'assign'},
+  {id:'assign',name:'Describe workforce work',group:'owner',state:ledger?'ledger_observed':'unverified',detail:'Tell Ask ROVOR what you need. Actual intake checks the current workforce authorization and capacity.',action:'assign'},
   {id:'review',name:'Approval inbox',group:'owner',state:ledger?'ledger_observed':'unverified',detail:ledger?ledger.reviews+' results awaiting review':'Review actual recorded output when the ledger is reachable.',action:'review'},
   {id:'projects',name:'Projects & engineering',group:'owner',state:'tool_installed',detail:'Private plans, milestones, revision history and linked saved deliverables.',action:'projects'},
   {id:'workforce',name:'Employees & scheduling',group:'management',state:ledger?'ledger_observed':'unverified',detail:ledger?(ledger.enabled?'Dispatch enabled; provider and approval gates apply.':'STOP active. New claims prevented.'):'No current ledger evidence.',action:'workforce'},
@@ -554,7 +554,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const action=workforceNext(latestLedger).action;
   if(/^Review [0-9]+ results?$/.test(action))return openWorkforceInbox('review');
   if(action==='Inspect job status'||action==='Inspect queue')return openWorkforceInbox('active');
-  if(action==='Assign task'&&typeof readCanonicalAssignments==='function'&&typeof queueCanonicalAssignment==='function'){openAssignment();return true;}
+  if(action==='Assign task')return openTaskComposer();
   return false;
  }
  function addWorkforceControls(){
@@ -608,12 +608,27 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     controlNote='Control not confirmed. Refresh current state before trying again.';updateLedger(null);}
   }finally{win.clearTimeout(timer);controlCtl=null;controlBusy=false;if(!destroyed){paintControls();void refresh();}}
  }
+ // Assignment shortcuts stage only the public instruction prefix in the
+ // real conversation. They never choose an obsolete task, queue work, or
+ // replace an existing unsent user draft.
+ function openTaskComposer(role=''){
+  if(!mountChat){openAsk();return true;}
+  navigate('ai');
+  const input=aiMount.querySelector('#rvc form textarea');
+  if(!input){openAsk();return true;}
+  if(!input.disabled&&!input.value.trim()){
+   input.value=workforceRoles.some(person=>person.name===role)?'Have '+role+' ':'Task: ';
+   input.dispatchEvent(new win.Event('input',{bubbles:true}));
+  }
+  if(!input.disabled)input.focus({preventScroll:true});
+  return true;
+ }
  const overview=views.get('overview');
  const command=group(doc,'QUICK ACTIONS','Run your business','');
  command.classList.add('rw-command');const askMain=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary');
  const commandActions=make(doc,'div','rw-actions');const quickItems=[
   [askMain,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z','Open model conversations'],
-  [button(doc,'Assign a task',()=>openAssignment()),'M12 4v16M4 12h16','Choose an employee task'],
+  [button(doc,'Describe work',()=>openTaskComposer()),'M12 4v16M4 12h16','Give the workforce a task in chat'],
   [followInWorkspace(linked(doc,'Review output','/workforce-review.html'),()=>openWorkforceInbox()),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
   [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Browse models and usage'],
   mountChat?[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']:
@@ -627,7 +642,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const globe=make(doc,'div','rw-orbit');globe.setAttribute('aria-hidden','true');globe.append(make(doc,'div','rw-earth'));attention.append(globe);
  const actionPanel=make(doc,'div','rw-priority'),head=make(doc,'div','rw-priority-copy');
  const statusPill=make(doc,'span','rw-priority-status','Checking status');statusPill.setAttribute('role','status');
- head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr','rw-button rw-alternative'));
+ head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Advanced source tools →','/workforce-review.html#first-pr','rw-button rw-alternative'));
  head.append(addWorkforceControls());actionPanel.append(head,overviewLedger);attention.append(actionPanel);
  const mission=make(doc,'div','rw-mission');mission.append(attention,command);overview.append(mission);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
@@ -867,7 +882,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
  const ai=views.get('ai'),aiShell=make(doc,'div','rw-ai-shell'),aiMount=make(doc,'div','rw-ai-mount');
  const aiResources=make(doc,'div','rw-ai-resources');
- aiResources.append(button(doc,'Assign employee jobs',()=>openAssignment()),button(doc,'Projects & shared plan',()=>navigate('projects')),
+ aiResources.append(button(doc,'Describe a task in chat',()=>openTaskComposer()),button(doc,'Projects & shared plan',()=>navigate('projects')),
   button(doc,'Private Files',()=>navigate('files')),button(doc,'Model directory',()=>{navigate('network');directory.open=true;atlas.openModels();}),button(doc,'Provider controls',()=>navigate('network')));
 
  const aiFallback=make(doc,'div','rw-ai-fallback'),aiFallbackCopy=make(doc,'div','');
@@ -961,8 +976,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const edit=aiMount.querySelector('#rvc .rvc-edit-hud');
   if(edit&&!edit.hidden&&!edit.disabled)edit.click();
  }
- const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Choose a reviewed public task and queue it directly through your cloud workforce.');
- projectStart.append(button(doc,'Assign an employee',()=>openAssignment(),'rw-button rw-primary'),linked(doc,'Advanced source task','/workforce-review.html#first-pr'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
+ const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Describe what needs doing in Ask ROVOR; the workforce chooses a role. Link saved results to this private project separately.');
+ projectStart.append(button(doc,'Describe work in chat',()=>openTaskComposer(),'rw-button rw-primary'),linked(doc,'Advanced source task','/workforce-review.html#first-pr'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));
  const projectLibrary=group(doc,'PRIVATE WORKSPACE','Project library','Your plans are saved in the cloud, available on the phone or desktop. Status and milestones are your own decisions.');
  const projectStatus=make(doc,'p','rw-source','Open Projects to load saved plans.');projectStatus.setAttribute('role','status');
  const projectActions=make(doc,'div','rw-actions'),projectRows=make(doc,'div','rw-project-rows'),projectEdit=make(doc,'section','rw-project-editor');
@@ -1101,7 +1116,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch{if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent='Could not refresh linked job states.';}
   finally{win.clearTimeout(timer);}
  }
- const assignReviewedProject=button(doc,'Assign reviewed task',()=>{
+ const assignReviewedProject=button(doc,'Advanced reviewed task link',()=>{
   if(!projectCurrent?.revision||projectBusy||assignmentBusy||knowledgeBusy||projectCurrent.stage==='closed')return;
   if(knowledgeDirty||projectDirty){assignmentNotice.textContent='Save the project and any edited notes first.';return;}
   if(assignmentLinks.length>=12){assignmentNotice.textContent='This project has reached its assignment link limit.';return;}
@@ -1419,13 +1434,20 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
 
  const work=views.get('work'),workCard=group(doc,'LIVE PRIVATE LEDGER','Job status'),workLedger=make(doc,'div','rw-ledger');
  const workReview=followInWorkspace(linked(doc,'Open review desk →','/workforce-review.html','rw-button'),followPriority);
- workCard.append(workLedger,addWorkforceControls(),button(doc,'Assign a task',()=>openAssignment(),'rw-button rw-primary'),workReview);
+ workCard.append(workLedger,addWorkforceControls(),button(doc,'Describe work in chat',()=>openTaskComposer(),'rw-button rw-primary'),workReview);
  const taskCard=group(doc,'ENGINEERING','Repository task queue','Find the next verified source task without confusing claims with execution.');
  taskCard.append(button(doc,'Open task queue →',()=>openNative('tasks')),button(doc,'Search commands →',()=>openNative('command')));
  const assignmentDigest=async text=>Array.from(new Uint8Array(await win.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
- const assignmentPreview=mountAssignmentPreview({doc,win,make,button,group,read:readCanonicalAssignments,digest:assignmentDigest,
-  open:item=>openAssignment('',null,item),now,isActive:()=>current==='work',isDestroyed:()=>destroyed});
- work.append(workCard,assignmentPreview.root,taskCard);
+ const autonomousWork=group(doc,'AUTONOMOUS WORK','Workforce instructions','Describe an outcome in ordinary language. Typed work uses the live queue and current standing authorization; no predefined task or role choice is required.');
+ const autonomousState=make(doc,'p','rw-source','Reading current workforce state…');autonomousState.setAttribute('role','status');
+ autonomousWork.append(autonomousState,button(doc,'Give instructions in Ask AI',()=>openTaskComposer(),'rw-button rw-primary'));
+ // The previously reviewed exact public-source queue remains available on
+ // explicit advanced access only. Ordinary navigation never reads choices.
+ const advancedSource=make(doc,'details','rw-advanced-source');
+ advancedSource.append(make(doc,'summary','','Advanced source task controls'),make(doc,'p','rw-muted','Inspect or queue exact reviewed repository packets only when this specific workflow is needed.'),
+  button(doc,'Review exact repository tasks',()=>openAssignment(),'rw-button'));
+ taskCard.append(advancedSource);
+ work.append(workCard,autonomousWork,taskCard);
  const activity=views.get('activity'),activityCard=group(doc,'SOURCE EVIDENCE','Engineering activity','View the existing GitHub-backed revision history and task updates.');
  const recent=group(doc,'ACTIVITY','Latest workforce activity'),recentRows=make(doc,'div','rw-job-list');
  const recentMeta=make(doc,'p','rw-source');recent.append(recentMeta,recentRows,button(doc,'See all workforce activity',()=>navigate('activity')));
@@ -1643,12 +1665,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   fileController?.abort();fileController=null;closePreview();fileStack=[null];paintFiles(null,true);
   win.clearTimeout(fileTimer);fileTimer=win.setTimeout(()=>void loadFiles(),250);
  });
- const roster=group(doc,'ROVOR TEAM','Your eight employee roles','Select a role to see its recent work or choose a reviewed assignment. Roles are not separate running processes.');
+ const roster=group(doc,'ROVOR TEAM','Your eight employee roles','Select a role to see its recent work. Ask ROVOR can assign work naturally; roles are not separate running processes.');
  const rosterGrid=make(doc,'div','rw-role-grid');roster.append(rosterGrid);work.append(roster);
  const workerJobs=group(doc,'ASSIGNMENTS','Employee work history','Recorded jobs only, from the latest private ledger snapshot.');
  const employeeSelect=make(doc,'select','rw-job-filter');employeeSelect.setAttribute('aria-label','Filter by employee');
  const allEmployees=make(doc,'option','','All employees');allEmployees.value='';employeeSelect.append(allEmployees);
- const workerRows=make(doc,'div','rw-job-list'),roleAssign=button(doc,'Assign selected role',()=>openAssignment(employeeSelect.value),'rw-button rw-primary');roleAssign.hidden=true;
+ const workerRows=make(doc,'div','rw-job-list'),roleAssign=button(doc,'Message selected role',()=>openTaskComposer(employeeSelect.value),'rw-button rw-primary');roleAssign.hidden=true;
  const rosterButtons=new Map();
  for(const {name,role} of workforceRoles){
   const b=button(doc,'',()=>{employeeSelect.value=employeeSelect.value===name?'':name;updateTimeline();},'rw-role-button');
@@ -1705,7 +1727,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    employeeSelect.value=employees.includes(currentEmployee)?currentEmployee:'';
   }
   for(const [name,{b,state}] of rosterButtons){b.setAttribute('aria-pressed',String(employeeSelect.value===name));state.textContent=roleWorkSummary(model,name);}
-  roleAssign.hidden=!workforceRoles.some(x=>x.name===employeeSelect.value);roleAssign.textContent=employeeSelect.value?'Assign '+employeeSelect.value:'Assign selected role';
+  roleAssign.hidden=!workforceRoles.some(x=>x.name===employeeSelect.value);roleAssign.textContent=employeeSelect.value?'Give '+employeeSelect.value+' a task':'Message selected role';
   paintJobList(workerRows,rows.filter(r=>!employeeSelect.value||r.employee===employeeSelect.value),employeeSelect.value&&model?'No recent assignments match this role.':empty);
  }
  filter.addEventListener('change',()=>updateTimeline());
@@ -2076,9 +2098,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  let latestLedger=null,latestUsage=null,latestEngineering=null;
  const appNodes=new Map();
- const actions={chat:()=>mountChat?navigate('ai'):openAsk(),tasks:()=>openNative('tasks'),projects:()=>navigate('projects'),files:()=>navigate('files'),creative:()=>navigate('creative'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
- const links={assign:'/workforce-review.html#canonical-assignment',review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
- const actionTitles={chat:'Open AI',assign:'Prepare task',review:'Open inbox',tasks:'Open task queue',projects:'Open projects',files:'Find files',creative:'Open studio',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
+ const actions={chat:()=>mountChat?navigate('ai'):openAsk(),assign:()=>openTaskComposer(),tasks:()=>openNative('tasks'),projects:()=>navigate('projects'),files:()=>navigate('files'),creative:()=>navigate('creative'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
+ const links={review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
+ const actionTitles={chat:'Open AI',assign:'Describe work',review:'Open inbox',tasks:'Open task queue',projects:'Open projects',files:'Find files',creative:'Open studio',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
  function renderCapabilities(){
   for(const app of workspaceCapabilities({workforce:latestLedger,usage:latestUsage,engineering:latestEngineering})){
    let row=appNodes.get(app.id);
@@ -2087,7 +2109,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     card.dataset.app=app.id;card.append(title,badge,detail);
     if(app.action){const action=links[app.action]?linked(doc,actionTitles[app.action],links[app.action]):button(doc,actionTitles[app.action],actions[app.action]);
      if(app.action==='review')followInWorkspace(action,()=>openWorkforceInbox());
-     if(app.action==='assign')followInWorkspace(action,()=>{if(typeof readCanonicalAssignments!=='function'||typeof queueCanonicalAssignment!=='function')return false;openAssignment();return true;});
      card.append(action);}
     (app.group==='owner'?appList:app.group==='management'?mgmtList:devList).append(card);
     row={card,badge,detail};appNodes.set(app.id,row);
@@ -2254,7 +2275,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function closeAssignment(){
   if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;reviewedBatch.clear();assignBatchConsent.checked=false;paintReviewedBatch();selectAssignment(null);
   if(assignDialog.open)assignDialog.close();assignProject=null;assignPreferred=null;
-  if(current==='work')void assignmentPreview.load();
   if(assignReturn?.isConnected)assignReturn.focus({preventScroll:true});assignReturn=null;
  }
  assignDialog.addEventListener('cancel',event=>{event.preventDefault();closeAssignment();});
@@ -2459,7 +2479,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
   if(current==='website'&&id!=='website')websiteLink.clear();
-  if(current==='work'&&id!=='work')assignmentPreview.clear();
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
   if(current==='files'&&id!=='files'){ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
@@ -2471,7 +2490,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
   if(id==='network'){paintAdmission(admissionView);void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
-  if(id==='work')void assignmentPreview.load();
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
   if(id==='creative'){mediaTools.load();conceptStack=[null];void loadConcepts();}
@@ -2498,10 +2516,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+(model.unknownJobs?'':' · *includes uncertain jobs.'):'No inferred job counts.'));
  }
  function updateLedger(ledger){
-  const recheckAssignments=current==='work'&&assignmentPreviewReadinessKey(latestLedger)!==assignmentPreviewReadinessKey(ledger);
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
+  autonomousState.textContent=!ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0?'The ledger reports '+ledger.running+' running or uncertain jobs.':ledger.queued>0?'The ledger reports '+ledger.queued+' queued jobs.':ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is currently recorded in flight.':'Recurring work is authorized; current worker contact is not confirmed.';
   overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
   statusPill.textContent=ledger?(ledger.enabled?'Dispatch enabled':'STOP active'):'Status unavailable';
   statusPill.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
@@ -2509,7 +2527,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
   reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;assignmentControls();paintControls();renderCapabilities();
-  if(recheckAssignments){assignmentPreview.clear();void assignmentPreview.load();}
  }
  function renderEngineering(){
   let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}
@@ -2575,8 +2592,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
- const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
+ const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment:openTaskComposer,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
  return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;closeActions();assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
+   destroyed=true;closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }
