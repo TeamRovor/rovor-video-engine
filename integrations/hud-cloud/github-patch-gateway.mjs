@@ -1416,6 +1416,16 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   await verifyApprovedSourceScope(db,job.id,p);
   const read=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
+  const originalHead=row.commit_sha,rebased=pr.head?.sha!==originalHead;
+  // Only an exact deterministic functional patch may use a maintainer-rebase
+  // of the same draft. Preserve the original immutable writer receipt; the
+  // release claim below records the actual new head. Before any mutation
+  // require identical old/new source blob, current approved source, full
+  // file, sole-file PR, Git ancestry and all exact new-head checks.
+  if(rebased){
+   if(!matchesFunctionalStanding(packet,c)||!SHA.test(pr.head?.sha||''))return {state:'pr_not_exact_or_mergeable'};
+   row={...row,commit_sha:pr.head.sha};
+  }
   if(!exactNativePr(pr,row))return {state:'pr_not_exact_or_mergeable'};
   const check=nativeReleaseCheck(await read('/actions/runs?event=pull_request&head_sha='+row.commit_sha+'&per_page=25'),row.commit_sha,'pull_request',row.branch);
   if(!check)return {state:'exact_ci_not_green'};
@@ -1431,6 +1441,13 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   if(blob.sha!==files[0].sha||blob.encoding!=='base64'||typeof blob.content!=='string'||!Number.isSafeInteger(blob.size)||blob.size<1||blob.size>fileLimit(row.path))return {state:'pr_blob_invalid'};
   const b=Uint8Array.from(atob(blob.content.replace(/\s/g,'')),v=>v.charCodeAt(0));
   if(b.length!==blob.size||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b)!==expected)return {state:'pr_blob_mismatch'};
+  if(rebased){
+   const original=await read('/git/commits/'+originalHead);
+   if(original.sha!==originalHead||!SHA.test(original.tree?.sha||'')||original.parents?.length!==1||!await nativeBaseAncestor(read,original.parents[0].sha,source.base_commit))return {state:'pr_head_invalid'};
+   const oldTree=await read('/git/trees/'+original.tree.sha+'?recursive=1');
+   if(oldTree.sha!==original.tree.sha||oldTree.truncated!==false||!Array.isArray(oldTree.tree)||
+    !oldTree.tree.some(x=>x.path===row.path&&x.mode==='100644'&&x.type==='blob'&&x.sha===files[0].sha))return {state:'pr_blob_mismatch'};
+  }
   const head=await read('/git/commits/'+row.commit_sha);
   if(head.sha!==row.commit_sha||!SHA.test(head.tree?.sha)||head.parents?.length!==1||!SHA.test(head.parents[0].sha||'')||!await nativeBaseAncestor(read,head.parents[0].sha,source.base_commit))return {state:'pr_head_invalid'};
   const tree=await read('/git/trees/'+head.tree.sha+'?recursive=1');
