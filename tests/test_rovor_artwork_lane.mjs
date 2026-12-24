@@ -279,8 +279,32 @@ test('exact labelled vision scores survive harmless Markdown, semicolons and mis
 
 });
 
+test('recover exact substantive long recommendation and preserve both earlier private review receipts without a third call',async()=>{
+ const s=setup(),created=await s.run(),id=created.concept_id;
+ const use='Use as a website hero background with the original logo composited as a separate clean layer; the open negative space also supports a restrained company announcement.';
+ assert(use.length>80&&use.length<400);
+ const raw='SCORE: 86\nREASON: The brand composition is coherent and professional.\nUSE: '+use,hash=sha(Buffer.from(raw)),priorAt=NOW+1000,lastAt=NOW+62000;
+ s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_model=?,review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(ART_REVIEWER_ALT,lastAt-100,lastAt,id);
+ const store=s.sqlite.prepare("INSERT INTO hud_artwork_review_attempts(concept_id,attempt_no,started_at,finished_at,reserved,state,response_sha256,response_text) VALUES(?,?,?,?,120,'format_unconfirmed',?,?)");
+ store.run(id,1,priorAt-100,priorAt,hash,raw);store.run(id,2,lastAt-100,lastAt,null,null);
+ const engines=s.sqlite.prepare('INSERT INTO hud_artwork_review_engines VALUES(?,?,?)');engines.run(id,1,ART_REVIEWER);engines.run(id,2,ART_REVIEWER_ALT);
+ const now=NOW+100000,result=await s.run(now);
+ assert.equal(result.state,'review_recovered');assert.equal(result.provider_call_started,false);
+ assert.deepEqual(s.calls,[ART_GENERATOR]);
+ const meta=s.sqlite.prepare('SELECT * FROM hud_artwork_runs WHERE concept_id=?').get(id);
+ assert.equal(meta.score,86);assert.equal(meta.recommendation,use);assert.equal(meta.review_model,ART_REVIEWER);
+ const rows=s.sqlite.prepare('SELECT response_text,response_sha256,state FROM hud_artwork_review_attempts ORDER BY attempt_no').all();
+ assert.deepEqual(rows.map(x=>({...x})),[{response_text:raw,response_sha256:hash,state:'format_unconfirmed'},{response_text:null,response_sha256:null,state:'format_unconfirmed'}]);
+ const stored=s.sqlite.prepare('SELECT * FROM hud_artwork_review_recoveries WHERE concept_id=?').get(id);
+ assert.equal(stored.response_sha256,hash);assert.equal(stored.image_sha256,created.image_sha256);
+ const gallery=await conceptIndex(s.DB,new URLSearchParams(),now);assert.equal(conceptPage(gallery.body,now),gallery.body);assert.equal(gallery.body.items[0].artwork.recommendation,use);
+ const forged={...gallery.body,items:[{...gallery.body.items[0],artwork:{...gallery.body.items[0].artwork,recommendation:'none'}}]};
+ assert.equal(conceptPage(forged,now),null);
+ assert.equal(parseArtworkReview('SCORE: 38\nREASON: The original mark is distorted.\nUSE: N/A').recommended_use,'N/A');
+ for(const v of ['none','N/A','unknown','-','not suitable'])assert.equal(parseArtworkReview('SCORE: 90\nREASON: Clear but no actual use.\nUSE: '+v),null);
+});
 test('exact unresolved image-review diagnosis retains the earlier actual answer without disclosing it or retrying',async()=>{
- const s=setup(),base=s.env.AI.run,raw='SCORE: 88\nREASON: Actual private design review.\nUSE: '+('Long private recommendation '.repeat(5)).trim();
+ const s=setup(),base=s.env.AI.run,raw='SCORE: 88\nREASON: Actual private design review.\nUSE: '+('Long private recommendation '.repeat(17)).trim();
  s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);s.calls.push(model);return model===ART_REVIEWER?{answer:raw}:{...gemmaReview(),model:'wrong-model'};};
  const r=await s.run();assert.equal((await s.run(NOW+1000)).state,'unconfirmed');assert.equal((await s.run(NOW+62000)).state,'unconfirmed');
  const status=await artworkIndex(s.DB,NOW+63000,s.env);assert.equal(status.body.latest_format_failure_shape.kind,'missing_text');assert.equal(status.body.unresolved_content_review_diagnosis,'use_length_or_type');
