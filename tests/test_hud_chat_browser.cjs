@@ -1577,10 +1577,11 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'cleanup exact conversation archive fixture');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
   await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await evaluate('document.querySelector("#rvc .rvc-edit-hud").click();return true');
+  await evaluate('const input=document.querySelector("#rvc textarea");input.value="Increase mobile header text size.";input.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-edit-hud").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'native edit action available');
   assert(await evaluate('const r=document.querySelector("#rvc .rvc-edit-dialog").getBoundingClientRect();return r.width<=innerWidth&&r.height<innerHeight'));
-  await evaluate('const area=document.querySelector("#rvc-edit-area");area.value="header";area.dispatchEvent(new Event("change"));const brief=document.querySelector("#rvc-edit-brief");brief.value="Increase mobile header text size.";brief.dispatchEvent(new Event("input"));return true');
+  assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-status").textContent.includes("Suggested Mobile panel headers")'),'editor selects the actual available area from a precise request');
+  assert.equal(editQueues,0,'area suggestion cannot queue or approve a change');
   await evaluate('[...document.querySelectorAll("#rvc .rvc-edit-dialog button")].find(b=>b.textContent==="Preview source").click();return true');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-source").hidden'),'exact CSS source preview');
   assert.equal(editQueues,0);assert.equal(submits,4);assert(await evaluate('return document.querySelector("#rvc .rvc-edit-start").disabled'));
