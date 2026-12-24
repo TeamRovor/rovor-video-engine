@@ -1,9 +1,9 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
+import {providerCards,providerLabels,mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
-import {mountWorkforceJobInspector,savedResultProof,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
+import {mountChatActions,mountWorkforceJobInspector,savedResultProof,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
@@ -478,29 +478,7 @@ export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.
  return matches;
 }
 
-// Inventory, recent account limits and route admission expire independently.
-export function providerCards(usage,admission,at){
- const limits=measuredHostedLimits(usage,at);
- const inventory=usage?.connectionInventory;
- const valid=admission&&at-admission.observedAt<=120000&&
-  (admission.catalogAt===null||at-admission.catalogAt<=45000)&&
-  !admission.rows.some(r=>r.retry!==null&&r.retry<=at);
- const rows=Object.keys(providerLabels).map(provider=>{
-  const id=provider==='cloudflare-ai'?'cloudflare':provider;
-  const saved=inventory?.map.get(id);
-  const connection=!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
-   saved.enabledCount===null?'Connected · enabled state unknown':saved.enabledCount===0?'Disabled':
-   saved.enabledCount===1&&saved.connectionCount===1?'Enabled':saved.enabledCount+' of '+saved.connectionCount+' enabled';
-  const route=valid&&admission.rows.find(r=>r.provider===provider);
-  return {provider,connection,id,limits:limits.filter(q=>q.provider===id),
-   ...(route||{state:'unknown',retry:null,pausedAt:null})};
- });
- return {rows,enabled:inventory?.enabledUnknown?null:inventory?.enabled??null,
-  selectable:!valid||admission.stopOpen&&admission.catalogAt===null?null:rows.filter(r=>r.state==='selectable').length,
-  outputs:valid?rows.reduce((sum,r)=>sum+r.outputCount,0):null,
-  measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
-}
-const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face'});
+export {providerCards};
 export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,isConversationArchive,restoreConversation,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
@@ -2570,41 +2548,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
- // Workspace actions never enter the conversation or a provider request.
- const report=make(doc,'dialog','rw-local-report'),reportBody=make(doc,'div','rw-local-data');
- report.setAttribute('aria-label','Workforce report');reportBody.setAttribute('role','status');
- report.append(make(doc,'h2','','Workforce report'),reportBody);
- const reportActions=make(doc,'div','rw-actions');
- reportActions.append(button(doc,'Open Workforce',()=>{report.close();navigate('work');},'rw-button rw-primary'),
-  button(doc,'Close',()=>report.close()));report.append(reportActions);root.append(report);
- let reportRead=null;
- report.addEventListener('close',()=>{reportRead?.abort();reportRead=null;reportBody.replaceChildren();});
- async function openReport(){
-  if(report.open)return;
-  reportBody.textContent='Reading the hosted queue…';report.showModal();
-  const ctl=new AbortController();reportRead=ctl;
-  const deadline=win.setTimeout(()=>ctl.abort(),10000);
-  try{
-   const model=workforceEvidence(await readWorkforce(ctl.signal),now());
-   if(reportRead!==ctl||!report.open)return;
-   if(!model||ctl.signal.aborted)throw Error('unavailable');
-   const next=workforceNext(model),box=make(doc,'div','rw-ledger');
-   renderLedger(box,model);
-   reportBody.replaceChildren(make(doc,'strong','',next.title),make(doc,'p','rw-muted',next.detail),box,
-    make(doc,'small','rw-source','Private HUD · '+time(model.observedAt)+' · No model call'));
-  }catch{if(reportRead===ctl)reportBody.textContent='Could not verify the queue. Open Workforce to check access and retry.';}
-  finally{win.clearTimeout(deadline);if(reportRead===ctl)reportRead=null;}
- }
- function chatAction(action){
-  if(destroyed||current!=='ai')return false;
-  if(action==='report')void openReport();
-  else if(action==='work')openAssignment();
-  else if(action==='github'){navigate('system');showSystem('developer');}
-  else if(action==='network')navigate('network');
-  else return false;
-  return true;
- }
+ const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment,active:()=>!destroyed&&current==='ai'});
  return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;reportRead?.abort();assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;closeActions();assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }
