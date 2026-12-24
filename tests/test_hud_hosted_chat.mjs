@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
+import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT,recordHostedChatTransition,pruneHostedChatTransitions} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {prepareBootstrap,activateBootstrap,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {verifiedHostedChatRoutes,policyResponse,claimHosted,authorizeHosted,finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {control,intake} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -471,4 +471,52 @@ test('normal hosted chat status polling is read only; timeout and retention clea
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs WHERE id=?').get(id).n,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_access WHERE job_id=?').get(id).n,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs WHERE id=?').get(other).n,1);
+});
+
+test('real private intake and exact lease transitions retain only bounded aggregate diagnostic counts',async()=>{
+ const f=await enrolled(),login=await loginCookie(f);
+ const routeRows=await verifiedHostedChatRoutes(f.env,[proof],NOW);await publishHostedChat(f.DB,routeRows,NOW);
+ const counts=()=>Object.fromEntries(f.sqlite.prepare('SELECT stage,count FROM hud_hosted_chat_transitions ORDER BY stage').all().map(x=>[x.stage,x.count]));
+ // Anonymous, bearer and cross-origin traffic cannot create diagnostic rows.
+ const submit=(headers,b=prompt,now=NOW)=>browserReq(f,'submit','POST',headers,b,now);
+ assert.equal((await submit({})).status,401);
+ assert.equal((await submit({Authorization:'Bearer '+reader,Origin:origin})).status,403);
+ assert.equal((await submit({Cookie:login,Origin:'https://other.invalid'})).status,403);
+ assert.deepEqual(counts(),{});
+ assert.equal((await submit({Cookie:login,Origin:origin})).status,403);
+ assert.deepEqual(counts(),{submit_session_missing:1});
+ const cookie=await connectBrowser(f,login),headers={Cookie:cookie,Origin:origin};
+ assert.equal((await submit(headers,{...prompt,context:true})).status,400);
+ assert.equal((await submit(headers,{...prompt,model:'other/model'})).status,400);
+ const accepted=await submit(headers);assert.equal(accepted.status,202);const {job_id}=await accepted.json();
+ assert.deepEqual(counts(),{submit_accepted:1,submit_consent_rejected:1,submit_route_unavailable:1,submit_session_missing:1});
+ // Empty worker polls and read-only receipt polls are not executions.
+ assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
+ assert.equal((await browserReq(f,'status/'+job_id,'GET',{Cookie:cookie})).status,200);
+ const job=(await claimHostedChat(f.DB,routeRows,NOW)).body.job;
+ const auth={job_id,lease_token:job.lease_token};
+ assert.equal((await authorizeHostedChat(f.DB,auth,routeRows,NOW)).body.authorized,true);
+ const result={...auth,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:9,tokens_output:7,cost_usd:0,request_id:'private-fixture-receipt',output:'Private fixture output'};
+ assert.equal((await finishHostedChat(f.DB,{...result,cost_usd:1},NOW)).status,400);
+ assert.equal((await finishHostedChat(f.DB,result,NOW)).body.accepted,true);
+ assert.deepEqual(counts(),{authorize_accepted:1,claim_accepted:1,result_complete:1,result_unconfirmed:1,submit_accepted:1,submit_consent_rejected:1,submit_route_unavailable:1,submit_session_missing:1});
+ const safe=f.sqlite.prepare('SELECT * FROM hud_hosted_chat_transitions').all();
+ for(const row of safe)assert.deepEqual(Object.keys(row).sort(),['count','minute','stage']);
+ const serialized=JSON.stringify(safe);
+ for(const privateValue of [job_id,job.lease_token,prompt.messages[0].content,result.output,result.request_id,model,reader,writer])assert(!serialized.includes(privateValue));
+ // Actual job retention is independent. Counts remain for troubleshooting, then age out.
+ const expired=await browserReq(f,'status/'+job_id,'GET',{Cookie:cookie},{},NOW+600001);assert.equal(expired.status,404);
+ assert.equal(counts().result_complete,1);
+ const later=NOW+86400000;await pruneHostedChatTransitions(f.DB,later);assert.deepEqual(counts(),{});await recordHostedChatTransition(f.DB,later,'submit_session_missing');
+ assert.deepEqual(counts(),{submit_session_missing:1});
+ await recordHostedChatTransition(f.DB,later,'untrusted payload');assert.deepEqual(counts(),{submit_session_missing:1});
+});
+test('diagnostic write failure does not prevent the real authenticated job from being queued',async()=>{
+ const f=await enrolled(),cookie=await connectBrowser(f,await loginCookie(f));
+ await publishHostedChat(f.DB,[route],NOW);
+ const prepare=f.DB.prepare;
+ f.DB.prepare=q=>{if(q.includes('hud_hosted_chat_transitions'))throw Error('diagnostic unavailable');return prepare(q);};
+ const reply=await browserReq(f,'submit','POST',{Cookie:cookie,Origin:origin},prompt);
+ assert.equal(reply.status,202);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs WHERE state=\'queued\'').get().n,1);
 });
