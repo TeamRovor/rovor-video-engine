@@ -496,20 +496,21 @@ export async function status(db,now=Date.now(),hosted=false){
   if(!hosted&&counts.pending_review>=MAX_PENDING_REVIEWS)observed.push('pending_review_limit');
   if(counts.queued===0)observed.push('no_queued_job');
   if(fresh.n===0)observed.push('no_fresh_unattempted_discovery');
-  let nextSlot=null;
-  if(counts.rolling_attempts>=daily&&Number.isSafeInteger(counts.oldest_attempt)){
+  async function nextAttemptSlot(limit){
+   if(counts.rolling_attempts<limit||!Number.isSafeInteger(counts.oldest_attempt))return null;
    // The admission predicate includes the exact lower boundary. When
    // over the limit, enough events must age out to be strictly below it.
    let at=counts.oldest_attempt;
-   if(counts.rolling_attempts>daily){
+   if(counts.rolling_attempts>limit){
     const row=await db.prepare(`SELECT at FROM (SELECT started_at AS at FROM hud_cloud_workforce_jobs WHERE started_at>=?
      UNION ALL SELECT rejected_at AS at FROM hud_hosted_workforce_rejections WHERE rerouted=1 AND rejected_at>=?
      UNION ALL SELECT rejected_at AS at FROM hud_hosted_retry_history WHERE rejected_at>=?)
-     ORDER BY at LIMIT 1 OFFSET ?`).bind(now-DAY,now-DAY,now-DAY,counts.rolling_attempts-daily).first();
+     ORDER BY at LIMIT 1 OFFSET ?`).bind(now-DAY,now-DAY,now-DAY,counts.rolling_attempts-limit).first();
     at=row?.at;
    }
-   if(Number.isSafeInteger(at)&&at<=now)nextSlot=at+DAY+1;
+   return Number.isSafeInteger(at)&&at<=now?at+DAY+1:null;
   }
+  const nextSlot=await nextAttemptSlot(daily),backgroundSlot=hosted?await nextAttemptSlot(HOSTED_BACKGROUND_DAILY):null;
   const rows=await db.prepare(`SELECT j.id,j.task_id,j.employee,j.kind,j.title,j.source_commit,j.created_at,
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
     CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,
@@ -565,7 +566,7 @@ export async function status(db,now=Date.now(),hosted=false){
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
-      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,priority_reserve_active:counts.rolling_attempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
+      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,priority_reserve_active:counts.rolling_attempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
       observed_constraints:observed,provider_admission_verified_by_this_read:false},

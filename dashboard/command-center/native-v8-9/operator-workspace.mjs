@@ -538,7 +538,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const action=workforceNext(latestLedger).action;
   if(/^Review [0-9]+ results?$/.test(action))return openWorkforceInbox('review');
   if(action==='Inspect job status'||action==='Inspect queue')return openWorkforceInbox('active');
-  if(action==='Assign task')return openTaskComposer();
+  if(action==='Open Ask ROVOR'){navigate('ai');return true;}
   return false;
  }
  function addWorkforceControls(){

@@ -485,6 +485,10 @@ test('workforce verifier reads full D1 admission despite 50-item truncation and 
  // independent work. The protected release must validate the same gate.
  const hosted={...base,execution_transport:'hosted_omniroute',admission:{...base.admission,pending_reviews:3}};
  assert.deepEqual((await verify(hosted)).admission_snapshot.observed_constraints,['no_queued_job']);
+ const reserve={...hosted,standing_plan:{...hosted.standing_plan,max_attempts_per_rolling_day:48},admission:{...hosted.admission,rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_attempt_limit:48,priority_reserve_active:true,priority_queued_jobs:0,background_queued_jobs:0,earliest_background_slot_at:now+60000}};
+ assert.equal((await verify(reserve)).admission_snapshot.earliest_background_slot_at,new Date(now+60000).toISOString());
+ await assert.rejects(()=>verify({...reserve,admission:{...reserve.admission,earliest_background_slot_at:now-1}}),/workforce_background_slot_readback_invalid/);
+
  await assert.rejects(()=>verify({...hosted,admission:{...hosted.admission,observed_constraints:['pending_review_limit','no_queued_job']}}),/workforce_admission_readback_inconsistent/);
  
  await assert.rejects(()=>verify({...base,admission:null}),/workforce_admission_readback_invalid/);
@@ -540,6 +544,20 @@ test('rolling slot is the first moment below the cap even with extra retry histo
  assert.equal(v.earliest_rolling_slot_at,now-4500+86400001);
  const at2=(await status(s.DB,v.earliest_rolling_slot_at-1)).body.admission;assert.equal(at2.rolling_day_attempts,3);assert.equal(at2.earliest_rolling_slot_at,v.earliest_rolling_slot_at);
  const at3=(await status(s.DB,v.earliest_rolling_slot_at)).body.admission;assert.equal(at3.rolling_day_attempts,2);assert.equal(at3.earliest_rolling_slot_at,null);
+});
+
+test('hosted reserve reports the first exact routine slot, not the absolute priority cap',async()=>{
+ const s=setup();await control(s.DB,true);
+ const insert=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,'failed')");
+ for(let i=0;i<28;i++)insert.run('gc-budget-'+i,'budget-'+i,'Mike','code_review','Public work','Public prompt','a'.repeat(40),'v2',now-60000+i*1000,now-60000+i*1000,now-59999+i*1000);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)').run('gc-budget-0','route','provider','connection',now-57500,now-57400);
+ const a=(await status(s.DB,now,true)).body.admission;
+ assert.equal(a.rolling_day_attempts,29);assert.equal(a.background_attempt_limit,24);assert.equal(a.rolling_day_limit,48);assert.equal(a.priority_reserve_active,true);
+ assert.equal(a.earliest_rolling_slot_at,null);
+ // Sorted attempts: -60,-59,-58,-57.5,-57,-56 seconds. Six must expire.
+ assert.equal(a.earliest_background_slot_at,now-56000+86400001);
+ const before=(await status(s.DB,a.earliest_background_slot_at-1,true)).body.admission;assert.equal(before.rolling_day_attempts,24);assert.equal(before.earliest_background_slot_at,a.earliest_background_slot_at);
+ const after=(await status(s.DB,a.earliest_background_slot_at,true)).body.admission;assert.equal(after.rolling_day_attempts,23);assert.equal(after.priority_reserve_active,false);assert.equal(after.earliest_background_slot_at,null);
 });
 
 test('stale GitHub issue is discarded before any Gemini tokens, remains consumed after START',async()=>{

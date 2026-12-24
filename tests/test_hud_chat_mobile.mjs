@@ -685,6 +685,11 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.match(result.text,/Groq: 2 selectable routes/);
  assert.match(result.text,/Gemini: selectability unverified/);
  assert.equal(result.unavailable,false);
+ Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
+ const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now);
+ assert.match(reserve.text,/Routine discovery next eligible/);assert.match(reserve.text,/19 attempts remain reserved/);
+ fixtures['/api/hud/workforce/status'].admission.earliest_background_slot_at=now-1;
+ assert.doesNotMatch((await api.readGroundedWorkspace({kind:'workforce'},fetcher,now)).text,/Routine discovery next eligible/);
  const files=await api.readGroundedWorkspace({kind:'files'},fetcher,now);
  assert.equal(files.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
  assert(calls.every(([path,o])=>path.startsWith('/api/hud/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));

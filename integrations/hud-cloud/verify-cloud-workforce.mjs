@@ -220,6 +220,11 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
     !nonnegative(admission.background_attempt_limit)||!nonnegative(admission.priority_attempt_limit)||admission.priority_attempt_limit!==admission.rolling_day_limit||
     admission.background_attempt_limit>admission.priority_attempt_limit||admission.priority_reserve_active!==(admission.rolling_day_attempts>=admission.background_attempt_limit&&admission.rolling_day_attempts<admission.priority_attempt_limit)))
   throw Error('workforce_priority_reserve_readback_invalid');
+ if(admission.earliest_background_slot_at!==undefined&&
+    (!Number.isSafeInteger(admission.background_attempt_limit)||admission.background_attempt_limit<1||
+     (admission.rolling_day_attempts<admission.background_attempt_limit?admission.earliest_background_slot_at!==null:
+      !Number.isSafeInteger(admission.earliest_background_slot_at)||admission.earliest_background_slot_at<=admission.observed_at||admission.earliest_background_slot_at>admission.observed_at+86400001)))
+  throw Error('workforce_background_slot_readback_invalid');
  const reasons=[
   !data.enabled?'stop_closed':null,
   !data.recurring_execution_authorized?'standing_authorization_inactive':null,
@@ -473,7 +478,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
     pending_reviews_observed:admission.pending_reviews,
     rolling_day_attempts_observed:admission.rolling_day_attempts,
     rolling_day_attempt_limit:admission.rolling_day_limit,
-    ...(admission.priority_queued_jobs!==undefined?{priority_queued_jobs:admission.priority_queued_jobs,background_queued_jobs:admission.background_queued_jobs,background_attempt_limit:admission.background_attempt_limit,priority_reserve_active:admission.priority_reserve_active}:{}),
+    ...(admission.priority_queued_jobs!==undefined?{priority_queued_jobs:admission.priority_queued_jobs,background_queued_jobs:admission.background_queued_jobs,background_attempt_limit:admission.background_attempt_limit,priority_reserve_active:admission.priority_reserve_active,...(admission.earliest_background_slot_at!==undefined?{earliest_background_slot_at:admission.earliest_background_slot_at===null?null:new Date(admission.earliest_background_slot_at).toISOString()}: {})}:{}),
     pending_review_limit:admission.pending_review_limit,
     fresh_unattempted_discoveries_observed:admission.fresh_unattempted_discoveries,
     oldest_observed_attempt_expires_at:slot===null?null:new Date(slot).toISOString(),

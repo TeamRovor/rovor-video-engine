@@ -150,10 +150,10 @@ test('file library uses only exact server-validated references from current save
  assert.equal(artifactPage({...packet,next:{before_id:row.id,before_at:row.finished_at}},'',now),null);
 });
 
-test('empty authorized workforce routes the primary action to a real task preparation surface',()=>{
+test('empty authorized workforce routes directly to conversational Ask ROVOR',()=>{
  const empty={...hosted,enabled:true,recurring_execution_authorized:true,admission:{...hosted.admission,pending_reviews:0,queued_jobs:0,running_or_uncertain:0},start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false,review_slot_available:true}};
  const action=workforceNext(workforceEvidence(empty,now));
- assert.equal(action.title,'No tasks running');assert.equal(action.action,'Assign task');assert.match(action.detail,/free-route checks apply/);assert.equal(action.href,'#workspace=ai');
+ assert.equal(action.title,'No tasks running');assert.equal(action.action,'Open Ask ROVOR');assert.match(action.detail,/free-route checks apply/);assert.equal(action.href,'#workspace=ai');
  const disconnected=workforceNext(workforceEvidence({...empty,hosted_presence:{...empty.hosted_presence,contact_fresh:false}},now));
  assert.equal(disconnected.title,'Worker contact not current');assert.equal(disconnected.href,undefined);
 });
@@ -471,6 +471,15 @@ test('saved report library validates exact references, cursor and tool-specific 
  assert.throws(()=>toolReportPage({...packet,more:false}));
 });
 
+test('background reserve shows the actual next slot and sends the operator to chat, not a task selector',()=>{
+ const data={...hosted,enabled:true,recurring_execution_authorized:true,admission:{...hosted.admission,queued_jobs:0,pending_reviews:4,rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,background_queued_jobs:0,earliest_rolling_slot_at:null,earliest_background_slot_at:now+3600000}};
+ const m=workforceEvidence(data,now),next=workforceNext(m);
+ assert.equal(next.title,'Routine work waiting for its next slot');assert.equal(next.action,'Open Ask ROVOR');assert.match(next.detail,/19 attempts remain reserved/);
+ const priority=workforceEvidence({...data,admission:{...data.admission,queued_jobs:1,priority_queued_jobs:1}},now);
+ assert.equal(workforceNext(priority).title,'Tasks queued');
+ const invalid=workforceEvidence({...data,admission:{...data.admission,earliest_background_slot_at:now-1}},now);
+ assert.notEqual(workforceNext(invalid).title,'Routine work waiting for its next slot');
+});
 test('native workforce explains the actual rolling attempt cap rather than suggesting a provider fault',()=>{
  const data={...hosted,enabled:true,recurring_execution_authorized:true,start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false,review_slot_available:true,attempt_slot_available:false},
   admission:{...hosted.admission,queued_jobs:1,pending_reviews:0,rolling_day_attempts:24,rolling_day_limit:24,earliest_rolling_slot_at:now+1}};
