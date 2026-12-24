@@ -558,23 +558,37 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
 export async function reconcileDirectSourceAttempts(env,now){
  const db=env.DB;
  if(!ready(env)||!await gate(db))return;
- const rows=await db.prepare(`SELECT a.id AS request_id,a.job_id,j.state,j.output,j.output_sha256,j.source_commit,j.human_review,
+ const rows=await db.prepare(`SELECT a.id AS request_id,a.job_id,j.state,j.error_code,j.output,j.output_sha256,j.source_commit,j.human_review,
   w.id AS reviewer_id,w.state AS reviewer_state,w.output AS reviewer_output,w.output_sha256 AS reviewer_hash,w.error_code AS reviewer_error,
   u.tokens_input AS mi,u.tokens_output AS mo,v.tokens_input AS wi,v.tokens_output AS wo
   FROM hud_direct_source_requests a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
   LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
   LEFT JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
-  WHERE a.state='queued' AND a.expires_at>? AND j.state IN ('failed','needs_review') AND j.human_review='not_recorded'
+  WHERE a.state='queued' AND a.expires_at>? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?) AND j.state IN ('failed','needs_review') AND j.human_review='not_recorded'
   AND (j.state='failed' OR w.id IS NULL OR w.state='failed' OR (w.state='needs_review' AND w.error_code='walter_escalated'))
   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources p WHERE p.job_id=j.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources p WHERE p.job_id=j.id)
-  ORDER BY a.created_at LIMIT 8`).bind(now).all();
+  ORDER BY a.created_at LIMIT 8`).bind(now,now).all();
  for(const j of rows.results||[]){
   let reason=null;
-  if(j.state==='failed'&&j.output_sha256===null)reason='worker_attempt_failed';
+  if(j.state==='failed'&&j.output_sha256===null){
+   // The hosted transport owns definitive 429 rotation/requeue first. Do
+   // not race its exact lease or create a duplicate direct corrective job
+   // while a bounded transport retry remains or an account is cooling.
+   if(j.error_code==='chat_rate_limited'){
+    const pending=await db.prepare(`SELECT 1 ok FROM hud_hosted_workforce_claims c
+     JOIN hud_hosted_workforce_rejections r ON r.job_id=c.job_id AND r.route=c.route
+     WHERE c.job_id=? AND r.rerouted=0 AND (r.cooldown_until>? OR (
+      (SELECT COUNT(*) FROM (SELECT lease_digest FROM hud_hosted_retry_history WHERE job_id=c.job_id
+       UNION SELECT lease_digest FROM hud_hosted_rate_limit_evidence WHERE job_id=c.job_id UNION SELECT c.lease_digest))<3
+      AND (SELECT COUNT(*) FROM hud_hosted_retry_history WHERE job_id=c.job_id)<2))`).bind(j.job_id,now).first();
+    if(pending)continue;
+   }
+   reason='worker_attempt_failed';
+  }
   else if(j.state==='needs_review'&&DIGEST.test(j.output_sha256||'')&&typeof j.output==='string'&&await digest(j.output)===j.output_sha256&&j.mi>0&&j.mo>0){
    try{const proposal=parsePatch(j.output,j.source_commit,env);await verifyApprovedSourceScope(db,j.job_id,proposal);}
    catch(e){if(!['patch_proposal_invalid','patch_source_scope_mismatch'].includes(e.message))throw e;reason='source_proposal_invalid';}

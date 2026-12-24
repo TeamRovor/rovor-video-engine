@@ -2544,7 +2544,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const m=metric(doc,label);m.value.textContent=showCount(model?.[key]??null);values.append(m.root);
   }
   box.append(values);
-  if(model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+' · separate from provider quota.'));}
+  if(model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+(a.backgroundLimit?' · '+a.backgroundLimit+' background limit; additional reserve for real requested/source work':'')+' · separate from provider quota.'));}
   if(model?.transport==='hosted_omniroute'){
    const contact=make(doc,'p','rw-contact',model.contact==='fresh'?'Hosted worker connected':
     model.contact==='stale'?'Hosted worker contact stale':'Hosted worker contact unknown');
