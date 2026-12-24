@@ -45,6 +45,19 @@ test('anonymous exposure, wrong original bytes and invalid private ledger fail c
  const bad=fixture();bad.web.receipt.result.requested_url='https://outside.example/';await assert.rejects(()=>observePrivateHud({token,send:bad.send,clock:()=>now}),/website_evidence_invalid/);
  const f=fixture();f.work.items[0].prompt='private prompt';await assert.rejects(()=>observePrivateHud({token,send:f.send,clock:()=>now}),/private_evidence_invalid/);
 });
+test('protected release observer retries only a valid older marker and never labels it the expected current release',async()=>{
+ const f=fixture(),old='b'.repeat(40);let attempts=0,pauses=0;
+ const send=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/release'&&init.headers.Authorization&&attempts++===0)return Response.json({source:'private_hud_release',release_sha:old});
+  return f.send(url,init);
+ };
+ const result=await observePrivateHud({token,send,clock:()=>now,expectedRelease:release,pause:async()=>{pauses++;}});
+ assert.equal(result.live_release_sha,release);assert.equal(pauses,1);
+ const stale=fixture();let denied=0;
+ const onlyOld=async(url,init)=>new URL(url).pathname==='/api/hud/release'&&init.headers.Authorization?Response.json({source:'private_hud_release',release_sha:old}):(denied++,stale.send(url,init));
+ await assert.rejects(()=>observePrivateHud({token,send:onlyOld,clock:()=>now,expectedRelease:release,pause:async()=>{}}),/expected_release_not_observed/);
+ assert(denied>=9);
+});
 test('scheduled protected observer has no mutation credential or inference job and PR checks receive no secrets',()=>{
  const workflow=readFileSync(new URL('../.github/workflows/hank-cloud-watchdog.yml',import.meta.url),'utf8');
  assert.match(workflow,/environment: rovor-hud-production/);assert.match(workflow,/github.ref == 'refs\/heads\/main'/);

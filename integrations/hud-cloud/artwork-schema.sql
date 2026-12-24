@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS hud_artwork_review_engines (
 );
 
 
+-- Fixed shape-only diagnosis from a completed provider response. No raw
+-- envelope, model text, arbitrary error code or account detail is recorded.
+CREATE TABLE IF NOT EXISTS hud_artwork_review_envelopes (
+ concept_id TEXT NOT NULL,attempt_no INTEGER NOT NULL,
+ diagnosis TEXT NOT NULL CHECK(diagnosis IN ('provider_failure','model_unconfirmed','choices_unconfirmed','finish_unconfirmed','tool_call_unconfirmed','usage_unconfirmed','content_missing','content_invalid','content_conflict','content_received')),
+ PRIMARY KEY(concept_id,attempt_no),
+ FOREIGN KEY(concept_id,attempt_no) REFERENCES hud_artwork_review_attempts(concept_id,attempt_no)
+);
+
 -- A format-only recovery reuses the exact completed vision response. Preserve
 -- the original attempt and reservation unchanged and record its source hash.
 CREATE TABLE IF NOT EXISTS hud_artwork_review_recoveries (
