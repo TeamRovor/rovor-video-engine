@@ -89,7 +89,17 @@ function privateAsset(asset){
  headers.set('X-Content-Type-Options','nosniff');
  return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers});
 }
-const WORKSPACE_BOOT=`<script>document.documentElement.classList.add('private-workspace');
+// Keep the shared drawer and source readers. Never send the classic home tree
+// to the private origin, even if the module fails or a legacy bookmark is used.
+export function privateWorkspaceShell(html){
+ const start=html.indexOf('<div class="hud" id="hud">');
+ const end=html.indexOf('<div id="screen" class="screen" hidden>',start);
+ if(start<0||end<=start||!html.includes('<html lang="en">')||!html.includes('<head>'))throw Error('private_shell_shape');
+ const shell=html.slice(0,start)+'<div id="rovor-workspace-host" hidden></div>\n'+html.slice(end);
+ return shell.replace('<html lang="en">','<html lang="en" class="private-workspace">')
+  .replace('<head>','<head>'+WORKSPACE_BOOT);
+}
+const WORKSPACE_BOOT=`<script>
  for(const href of ['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs']){
   const link=document.createElement('link');link.rel='modulepreload';link.href=href;document.head.append(link);
  }
@@ -1583,7 +1593,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       // the canonical static asset internally, then serve its bytes at the
       // owner-private deep link with the strict review-page CSP below.
       const assetRequest=url.pathname==='/workforce-review.html'
-        ?new Request(new URL('/workforce-review',url.origin),request):request;
+        ?new Request(new URL('/workforce-review',url.origin),request)
+        :url.pathname==='/index.html'?new Request(new URL('/',url.origin),request):request;
       const asset = await env.ASSETS.fetch(assetRequest);
       if ((asset.headers.get('Content-Type') || '').includes('text/html')) {
         const html = await asset.text();
@@ -1600,7 +1611,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
             'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
           }});
         }
-        const shell=url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||url.searchParams.get('layout')==='classic'?html:html.replace('<head>','<head>'+WORKSPACE_BOOT);
+        let shell=html;
+        if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'){
+          try{shell=privateWorkspaceShell(html);}catch{return response(503,{error:'private_shell_unavailable'});}
+        }
         return new Response(shell.replace('</body>', CLOUD_START + '</body>'), {status: asset.status,
           headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
       }
