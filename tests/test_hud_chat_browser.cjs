@@ -690,7 +690,7 @@ async function main(){
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("confirmed selectable")||document.querySelector("#rvc-log").textContent.includes("Confirmed selectable")'));
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("2 providers have 2 selectable free models")&&document.querySelector("#rvc-log").textContent.includes("authenticated live chat catalog")'),'normal-key chat catalog wins over the idle provider-admission snapshot');
       assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
-      assert(await evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored, no blank picker');
+      await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored without blocking private status reply');
       await evaluate('delete document.hasFocus;return true');
       groundedAdmissionCold=false;
       await runAction('last report');

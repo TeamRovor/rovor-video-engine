@@ -91,11 +91,14 @@ const containsCredential=s=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-
 const receiptExpiredSql="finished_at IS NOT NULL AND finished_at < CASE WHEN (state='complete' OR EXISTS(SELECT 1 FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id WHERE a.parent_job_id=hud_hosted_chat_jobs.id)) AND EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) THEN ? ELSE ? END";
 const receiptExpiryArgs=now=>[now-MAILBOX_RETAIN,now-RETAIN];
 export async function expireHostedChat(db,now){
- await sql(db,`UPDATE hud_hosted_chat_jobs SET state='failed',error='relay_timeout',request_body=NULL,finished_at=?
-  WHERE (state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?)`,now,now-TTL,now).run();
- await db.batch([sql(db,'DELETE FROM hud_hosted_chat_jobs WHERE '+receiptExpiredSql,...receiptExpiryArgs(now)),
-  sql(db,'DELETE FROM hud_hosted_chat_access WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE id=hud_hosted_chat_access.job_id)')]);
- await sql(db,'DELETE FROM hud_hosted_chat_holds WHERE cooldown_until<=?',now).run();
+ // One ordered D1 transaction instead of three sequential network trips.
+ await db.batch([
+  sql(db,`UPDATE hud_hosted_chat_jobs SET state='failed',error='relay_timeout',request_body=NULL,finished_at=?
+   WHERE (state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?)`,now,now-TTL,now),
+  sql(db,'DELETE FROM hud_hosted_chat_jobs WHERE '+receiptExpiredSql,...receiptExpiryArgs(now)),
+  sql(db,'DELETE FROM hud_hosted_chat_access WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE id=hud_hosted_chat_access.job_id)'),
+  sql(db,'DELETE FROM hud_hosted_chat_holds WHERE cooldown_until<=?',now)]);
+
 }
 export async function hostedChatDemand(db,now){
  const d=await sql(db,'SELECT demand_until FROM hud_hosted_chat_presence WHERE id=1').first();
@@ -103,8 +106,9 @@ export async function hostedChatDemand(db,now){
 }
 export async function hostedChatCatalog(db,now){
  const base={transport:'hosted_omniroute',mac_required:false,source:'registered_private_railway_chat',online:false,models:[],last_seen_at:null};
- if(!await gate(db))return {...base,stopped:true};
- const row=await sql(db,'SELECT updated_at,models FROM hud_hosted_chat_presence WHERE id=1').first();
+ const row=await sql(db,`SELECT c.enabled,p.updated_at,p.models FROM hud_cloud_workforce_control c
+  LEFT JOIN hud_hosted_chat_presence p ON p.id=1 WHERE c.id=1`).first();
+ if(row?.enabled!==1)return {...base,stopped:true};
  if(!Number.isSafeInteger(row?.updated_at)||row.updated_at>now+5000||now-row.updated_at>BRIDGE)return base;
  try{
   const models=JSON.parse(row.models);
@@ -112,9 +116,11 @@ export async function hostedChatCatalog(db,now){
   // An already-published catalog is not permission to queue a rate-limited
   // exact route. Hide current durable chat/employee refusals immediately,
   // even before the Railway companion publishes its next catalog.
-  const holds=(await sql(db,`SELECT route FROM hud_hosted_chat_holds WHERE cooldown_until>?
-   UNION SELECT route FROM hud_hosted_workforce_rejections WHERE cooldown_until>?`,now,now).all()).results||[];
-  const blocked=new Set(holds.map(r=>r.route)),available=(await pausedModels(db,models)).filter(m=>!blocked.has(m));
+  const holds=(await sql(db,`SELECT route,NULL AS provider FROM hud_hosted_chat_holds WHERE cooldown_until>?
+   UNION SELECT route,NULL AS provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>?
+   UNION SELECT NULL AS route,provider FROM hud_hosted_provider_pause_state`,now,now).all()).results||[];
+  const blocked=new Set(holds.map(r=>r.route)),paused=new Set(holds.map(r=>r.provider));
+  const available=models.filter(m=>!blocked.has(m)&&!paused.has(m.split('/')[0]));
   return {...base,online:available.length>0,models:distinct(available),last_seen_at:row.updated_at};
  }catch{return base;}
 }
@@ -289,7 +295,7 @@ export async function statusHostedChat(db,id,now,session){
  if(!ID.test(id))return ret(400,{error:'invalid_job_id'});
  // Polling is frequent. Read the exact session-bound row first, without
  // global maintenance writes. Scheduled/claim/intake cleanup still runs.
- const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,lease_expires_at,finished_at,EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) AS mailbox_pending,EXISTS(SELECT 1 FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id WHERE a.parent_job_id=hud_hosted_chat_jobs.id) AS has_alternate FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
+ const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,started_at,authorized_at,lease_expires_at,finished_at,EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) AS mailbox_pending,EXISTS(SELECT 1 FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id WHERE a.parent_job_id=hud_hosted_chat_jobs.id) AS has_alternate FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
  let j=await read();if(!j)return ret(404,{error:'job_not_found'});
  if((j.state==='queued'&&j.created_at<now-TTL)||(j.state==='running'&&Number.isSafeInteger(j.lease_expires_at)&&j.lease_expires_at<now)){
   // An authorization or completion may race this read. Only expire the
@@ -311,8 +317,11 @@ export async function statusHostedChat(db,id,now,session){
   if(next)return ret(200,{state:'redirected',requested_model:j.model,alternate_model:next.alternate_model,alternate_job_id:next.child_job_id,error:'chat_rate_limited'});
  }
  const completed=j.state==='complete';
+ const stamps=[j.created_at,j.started_at,j.authorized_at,j.finished_at];
+ const timing=completed&&stamps.every(Number.isSafeInteger)&&stamps[0]>0&&stamps.every((v,i)=>i===0||v>=stamps[i-1])&&stamps[3]<=now&&stamps[3]-stamps[0]<=TTL+LEASE
+  ?{queue_ms:stamps[1]-stamps[0],preflight_ms:stamps[2]-stamps[1],response_ms:stamps[3]-stamps[2]}:null;
  return ret(200,{state:j.state,requested_model:j.model,output:completed?j.output:null,error:j.error??null,
-  ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt'}:{})});
+  ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt',...(timing?{timing}:{})}:{})});
 }
 // A receipt ack is not an inference, cancellation, or read by another
 // viewer. Require the exact verified response digest and original browser.

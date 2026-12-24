@@ -333,7 +333,7 @@ test('plain English workspace actions open real tools without forwarding the req
  }
  for(const request of ['Who is Mike?','Write a story about Hank','Ask Mike what he is doing','Give Mike feedback','Compare Walter and Hank'])assert.equal(decide(request),null,request);
  assert.match(src,/if\(intent\[0\]==='edit'\|\|intent\[0\]==='github-edit'\)\{void submitNaturalWork/);
- assert.match(src,/auto\.textContent=route\?'Smart/);
+ assert.match(src,/put\(auto,route\?'Smart/);
 });
 test('documented exact profiles only influence currently callable routes, not route admission',()=>{
  const plan=taskPlanner(),auto='__rovor_smart_route__',routes=['groq/openai/gpt-oss-20b','cloudflare-ai/@cf/zai-org/glm-4.7-flash','openrouter/google/gemma-4-31b-it:free'];
@@ -369,6 +369,15 @@ test('hosted context keeps complete recent messages and the exact full current r
  assert.match(pack([], 'x'.repeat(20001),model).error,/20,000/);
  assert.match(pack([], '😀'.repeat(8000),model).error,/request size/);
  assert(pack([], 'x'.repeat(20000),model).messages[0].content.endsWith('x'));
+ // JSON punctuation, Unicode and escaped input count identically to the
+ // complete serialized payload at the exact submission boundary.
+ const history=Array.from({length:29},(_,i)=>({role:i%2?'assistant':'user',outcome:'complete',content:'"\\🎬\n'.repeat(200+i)}));
+ const prompt='Emoji 🎬, quote " and newline\n'.repeat(20);
+ const packed=pack(history,prompt,model);
+ const bytes=messages=>new TextEncoder().encode(JSON.stringify({model,context:false,messages,confirm_send:'selected_hosted_provider_v1'})).length;
+ assert(bytes(packed.messages)<=28500);
+ if(packed.omitted>0){const omitted=history[packed.omitted-1];assert(bytes([{role:omitted.role,content:omitted.content},...packed.messages])>28500);}
+
 });
 test('a full browser storage does not silently pretend chat history was saved',()=>{
  const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function bindLatestControl',start);
@@ -575,19 +584,22 @@ test('live and recovered native inference accepts only exact digest, provider, p
   const output='Actual UTF-8 receipt 🎬',route='groq/model',hash=createHash('sha256').update(output).digest('hex');
   const receipt={state:'complete',requested_model:route,model_attribution:'exact_hosted_receipt',provider:'groq',actual_model:'model',output,output_sha256:hash,tokens_input:4,tokens_output:5,cost_usd:0};
   assert.equal((await verifyHostedReply(receipt,route)).tokens_output,5);
+  const timing={queue_ms:2000,preflight_ms:300,response_ms:4500};
+  assert.equal((await verifyHostedReply({...receipt,timing},route)).timing.response_ms,4500);
+  assert.equal((await verifyHostedReply({...receipt,timing:{...timing,queue_ms:-1}},route)).timing,undefined);
   for(const bad of [{...receipt,output:'changed'}, {...receipt,output_sha256:'a'.repeat(64)}, {...receipt,cost_usd:0.001}, {...receipt,tokens_input:0}, {...receipt,provider:'other'}, {...receipt,requested_model:'other/model'}, {...receipt,output:' '}])
     await assert.rejects(()=>verifyHostedReply(bad,route),/invalid_receipt/);
   assert.equal(hostedJobId('051bf69b-cc2d-4453-825e-8d10f16556b3'),true);
   assert.equal(hostedJobId('../another'),false);
 });
 
-test('hot native Send shortcut requires a very recent exact registered proof, not catalog presence alone',()=>{
+test('hot native Send shortcut requires an exact registered proof within the server bound, not catalog presence alone',()=>{
  const start=src.indexOf('    function currentHostedProof('),end=src.indexOf('    function catalogRoutes(',start);
  const check=vm.runInNewContext(src.slice(start,end)+'\ncurrentHostedProof');
  const at=Date.now(),target='groq/model',proof={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,models:[target],last_seen_at:at-1000};
- assert.equal(check(proof,target,at,10000),true);
- for(const p of [{...proof,last_seen_at:at-10001},{...proof,last_seen_at:at+6000},{...proof,stopped:true},{...proof,mac_required:true},{...proof,source:'omniroute_outbound_bridge'},{...proof,models:['other/model']},{...proof,models:[target,'../bad']}])assert.equal(check(p,target,at,10000),false);
- assert.match(src,/if\(!currentHostedProof\(lastHostedProof,target,Date.now\(\),10000\)\)/);
+ assert.equal(check(proof,target,at,30000),true);
+ for(const p of [{...proof,last_seen_at:at-30001},{...proof,last_seen_at:at+6000},{...proof,stopped:true},{...proof,mac_required:true},{...proof,source:'omniroute_outbound_bridge'},{...proof,models:['other/model']},{...proof,models:[target,'../bad']}])assert.equal(check(p,target,at,30000),false);
+ assert.match(src,/if\(!currentHostedProof\(lastHostedProof,target,Date.now\(\),30000\)\)/);
  assert.match(src,/fetch\('\/api\/hud\/chat\/submit',\{method:'POST'/);
 });
 

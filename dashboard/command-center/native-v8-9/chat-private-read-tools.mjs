@@ -314,3 +314,38 @@ export async function acknowledgePrivateReply(item,hash,fetcher=fetch){
  if(item.resume_reply!==true||! /^[a-f0-9-]{36}$/i.test(item.receipt||'')||! /^[a-f0-9]{64}$/.test(hash||''))return;
  try{await fetcher('/api/hud/chat/ack/'+encodeURIComponent(item.receipt),{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify({output_sha256:hash})});}catch{}
 }
+
+export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,providers=defaultProviderNames,recoverCatalog=null){
+    const suppliedNow=now;now=now??Date.now();
+    const get=async path=>{
+      const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+      if(!r.ok)throw Error('private_read_unavailable');
+      return r.json();
+    };
+    const catalog=async()=>{const c=await get('/api/hud/chat/models').catch(()=>null),at=suppliedNow??Date.now();return recoverCatalog&&!groundedLiveCatalog(c,at,providers)?await recoverCatalog().catch(()=>null)||c:c;};
+    const kinds=intent.kind==='overview'?['workforce','projects','providers']:[intent.kind];
+    const results=await Promise.all(kinds.map(async kind=>{
+      try{
+        if(kind==='workforce'||kind==='projects'){
+          const data=await get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects');
+          return {text:kind==='workforce'?groundedWork(data,intent,suppliedNow??Date.now()):groundedProjects(data,suppliedNow??Date.now())};
+        }
+        if(kind==='providers'){
+          const [d,u,c]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),catalog()]);
+          return {text:groundedProviders(d,u,suppliedNow??Date.now(),c,providers)};
+        }
+        if(kind==='capacity'){
+          const [u,d,a]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),get('/api/hud/omniroute/route-admission').catch(()=>null)]);
+          // A saved reading may have been refreshed while these GETs ran.
+          // Validate against completion time, not the earlier request start.
+          return groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
+        }
+        if(kind==='files'){const path='/api/hud/workforce/artifacts'+(intent.employee?'?q='+encodeURIComponent(intent.employee):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
+        if(kind==='github'){const data=await get('/api/hud/workforce/repo-catchup');return groundedGithub(data,now);}
+        if(kind==='artwork'){const data=await get('/api/hud/tools/artwork');return groundedArtwork(data,intent,suppliedNow??Date.now());}
+      }catch{}
+      return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
+    }));
+    return {text:results.map(r=>r.text).join('\n\n'),links:results.flatMap(r=>r.links||[]),
+      unavailable:results.every(r=>r.unavailable===true)};
+  }

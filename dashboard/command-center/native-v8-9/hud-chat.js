@@ -47,14 +47,17 @@
   function packHostedConversation(previous,current,model){
     if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
     if(current.length>HOSTED_MESSAGE_CHARS)return {error:'Message exceeds 20,000 characters. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
-    const latest={role:'user',content:current},messages=[latest],bytes=items=>new TextEncoder().encode(JSON.stringify({model,context:false,messages:items,confirm_send:'selected_hosted_provider_v1'})).length;
-    if(bytes(messages)>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
+    const latest={role:'user',content:current},messages=[latest],encoder=new TextEncoder();
+    let bytes=encoder.encode(JSON.stringify({model,context:false,messages,confirm_send:'selected_hosted_provider_v1'})).length;
+    if(bytes>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
     const eligible=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
     let total=current.length;
     for(let i=eligible.length-1;i>=0&&messages.length<30;i--){
       const m=eligible[i],candidate={role:m.role,content:m.content};
-      if(m.content.length>HOSTED_MESSAGE_CHARS||total+m.content.length>40000||bytes([candidate,...messages])>HOSTED_BODY_TARGET)break;
-      messages.unshift(candidate);total+=m.content.length;
+      if(m.content.length>HOSTED_MESSAGE_CHARS||total+m.content.length>40000)break;
+      const added=encoder.encode(JSON.stringify(candidate)).length+1;
+      if(bytes+added>HOSTED_BODY_TARGET)break;
+      messages.unshift(candidate);bytes+=added;total+=m.content.length;
     }
     return {messages,omitted:eligible.length-(messages.length-1)};
   }
@@ -99,7 +102,9 @@
       !/^[a-f0-9]{64}$/.test(result.output_sha256||''))throw Error('invalid_receipt');
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(result.output))),b=>b.toString(16).padStart(2,'0')).join('');
     if(hash!==result.output_sha256)throw Error('invalid_receipt');
-    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0};
+    const t=result.timing,keys=['queue_ms','preflight_ms','response_ms'];
+    const timing=t&&Object.keys(t).sort().join(',')==='preflight_ms,queue_ms,response_ms'&&keys.every(k=>Number.isSafeInteger(t[k])&&t[k]>=0)&&keys.reduce((n,k)=>n+t[k],0)<=210000?t:null;
+    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{})};
   }
   const hostedFailureText=error=>({
     user_cancelled:'Request cancelled before the cloud worker claimed it. No inference started.',
@@ -514,38 +519,9 @@
   // It is already filtered against STOP, owner pauses and durable 429 holds.
   // Do not report "zero providers" from an idle admission snapshot when the
   // signed-in browser has current exact registered routes.
-  async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs')){
-    const suppliedNow=now;now=now??Date.now();
-    const get=async path=>{
-      const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-      if(!r.ok)throw Error('private_read_unavailable');
-      return r.json();
-    };
-    const kinds=intent.kind==='overview'?['workforce','projects','providers']:[intent.kind];
-    const results=await Promise.all(kinds.map(async kind=>{
-      try{
-        if(kind==='workforce'||kind==='projects'){
-          const [data,tools]=await Promise.all([get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects'),loadTools()]);
-          return {text:kind==='workforce'?tools.groundedWork(data,intent,suppliedNow??Date.now()):tools.groundedProjects(data,suppliedNow??Date.now())};
-        }
-        if(kind==='providers'){
-          const [d,u,c,tools]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/chat/models').catch(()=>null),loadTools()]);
-          return {text:tools.groundedProviders(d,u,suppliedNow??Date.now(),c,PROVIDERS)};
-        }
-        if(kind==='capacity'){
-          const [u,d,tools,a]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadTools(),get('/api/hud/omniroute/route-admission').catch(()=>null)]);
-          // A saved reading may have been refreshed while these GETs ran.
-          // Validate against completion time, not the earlier request start.
-          return tools.groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
-        }
-        if(kind==='files'){const path='/api/hud/workforce/artifacts'+(intent.employee?'?q='+encodeURIComponent(intent.employee):''),[data,tools]=await Promise.all([get(path),loadTools()]);return await tools.groundedFiles(data,intent,now,fetcher);}
-        if(kind==='github'){const [data,tools]=await Promise.all([get('/api/hud/workforce/repo-catchup'),loadTools()]);return tools.groundedGithub(data,now);}
-        if(kind==='artwork'){const [data,tools]=await Promise.all([get('/api/hud/tools/artwork'),loadTools()]);return tools.groundedArtwork(data,intent,suppliedNow??Date.now());}
-      }catch{}
-      return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
-    }));
-    return {text:results.map(r=>r.text).join('\n\n'),links:results.flatMap(r=>r.links||[]),
-      unavailable:results.every(r=>r.unavailable===true)};
+  async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs'),recoverCatalog=null){
+    try{return await (await loadTools()).readGroundedWorkspace(intent,fetcher,now,typeof PROVIDERS==='undefined'?undefined:PROVIDERS,recoverCatalog);}
+    catch{return {text:'The private workspace read could not be verified. Nothing was sent to a model.',links:[],unavailable:true};}
   }
   // Only currently advertised free-eligible routes can be selected.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
@@ -632,7 +608,8 @@
       }
       return points;
     };
-    const sorted=[...routes].sort((a,b)=>score(b)-score(a)||a.localeCompare(b));
+    const scores=new Map(routes.map(id=>[id,score(id)]));
+    const sorted=[...routes].sort((a,b)=>scores.get(b)-scores.get(a)||a.localeCompare(b));
     const explicit=[];
     for(const provider of named.slice(0,!hosted&&allowTeam?2:1)){
       const route=sorted.find(id=>providerOf(id)===provider&&!explicit.includes(id));
@@ -656,7 +633,8 @@
       chosen.push(candidate);
     }
     if(!chosen.length)return {routes:[],reason:'No eligible route',error:'No eligible models were available for this request.'};
-    return {routes:chosen,mode:'smart',category,
+    const alternate=hosted&&!manual&&!named.length?sorted.find(id=>providerOf(id)!==providerOf(chosen[0])):null;
+    return {routes:chosen,mode:'smart',category,...(alternate?{smartAlternate:alternate}:{}),
       reason:named.length?(hosted?'Explicit provider direction · selected free route':'Named provider preference · heuristic route choice')
         :chosen.length===2?'Optional two-model review · independent requests with separate receipts'
         :hosted?'Automatic · '+({code:'coding',reason:'reasoning & analysis',creative:'writing & design',speed:'quick task',general:'general assistance'}[category])+' · checked on Send':'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
@@ -1516,6 +1494,7 @@
         else if(meta.outcome==='complete'&&verified&&verified.provider+'/'+verified.actual_model===meta.model&&
            Number.isSafeInteger(verified.tokens_input)&&verified.tokens_input>0&&Number.isSafeInteger(verified.tokens_output)&&verified.tokens_output>0&&verified.cost_usd===0){
           receipt.textContent=state+' · '+route+' · '+(verified.tokens_input+verified.tokens_output).toLocaleString()+' tokens · $0';
+          const t=verified.timing;if(t&&['queue_ms','preflight_ms','response_ms'].every(k=>Number.isSafeInteger(t[k])&&t[k]>=0&&t[k]<=210000))receipt.textContent+=' · '+((t.queue_ms+t.preflight_ms)/1000).toFixed(1)+'s wait + '+(t.response_ms/1000).toFixed(1)+'s response';
         }else receipt.textContent=state+' · '+provider+' · '+route;
         if(meta.rerouted_from)receipt.textContent+=' · after rate limit on '+meta.rerouted_from;
         if(meta.outcome==='complete'&&meta.repo_file&&meta.platform==='omniroute')
@@ -1744,7 +1723,7 @@
           if(panel.dataset.open!=='true'||busy||document.hidden)return;
           if(reviewHost&&!document.hasFocus()&&!window.matchMedia('(pointer:coarse)').matches&&!window.matchMedia('(max-width:880px)').matches)return; // visible mobile Safari can report false focus
           if(reviewHost&&ready&&(input.value.trim()||!modelSheet.hidden)){
-            void fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
+            void refreshProof(5000).catch(()=>{});
             return;
           }
           if(!modelSheet.hidden||(!reviewHost&&input.value.trim()))return;
@@ -1758,7 +1737,7 @@
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
-      if(open){load();refreshProviderInventory();void refreshReviewShortcut();receiptPass=0;resumePendingReplies();
+      if(open){if(reviewHost)void import('/chat-private-read-tools.mjs').catch(()=>{});load();refreshProviderInventory();void refreshReviewShortcut();receiptPass=0;resumePendingReplies();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
@@ -1943,6 +1922,12 @@
       }
       return listed;
     }
+    async function refreshProof(timeout=2500){
+      const r=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(timeout)});
+      if(!r.ok)return null;const p=await r.json();
+      if(currentHostedProof(p)){lastHostedProof=p;return p;}
+      lastHostedProof=null;return p?.stopped===true?p:null;
+    }
     async function load({background=false}={}){
       const active=activeCatalogTask;
       if(active&&active.epoch===loadEpoch&&active.source===sourceSelect.value)return background?undefined:active.promise;
@@ -2077,7 +2062,7 @@
       if(reviewHost&&message.trim()&&!plan.error&&plan.routes.length===1){
         const packed=packHostedConversation(previous,message,plan.routes[0]);
         if(packed.error)return {...plan,routes:[],error:packed.error,promptError:true};
-        const alternate=!retry&&select.value===AUTO_ROUTE&&plan.reason.startsWith('Automatic ·')?planRoutes(message,allowed.filter(id=>id.split('/')[0]!==plan.routes[0].split('/')[0]),AUTO_ROUTE,{hosted:true,previousPrompt}).routes[0]:null;
+        const alternate=!retry&&select.value===AUTO_ROUTE&&plan.reason.startsWith('Automatic ·')?plan.smartAlternate:null;
         return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted,retryPrepared:!!retry,smartAlternate:alternate};
       }
       return plan;
@@ -2101,33 +2086,35 @@
       const local=groundedIntent(text,previous);
       return local?['grounded-read','Read workspace',local]:workspaceIntent(text);
     }
+    let planFrame=null;
     function updatePlan(){
-      const action=localIntent(input.value);
-      send.textContent=action?.[1]||'Send';
+      if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
+      const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+      put(send,action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
       if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
-      const plan=currentPlan();
+      const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
         if(auto){
           const route=!action&&input.value.trim()&&!plan.error&&select.value===AUTO_ROUTE&&plan.routes.length===1?plan.routes[0]:null;
-          auto.textContent=route?'Smart · '+route.split('/').at(-1).replace(/:free$/,''):'Smart · automatic by task';
+          put(auto,route?'Smart · '+route.split('/').at(-1).replace(/:free$/,''):'Smart · automatic by task');
           auto.title=route||'Automatically choose a current free-eligible model';
         }
       }
       const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':'';
       const notice=reviewHost&&!action&&(plan.promptError||plan.retryPrepared&&plan.error)?plan.error:storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':reviewHost&&!action&&plan.smartAlternate?'Smart may switch once to another free model only after a confirmed rate limit.':'');
-      promptNotice.hidden=!notice;promptNotice.textContent=notice;promptNotice.dataset.error=String(!!((plan.promptError||plan.retryPrepared&&plan.error)&&!action||storageNotice));
+      promptNotice.hidden=!notice;put(promptNotice,notice);promptNotice.dataset.error=String(!!((plan.promptError||plan.retryPrepared&&plan.error)&&!action||storageNotice));
       routingNote.dataset.error=String(!action&&!!plan.error);
-      routingNote.textContent=action?'Workspace action · works independently of chat-model readiness.':plan.error
+      put(routingNote,action?'Workspace action · works independently of chat-model readiness.':plan.error
         ?plan.error
         :plan.routes.length
           ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason+(plan.smartAlternate?' · on confirmed 429, try '+plan.smartAlternate+' once':''))
-          :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.';
+          :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.');
       if(!busy)send.disabled=!action&&(!ready||!!plan.error||!plan.routes.length);
       return plan;
     }
-    input.addEventListener('input',()=>{if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;if(!busy)updatePlan();});
+    input.addEventListener('input',event=>{if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;if(busy)return;if(!event.isTrusted){updatePlan();return;}if(planFrame===null)planFrame=requestAnimationFrame(updatePlan);});
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
     refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();}};
     sourceSelect.onchange=()=>{if(!busy){
@@ -2258,9 +2245,9 @@
         multiPending=[];pendingJob=null;controller=null;setBusy(false);updatePlan();
       }
     }
-    async function ask(text){
+    async function ask(text,prepared=null){
       if(!ready||busy||readySource!==sourceSelect.value)return;
-      const platform=sourceSelect.value,plan=currentPlan(text);
+      const platform=sourceSelect.value,plan=prepared||currentPlan(text);
       if(plan.error||!plan.routes.length){
         stateLabel.textContent='NO REQUEST SENT · '+(plan.error||'No eligible route');
         return;
@@ -2313,7 +2300,7 @@
           let recoverSession=null;
           if(reviewHost){
             payload.context=false;payload.confirm_send='selected_hosted_provider_v1';
-            // Hot path: a proof from the last ten seconds permits going
+            // Reuse proof up to 30s; guarded intake independently checks 45s. Go
             // straight to the existing guarded intake (one fewer round trip).
             // A stale/missing proof uses the original wake/check sequence.
             const refreshSelectedRoute=async()=>{
@@ -2332,7 +2319,7 @@
               if(!currentHostedProof(available,target))throw Error('model_not_available');
               lastHostedProof=available;
             };
-            if(!currentHostedProof(lastHostedProof,target,Date.now(),10000))await refreshSelectedRoute();
+            if(!currentHostedProof(lastHostedProof,target,Date.now(),30000))await refreshSelectedRoute();
             recoverSession=async()=>{
               renderText(bubble,'Reconnecting your private session · request not yet queued.');
               await refreshSelectedRoute();
@@ -2629,16 +2616,10 @@
       input.value='';save();drawSessions();redraw();
     }
     async function submitGroundedRead(text,intent){
-      if(['providers','overview'].includes(intent.kind)){
-        if(choosingModel)return;choosingModel=true;
-        const thread=currentId;
-        try{const pending=load();send.disabled=true;await pending;}finally{choosingModel=false;updatePlan();}
-        if(currentId!==thread||input.value!==text)return;
-      }
       setBusy(true);stop.hidden=true;
       stateLabel.textContent='Reading the private workspace…';
       try{
-        const result=await readGroundedWorkspace(intent);
+        const result=await readGroundedWorkspace(intent,fetch,null,undefined,()=>refreshProof());
         const thread=sessions.find(s=>s.id===currentId);
         if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
         history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:intent.kind,local_unavailable:result.unavailable,local_links:result.links,recordedAt:Date.now()});
@@ -2751,14 +2732,14 @@
       if((edit||sourceRepair)&&new TextEncoder().encode(trimmed).length>500){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
       const rpc=async(path,data)=>{
         const r=await fetch('/api/hud/chat/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-        const payload=await r.json().catch(()=>({}));if(!r.ok)throw Error(payload.error||'work_unconfirmed');return payload;
+        const payload=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(payload.error||'work_unconfirmed'),{status:r.status});return payload;
       };
       setBusy(true);stop.hidden=true;
       try{
-        await rpc('ready',{});
+        const queue=async data=>{try{return await rpc('work-queue',data);}catch(e){if(e.status!==403||e.message!=='chat_session_required')throw e;await rpc('ready',{});return rpc('work-queue',data);}};
         let r;
         if(sourceRepair){
-          r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_hud_source_v1'});
+          r=await queue({text:trimmed,confirm:'assign_public_hud_source_v1'});
           const existingDraft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
           if(r.employee!=='Mike'||r.deliverable!=='source_patch'||! /^[a-f0-9]{64}$/.test(r.request_id||'')||r.github_written!==false)throw Error('work_unconfirmed');
           if(r.state==='queued'){
@@ -2770,7 +2751,7 @@
             recordWorkExchange(text,r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists. No new model request or duplicate edit was started.':'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,r.request_id);
           }else throw Error('work_unconfirmed');
         }else{
-          r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_typed_work_v1'});
+          r=await queue({text:trimmed,confirm:'assign_public_typed_work_v1'});
           if(!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee))throw Error('work_unconfirmed');
           const requestId=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
           if(requestId&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&r.execution_started===false&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null){
@@ -2800,7 +2781,7 @@
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
         return;
       }
-      if(!ready||currentPlan(text).error||!currentPlan(text).routes.length)return;input.value='';updatePlan();ask(text);};
+      const plan=currentPlan(text);if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';ask(text,plan);};
     // Touch keyboards use Return for a newline. Sending always needs an
     // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
