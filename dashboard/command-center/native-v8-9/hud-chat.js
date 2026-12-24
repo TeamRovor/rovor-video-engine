@@ -1320,7 +1320,7 @@
     function renderModelSheet(){
       modelRows.textContent='';
       const src=sourceSelect.value,query=modelSearch.value.trim().toLowerCase(),usable=ready&&readySource===src&&!busy;
-      const advertised=usable?Array.from(select.options).filter(o=>o.value):[];
+      const advertised=usable?Array.from(select.options).filter(o=>o.value&&!o.disabled&&o.value!=='__rovor_unavailable__'):[];
       const providerName=o=>o.parentElement?.tagName==='OPTGROUP'?o.parentElement.label:'Other models';
       const routeSuffix=reviewHost?' · Hosted chat routes':' · Mac-advertised chat routes';
       const groupNames=new Set(advertised.filter(o=>!reviewHost||o.value!==AUTO_ROUTE).map(providerName));
