@@ -42,13 +42,19 @@ jobs:
               return {v.split('=',1)[0]:v.split(';',1)[0] for v in headers.get_all('Set-Cookie',[]) if '=' in v}
           token=os.environ['OWNER']
           if len(token)<32: raise SystemExit('owner credential unavailable')
-          status,h,_=request(HUD+'/login','POST',{'Origin':HUD,'Content-Type':'application/json'},json.dumps({'token':token}).encode())
+          status,h,body=request(HUD+'/login','POST',{'Origin':HUD,'Content-Type':'application/json'},json.dumps({'token':token}).encode())
+          if status!=204:
+              try:
+                  code=json.loads(body).get('error')
+              except (ValueError,AttributeError): code=None
+              print('login_denial_class',code if code in ('origin_denied','unauthorized','invalid_login','service_not_configured') else 'non_worker_or_unclassified',flush=True)
           require('existing_owner_login_http',status,204)
           c=cookies(h)
           if not all(k in c for k in ('rovor_hud_reader','rovor_hud_owner')): raise SystemExit('owner cookie unavailable')
           hudcookie='; '.join(c[k] for k in ('rovor_hud_reader','rovor_hud_owner'))
           status,h,body=request(ENTRY,headers={'Cookie':hudcookie})
           require('owner_entry_get_http',status,200)
+          if h.get('Referrer-Policy')!='origin': raise SystemExit('navigation origin policy not confirmed')
           status,h,body=request(ENTRY,'POST',{'Cookie':hudcookie,'Origin':HUD,'Content-Type':'application/x-www-form-urlencoded'},b'')
           require('owner_entry_post_http',status,200)
           html=body.decode('utf-8')
