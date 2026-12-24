@@ -1198,6 +1198,11 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal((await directHudRequestStatus(s.env,queued.body.request_id,session)).body.state,'blocked');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').get(queued.body.request_id).n,2);
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id).state,'failed');
+ const stopped=await control(s.env.DB,false,null,NOW+4);assert.equal(stopped.body.enabled,false);
+ const stoppedReceipt=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(stoppedReceipt.body.state,'blocked');assert.equal(stoppedReceipt.body.error_code,'workforce_stopped');
+ assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(linked.body.job_id).state,'failed');
+ await control(s.env.DB,true,null,NOW+5);await maintainDirectHudRequests(s.env,NOW+5,send);
+ assert.equal((await directHudRequestStatus(s.env,second.body.request_id,session)).body.state,'blocked','old STOP-revoked instruction never revives');
 });
 
 test('a malformed positive-receipt employee edit and an escalated correction cannot block later direct requests',async()=>{

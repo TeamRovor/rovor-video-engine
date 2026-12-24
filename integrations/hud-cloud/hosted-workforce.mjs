@@ -3,7 +3,7 @@ import {walterVerdict} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
-import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from './approved-workforce.mjs';
+import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
@@ -14,7 +14,7 @@ const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const CONNECTION=/^[a-zA-Z0-9_-]{1,128}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
-const DAY=86400000, MAX_DAILY=24, LEASE=120000;
+const DAY=86400000, MAX_DAILY=HOSTED_BACKGROUND_DAILY, PRIORITY_DAILY=HOSTED_PRIORITY_DAILY, LEASE=120000;
 // Permanent hard-free account policy, not a quota API. A catalog or 429
 // alone cannot attest a free account or production terms.
 const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
@@ -120,16 +120,17 @@ export async function hostedDemand(db,now){
   const blocked=await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') LIMIT 1").first();
   if(blocked)return 'idle';
   let pending=!!await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first();
+  let priority=!!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.state='queued' AND ${hostedPriorityJobSql('j.id')} LIMIT 1`).first();
   if(!pending&&plan?.active===1&&plan.expires_at>now){
-   pending=!!await findDueScopedRejection(db,now,plan.approved_at)||
-    activeDiscoverySeries(plan,now)&&!!await freshDiscovery(db,now);
+   const retry=await findDueScopedRejection(db,now,plan.approved_at);
+   pending=!!retry||activeDiscoverySeries(plan,now)&&!!await freshDiscovery(db,now);
+   if(retry)priority=await hostedPriorityJob(db,retry.id);
   }
   if(!pending)return 'idle';
-  // A rolling attempt cap makes queued work genuinely unclaimable until an
-  // attempt ages out. Avoid waking the private gateway repeatedly for it.
-  // This is only a dispatch hint; the atomic claim/retry caps stay unchanged.
+  // The existing background budget remains unchanged; genuine reviewed
+  // source work and user requests may use the higher bounded reserve only.
   const budget=await hostedAttemptBudget(db,now);
-  return Number.isSafeInteger(budget?.n)&&budget.n>=0?budget.n<MAX_DAILY?'pending':'idle':null;
+  return Number.isSafeInteger(budget?.n)&&budget.n>=0?budget.n<(priority?PRIORITY_DAILY:MAX_DAILY)?'pending':'idle':null;
  }catch{return null;}
 }
 export async function policyResponse(env,now=Date.now()){
@@ -234,9 +235,9 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
     WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
     WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
   if(plan?.active===1&&await bootstrapMode(db))await retryScopedRejection(db,now,plan.approved_at,eligible);
-  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible);
+  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY);
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
-  const id=picked.next.id;
+  const id=picked.next.id,jobDaily=await hostedPriorityJob(db,id)?PRIORITY_DAILY:MAX_DAILY;
   // The global policy can include a previously rejected route after its
   // account cooldown expires. Select for THIS job before creating a lease,
   // rather than consuming a job that authorizeHosted will reject.
@@ -256,7 +257,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE (r.cooldown_until>? OR r.job_id=?)
        AND (r.connection_id=? OR r.route=? OR (r.job_id=? AND r.provider=?)))`)
-     .bind(now,id,now,now-DAY,now-DAY,MAX_DAILY,id,p.provider,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
+     .bind(now,id,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
@@ -327,8 +328,8 @@ export async function retryHosted(env,body,now=Date.now()){
    return value(409,{error:'definitive_rate_limit_receipt_required'});
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id);
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
-  const budget=await hostedAttemptBudget(db,now);
-  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<MAX_DAILY?eligible[0]:null;
+  const budget=await hostedAttemptBudget(db,now),jobDaily=await hostedPriorityJob(db,c.job_id)?PRIORITY_DAILY:MAX_DAILY;
+  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?eligible[0]:null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
   const evidence=normalizeHostedRateLimit(body.rate_limit,c.provider,now);
@@ -344,7 +345,7 @@ export async function retryHosted(env,body,now=Date.now()){
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`)
-    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,MAX_DAILY,next.provider,next.connection_id,now,c.job_id):null;
+    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,jobDaily,next.provider,next.connection_id,now,c.job_id):null;
   const mark=next?db.prepare(`UPDATE hud_hosted_workforce_rejections SET rerouted=1 WHERE job_id=? AND route=? AND changes()=1`).bind(c.job_id,c.route):null;
   const finish=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='chat_rate_limited'
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=?)
@@ -433,6 +434,7 @@ export async function findDueScopedRejection(db,now,approvedAt){
  AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.human_review='not_recorded'
  AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
  AND instr(j.prompt,?)=0
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs parent WHERE parent.id=j.task_id
@@ -481,6 +483,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible){
     AND r.rerouted=0 AND r.cooldown_until<=?
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage WHERE job_id=j.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections other
       WHERE (other.cooldown_until>? OR other.job_id=?)
       AND NOT (other.job_id=? AND other.route=? AND other.rerouted=0 AND other.cooldown_until<=?)

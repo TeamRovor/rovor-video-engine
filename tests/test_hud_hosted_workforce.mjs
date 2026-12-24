@@ -601,3 +601,27 @@ test('employee inference deadline reserves result time and uncertain transport i
  assert(!JSON.stringify(f.logs).includes('private upstream information'));
  assert.deepEqual(f.posts,[rule.route]);assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
+
+test('full background budget still dispatches real pinned source work using bounded extra reserve, never generic or beyond total cap',async()=>{
+ const f=setup();await control(f.DB,true,null,NOW);
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('a'.repeat(40),NOW-1000,NOW+86400000);
+ const history=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,'failed',?,?)");
+ for(let i=0;i<24;i++)history.run('gc-hist-priority-'+i,'history-'+i,'a'.repeat(40),NOW,NOW,NOW);
+ const generic=await f.enqueue('generic-at-cap');
+ assert.equal((await(await f.request(path+'claim',{proofs:[proof()]})).json()).job,null);
+ const priority='gc-patch-src-'+'b'.repeat(40);
+ f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Real source repair','Pinned public code replacement',?,'v2',?,'queued','not_recorded')").run(priority,'real-source','a'.repeat(40),NOW+1);
+ f.sqlite.prepare('INSERT INTO hud_github_patch_task_sources(job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at) VALUES(?,?,?,?,?,?,?,?,?)').run(priority,'dashboard/command-center/native-v8-9/hud-chat.js','a'.repeat(40),'b'.repeat(40),'c'.repeat(64),'public excerpt',1,1,NOW);
+ const picked=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
+ assert.equal(picked.id,priority);assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(generic).state,'queued');
+ assert.equal((await(await f.request(path+'authorize',{job_id:priority,lease_token:picked.lease_token,proof:proof()})).json()).authorized,true);
+ await control(f.DB,false,null,NOW+1);
+ // No pending claim replay, and an entirely full reserve blocks all claims.
+ const g=setup();await control(g.DB,true,null,NOW);
+ const h=g.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,'failed',?,?)");
+ for(let i=0;i<48;i++)h.run('gc-full-'+i,'full-'+i,'a'.repeat(40),NOW,NOW,NOW);
+ const candidate='gc-patch-src-'+'d'.repeat(40);
+ g.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,'Mike','code_review','Real repair','Public code',?,'v2',?,'queued','not_recorded')").run(candidate,'full-source','a'.repeat(40),NOW);
+ g.sqlite.prepare('INSERT INTO hud_github_patch_task_sources(job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at) VALUES(?,?,?,?,?,?,?,?,?)').run(candidate,'dashboard/command-center/native-v8-9/hud-chat.js','a'.repeat(40),'b'.repeat(40),'c'.repeat(64),'public excerpt',1,1,NOW);
+ assert.equal((await(await g.request(path+'claim',{proofs:[proof()]})).json()).job,null);
+});

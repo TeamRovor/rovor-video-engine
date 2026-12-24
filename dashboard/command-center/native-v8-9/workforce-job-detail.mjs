@@ -124,7 +124,7 @@ export function workforceEvidence(doc,now=Date.now()){
  const readinessKeys=['prior_owner_pass','stopped','standing_inactive','queue_clear','review_slot_available','attempt_slot_available'];
  const attempts=numeric(a.rolling_day_attempts)&&numeric(a.rolling_day_limit)&&a.rolling_day_limit>0&&
   (a.rolling_day_attempts<a.rolling_day_limit?a.earliest_rolling_slot_at===null:Number.isSafeInteger(a.earliest_rolling_slot_at)&&a.earliest_rolling_slot_at>a.observed_at&&a.earliest_rolling_slot_at<=a.observed_at+86400001)
-  ?{used:a.rolling_day_attempts,limit:a.rolling_day_limit,nextAt:a.earliest_rolling_slot_at}:null;
+  ?{used:a.rolling_day_attempts,limit:a.rolling_day_limit,nextAt:a.earliest_rolling_slot_at,...(Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&a.background_attempt_limit<=a.rolling_day_limit?{backgroundLimit:a.background_attempt_limit,priorityReserve:a.priority_reserve_active===true}:{})}:null;
  const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
   readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
  return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,

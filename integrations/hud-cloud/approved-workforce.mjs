@@ -12,7 +12,17 @@ import {hostedPresence,bootstrapMode} from './hosted-bootstrap.mjs';
 
 const MODEL='gemini-3.5-flash-lite';
 const MAX_DAILY=3;
-const MAX_HOSTED_DAILY=24;
+// Preserve the existing background discovery budget. An extra bounded
+// reserve is solely for actual source edits, their independent review, and
+// explicitly requested work. It never changes provider admission or billing.
+export const HOSTED_BACKGROUND_DAILY=24,HOSTED_PRIORITY_DAILY=48;
+const MAX_HOSTED_DAILY=HOSTED_PRIORITY_DAILY;
+export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_task_sources p WHERE p.job_id=${id} OR (${id} LIKE 'wr-gc-patch-src-%' AND p.job_id=substr(${id},4)))
+ OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
+ OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id}))`;
+export async function hostedPriorityJob(db,id){
+ return !!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.id=? AND ${hostedPriorityJobSql('j.id')}`).bind(id).first();
+}
 const MAX_OUTPUT=12000;
 const DAY=86400000;
 const SERIES_DAYS=7;
@@ -298,6 +308,9 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     db.prepare(`UPDATE hud_github_patch_jobs SET state='failed',finished_at=?,
      error_code='stopped_before_github_write' WHERE state='queued'`).bind(now),
     db.prepare(`UPDATE hud_github_patch_chat_edits SET cancelled_at=? WHERE cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=hud_github_patch_chat_edits.job_id AND p.state IN ('running','opened','uncertain'))`).bind(now),
+    db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='workforce_stopped' WHERE state IN ('waiting','queued')
+      AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources a WHERE a.job_id=hud_direct_source_requests.job_id)
+      AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=hud_direct_source_requests.job_id AND r.state='merged')`).bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_before_hosted_authorization'
      WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE authorized_at IS NULL)`).bind(now)
    ]);
@@ -531,13 +544,13 @@ export async function status(db,now=Date.now(),hosted=false){
     start_readiness:{source:'read_only_private_D1',observed_at:now,
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
       queue_clear:counts.queued===0&&counts.in_flight===0,
-      review_slot_available:counts.pending_review<MAX_PENDING_REVIEWS,
+      review_slot_available:hosted||counts.pending_review<MAX_PENDING_REVIEWS,
       attempt_slot_available:counts.rolling_attempts<daily},
 
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
-      rolling_day_limit:daily,pending_review_limit:MAX_PENDING_REVIEWS,
+      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,priority_reserve_active:counts.rolling_attempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
       observed_constraints:observed,provider_admission_verified_by_this_read:false},
@@ -594,18 +607,19 @@ export async function review(db,body,now=Date.now()){
 
 // Independently testable bounded D1 discovery selection. Freshness checks are
 // supplied by the server, never by a model or browser. No inference runs here.
-export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null){
+export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily){
  const deadline=Number.isSafeInteger(now)&&now>0;
- if(!deadline||typeof checkFreshness!=='function'||(hostedRoutes!==null&&(!Array.isArray(hostedRoutes)||hostedRoutes.length<1||hostedRoutes.length>100)))throw Error('invalid_preflight_context');
+ if(!deadline||!Number.isSafeInteger(priorityDaily)||priorityDaily<daily||typeof checkFreshness!=='function'||(hostedRoutes!==null&&(!Array.isArray(hostedRoutes)||hostedRoutes.length<1||hostedRoutes.length>100)))throw Error('invalid_preflight_context');
  // Only the hosted caller supplies already verified server-side route identities.
  // Keep direct Gemini selection unchanged and preserve review priority among
  // runnable jobs. A blocked job stays queued rather than consuming an attempt.
  const routeJSON=hostedRoutes===null?null:JSON.stringify(hostedRoutes.map(({route,provider,connection_id})=>({route,provider,connection_id})));
+ const budgetLimit=routeJSON===null?'?':`(CASE WHEN ${hostedPriorityJobSql('j.id')} THEN ? ELSE ? END)`;
  const baseQuery=`SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j
     WHERE j.state='queued'
     AND (j.id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`;
+    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r
       WHERE (r.cooldown_until>? OR r.job_id=j.id)
@@ -620,10 +634,11 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
   ` ORDER BY CASE WHEN j.id LIKE 'wr-%' THEN 0
    WHEN EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id)
      OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
-     OR EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.cancelled_at IS NULL) THEN 1
+     OR EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.cancelled_at IS NULL)
+     OR EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id AND a.state='queued') THEN 1
    WHEN j.id LIKE 'gc-patch-src-%' THEN 2
    WHEN j.id LIKE 'gc-rec-%' THEN 4 ELSE 3 END,j.created_at,j.id LIMIT 1`;
- const args=[now-DAY,now-DAY,daily];
+ const args=[now-DAY,now-DAY,...(routeJSON===null?[daily]:[priorityDaily,daily])];
  let next=null,staleDiscarded=0,lastStaleId=null;
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){
   if(plan?.active===1)await refillDiscovery(db,plan,now,daily);
