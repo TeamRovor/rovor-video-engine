@@ -44,6 +44,7 @@ function catalogHarness(){
     get options(){return this.children.flatMap(group=>group.options?.length?group.options:[group]);},
     set textContent(value){this.children=[];},append(group){this.children.push(group);}};
   const context={ready:true,busy:false,reviewHost:false,send,modelBrowse,stateLabel,sourceSelect,select,
+    input:{value:''},localIntent:()=>null,
     closeModelSheet(){},modelSheetInfo:{textContent:''},sessions:[],currentId:'chat',
     localStorage:{getItem:()=>null},KEY:'test',AUTO_ROUTE:'auto',updatePlan(){},
     el:(tag,props)=>({...props,options:[],append(option){this.options.push(option);}}),

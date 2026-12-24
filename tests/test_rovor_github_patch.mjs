@@ -992,7 +992,7 @@ test('worker detects and publishes the exact cold-model local-command functional
   }
   const route=url.split('/rovor-video-engine')[1];
   if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
-  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
+  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:4,workflow_runs:[{id:999,workflow_id:protectedId,head_sha:commit,head_branch:row.branch,event:"pull_request",status:"completed",conclusion:"failure"},...[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))]});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
   if(route==='/pulls/99/files?per_page=2')return doc([{filename:nativePath,status:'modified',sha:headBlob}]);
   if(route==='/git/ref/heads/main')return doc({object:{sha:merged?finalSha:base}});
