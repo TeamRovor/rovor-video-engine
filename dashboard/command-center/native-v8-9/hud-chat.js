@@ -1679,7 +1679,7 @@
       }
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
+    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
@@ -2292,7 +2292,7 @@
       const bubble=add('rvc-bot','Preparing request · no model call confirmed');
       const painter=createStreamPainter(log,bubble,renderText);
       const singleStarted=Date.now();
-      let reply='',sourceCommit=null,hostedReceipt=null,hostedOutputHash=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
+      let reply='',sourceCommit=null,hostedReceipt=null,hostedOutputHash=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true,reviewHost);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
         const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
@@ -2802,7 +2802,7 @@
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
     input.placeholder=reviewHost?'Message ROVOR or describe a task…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
     input.onkeydown=e=>{
-      if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!window.matchMedia('(pointer:coarse)').matches){
+      if(!busy&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!window.matchMedia('(pointer:coarse)').matches){
         e.preventDefault();form.requestSubmit();
       }
     };
