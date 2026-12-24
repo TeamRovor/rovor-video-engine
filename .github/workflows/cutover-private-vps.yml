@@ -30,7 +30,6 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, re, time, urllib.request, urllib.error
-          from urllib.parse import urlsplit
           OLD='https://owner-console-production-826a5256.up.railway.app'
           NEW='https://omni.rovordigital.com'
           account=os.environ['CLOUDFLARE_ACCOUNT_ID']
@@ -39,7 +38,7 @@ jobs:
           if not re.fullmatch(r'[a-f0-9]{32}',account,re.I) or not re.fullmatch(r'[a-f0-9-]{36}',db,re.I) or not token:
               raise SystemExit('missing or malformed protected D1 binding')
           def query(sql,params=()):
-              body=json.dumps({'sql':sql,'params':list(params)}).encode()
+              body=json.dumps({'sql':sql,'params':[str(p) for p in params]}).encode()
               req=urllib.request.Request(f'https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{db}/query',data=body,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
               try:
                   with urllib.request.urlopen(req,timeout=15) as r: doc=json.load(r)
