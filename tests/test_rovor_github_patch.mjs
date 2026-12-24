@@ -1409,3 +1409,28 @@ test('definitively failed reviewer releases an exact functional repair only afte
  assert.equal((await queueGithubPatch(s.env,{job_id:retry,output_sha256:hash},NOW+12)).status,409);
  assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });
+
+test('normal-key broad continuation scans exact authorized source once and follows the existing job without a picker or inference',async()=>{
+ const {requestAutonomousHudWork}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',source='        ready=false;send.disabled=true;modelBrowse.disabled=true;closeModelSheet();\n';
+ const s=setup(),db=s.sqlite,calls=[],send=upstream(s,calls,{source,sourcePath:path});
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const req={confirm:'continue_public_hud_improvements_v1'};
+ assert.equal((await requestAutonomousHudWork(s.env,req,NOW,send)).body.error,'workforce_stopped');
+ enable(s);db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ assert.equal((await requestAutonomousHudWork(s.env,{...req,path},NOW,send)).status,400);
+ const origin='https://rovor-hud-telemetry.rovordigital.workers.dev',headers={Origin:origin,Cookie:'rovor_hud_reader='+R,'Content-Type':'application/json'};
+ const ready=await handle(new Request(origin+'/api/hud/chat/ready',{method:'POST',headers,body:'{}'}),s.env,NOW,send);
+ assert.equal(ready.status,200);headers.Cookie+='; '+ready.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ const request=()=>new Request(origin+'/api/hud/chat/evolve',{method:'POST',headers,body:JSON.stringify(req)});
+ const queued=await handle(request(),s.env,NOW,send),q=await queued.json();assert.equal(queued.status,200,JSON.stringify(q));assert.equal(q.state,'queued');assert.equal(q.inference_started,false);
+ const n=calls.length;const repeated=await handle(request(),s.env,NOW+1,send),r=await repeated.json();assert.equal(r.state,'already_working');assert.equal(r.job_id,q.job_id);assert.equal(calls.length,n);
+ const hash='a'.repeat(64);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output_sha256=? WHERE id=?").run(hash,q.job_id);
+ db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+ VALUES(?,?,'Walter','code_review','Independent review','Fixture',?,?,?,'queued','not_recorded')`).run('wr-'+q.job_id,q.job_id,base,hash,NOW+2);
+ const reviewing=await(await handle(request(),s.env,NOW+2,send)).json();assert.equal(reviewing.state,'awaiting_review');assert.equal(reviewing.job_id,q.job_id);assert.equal(calls.length,n);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ assert.equal((await handle(new Request(origin+'/api/hud/chat/evolve',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+R,'Content-Type':'application/json'},body:JSON.stringify(req)}),s.env,NOW,send)).status,403);
+});

@@ -295,6 +295,15 @@
       !['image/png','image/jpeg'].includes(a.mime))return null;
     return {state:'saved',href:'/api/hud/tools/concept-image/'+id+'/'+x.sha256,width:x.width,height:x.height};
   }
+  function naturalEvolutionIntent(text){
+    const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
+      .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')
+      .replace(/(?:[.!] |, | )(?:we are|we're) (?:super |so |very )?behind$/,'').replace(/ please$/,'');
+    if(!q||/\b(?:do not|don't|never|stop)\b/.test(q))return false;
+    return /^(?:work|keep working|continue working|work hard|work hard and innovative|(?:work |work hard and )?make (?:useful changes|things happen|shit happen)|(?:keep )?looking for (?:things|ways) to (?:work on|improve)|keep looking for ways to (?:evolve and improve|improve and evolve) (?:this|the hud|rovor)|keep (?:improving|evolving|making useful changes)|continue (?:improving|evolving))$/.test(q)||
+      /^(?:keep |continue )?(?:improve|improving|improve and evolve|improving and evolving|evolving and improving|evolve|evolving|edit|fix|repair|work on|working on|make (?:useful |active )?changes to) (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))?(?: now| please| automatically| continuously)?$/.test(q)||
+      /^(?:keep )?make (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))? better(?: now)?$/.test(q);
+  }
   function naturalWorkIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
@@ -1999,6 +2008,7 @@
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
+      if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
       const previousUser=[...history].reverse().find(m=>m.role==='user'&&naturalSourceIntent(m.content))?.content||'';
@@ -2013,7 +2023,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2543,6 +2553,22 @@
       catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
+    async function submitEvolution(text){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the autonomous workforce and current approved HUD source…';
+      try{
+        const ready=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
+        if(!ready.ok)throw Error('browser_session_required');
+        const r=await fetch('/api/hud/chat/evolve',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:'continue_public_hud_improvements_v1'}),signal:AbortSignal.timeout(30000)});
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok){
+          stateLabel.textContent=d.error==='workforce_stopped'?'STOP is active. Type Start workforce to resume authorized work.':d.error==='standing_authorization_inactive'?'The current recurring work window is inactive.':'Autonomous scan could not be confirmed. Your instruction is preserved.';return;
+        }
+        if(d.source!=='authorized_hud_autonomy'||d.inference_started!==false||d.mac_required!==false||!['already_working','awaiting_review','queued','outcome_unknown','recently_scanned','waiting','no_new_exact_candidate'].includes(d.state)||d.job_id!==null&&!/^gc-patch-src-[a-f0-9]{40}$/.test(d.job_id||''))throw Error('autonomy_scan_unconfirmed');
+        const messages={already_working:'The workforce is already handling an exact HUD change. No duplicate assignment was created.',awaiting_review:'An employee produced a real source change. Its independent review is in progress; no duplicate assignment was created.',queued:'A real approved HUD improvement is queued. The workforce will continue in the cloud.',outcome_unknown:'An existing source attempt has an unknown outcome. No blind retry was started.',recently_scanned:'The autonomous source scanner checked recently. It remains active; no duplicate scan was started.',waiting:'The existing source lane is occupied or a result is awaiting its safe handoff. The scheduled worker will continue.',no_new_exact_candidate:'The approved HUD source was checked. No additional exact repair was queued right now, and the autonomous worker remains active.'};
+        recordWorkExchange(text,messages[d.state],d.job_id||null);
+      }catch{stateLabel.textContent='Autonomous scan was not confirmed. Your instruction is preserved.';}
+      finally{setBusy(false);updatePlan();}
+    }
     async function submitArtwork(text,intent){
       if(intent.prompt.length>260){promptNotice.hidden=false;promptNotice.textContent='Keep the public image description under 260 characters.';return;}
       const id=crypto.randomUUID(),body={id,prompt:intent.prompt,aspect:intent.aspect,confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
@@ -2612,6 +2638,7 @@
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
         if(intent[0]==='work-artwork'){void submitArtwork(text,intent[2]);return;}
+        if(intent[0]==='work-evolve'){void submitEvolution(text);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}

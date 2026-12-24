@@ -796,3 +796,10 @@ test('live workforce fix keeps local commands usable while cold model selection 
  const normal=catalogHarness();normal.context.reviewHost=true;normal.sourceSelect.value='omniroute';normal.context.input.value='Write a script';normal.context.localIntent=()=>null;
  const request=normal.context.load();assert.equal(normal.send.disabled,true);assert.equal(normal.context.ready,false);normal.requests[0].reject(Error('unavailable'));await request;
 });
+
+test('broad natural work commands use autonomous scanning, not a category selector, and preserve specific edit instructions',()=>{
+ const start=src.indexOf('  function naturalEvolutionIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
+ const c={};vm.runInNewContext(src.slice(start,end)+'\nthis.evolve=naturalEvolutionIntent;',c);
+ for(const prompt of ['Keep working.','Work','Make useful changes','Work make useful changes','Work hard and innovative','Keep working. We are super behind','Make shit happen','Can you improve the HUD?','Can you edit the HUD?','Fix the HUD','Make the HUD better','Keep making useful changes','Keep improving and evolving the HUD and GitHub','Keep looking for ways to evolve and improve this.'])assert.equal(c.evolve(prompt),true,prompt);
+ for(const prompt of ['Fix the keyboard covering the composer','Do not improve the HUD','Stop workforce','What improvements are possible?','Improve HUD provider usage levels','Generate artwork'])assert.equal(c.evolve(prompt),false,prompt);
+});

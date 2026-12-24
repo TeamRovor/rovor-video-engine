@@ -1323,6 +1323,41 @@ export async function maintainFunctionalDraft(env,now,send=fetch){
    confirm:'authorize_public_safe_patch_inference'},now,send,{standingSeries:series,functionalCorrection:correction?.job_id??null});
  }
 }
+// A broad, explicit request to keep improving the HUD uses the already
+// authorized deterministic source scanner; no task/category picker and no
+// arbitrary prompt. An active exact job is followed rather than duplicated.
+export async function requestAutonomousHudWork(env,body,now=Date.now(),send=fetch){
+ if(!exact(body,'confirm')||body.confirm!=='continue_public_hud_improvements_v1')return result(400,{error:'explicit_autonomy_request_required'});
+ if(!ready(env)||!await bootstrapMode(env.DB))return result(503,{error:'hosted_workforce_unavailable'});
+ const db=env.DB;
+ try{
+  if(!await gate(db))return result(409,{error:'workforce_stopped'});
+  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});
+  const receipt=(state,job=null)=>result(200,{source:'authorized_hud_autonomy',state,job_id:job,inference_started:false,mac_required:false});
+  const active=await db.prepare(`SELECT id,state FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
+    AND state IN ('queued','running','uncertain') ORDER BY CASE state WHEN 'uncertain' THEN 0 WHEN 'running' THEN 1 ELSE 2 END,created_at LIMIT 1`).first();
+  if(active&&ID.test(active.id))return receipt(active.state==='uncertain'?'outcome_unknown':'already_working',active.id);
+  const reviewing=await db.prepare(`SELECT j.id,w.state FROM hud_cloud_workforce_jobs j JOIN hud_cloud_workforce_jobs w
+    ON w.id='wr-'||j.id AND w.revision=j.output_sha256 WHERE j.id LIKE 'gc-patch-src-%'
+    AND j.state='needs_review' AND j.human_review='not_recorded'
+    AND w.state IN ('queued','running','uncertain') ORDER BY j.created_at LIMIT 1`).first();
+  if(reviewing&&ID.test(reviewing.id))return receipt(reviewing.state==='uncertain'?'outcome_unknown':'awaiting_review',reviewing.id);
+  const draft=await db.prepare("SELECT job_id,state FROM hud_github_patch_jobs WHERE job_id LIKE 'gc-patch-src-%' AND state IN ('queued','running','uncertain') ORDER BY authorized_at LIMIT 1").first();
+  if(draft&&ID.test(draft.job_id))return receipt(draft.state==='uncertain'?'outcome_unknown':'already_working',draft.job_id);
+  const cooldown=await db.prepare(`INSERT INTO hud_autonomous_scan_requests(id,observed_at) SELECT 1,?
+    WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=?`).bind(now,now-60000).run();
+  if(cooldown.meta?.changes!==1)return receipt('recently_scanned');
+  // Functional source problems take priority over visual source candidates.
+  for(const scan of [maintainFunctionalDraft,maintainNativeDraft]){
+   const outcome=await scan(env,now,send);
+   if(outcome?.status===202&&ID.test(outcome.body?.job_id||''))return receipt('queued',outcome.body.job_id);
+   if(outcome?.status===409)return receipt('waiting');
+  }
+  return receipt('no_new_exact_candidate');
+ }catch{return result(503,{error:'autonomy_scan_unavailable'});}
+}
 async function acceptedDirectCodeDraft(env,job,now){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
  const proposal=parsePatch(job.output,job.source_commit,env),c=proposal.change;
