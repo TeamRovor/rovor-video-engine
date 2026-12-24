@@ -87,7 +87,8 @@ test('catalog completion cannot overwrite an active request or a later provider 
     s.stateLabel.textContent='Request in progress';s.reply(0);await pending;
     assert.equal(s.stateLabel.textContent,'Request in progress');
   }
-  assert.match(src,/const setBusy=b=>\{if\(b\)loadEpoch\+\+/);
+  assert.match(src,/const setBusy=\(b,draft=false\)=>\{if\(b\)loadEpoch\+\+;busy=b;send\.disabled=b\|\|!ready;/);
+  assert.match(src,/input\.disabled=b&&!draft;/);
   assert.match(src,/load\(\{background:true\}\);refreshProviderInventory\(\)/);
 });
 
