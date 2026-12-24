@@ -255,7 +255,12 @@ export async function verifyGithubPatchWorker(env,send=fetch,{attempts=16,pause=
     deployment_write_scope_readback_verified:enforceProof&&expectedEnabled,
     allowed_path_count:data.allowed_paths.length,allowlist_matches_deployment:true,
     permitted_action:nativeExpected?'owner_approved_drafts_and_exact_native_trusted_release':'owner_approved_draft_pr_only',merges_allowed:false,trusted_native_release:nativeExpected,
-    native_release_last_state:typeof data.native_release_observation?.state==='string'&&/^[a-z_]+$/.test(data.native_release_observation.state)?data.native_release_observation.state:null,native_release_last_at:Number.isSafeInteger(data.native_release_observation?.observed_at)?data.native_release_observation.observed_at:null,repository_written_by_verifier:false};
+    native_release_last_state:typeof data.native_release_observation?.state==='string'&&/^[a-z_]+$/.test(data.native_release_observation.state)?data.native_release_observation.state:null,native_release_last_at:Number.isSafeInteger(data.native_release_observation?.observed_at)?data.native_release_observation.observed_at:null,
+    // Public GitHub PR identifiers and exact commit hashes only. Never log
+    // request text, private job IDs, raw model output or credentials.
+    native_public_release_prs:(Array.isArray(data.native_releases)?data.native_releases:[]).filter(x=>Number.isSafeInteger(x.pr_number)&&x.pr_number>0).slice(0,6).map(x=>({pr_number:x.pr_number,state:['claimed','merged','failed','uncertain'].includes(x.state)?x.state:'unverified',merge_sha:/^[a-f0-9]{40}$/.test(x.merge_sha||'')?x.merge_sha:null,deployment_verified:Number.isSafeInteger(x.deployed_at)&&Number.isSafeInteger(x.deployment_run_id)})),
+    functional_public_draft_prs:data.items.filter(x=>x.state==='opened'&&Number.isSafeInteger(x.pr_number)&&x.pr_number>0&&['dashboard/command-center/native-v8-9/hud-chat.js','dashboard/command-center/native-v8-9/operator-workspace.mjs','dashboard/command-center/native-v8-9/workforce-job-detail.mjs'].includes(x.path)).map(x=>({pr_number:x.pr_number,commit_sha:/^[a-f0-9]{40}$/.test(x.commit_sha||'')?x.commit_sha:null})),
+    repository_written_by_verifier:false};
   // Cloudflare secret-bulk creates an independent version. Wait for exact
   // edge readback (never accept an old scope timestamp or loosen allowlists).
   // Fixed safe booleans make a real mismatch diagnosable without paths/keys.
