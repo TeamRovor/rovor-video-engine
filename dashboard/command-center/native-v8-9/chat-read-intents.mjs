@@ -19,6 +19,8 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  // A narrow refresh-timing question is an authenticated GET, never a refresh command.
+  if(/^(?:when (?:was|were|did|will|is|are) (?:my |our |the )?(?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowances?|quotas?)(?: (?:last|next))? (?:refresh(?:ed)?|update(?:d)?|read)(?: again)?|when (?:is|was) (?:the )?(?:last|next) (?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowance|quota) refresh)$/.test(q))return {kind:'capacity',refreshStatus:true};
   const idle=q.match(/^why (is|are|has|have|isn['’]t|aren['’]t|hasn['’]t|haven['’]t) (?:my |our |the )?(workforce|workers|employees|walter|mike|jane|jesse|gale|gus|saul|hank|nobody|they) (idle|stopped(?: working)?|not working|not running|not doing (?:anything|work)|not assigning (?:itself )?(?:tasks|work)|doing nothing|working|running|doing anything|done anything)(?: (?:right )?now)?$/);
   if(idle&&(idle[2]!=='they'||['overview','workforce'].includes(previous))&&
      (/n['’]t$/.test(idle[1])||idle[2]==='nobody'||/^(?:idle|stopped|not|doing nothing)/.test(idle[3]))){

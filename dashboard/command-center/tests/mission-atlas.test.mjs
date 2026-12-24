@@ -113,3 +113,16 @@ test('historical daily allowance is explicitly separate and minute readings expi
  assert.equal(lastReportedHostedLimits(stale,at+900001).length,1);assert.equal(lastReportedHostedLimits(stale,at+900001)[0].left,15);
  assert.equal(lastReportedHostedLimits(deriveHostedAtlas(report,at+3600001),at+3600001).length,0);
 });
+
+import {hostedRefreshSummary} from '../native-v8-9/mission-atlas.mjs';
+test('registered VPS refresh lease states distinguish verified read, STOP, due time and unconfirmed backoff',()=>{
+ const a=now-1000,report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,refresh:{source:'registered_vps_usage_refresh_lease',state:'last_refresh_confirmed',last_attempt_at:a,next_eligible_at:a+600000}};
+ const fmt=t=>String(t);
+ assert.equal(hostedRefreshSummary(report,now,fmt),'Automatic VPS refresh confirmed at '+a+'. Next eligible after '+(a+600000)+'; actual scheduler timing may vary.');
+ assert.match(hostedRefreshSummary(report,a+600001,fmt),/eligible now; completion is not confirmed/);
+ assert.match(hostedRefreshSummary({...report,refresh:{...report.refresh,state:'stopped'}},now,fmt),/paused by STOP/);
+ const backoff={...report,refresh:{...report.refresh,state:'refresh_unconfirmed_backoff',next_eligible_at:a+1200000}};
+ assert.match(hostedRefreshSummary(backoff,now,fmt),/not yet confirmed/);
+ assert.doesNotMatch(hostedRefreshSummary(backoff,now,fmt),/confirmed at/);
+ for(const broken of [{...report,source:'legacy_site'},{...report,refresh:{...report.refresh,next_eligible_at:a+1200000}},{...report,refresh:{...report.refresh,last_attempt_at:now+60001}},{...report,refresh:{...report.refresh,state:'arbitrary message'}}])assert.equal(hostedRefreshSummary(broken,now,fmt),null);
+});

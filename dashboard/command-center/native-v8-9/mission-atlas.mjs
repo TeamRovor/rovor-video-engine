@@ -101,6 +101,24 @@ function validatedConnectionInventory(report){
  const enabled=[...map.values()].filter(x=>x.enabledCount>0).length;
  return {map,configured,enabled,enabledUnknown:[...map.values()].filter(x=>x.enabledCount===null).length,observedAt:report.observed_at};
 }
+// The registered VPS's actual scheduled controller lease is read-only
+// metadata, independent of provider balances, route admission and chat demand.
+export function hostedRefreshSummary(report,now=Date.now(),format=t=>new Date(t).toLocaleString()){
+ const x=report?.refresh;
+ if(report?.source!=='hosted_omniroute_saved_usage'||report.window!=='retained_current_connections'||report.connection_checks_excluded!==true||
+  x?.source!=='registered_vps_usage_refresh_lease')return null;
+ const a=x.last_attempt_at,n=x.next_eligible_at;
+ if(!(a===null||Number.isSafeInteger(a)&&a>=1e12&&a<=now+60000)||
+  !(n===null||a!==null&&Number.isSafeInteger(n)&&[600000,1200000].includes(n-a)))return null;
+ const next=()=>n<=now?'Next scheduled attempt is eligible now; completion is not confirmed.':'Next eligible after '+format(n)+'; actual scheduler timing may vary.';
+ if(x.state==='stopped')return 'Automatic VPS refresh is paused by STOP. Saved readings keep their original time.';
+ if(x.state==='not_attempted'&&a===null&&n===null)return 'Automatic VPS refresh has not attempted a reading yet.';
+ if(x.state==='last_refresh_confirmed'&&a!==null&&n===a+600000)return 'Automatic VPS refresh confirmed at '+format(a)+'. '+next();
+ if(['refresh_pending_or_unconfirmed','refresh_unconfirmed_backoff'].includes(x.state)&&a!==null&&n===a+1200000)
+  return 'VPS refresh attempted at '+format(a)+'; not yet confirmed. '+next();
+ if(x.state==='unknown_lease'&&a!==null&&n===null)return 'VPS refresh timing is not confirmed. Saved readings keep their original time.';
+ return null;
+}
 export function deriveHostedAtlas(report,now=Date.now()){
   if(report?.source!=='hosted_omniroute_saved_usage'||report.window!=='retained_current_connections'||
      report.connection_checks_excluded!==true||!Number.isSafeInteger(report.observed_at)||

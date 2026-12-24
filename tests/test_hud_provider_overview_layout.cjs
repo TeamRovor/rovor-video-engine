@@ -304,6 +304,8 @@ test('fresh private review receipts give a truthful sample, not a claimed queue 
  assert.match(review,/Audit draft/);
  assert.doesNotMatch(review,/Duplicated draft|Canary draft|Approved draft/);
  assert.match(review,/not the complete private owner queue/);
+ assert.match(review,/https:\/\/rovor-hud-telemetry\.rovordigital\.workers\.dev\/workforce-review\.html/);
+ assert.doesNotMatch(review,/chatgpt\.site|owner-private Site/);
  const stale=render(null,false,{...cloud,observed_at:now-600000});
  assert.match(stale,/No fresh private cloud review sample/);
  const incomplete=render(null,false,{...cloud,attempts:undefined});
