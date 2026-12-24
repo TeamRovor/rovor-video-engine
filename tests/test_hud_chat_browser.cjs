@@ -634,8 +634,16 @@ async function main(){
 
     }
 
-    await evaluate('const edit=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Edit HUD");edit.click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc textarea").value==="Edit the HUD: "&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens ordinary conversational composer '+width);
+    const existingEditDraft=await evaluate('return document.querySelector("#rvc textarea").value');
+    const openOverviewEdit=()=>evaluate('const edit=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Edit HUD");edit.click();return true');
+    await openOverviewEdit();
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens ordinary conversational composer '+width);
+    if(existingEditDraft.trim()){
+      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),existingEditDraft,'a restored unsent draft is not overwritten by the edit shortcut');
+      await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("[data-nav=overview]").click();return true');
+      await openOverviewEdit();
+    }
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc textarea").value==="Edit the HUD: "&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'empty composer receives the scoped edit instruction '+width);
     assert.equal(editQueues,0,'opening chat from Overview never queues work');
     assert.equal(submits,0,'opening chat from Overview never invokes inference');
     await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("[data-nav=overview]").click();return true');
