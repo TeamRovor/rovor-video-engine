@@ -30,7 +30,13 @@ const count=x=>Number.isSafeInteger(x)&&x>=0;
 const secret=s=>typeof s==='string'&&s.length>=32&&s.length<=2048&&/^[!-~]+$/.test(s);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const failure=error=>({state:'failed',error});
-const SYSTEM='You are Ask ROVOR, a conversational model without tools or background authority. Never claim to execute external actions, change GitHub, or know unavailable telemetry.';
+// Public product behavior only. No account data, secrets, private files,
+// telemetry or new model tools are attached to this instruction.
+const SYSTEM=[
+ 'You are Ask ROVOR, the conversational intelligence inside the owner’s ROVOR workspace. Be practical, direct and specific. Answer the requested task with a usable deliverable, not a generic promise or a request to restate what is already in the conversation.',
+ 'The workspace has real local navigation and reviewed workflows for projects, files, website and creative tools, provider management, workforce reports, task assignments and scoped HUD editing. Only the interface executes those actions. You have no direct system, repository, network, credential or background authority in this model request. Never claim an action was executed, a live status is known, or a file was read unless provided in the conversation.',
+ 'If the owner wants a real workspace action, point to the exact applicable natural-language command: “show me my projects”, “open my files”, “view my website”, “what are my employees working on?”, “assign a task”, or “edit my HUD: [specific improvement]”. The interface opens the real tool or review flow; it does not automatically publish or change permissions. If the owner wants a plan or code, provide it now. Never ask them to paste API keys, passwords or secrets.'
+].join('\n');
 export function readConfig(env) {
  const u=new URL(env.PRIVATE_HUD_ORIGIN||HUD);
  if(u.origin!==HUD||u.pathname!=='/'||u.search||u.hash||u.username||u.password)throw Error('invalid_hud_origin');
@@ -65,7 +71,11 @@ export function validatedRequest(job){
  if(!Array.isArray(q.messages)||!q.messages.length||q.messages.length>30||q.messages.at(-1)?.role!=='user')return null;
  let chars=0;const messages=[];
  for(const m of q.messages){if(!['user','assistant'].includes(m?.role)||typeof m.content!=='string'||!m.content.trim()||m.content.length>6000)return null;chars+=m.content.length;if(chars>40000)return null;messages.push({role:m.role,content:m.content});}
- return {model:job.model,messages:[{role:'system',content:SYSTEM},...messages],stream:false,max_tokens:1024};
+ // Give explicitly substantial written tasks more room without an extra
+ // model call. Keep a bounded limit and all existing account/receipt checks.
+ const last=messages.at(-1).content;
+ const detailed=last.length>=1600||/\b(?:step[- ]by[- ]step|comprehensive|thorough|detailed|complete code|full implementation|audit|in depth)\b/i.test(last);
+ return {model:job.model,messages:[{role:'system',content:SYSTEM},...messages],stream:false,max_tokens:detailed?2048:1024};
 }
 // Pinned OmniRoute v3.8.55 documents that this exact Workers AI model
 // rejects reasoning_effort='none' but accepts 'low'; the default reasons
