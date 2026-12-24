@@ -658,7 +658,9 @@
   // Prior single-chat history remains on this device but new sessions have isolated histories.
   let historyPersistenceFailed=false;
   const save=()=>{try{
-    const active=sessions.find(s=>s.id===currentId);if(active)active.history=history.slice(-MAX_KEPT);
+    // The portable archive and model request remain bounded independently.
+    // Do not drop older local messages or pending receipts when persisting.
+    const active=sessions.find(s=>s.id===currentId);if(active)active.history=history.slice();
     localStorage.setItem(SESSIONS_KEY,JSON.stringify(sessions.slice(0,16)));
     localStorage.setItem(SESSIONS_KEY+'_active',currentId);
     historyPersistenceFailed=false;
@@ -2824,7 +2826,7 @@
       }
       const title=(sessions.find(s=>s.id===currentId)?.title||'Conversation').slice(0,80);
       const text=serializeConversationArchive(title,history);
-      if(!text){stateLabel.textContent='This conversation cannot fit a resumable 16 KiB archive. Use Export for the full text.';return;}
+      if(!text){stateLabel.textContent='A resumable private archive supports up to 30 messages and 16 KiB. Use Export for the full conversation.';return;}
       if(!workspaceDraft(text,'conversation')){
         stateLabel.textContent='Finish the existing private document before saving this conversation. Nothing was saved.';
       }

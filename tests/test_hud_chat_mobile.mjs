@@ -431,6 +431,18 @@ test('a full browser storage does not silently pretend chat history was saved',(
  fail=false;state.save();assert.equal(state.isFailed(),false);
  assert.match(src,/Chat history is not saving on this device/);
 });
+test('local chat persistence retains older text and pending receipts beyond the separate portable archive bound',()=>{
+ const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function conversationSlot(',start);
+ const history=Array.from({length:46},(_,i)=>({role:i%2?'assistant':'user',content:'turn '+i,...(i===1?{outcome:'pending',receipt:'earlier-pending'}:{})}));
+ const sessions=[{id:'chat',history:[]}];let saved=null,fail=false;
+ const context={sessions,history,currentId:'chat',SESSIONS_KEY:'fixture',localStorage:{setItem(k,v){if(fail)throw Error('quota');if(k==='fixture')saved=v;}}};
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({save,isFailed:()=>historyPersistenceFailed})',context);
+ api.save();assert.equal(JSON.parse(saved)[0].history.length,46);
+ assert.equal(JSON.parse(saved)[0].history[1].receipt,'earlier-pending');
+ history.push({role:'user',content:'unsaved new message'});fail=true;api.save();assert(api.isFailed());
+ assert.equal(JSON.parse(saved)[0].history.length,46);assert.equal(sessions[0].history.length,47);
+ assert.match(src,/A resumable private archive supports up to 30 messages and 16 KiB/);
+});
 test('conversation capacity cannot evict saved history, pending requests or draft-only sessions',()=>{
  const start=src.indexOf('  function conversationSlot('),end=src.indexOf('  function bindLatestControl',start);
  const slot=vm.runInNewContext(src.slice(start,end)+'\nconversationSlot');

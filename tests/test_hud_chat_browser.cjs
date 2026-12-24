@@ -2063,7 +2063,7 @@ async function main(){
   const beforeCapacity=submits;
   await cmd('Page.navigate',{url:origin+'/home-layout'});
   await waitFor(()=>evaluate('return document.readyState==="complete"'),'isolated storage fixture');
-  const seeded=await evaluate(`const rows=Array.from({length:16},(_,i)=>({id:crypto.randomUUID(),title:'Saved chat '+i,source:'omniroute',model:null,history:i===15?[]:[{role:'user',content:'Saved conversation '+i}]}));
+  const seeded=await evaluate(`const rows=Array.from({length:16},(_,i)=>({id:crypto.randomUUID(),title:'Saved chat '+i,source:'omniroute',model:null,history:i===15?[]:i===3?Array.from({length:45},(_,n)=>({role:n%2?'assistant':'user',content:'Saved conversation 3 turn '+n})):[{role:'user',content:'Saved conversation '+i}]}));
     localStorage.setItem('rovor_chat_sessions_v2',JSON.stringify(rows));
     localStorage.setItem('rovor_chat_sessions_v2_active',rows[3].id);
     localStorage.setItem('rovor_chat_unsent_drafts_v1',JSON.stringify([[rows[15].id,'Unsent draft in last conversation']]));
@@ -2073,6 +2073,7 @@ async function main(){
   await evaluate('document.querySelector("#rvc .rvc-new").click();return true');
   assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("16 conversations saved")'));
   assert.deepEqual(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)'),seeded);
+  assert.equal(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))[3].history.length'),45,'opening another chat must not truncate its older messages');
   assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),false);
   assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),false);
   await evaluate('document.querySelectorAll("#rvc .rvc-sessions button")[15].click();return true');
