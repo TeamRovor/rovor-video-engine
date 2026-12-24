@@ -144,7 +144,7 @@ async function main(){
         if(provider==='mistral'&&providerPauseAt!==null)return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'owner_paused',output_count_30d:0,last_output_at:null,owner_paused_at:providerPauseAt};
         if(provider==='openrouter'||provider==='mistral')return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:0,last_output_at:null,owner_paused_at:null};
         if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown',output_count_30d:1,last_output_at:at-1000,owner_paused_at:null,tokens_input_30d:30,tokens_output_30d:12};
-        return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null};
+        return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null,...(provider==='gemini'?{last_free_check_at:at-120000}:{})};
       });
       return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers,model_receipts_30d:[{provider:'groq',model:'openai/gpt-oss-20b',outputs:1,input_tokens:30,output_tokens:12,last_output_at:at-1000}]});
     }
@@ -791,6 +791,16 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'opening Network refreshes stale catalogue once');
       assert.equal(readinessRequests,beforeStale+1,'one automatic readiness request on stale entry');
       assert.equal(submits,0,'opening Connection Center cannot invoke inference');
+      await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=network] button")].find(b=>b.textContent==="Check live models").disabled'),'initial model availability settled');
+      const renewBefore=readinessRequests;
+      await evaluate('window.providerRenewButton=document.querySelector(".rw-live-route");Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>true});window.dispatchEvent(new Event("focus"));return true');
+      await waitFor(()=>readinessRequests===renewBefore+1,'focused network renews existing read-only demand');
+      await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=network] button")].find(b=>b.textContent==="Check live models").disabled'),'focused renewal settled');
+      assert(await evaluate('return document.querySelector(".rw-live-route")===window.providerRenewButton'),'unchanged selectable models retain their actual button identity');
+      await evaluate('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false});window.dispatchEvent(new Event("focus"));return true');
+      await delay(150);assert.equal(readinessRequests,renewBefore+1,'unfocused network never renews demand');
+      await evaluate('delete document.hasFocus;delete window.providerRenewButton;return true');
+      assert.equal(submits,0,'focus renewal never invokes inference');
       canonicalEnabled=false;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore STOP fixture');
@@ -867,7 +877,7 @@ async function main(){
       assert(await evaluate('return document.querySelector(".rw-employee-model-usage").open && document.querySelector(".rw-employee-model-usage").textContent.includes("openai/gpt-oss-20b")'));
       await evaluate('document.querySelector(".rw-employee-model-usage summary").click();return true');
 
-      assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=no_current_free_policy]")].some(x=>x.textContent.includes("Gemini"))'));
+      assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=no_current_free_policy]")].some(x=>x.textContent.includes("Gemini")&&x.textContent.includes("fresh proof required")&&x.textContent.includes("Last verified free check"))'));
       await waitFor(()=>evaluate('return document.querySelector("[data-provider-pause=mistral]")?.textContent==="Pause"'),'owner hosted provider control ready');
       await evaluate('document.querySelector("[data-provider-pause=mistral]").click();return true');
       assert.equal(providerPauseWrites,0,'arming provider control never changes routes');

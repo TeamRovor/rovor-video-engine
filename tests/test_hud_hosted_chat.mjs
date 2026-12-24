@@ -390,6 +390,8 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  assert.equal(doc.providers.length,9);const by=id=>doc.providers.find(x=>x.provider===id);
  assert.equal(by('openrouter').state,'awaiting_live_check');assert.equal(by('openrouter').selectable_routes,null);
  assert.equal(by('mistral').state,'no_current_free_policy');assert.equal(by('mistral').verified_policy_routes,0);
+ assert.equal(by('openrouter').last_free_check_at,NOW);
+ assert(!Object.hasOwn(by('mistral'),'last_free_check_at'));
  assert.deepEqual(by('gemini').setup,{configuration:'model_not_enabled',last_binding_state:null,last_binding_checked_at:null});assert(!Object.hasOwn(by('groq'),'setup'));
  assert(!JSON.stringify(doc).includes(conn)&&!JSON.stringify(doc).includes(marker));
  await publishHostedChat(f.DB,[route],NOW);
@@ -401,6 +403,10 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  doc=await(await req(null,login,NOW+1)).json();assert(doc.providers.every(x=>x.state==='stopped'&&x.selectable_routes===null));
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,0);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ const expired=await(await req(null,login,NOW+300001)).json();
+ const expiredOr=expired.providers.find(x=>x.provider==='openrouter');
+ assert.equal(expiredOr.last_free_check_at,NOW);assert.equal(expiredOr.verified_policy_routes,0);
+ assert.equal(expiredOr.state,'stopped');assert.equal(expiredOr.selectable_routes,null);
  const add=f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output_sha256) VALUES(?,?,'Mike','code_review','Private output','Private prompt',?,'v1',?,?,?,'needs_review',?,?)`);
  const usage=f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?, ?,?,0)');
  add.run('gc-proof','task-1','a'.repeat(40),NOW-3000,NOW-2000,NOW-1000,model,'a'.repeat(64));usage.run('gc-proof','a'.repeat(64),'openrouter',BOOTSTRAP_ROUTE,model,3,4,NOW-1000,'actual-fixture');

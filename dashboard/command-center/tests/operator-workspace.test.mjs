@@ -251,6 +251,14 @@ test('provider admission visibility never invents quota or makes stale proof sel
  {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null});
  const data={source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers};
  const result=hostedAdmissionEvidence(data,at);assert.equal(result.rows.length,9);assert.equal(result.rows.find(x=>x.provider==='groq').selectable,1);assert.equal(result.rows.find(x=>x.provider==='groq').outputCount,1);assert.equal(result.rows.find(x=>x.provider==='groq').lastOutputAt,at-1000);
+ const historical={...data,providers:providers.map(x=>x.provider==='gemini'?{...x,last_free_check_at:at-120000}:x)};
+ const historicalRow=hostedAdmissionEvidence(historical,at).rows.find(x=>x.provider==='gemini');
+ assert.equal(historicalRow.lastFreeCheckAt,at-120000);assert.equal(historicalRow.policy,0);
+ assert.equal(historicalRow.selectable,0);assert.equal(historicalRow.state,'no_current_free_policy');
+ for(const invalid of [at+1,'private',0]){
+  assert.equal(hostedAdmissionEvidence({...historical,providers:historical.providers.map(x=>x.provider==='gemini'?{...x,last_free_check_at:invalid}:x)},at),null);
+ }
+ assert.equal(hostedAdmissionEvidence({...data,providers:providers.map(x=>x.provider==='mistral'?{...x,last_free_check_at:at-1}:x)},at),null);
  assert.equal(hostedAdmissionEvidence(data,at+10001),null,'expired active cooldown triggers a new authoritative read');
  assert.equal(hostedAdmissionEvidence({...data,catalog_observed_at:at-45001},at),null);
  assert.equal(hostedAdmissionEvidence({...data,providers:providers.map(x=>x.provider==='groq'?{...x,last_output_at:null}:x)},at),null);
