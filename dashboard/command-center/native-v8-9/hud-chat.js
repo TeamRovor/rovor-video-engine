@@ -421,80 +421,9 @@
     }
     throw Error('control_unconfirmed');
   }
-  function capacityProviderIds(q){
-    const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
-    return named.length?named:null;
-  }
-  function naturalUsageRefresh(text){
-    const raw=String(text||'').trim().toLowerCase();
-    if(raw.endsWith('?')&&!/^(?:can|could|would) you\b/.test(raw))return null;
-    const q=raw.replace(/[.!?]+$/,'').replace(/\s+/g,' ').replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
-    // Explicit refresh, not ordinary "what is my quota" questions or
-    // provider reconfiguration. The existing gateway refreshes its full
-    // account snapshot; a named provider only narrows the answer.
-    if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
-    return {kind:'capacity',providers:capacityProviderIds(q)};
-  }
-  // Live workspace questions stay within the authenticated HUD. Never attach
-  // these private reads or their results to provider context or model history.
-  function groundedIntent(text,previous=null){
-    const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
-      .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
-    if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
-    const status=/^(?:where (?:are|were|we|we're) (?:we |things )?at|where we at|where are we now|how far (?:are we|along (?:are we))|what (?:have we (?:got|done|finished|accomplished)|do we (?:have|got)|we got|has been (?:done|completed)|is (?:the |our )?(?:current |latest )?(?:status|progress)|(?:are|is) (?:we|things) (?:doing|going)|(?:is|what's) (?:happening|going on))|what's (?:the |our )?(?:current |latest )?(?:status|progress)|(?:current |latest |last )?(?:status|progress|report)|how (?:are we doing|is (?:it|everything|rovor) going)|what got done)(?: (?:right )?now| today| so far| on rovor)?$/;
-    if(status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
-    if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
-    if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
-      if(!['overview','projects','workforce','providers','files','github','capacity','artwork'].includes(previous))return null;
-    }
-    // Restrict these to questions or read/list requests about real HUD data.
-    // Generic coding/educational prompts (e.g. "how do I build a queue?")
-    // remain regular chat.
-    const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q)||
-      /^read (?:(?:my |our |the )?(?:(?:full|entire) )?(?:latest|last|most recent) (?:(?:saved|workforce|employee) )?|(?:walter|mike|jane|jesse|gale|gus|saul|hank)(?:['’]s)? (?:(?:full|entire) )?(?:latest |last )?)(?:result|output|deliverable|artifact|work|file)$/.test(q);
-    const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q);
-    const bareCapacity=/^(?:(?:gemini|groq|openrouter|cloudflare(?: ai)?|mistral|nvidia|cohere|sambanova|hugging ?face|bazaarlink) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);
-    const artTopic=/\b(?:artworks?|brand concepts?|concept images?|generated images?|generated art|image reviews?|image generation status)\b/.test(q)||/\bimages?\b.*\b(?:generated|made|created|saved|reviewed|shortlisted)\b/.test(q);
-    const artRead=artTopic&&(read||/^(?:my |our |the )?artwork$/.test(q)||/^why (?:was|were|did|is|are)\b/.test(q))||previous==='artwork'&&/^(?:why (?:was it|were they) rejected|what (?:did|does) (?:the )?review (?:say|mean)|(?:show me|and) (?:the )?(?:latest|last) one)$/.test(q);
-    if(!read&&!bare&&!bareCapacity&&!artRead&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
-    if(/\b(?:how does|how do i|in general|tutorial|example|sample|recommend|should i|would you recommend|explain)\b/.test(q)||/^what (?:is (?:a|an)|are) (?:ai )?(?:models?|providers?|projects?|employees?|files?|documents?|workforce|tasks?|queues?)$/.test(q))return null;
-    // Read the saved GitHub-main checkpoint; never interpret a repository
-    // edit instruction or generic Git question as a private status request.
-    if(/\b(?:github|repo(?:sitory)?|main branch|pull requests?|commits?|ci runs?)\b/.test(q)&&
-       /\b(?:status|progress|changes?|changed|updates?|updated|commits?|latest|recent|merged|made|done|working|fail(?:ed|ures?)?|passed|open|what about|and)\b/.test(q)&&
-       !/\b(?:how to|best|better|recommend|compare|which should|what is (?:a|an))\b/.test(q)&&!/^what are (?:pull requests?|commits?|ci runs?)$/.test(q))return {kind:'github'};
-    if(artRead&&!/^what is (?:artwork|concept art)$/.test(q)&&!/\b(?:best model|which model|how to|compare|recommend a model)\b/.test(q))return {kind:'artwork',latest:/\b(?:latest|last|newest|most recent)\b/.test(q)};
-    // Quota questions need the verified account readings, not a model list
-    // or inferred capacity. Reuse the Connection Center validators below.
-    const quotaTerm=/\b(?:quota(?:s)?|usage|allowance(?:s)?|free capacity|rate limits?|(?:tokens?|requests?|credits?|neurons?) (?:(?:are|is|do we have|do i have|we have|i have) )?(?:left|remaining|used|available)|(?:how many|how much) (?:free )?(?:tokens?|requests?|credits?|neurons?))\b/;
-    if((quotaTerm.test(q)||bareCapacity||/^(?:what about|and)\s+/.test(q)&&previous==='capacity')&&
-       !/\b(?:best|better|recommend|compare|meaning|what is (?:a|an)|how does|why)\b/.test(q)){
-      return {kind:'capacity',providers:capacityProviderIds(q)};
-    }
-    // A named employee's saved deliverables are actual private files, not a
-    // generic workforce status or a new task. Follow-up names keep the file context.
-    const resultEmployee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
-    const fullResult=/^(?:show|read|give me)\b/.test(q)&&/\b(?:full|entire)\b/.test(q);
-    if(/^(?:show(?: me)?|read|give me|what (?:is|was)|what's) (?:my |our |the )?(?:(?:full|entire) )?(?:latest|last|most recent) (?:(?:saved|workforce|employee) )?(?:result|output|deliverable|artifact|work)$/.test(q))
-      return {kind:'files',preview:true,full:fullResult};
-    const finishedQuestion=/^what (?:did|has) (?:walter|mike|jane|jesse|gale|gus|saul|hank) (?:finish(?:ed)?|complete(?:d)?|produce(?:d)?|deliver(?:ed)?)$/.test(q);
-    if(resultEmployee&&(finishedQuestion||/\b(?:files?|documents?|deliverables?|artifacts?|outputs?|results?|receipts?|produced|delivered|completed)\b/.test(q)||
-       /^(?:show|list|read|give me)\b.*\bwork\b/.test(q)||previous==='files'&&/^(?:and|what about)\b/.test(q))){
-      return {kind:'files',employee:resultEmployee[0].toUpperCase()+resultEmployee.slice(1),preview:/\b(?:latest|last|show|read|what did|what has)\b/.test(q)||fullResult,full:fullResult};
-    }
-    if(/\b(?:projects?|milestones?|deadlines?)\b/.test(q))return {kind:'projects'};
-    if(/\b(?:employees?|workers?|workforce|tasks?|jobs?|reviews?|queue)\b/.test(q)||/\b(?:walter|mike|jane|jesse|gale|gus|saul|hank)\b/.test(q)){
-      const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
-      return {kind:'workforce',employee:employee?employee[0].toUpperCase()+employee.slice(1):null};
-    }
-    if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink)\b/.test(q)){
-      if(/\b(?:best|better|recommend|difference between|compare|meaning|choose|which model should)\b/.test(q))return null;
-      return {kind:'providers'};
-    }
-    if(/\b(?:files?|documents?|deliverables?|artifacts?)\b/.test(q))return {kind:'files'};
-    if(/\b(?:status|progress)\b/.test(q)&&/\b(?:hud|rovor|workflow|project)\b/.test(q))return {kind:'overview'};
-    return null;
-  }
+  let groundedParser=()=>null,usageParser=()=>null;
+  function naturalUsageRefresh(text){return usageParser(text);}
+  function groundedIntent(text,previous=null){return groundedParser(text,previous);}
   // The normal-key chat catalog is the actual selectable-model surface.
   // It is already filtered against STOP, owner pauses and durable 429 holds.
   // Do not report "zero providers" from an idle admission snapshot when the
@@ -2090,12 +2019,14 @@
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
       const status=sourceStatusIntent(text,history);if(status)return ['source-status','Send',status];
+      const previous=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
+      const diagnosis=/^\s*why\b/i.test(text)?groundedIntent(text,previous):null;
+      if(diagnosis?.diagnose)return ['grounded-read','Read workspace',diagnosis];
       const previousUser=previousSourceUser(history);
       if(sourceFollowup(text)&&naturalEvolutionIntent(previousUser))return ['work-evolve','Send'];
       const repair=naturalSourceIntent(text,previousUser);
       if(repair)return repair;
       if(explicit)return explicit;
-      const previous=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
       const local=groundedIntent(text,previous);
       return local?['grounded-read','Read workspace',local]:workspaceIntent(text);
     }
@@ -2945,7 +2876,7 @@
     });
     redraw();
   }
-  window.ROVOR_HUD_CHAT={isConversationArchive:text=>!!parseConversationArchive(text),start:()=>{if(!document.getElementById('rvc'))build();}};
+  window.ROVOR_HUD_CHAT={attachReadIntents:(read,usage)=>{groundedParser=read;usageParser=usage;},isConversationArchive:text=>!!parseConversationArchive(text),start:()=>{if(!document.getElementById('rvc'))build();}};
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.ROVOR_HUD_CHAT.start());else window.ROVOR_HUD_CHAT.start();
 })();
 
