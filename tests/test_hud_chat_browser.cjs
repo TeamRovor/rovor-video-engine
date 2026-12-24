@@ -489,6 +489,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
     assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
+    assert(await evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("AI models ready"));return t?.querySelector("strong")?.textContent==="Paused"'),'home explicitly distinguishes STOP and model readiness from account limits');
     assert(await evaluate('const tile=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Hosted employee outputs"));return tile?.querySelector("strong")?.textContent==="1" && tile.textContent.includes("0 applied on main")'));
     assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent.includes("groq")&&x.textContent.includes("$0"))'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
@@ -807,6 +808,8 @@ async function main(){
       canonicalEnabled=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state")?.textContent.includes("Dispatch enabled")'),'authorize fixture only for readonly catalogue');
+      await waitFor(()=>evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("AI models ready"));return t?.querySelector("strong")?.textContent==="2"&&t.textContent.includes("Across 2 providers")'),'home automatically presents actual signed-in free model readiness');
+      assert.equal(readinessRequests,beforeStale+1,'one normal home readiness request, no model call');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return performance.getEntriesByType("resource").some(e=>e.name.endsWith("/api/hud/omniroute/hosted-usage"))'),'Connection Center requests full model detail on demand');
 
