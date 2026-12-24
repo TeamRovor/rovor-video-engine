@@ -3,7 +3,7 @@ import {geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 // queued requests, files, telemetry, private projects, or employee prompts.
 // Registered Railway worker receives one selected-model job under an expiring
 // lease, never the general writer token or arbitrary conversation history.
-import {parseChatRequest} from '../../tools/hud_chat.mjs';
+import {parseHostedChatRequest} from '../../tools/hud_chat.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,HASH=/^[a-f0-9]{64}$/;
 const ROUTE=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -102,7 +102,7 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
  await expireHostedChat(db,now);
  const cat=await hostedChatCatalog(db,now);
  if(!cat.online)return ret(503,{error:cat.stopped?'workforce_stopped':'omniroute_offline'});
- let request;try{request=parseChatRequest(JSON.stringify({model:b.model,messages:b.messages,context:false}),cat.models);}
+ let request;try{request=parseHostedChatRequest(JSON.stringify({model:b.model,messages:b.messages,context:false}),cat.models);}
  catch(e){return ret(400,{error:e.message==='model_not_available'?'model_not_available':'invalid_chat'});}
  if(request.messages.some(m=>containsCredential(m.content)))return ret(400,{error:'credential_in_prompt'});
  const id=newId();

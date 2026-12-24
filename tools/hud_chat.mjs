@@ -17,7 +17,10 @@ export const REPO_CONTEXT_FILES = Object.freeze([
 const MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,199}$/;
 const clip = (x, n) => String(x ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, n);
 
-export function parseChatRequest(raw, allowed) {
+export function parseChatRequest(raw, allowed) {return parseChatRequestWithLimits(raw,allowed,CHAT_LIMITS);}
+export const HOSTED_CHAT_LIMITS=Object.freeze({...CHAT_LIMITS,message:20000});
+export function parseHostedChatRequest(raw,allowed){return parseChatRequestWithLimits(raw,allowed,HOSTED_CHAT_LIMITS);}
+function parseChatRequestWithLimits(raw, allowed, limits) {
   let doc;
   try { doc = JSON.parse(raw); } catch { throw Object.assign(Error('invalid_json'), {status: 400}); }
   const bad = code => Object.assign(Error(code), {status: 400});
@@ -26,15 +29,15 @@ export function parseChatRequest(raw, allowed) {
   if (repo_file !== undefined && (typeof repo_file !== 'string' || !REPO_CONTEXT_FILES.includes(repo_file)))
     throw bad('repo_file_invalid');
   if (typeof model !== 'string' || !MODEL.test(model) || !allowed.includes(model)) throw bad('model_not_available');
-  if (!Array.isArray(messages) || !messages.length || messages.length > CHAT_LIMITS.messages) throw bad('messages_invalid');
+  if (!Array.isArray(messages) || !messages.length || messages.length > limits.messages) throw bad('messages_invalid');
   let total = 0;
   const clean = messages.map(m => {
     if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string'
-        || !m.content.trim() || m.content.length > CHAT_LIMITS.message) throw bad('message_invalid');
+        || !m.content.trim() || m.content.length > limits.message) throw bad('message_invalid');
     total += m.content.length;
     return {role: m.role, content: m.content};
   });
-  if (total > CHAT_LIMITS.total || clean[clean.length - 1].role !== 'user') throw bad('messages_invalid');
+  if (total > limits.total || clean[clean.length - 1].role !== 'user') throw bad('messages_invalid');
   return {model, messages: clean, context: context === true, ...(repo_file !== undefined ? {repo_file} : {})};
 }
 

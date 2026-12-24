@@ -631,3 +631,17 @@ test('native hosted worker preserves substantial exact user prompts within the e
  assert.equal(validatedRequest(job([{role:'user',content},{role:'assistant',content},{role:'user',content:'x'}])),null);
  assert.equal(validatedRequest(job([{role:'system',content:'x'},{role:'user',content:'y'}])),null);
 });
+
+test('native hosted intake accepts complete long prompts without legacy parser clipping',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
+ const content='Detailed request: '+'x'.repeat(6200)+' EXACT TAIL';
+ const result=await enqueueHostedChat(f.DB,{...prompt,messages:[{role:'user',content}]},NOW,session);
+ assert.equal(result.status,202);
+ const row=f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(result.body.job_id);
+ assert.equal(JSON.parse(row.request_body).messages[0].content,content);
+ const {parseChatRequest}=await import('../tools/hud_chat.mjs');
+ assert.throws(()=>parseChatRequest(JSON.stringify({model:BOOTSTRAP_ROUTE,messages:[{role:'user',content}]}),[BOOTSTRAP_ROUTE]),/message_invalid/);
+ const tooLong=await enqueueHostedChat(f.DB,{...prompt,messages:[{role:'user',content:'x'.repeat(20001)}]},NOW,session);
+ assert.equal(tooLong.status,400);
+});
