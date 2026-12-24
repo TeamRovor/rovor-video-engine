@@ -166,7 +166,7 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
 </section>
 <p id="inbox-guidance" class="inbox-guidance">Loading your review queue…</p>
 <section class="execution-panel" id="workforce-control" aria-label="Cloud workforce controls">
- <div class="execution-heading"><div><p class="execution-eyebrow">Cloud execution</p><h2>Workforce control</h2></div><p id="owner-session" class="metadata" role="status">Checking owner access…</p></div>
+ <div class="execution-heading"><div><p class="execution-eyebrow">Cloud execution</p><h2>Workforce control</h2></div><p id="owner-session" class="metadata" role="status">Checking HUD access…</p></div>
  <div class="execution-status">
   <div><strong id="native-clock">—</strong><small id="native-detail">Checking private worker contact</small></div>
   <div><strong id="standing-state">—</strong><small>Seven-day recurring authorization</small></div>
@@ -175,7 +175,7 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
  <div class="execution-actions">
   <button id="owner-start" class="primary-start" disabled>Start recurring workforce</button>
   <button id="owner-stop" class="quick-stop" disabled>STOP workforce</button>
-  <a id="owner-sign-in" href="/login?next=%2Fworkforce-review.html" hidden>Verify owner access</a>
+  <span id="owner-sign-in" hidden></span>
   <a id="stop-fallback" href="https://github.com/TeamRovor/rovor-video-engine/actions/workflows/cloud-gemini-workforce.yml" rel="noreferrer" hidden>STOP via GitHub</a>
  </div>
  <p id="owner-action-status" class="execution-note" role="status" aria-live="polite"></p>
@@ -200,7 +200,7 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
 <section id="canonical-assignment" class="job first-pr-card" aria-label="Assign one employee task">
 <h2>Assign one employee task</h2>
 <p class="metadata">Choose a reviewed public task, inspect its exact instructions, then authorize one draft. The cloud worker checks free routes and STOP before execution. Nothing is published automatically.</p>
-<p id="canonical-assignment-status" role="status" aria-live="polite">Checking owner access…</p>
+<p id="canonical-assignment-status" role="status" aria-live="polite">Checking HUD access…</p>
 <div class="actions"><button id="canonical-load" type="button" disabled>Load available tasks</button></div>
 <div id="canonical-chooser" hidden>
 <label for="canonical-task">Employee task</label>
@@ -215,7 +215,7 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
 <h2>First autonomous GitHub draft PR</h2>
 <div id="first-pr-state" role="status" aria-live="polite">Checking protected GitHub permissions and saved jobs…</div>
 <p class="metadata">The owner selects a permitted source excerpt and improvement → ROVOR generates one proposal using an admitted free model → you review and PASS or FAIL the exact proposal → a human PASS on an exact hosted proposal can queue a <strong>draft PR</strong> when STOP is off. Other proposals require a separate draft PR authorization. No automatic merge or release.</p>
-<div class="actions"><a id="patch-open-link" href="#patch-preparation" hidden>Prepare a repository task</a><a id="patch-owner-link" href="/login?next=%2Fworkforce-review.html">Verify owner access</a></div><p class="metadata">No keys are sent to the AI.</p>
+<div class="actions"><a id="patch-open-link" href="#patch-preparation" hidden>Prepare a repository task</a><span id="patch-owner-link" hidden></span></div><p class="metadata">No keys are sent to the AI.</p>
 </section>
 <details class="technical-panel"><summary>Workforce status &amp; advanced controls</summary>
 <section class="status-grid" aria-label="Private workforce summary">
