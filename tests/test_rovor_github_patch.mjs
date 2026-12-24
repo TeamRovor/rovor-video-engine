@@ -944,3 +944,38 @@ test('trusted native publisher promotes only exact reviewed CSS after protected 
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
  const count=calls.length;assert.equal((await releaseNativeHudDraft(s.env,NOW+5,send)).state,'disabled_or_stopped');assert.equal(calls.length,count);
 });
+
+test('natural keyboard complaint pins real source, checks standing and STOP, and queues only a code patch',async()=>{
+ const {queueDirectHudRepair,directHudRepairTarget}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n',snippet=source.split('\n').slice(1,5).join('\n');
+ const text='Fix the mobile keyboard covering the chat composer.',req={confirm:'assign_public_hud_source_v1',text};
+ assert.equal(directHudRepairTarget(text).id,'keyboard');
+ assert.equal(directHudRepairTarget('Please fix the chat scrolling').id,'scroll');
+ assert.equal(directHudRepairTarget('Improve the model selector').id,'model');
+ assert.equal(directHudRepairTarget('Fix the workforce job details').id,'job');
+ assert.equal(directHudRepairTarget('Improve the worker resource meter').id,'runtime');
+ assert.equal(directHudRepairTarget('Do not fix the keyboard'),null);
+ assert.equal(directHudRepairTarget('Fix keyboard and model selector'),null);
+ const s=setup(),db=s.sqlite,calls=[];s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([codePath]);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const send=upstream(s,calls,{source,sourcePath:codePath});
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.error,'workforce_stopped');
+ enable(s);
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.error,'standing_authorization_inactive');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ assert.equal((await queueDirectHudRepair(s.env,{...req,path:codePath},session,NOW,send)).status,400);
+ assert.equal((await queueDirectHudRepair(s.env,{...req,text:'Fix keyboard and model selector'},session,NOW,send)).body.error,'hud_repair_target_unclear');
+ assert.equal((await queueDirectHudRepair(s.env,req,'invalid',NOW,send)).status,400);
+ assert.equal(calls.length,0);
+ const duplicateAnchor=upstream(s,[],{source:source+source,sourcePath:codePath});
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,duplicateAnchor)).body.error,'patch_source_scope_invalid');
+ const queued=await queueDirectHudRepair(s.env,req,session,NOW,send);
+ assert.equal(queued.status,202,JSON.stringify(queued.body));
+ assert.equal(queued.body.deliverable,'source_patch');assert.equal(queued.body.github_written,false);
+ assert.equal(queued.body.snippet_sha256,digest(snippet));
+ const job=db.prepare('SELECT employee,kind,prompt,state FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id);
+ assert.equal(job.employee,'Mike');assert.equal(job.kind,'code_review');assert.equal(job.state,'queued');assert(job.prompt.includes(JSON.stringify(snippet)));assert(!job.prompt.includes('before\\n'));
+ assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(queued.body.job_id).snippet,snippet);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.error,'patch_task_duplicate_or_queue_busy');
+});

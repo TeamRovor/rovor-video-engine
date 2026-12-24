@@ -256,10 +256,22 @@
   }
   // Only clear commands become employee work. Ordinary conversational
   // questions, explanations, and negative requests stay regular chat.
+
+  function naturalSourceIntent(text,previous=''){
+    const q=String(text||'').trim();
+    if(/^(?:fix|repair|change|do) (?:it|that|this)[.!]?$/i.test(q)&&previous&&naturalSourceIntent(previous))return ['work-source','Repair HUD',previous];
+    if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(q))return null;
+    if(/^(?:what|how|why|when|where|which|who|explain|describe)\b/i.test(q)&&! /\b(?:broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck)\b/i.test(q))return null;
+    const subject=/\b(?:hud|css|keyboard|typing|viewport|iphone zoom|input focus|software keyboard|scroll(?:ing)?|jump to latest|jump button|latest message|composer|send button|return key|enter key|message input|model (?:selector|picker|dropdown)|chat (?:messages?|text|controls?|layout)|conversation text|message bubbles?|workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?|overview (?:heading|title|layout)|dashboard heading|job details?|task details?|workforce (?:job|task) (?:details?|inspector)|runtime (?:meter|display)|worker resource (?:meter|display))\b/i.test(q);
+    const action=/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large))\b/i.test(q);
+    return subject&&action?['work-source','Repair HUD',q]:null;
+  }
+
   function naturalWorkIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
-    const explicit=/^(?:task\s*:|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
+    if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
+    const explicit=/^(?:task\s*:\s*\S|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
       intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take) )/.test(q);
     const edit=intent?.[0]==='edit'||intent?.[0]==='github-edit'||explicit||
       /^(?:edit|fix|change|improve|update|redesign|make)\b/.test(q);
@@ -318,8 +330,8 @@
     const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
     const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
     const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
-    const order=r=>r.state==='running'?0:r.state==='queued'?1:r.state==='needs_review'?2:3;
-    const shown=rows.slice().sort((a,b)=>order(a)-order(b)).slice(0,5);
+    const order=r=>r.state==='running'?0:r.state==='queued'?1:2;
+    const shown=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0)).slice(0,5);
     const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
       online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
       'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
@@ -327,7 +339,7 @@
     if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
     else if(shown.length)summary.push('Recent recorded work:');
     for(const r of shown){
-      const verdict=r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':labels[r.state]||'State unverified';
+      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
       summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
     }
     summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
@@ -1354,7 +1366,7 @@
         const actions=el('div',{className:'rvc-quick-actions'});
         actions.setAttribute('aria-label','ROVOR workspace actions');
         for(const [key,title,detail] of [
-          ['work','Assign a task','Put an employee to work'],
+          ['work','Describe a task','Tell the workforce what to do'],
           ['report','Workforce report','See actual progress and results'],
           ['projects','Open projects','Continue existing work'],
           ['edit','Edit HUD','Review a visual improvement'],
@@ -1454,16 +1466,23 @@
       // Constrain the fullscreen dialog above the keyboard without browser zoom.
       if(!window.visualViewport)return;
       const vv=window.visualViewport;
-      const mobile=window.matchMedia('(max-width:760px)').matches;
+      const mobile=window.matchMedia('(max-width:880px)').matches;
+      // Native mobile workspace has its own dock and toolbar. When the
+      // software keyboard actually reduces the visual viewport, expand the
+      // composer into that available space instead of stacking reserved bars.
+      panel.dataset.keyboardOpen=String(mobile&&panel.dataset.workspace==='true'&&
+        document.activeElement===input&&vv.scale===1&&window.innerHeight-vv.height>100);
       if(mobile&&panel.dataset.open==='true'){
         panel.style.setProperty('--rvc-vv-top',Math.max(0,vv.offsetTop)+'px');
-        panel.style.setProperty('--rvc-vv-height',Math.max(260,vv.height)+'px');
+        panel.style.setProperty('--rvc-vv-height',Math.max(120,vv.height)+'px');
         // Preserve the message scroll position while the keyboard animates.
       }else{
         panel.style.removeProperty('--rvc-vv-top');
         panel.style.removeProperty('--rvc-vv-height');
       }
     };
+    input.addEventListener('focus',syncVisualViewport);
+    input.addEventListener('blur',()=>{delete panel.dataset.keyboardOpen;});
     window.visualViewport?.addEventListener('resize',syncVisualViewport);
     window.visualViewport?.addEventListener('scroll',syncVisualViewport);
     window.addEventListener('orientationchange',syncVisualViewport);
@@ -1840,6 +1859,10 @@
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       const explicit=naturalWorkIntent(text);
+      if(explicit?.[0]==='work-edit')return explicit;
+      const previousUser=history.at(-2)?.role==='user'?history.at(-2).content:'';
+      const repair=naturalSourceIntent(text,previousUser);
+      if(repair)return repair;
       if(explicit)return explicit;
       const previous=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
       const local=groundedIntent(text,previous);
@@ -1849,7 +1872,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2378,8 +2401,8 @@
         recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
         updatePlan();return;
       }
-      const edit=intent[0]==='work-edit',trimmed=text.trim();
-      if(edit&&trimmed.length>500){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
+      const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source',trimmed=(sourceRepair?intent[2]:text).trim();
+      if((edit||sourceRepair)&&new TextEncoder().encode(trimmed).length>500){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
       const rpc=async(path,data)=>{
         const r=await fetch('/api/hud/chat/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
         const payload=await r.json().catch(()=>({}));if(!r.ok)throw Error(payload.error||'work_unconfirmed');return payload;
@@ -2388,7 +2411,12 @@
       try{
         await rpc('ready',{});
         let r;
-        if(edit){
+        if(sourceRepair){
+          r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_hud_source_v1'});
+          if(r.state!=='queued'||r.employee!=='Mike'||r.deliverable!=='source_patch'||!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')||
+             !/^[a-f0-9]{40}$/.test(r.source_commit||'')||! /^[a-f0-9]{64}$/.test(r.snippet_sha256||'')||r.github_written!==false)throw Error('work_unconfirmed');
+          recordWorkExchange(text,'Assigned to Mike. The exact current HUD source is pinned for a code patch, not a written suggestion. The patch must pass independent review and protected release checks before it is live.',r.job_id);
+        }else if(edit){
           const area=intent[2],p=await rpc('edit-preview',{area});
           if(p.area!==area||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false||
              !/^[a-f0-9]{40}$/.test(p.base_commit||'')||! /^[a-f0-9]{40}$/.test(p.blob_sha||'')||! /^[a-f0-9]{64}$/.test(p.snippet_sha256||''))throw Error('source_mismatch');
@@ -2402,7 +2430,7 @@
           recordWorkExchange(text,r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce; no completion has been claimed.',r.job_id);
         }
       }catch(e){
-        const messages={workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
+        const messages={hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
         stateLabel.textContent=messages[e.message]||'Assignment not confirmed. Your request is preserved.';
       }finally{setBusy(false);updatePlan();}
     }
@@ -2410,7 +2438,7 @@
       const intent=localIntent(text);
       if(intent){
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
-        if(['work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
+        if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'){editHud.click();return;}
         if(intent[0]==='github-edit'){openGithubEdit(text);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}

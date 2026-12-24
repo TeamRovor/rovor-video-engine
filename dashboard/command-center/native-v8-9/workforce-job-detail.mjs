@@ -155,9 +155,11 @@ export function workforceNext(model){
  }
  if(model.running>0)return {title:'Work in flight',detail:'Check the active or uncertain job before making changes.',action:'Inspect job status'};
  const reviewAction='Review '+model.reviews+' '+(model.reviews===1?'result':'results');
- if(model.readiness?.review_slot_available===false||
-    model.reviewLimit!==null&&model.reviews>=model.reviewLimit)return {
-  title:'Review queue full',detail:'Review a result to free capacity. No new recurring jobs can be claimed.',action:reviewAction};
+ // Hosted typed work intake does not use the canonical review-slot gate.
+ // A stopped workforce still obeys its existing START readiness controls.
+ if((!model.enabled||model.transport!=='hosted_omniroute')&&(model.readiness?.review_slot_available===false||
+    model.reviewLimit!==null&&model.reviews>=model.reviewLimit))return {
+  title:'Review queue full',detail:'The recorded review capacity is full. Review a result before starting or queueing through the reviewed-packet workflow.',action:reviewAction};
  if(!model.enabled){
   if(model.readiness&&['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>model.readiness[k]))
    return {title:'Ready for owner START',detail:'Authorize bounded recurring work here or in the review desk. Provider checks still apply.',action:'Open START / STOP'};
@@ -166,10 +168,10 @@ export function workforceNext(model){
  if(model.recurring!==true)return {title:'Recurring work not confirmed',detail:'STOP is off, but a current recurring authorization is not confirmed.',action:'Open START / STOP'};
  if(model.transport==='hosted_omniroute'&&model.contact!=='fresh')return {
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
- if(model.reviews>0)return {title:'Results ready for review',detail:'Inspect the actual drafts and decide which work is useful.',action:reviewAction};
  if(model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
  if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
- return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Create a task; free-route checks apply.',action:'Assign task',href:'/workforce-review.html#canonical-assignment'};
+ if(model.reviews>0)return {title:'Results ready for review',detail:'Actual results are available to inspect. Give new public-safe instructions in Ask ROVOR; intake still checks authorization and capacity.',action:reviewAction};
+ return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Describe an outcome in Ask ROVOR; free-route checks apply.',action:'Assign task',href:'#workspace=ai'};
 }
 /** Match the authoritative owner endpoint and independent D1 readback. */
 export function confirmedWorkforceControl(action,saved,check,now=Date.now()){

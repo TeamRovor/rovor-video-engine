@@ -248,7 +248,7 @@ const validRange=(start,end)=>Number.isSafeInteger(start)&&Number.isSafeInteger(
 // Heuristic defense only: the owner must explicitly classify the exact
 // excerpt and brief as public-safe before any external model receives it.
 const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
-async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=false,anchor=null,includeContent=false}={}){
+async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=false,anchor=null,span=null,includeContent=false}={}){
  if(!ready(env)||!pathPolicy(env).includes(path)||!validRange(start,end))
   throw Error('patch_source_scope_invalid');
  const token=await mintGithubReadToken(env,now,send),api=client(token,send);
@@ -267,6 +267,13 @@ async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=fa
  if(bytes.length!==blob.size)throw Error('patch_file_invalid');
  const content=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
  const lines=content.split('\n');
+ if(span!==null){
+  const matches=lines.flatMap((line,i)=>line===span.start?[i]:[]);
+  if(matches.length!==1)throw Error('patch_source_scope_invalid');
+  const index=matches[0],endIndex=lines.findIndex((line,i)=>i>index&&line===span.end);
+  if(endIndex<=index||endIndex-index>=60)throw Error('patch_source_scope_invalid');
+  start=index+1;end=endIndex+1;
+ }
  if(anchor!==null){
   const matches=lines.flatMap((line,i)=>(path===NATIVE?line.startsWith(anchor)&&line.endsWith('}'):line.trim()===anchor)?[i]:[]);
   if(matches.length!==1)throw Error('patch_source_scope_invalid');
@@ -292,6 +299,52 @@ async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=fa
  return {path,base_commit:baseCommit,blob_sha:entry.sha,start_line:start,end_line:end,
   snippet,snippet_sha256:await digest(snippet),total_lines:lines.length,...(includeContent?{content}:{}),model:'gemini-3.5-flash-lite'};
 }
+
+const CHAT_CODE='dashboard/command-center/native-v8-9/hud-chat.js';
+const WORKSPACE_CODE='dashboard/command-center/native-v8-9/operator-workspace.mjs';
+const JOB_CODE='dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
+// Resolve a specific UI behavior to an already approved public source block.
+// Ambiguous generic requests fail closed rather than sending unrelated code.
+const DIRECT_HUD_TARGETS=[
+ {id:'keyboard',pattern:/\b(?:keyboard|typing|viewport|iphone zoom|input focus|software keyboard)\b/i,path:CHAT_CODE,start:'    const syncVisualViewport=()=>{',end:'    };'},
+ {id:'scroll',pattern:/\b(?:scroll(?:ing)?|jump to latest|jump button|latest message)\b/i,path:CHAT_CODE,start:'  function bindLatestControl(log,button){',end:'  }'},
+ {id:'composer',pattern:/\b(?:composer|send button|return key|enter key|message input)\b/i,path:CHAT_CODE,start:'    input.onkeydown=e=>{',end:'    };'},
+ {id:'model',pattern:/\b(?:model (?:selector|picker|dropdown))\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_model.anchor},
+ {id:'messages',pattern:/\b(?:chat (?:messages?|text)|conversation text|message bubbles?)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_messages.anchor},
+ {id:'navigation',pattern:/\b(?:workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.workspace_navigation.anchor},
+ {id:'overview',pattern:/\b(?:overview (?:heading|title|layout)|dashboard heading)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.overview_heading.anchor},
+ {id:'job',pattern:/\b(?:job details?|task details?|workforce (?:job|task) (?:details?|inspector))\b/i,path:JOB_CODE,start:'export function workforceJobDetails(document,selected,now,validateTimeline){',end:'}'},
+ {id:'runtime',pattern:/\b(?:runtime (?:meter|display)|worker resource (?:meter|display))\b/i,path:WORKSPACE_CODE,start:' function renderRuntime(model){',end:' }'}
+];
+export function directHudRepairTarget(text){
+ if(typeof text!=='string'||!safeText(text,500)||looksSensitive(text))return null;
+ if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(text))return null;
+ if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large))\b/i.test(text))return null;
+ // Multiple related terms can describe the same underlying keyboard bug.
+ const found=DIRECT_HUD_TARGETS.filter(x=>x.pattern.test(text));
+ if(found.some(x=>x.id==='keyboard')&&found.every(x=>['keyboard','composer','scroll'].includes(x.id)))return found.find(x=>x.id==='keyboard');
+ return found.length===1?found[0]:null;
+}
+export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch){
+ if(!DIGEST.test(session||'')||!exact(body,'confirm,text')||body.confirm!=='assign_public_hud_source_v1'||
+    !safeText(body.text,500)||looksSensitive(body.text))return result(400,{error:'explicit_public_safe_source_approval_required'});
+ const target=directHudRepairTarget(body.text);
+ if(!target)return result(409,{error:'hud_repair_target_unclear'});
+ if(!ready(env)||!pathPolicy(env).includes(target.path))return result(503,{error:'github_patch_not_enabled'});
+ try{
+  if(!await bootstrapMode(env.DB))return result(409,{error:'hosted_workforce_unavailable'});
+  if(!await gate(env.DB))return result(409,{error:'workforce_stopped'});
+  const series=await env.DB.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  if(series?.active!==1||!SHA.test(series.source_commit||'')||!Number.isSafeInteger(series.approved_at)||series.approved_at>now||!Number.isSafeInteger(series.expires_at)||series.expires_at<=now)return result(409,{error:'standing_authorization_inactive'});
+  const scope=await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
+  const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
+  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:body.text.trim(),confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series});
+  if(reply.status!==202)return reply;
+  const {model,...receipt}=reply.body;
+  return result(202,{...receipt,target:target.id,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free'});
+ }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe'].includes(e.message)?e.message:'patch_source_unavailable'});}
+}
+
 export async function previewGithubPatchSource(env,body,now=Date.now(),send=fetch){
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  if(!exact(body,'end_line,path,start_line')||!pathPolicy(env).includes(body.path)||
@@ -358,7 +411,7 @@ export async function hudChatEditStatus(env,id,session){
  return result(200,{source:'rovor_hud_css_edit',...row,draft_only:true,
   draft_url:Number.isSafeInteger(row.pr_number)&&row.patch_state==='opened'?'https://github.com/'+REPO+'/pull/'+row.pr_number:null});
 }
-export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null}={}){
+export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null}={}){
  if(chatArea!==null&&(!Object.hasOwn(HUD_EDIT_AREAS,chatArea)||body?.path!==areaPath(chatArea)||!DIGEST.test(session||'')))return result(400,{error:'invalid_hud_edit_area'});
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  const withProject=Object.hasOwn(body||{},'project');
@@ -376,6 +429,11 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     !pathPolicy(env).includes(body.path)||!validRange(body.start_line,body.end_line)||
     !safeText(body.brief,500)||!body.brief.trim()||looksSensitive(body.brief))
   return result(400,{error:'explicit_public_safe_source_approval_required'});
+ const activeSeries=directSeries??standingSeries;
+ if(directSeries!==null&&(standingSeries!==null||chatArea!==null||withProject||!HUD_BROWSER_PATHS.has(body.path)||
+   directSeries.active!==1||!SHA.test(directSeries.source_commit||'')||!Number.isSafeInteger(directSeries.approved_at)||
+   directSeries.approved_at>now||!Number.isSafeInteger(directSeries.expires_at)||directSeries.expires_at<=now))
+  return result(409,{error:'standing_scope_inactive'});
  const db=env.DB;
  try{
   if(!await gate(db))return result(409,{error:'workforce_stopped'});
@@ -425,7 +483,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits WHERE request_sha256=?))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
      AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})))`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,standingSeries?.source_commit??null,standingSeries?.source_commit??null,standingSeries?.approved_at??null,standingSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest),
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
     SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs

@@ -153,7 +153,7 @@ test('file library uses only exact server-validated references from current save
 test('empty authorized workforce routes the primary action to a real task preparation surface',()=>{
  const empty={...hosted,enabled:true,recurring_execution_authorized:true,admission:{...hosted.admission,pending_reviews:0,queued_jobs:0,running_or_uncertain:0},start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false,review_slot_available:true}};
  const action=workforceNext(workforceEvidence(empty,now));
- assert.equal(action.title,'No tasks running');assert.equal(action.action,'Assign task');assert.match(action.detail,/free-route checks apply/);assert.equal(action.href,'/workforce-review.html#canonical-assignment');
+ assert.equal(action.title,'No tasks running');assert.equal(action.action,'Assign task');assert.match(action.detail,/free-route checks apply/);assert.equal(action.href,'#workspace=ai');
  const disconnected=workforceNext(workforceEvidence({...empty,hosted_presence:{...empty.hosted_presence,contact_fresh:false}},now));
  assert.equal(disconnected.title,'Worker contact not current');assert.equal(disconnected.href,undefined);
 });
@@ -553,4 +553,11 @@ test('Connection Center keeps inventory separate from expiring route checks and 
  assert.equal(providerCards(usage,admission,at+45001).selectable,null);
  assert.equal(providerCards(usage,admission,at+45001).enabled,1);
  assert.equal(providerCards(usage,{...admission,catalogAt:null,stopOpen:false,rows:[]},at).selectable,0);
+});
+
+
+test('hosted authorized work with full review tray still reports true queue or ready status rather than claiming generic review blocks all work',()=>{
+ const active={...hosted,enabled:true,recurring_execution_authorized:true,start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false,review_slot_available:false}};
+ assert.notEqual(workforceNext(workforceEvidence(active,now)).title,'Review queue full');
+ assert.equal(workforceNext(workforceEvidence({...active,admission:{...active.admission,queued_jobs:2}},now)).title,'Tasks queued');
 });

@@ -766,3 +766,18 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
  body.rw-active #rvc.rw-chat-focused[data-workspace=true] header{padding:5px 8px!important;row-gap:2px}
  body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-state{font-size:11px}
 }
+
+
+/* A real software keyboard shrinks the visual viewport, not the layout
+   viewport on iOS. Don't retain a desktop-sized pane plus a mobile dock
+   above the keyboard; the field and Send remain in one compact row. */
+@media(max-width:880px){
+ .rw[data-rw-view=ai]:has(#rvc[data-keyboard-open=true]) :is(.rw-toolbar,.rw-nav){display:none!important}
+ .rw[data-rw-view=ai]:has(#rvc[data-keyboard-open=true]) .rw-content{padding:4px!important}
+ body.rw-active #rvc[data-workspace=true][data-keyboard-open=true]{height:max(120px,calc(var(--rvc-vv-height,100dvh) - 8px))!important;min-height:0!important}
+ body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] :is(.rvc-workspace-options,.rvc-edit-hud,.rvc-connection-bar){display:none!important}
+ body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] footer{padding:4px 6px!important;gap:4px}
+ body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form{grid-template-columns:minmax(0,1fr) auto!important;gap:5px;padding:5px}
+ body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form textarea{grid-column:1!important;height:44px!important;min-height:44px!important;max-height:90px}
+ body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form button[type=submit]{grid-column:2!important;min-width:48px}
+}
