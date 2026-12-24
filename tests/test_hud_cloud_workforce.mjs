@@ -481,6 +481,12 @@ test('workforce verifier reads full D1 admission despite 50-item truncation and 
  assert.equal(proof.admission_snapshot.fresh_unattempted_discoveries_observed,2);
  assert.equal(proof.admission_snapshot.oldest_observed_attempt_expires_at,null);
  assert.deepEqual(proof.admission_snapshot.observed_constraints,['no_queued_job']);
+ // Hosted execution deliberately reports pending reviews without halting
+ // independent work. The protected release must validate the same gate.
+ const hosted={...base,execution_transport:'hosted_omniroute',admission:{...base.admission,pending_reviews:3}};
+ assert.deepEqual((await verify(hosted)).admission_snapshot.observed_constraints,['no_queued_job']);
+ await assert.rejects(()=>verify({...hosted,admission:{...hosted.admission,observed_constraints:['pending_review_limit','no_queued_job']}}),/workforce_admission_readback_inconsistent/);
+ 
  await assert.rejects(()=>verify({...base,admission:null}),/workforce_admission_readback_invalid/);
  await assert.rejects(()=>verify({...base,admission:{...base.admission,
   observed_at:now-300001}}),/workforce_admission_readback_invalid/);
