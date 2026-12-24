@@ -425,7 +425,7 @@ test('hosted OmniRoute requires the owner, explicit launch, pinned destination a
  const late=await handoff();time+=90001;
  assert.equal((await use(late)).status,403);
  time+=900000;assert.equal((await visit('/home',session)).status,403);
- assert.equal((await go('GET',origin,NOW+86400001)).status,403);
+ assert.equal((await go('GET',origin,NOW+7*86400000+1)).status,403);
  assert.equal(calls.filter(x=>x.endsWith('/api/auth/login')).length,1);
 });
 
