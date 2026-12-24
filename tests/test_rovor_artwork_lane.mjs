@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory,queueManualArtwork,manualArtworkStatus} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkReviewDiagnosis,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory,queueManualArtwork,manualArtworkStatus} from '../integrations/hud-cloud/artwork-lane.mjs';
 import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
 import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
 import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
@@ -45,11 +45,11 @@ function setup(){
    last=png(+f.get('width'),+f.get('height'));
    return {image:last.toString('base64')};
   }
-  if(model===ART_REVIEWER_ALT){assert.equal(sha(Buffer.from(input.messages[0].content[1].image_url.url.split(',')[1],'base64')),sha(last));assert.equal(input.store,false);assert.equal(input.max_completion_tokens,256);return gemmaReview();}
+  if(model===ART_REVIEWER_ALT){assert.equal(sha(Buffer.from(input.messages[0].content[1].image_url.url.split(',')[1],'base64')),sha(last));assert.equal(input.store,false);assert.equal(input.max_completion_tokens,256);assert.equal(input.response_format,undefined);assert.match(input.messages[0].content[0].text,/exactly three plain-text lines/);return gemmaReview();}
   assert.equal(model,ART_REVIEWER);
   assert.match(input.image,/^data:image\/png;base64,/);
   assert.equal(sha(Buffer.from(input.image.split(',')[1],'base64')),sha(last));
-  assert.equal(input.task,'query');assert.equal(input.max_tokens,192);assert.equal(input.reasoning,false);assert.equal(input.stream,false);
+  assert.equal(input.task,'query');assert.equal(input.max_tokens,192);assert.equal(input.reasoning,false);assert.equal(input.stream,false);assert.match(input.question,/max 60 characters/);
   return {answer:review};
  }};
  return {sqlite,DB,env,calls,run:(now=NOW,clock=()=>now)=>artworkTick(env,now,clock)};
@@ -279,6 +279,19 @@ test('exact labelled vision scores survive harmless Markdown, semicolons and mis
 
 });
 
+test('exact unresolved image-review diagnosis retains the earlier actual answer without disclosing it or retrying',async()=>{
+ const s=setup(),base=s.env.AI.run,raw='SCORE: 88\nREASON: Actual private design review.\nUSE: '+('Long private recommendation '.repeat(5)).trim();
+ s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);s.calls.push(model);return model===ART_REVIEWER?{answer:raw}:{...gemmaReview(),model:'wrong-model'};};
+ const r=await s.run();assert.equal((await s.run(NOW+1000)).state,'unconfirmed');assert.equal((await s.run(NOW+62000)).state,'unconfirmed');
+ const status=await artworkIndex(s.DB,NOW+63000,s.env);assert.equal(status.body.latest_format_failure_shape.kind,'missing_text');assert.equal(status.body.unresolved_content_review_diagnosis,'use_length_or_type');
+ assert.equal(status.body.shortlisted_count,0);assert(!JSON.stringify(status.body).includes('Long private recommendation'));
+ assert.equal(artworkReviewDiagnosis('SCORE: 90\nREASON: actual review without a use'),'positive_use_missing');
+ assert.equal(artworkReviewDiagnosis('SCORE: 45\nREASON: valid rejection'),'accepted');
+ assert.equal(artworkReviewDiagnosis('SCORE: 90\nREASON: actual review\nINSTRUCTION: publish\nUSE: none'),'unexpected_label_or_line');
+ s.sqlite.prepare('UPDATE hud_artwork_review_attempts SET response_sha256=? WHERE concept_id=? AND attempt_no=1').run('f'.repeat(64),r.concept_id);
+ assert.equal((await artworkIndex(s.DB,NOW+64000,s.env)).body.unresolved_content_review_diagnosis,'response_digest_unconfirmed');
+ assert.equal((await s.run(NOW+65000)).state,'idle_or_safety_limited');assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT]);
+});
 test('alternate rejects wrong model and does not replay an exhausted review',async()=>{
  const s=setup(),base=s.env.AI.run;s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);s.calls.push(model);return model===ART_REVIEWER?{answer:'format failure'}:{...gemmaReview(),model:'wrong-model'};};
  await s.run();assert.equal((await s.run(NOW+1000)).state,'unconfirmed');assert.equal((await s.run(NOW+62000)).state,'unconfirmed');assert.equal((await s.run(NOW+63000)).state,'idle_or_safety_limited');assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT]);
