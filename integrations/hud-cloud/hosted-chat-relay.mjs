@@ -51,7 +51,7 @@ const pausedModels=async(db,models)=>{
 
 const validRoute=r=>r&&ROUTE.test(r.route||'')&&typeof r.connection_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.connection_id)&&typeof r.provider==='string'&&r.route===r.provider+'/'+r.actual_model;
 const allowedError=new Set(['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','model_not_available','response_too_large','invalid_receipt','repo_context_unavailable']);
-const containsCredential=s=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|gsk_|sk-or-v1-|xox[baprs]-)[A-Za-z0-9_-]{16,})/i.test(s);
+const containsCredential=s=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|gsk_|sk-or-v1-|xox[baprs]-)[A-Za-z0-9_-]{16,})/i.test(s);
 export async function expireHostedChat(db,now){
  await sql(db,`UPDATE hud_hosted_chat_jobs SET state='failed',error='relay_timeout',request_body=NULL,finished_at=?
   WHERE (state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?)`,now,now-TTL,now).run();
