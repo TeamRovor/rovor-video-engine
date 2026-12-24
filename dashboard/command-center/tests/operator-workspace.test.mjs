@@ -6,7 +6,7 @@ import {projectRevisionSnapshot} from '../native-v8-9/project-revisions.mjs';
 import {validMilestoneDate,milestoneTiming,projectAgenda} from '../native-v8-9/project-milestones.mjs';
 import {photoGeometry,photoHeader} from '../native-v8-9/studio-image.mjs';
 import {workforceJobDetails} from '../native-v8-9/workforce-job-detail.mjs';
-import {websiteLinkEvidence,websitePageEvidence,websiteMaintenanceLabel,toolReportPage,toolReportTitle} from '../native-v8-9/studio-web-links.mjs';
+import {runWebsitePathTool,websiteLinkEvidence,websitePageEvidence,websiteMaintenanceLabel,toolReportPage,toolReportTitle} from '../native-v8-9/studio-web-links.mjs';
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
 import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
@@ -368,6 +368,18 @@ test('local video frame export fits source aspect and never upscales',()=>{
  assert.deepEqual(videoFrameGeometry(1080,1920),{width:607,height:1080});
  assert.deepEqual(videoFrameGeometry(64,48),{width:64,height:48});
  assert.equal(videoFrameGeometry(99999,2160),null);assert.equal(videoFrameGeometry(0,480),null);
+});
+
+test('Ask ROVOR exact observed page check refreshes stale homepage once without retrying uncertain fetches',async()=>{
+ const receipt={source:'rovor_website_link_receipts',in_progress:false,receipt:{actor:'owner',result:{source:'rovor_public_website_tool',tool:'website.check_link',path:'/services',requested_url:'https://rovordigital.com/services',state:'http_error',http_status:404,observed_at:now}}};
+ let calls=0,home=0;
+ const check=async(p,signal,mode)=>{assert.equal(p,'/services');assert.equal(mode,'head');calls++;if(calls===1)throw Error('fresh_observed_website_path_required');return receipt;};
+ const args={checkWebsiteLink:check,inspectWebsite:async()=>{home++;},path:'/services',mode:'head',now:()=>now};
+ const result=await runWebsitePathTool(args);assert.match(result.text,/HTTP 404 · HTTP error/);assert.equal(result.unavailable,false);assert.equal(calls,2);assert.equal(home,1);
+ const denied=await runWebsitePathTool({...args,checkWebsiteLink:async()=>{throw Error('fresh_observed_website_path_required');}});assert.equal(denied.unavailable,true);assert.match(denied.text,/No page request was sent/);assert.equal(home,2);
+ await assert.rejects(()=>runWebsitePathTool({...args,checkWebsiteLink:async()=>{throw Error('transport_uncertain');}}),/transport_uncertain/);assert.equal(home,2);
+ await assert.rejects(()=>runWebsitePathTool({...args,path:'/admin'}),/website_tool_unavailable/);
+ await assert.rejects(()=>runWebsitePathTool({...args,checkWebsiteLink:async()=>({...receipt,receipt:{...receipt.receipt,result:{...receipt.receipt.result,path:'/other',requested_url:'https://rovordigital.com/other'}}})}),/website_read_unconfirmed/);
 });
 
 test('website link evidence is exact observed company path, owner or automatic worker receipt and honest HEAD status',()=>{

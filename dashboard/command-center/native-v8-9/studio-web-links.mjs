@@ -36,6 +36,32 @@ export function websitePageEvidence(value,now=Date.now(),expectedPath=null){
  }
  return {path:r.path,status:r.http_status,state:r.state,observedAt:r.observed_at,reused:value.reused===true,metadata};
 }
+// Ask ROVOR can check an exact observed public page without a selector.
+// Only retry after the server explicitly refused before fetching because
+// the homepage inventory was stale; refresh it at most once.
+export async function runWebsitePathTool({checkWebsiteLink,inspectWebsite,path,mode,signal,now=Date.now}){
+ if(!safePath(path)||path==='/'||!['head','html'].includes(mode)||typeof checkWebsiteLink!=='function')throw Error('website_tool_unavailable');
+ let value;
+ try{value=await checkWebsiteLink(path,signal,mode);}
+ catch(e){
+  if(e?.message!=='fresh_observed_website_path_required'||typeof inspectWebsite!=='function')throw e;
+  await inspectWebsite(signal);
+  try{value=await checkWebsiteLink(path,signal,mode);}
+  catch(second){
+   if(second?.message==='fresh_observed_website_path_required')return {text:path+' was not observed in the current public homepage navigation. No page request was sent.',unavailable:true};
+   throw second;
+  }
+ }
+ const r=mode==='head'?websiteLinkEvidence(value,now(),path):websitePageEvidence(value,now(),path);
+ if(!r)throw Error('website_read_unconfirmed');
+ const states={reachable:'HEAD returned success',redirect_observed:'Redirect observed (not followed)',redirect_rejected:'Unexpected redirect rejected',http_error:'HTTP error',unavailable:'No response confirmed',stopped_before_fetch:'STOP before fetch',inspected:'HTML inspected',inspected_prefix:'HTML prefix inspected',not_html:'Not HTML'};
+ let text=path+': '+(r.status===null?'No HTTP status':'HTTP '+r.status)+' · '+states[r.state]+'. Observed '+new Date(r.observedAt).toLocaleString()+'.'+(r.reused?' Recent saved receipt reused.':'');
+ if(r.metadata){
+  const m=r.metadata,flag=x=>x===true?'present':x===false?'not found':'not observed';
+  text+=' Title: '+(m.title||'not observed')+'. Description '+flag(m.description)+'; viewport '+flag(m.viewport)+'; canonical '+flag(m.canonical)+'. HTML language: '+m.access.language+'. '+m.bytes.toLocaleString()+' bytes '+(r.state==='inspected'?'read in full.':'sampled; not a full-page audit.');
+ }
+ return {text,unavailable:r.state==='unavailable'||r.state==='stopped_before_fetch'};
+}
 export function mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,checkWebsiteLink,now,isActive,isDestroyed}){
  const root=make(doc,'div','rw-website-link-check'),label=make(doc,'label','rw-project-field','Check one observed public page');
  const pick=make(doc,'select','rw-project-input');pick.setAttribute('aria-label','Observed website path');label.append(pick);

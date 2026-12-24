@@ -306,10 +306,13 @@
   // Explicit requests inspect only the existing public company homepage
   // or its two already-approved discovery files, never arbitrary URLs.
   function naturalWebsiteToolIntent(text){
-    const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
-      .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'').replace(/(?: now| please)$/,'');
+    const command=String(text||'').trim().replace(/\s+/g,' ')
+      .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/i,'').replace(/(?: now| please)$/i,'');
+    const q=command.toLowerCase().replace(/[.!?]+$/,'');
     if(/^(?:inspect|check|audit|scan) (?:(?:my |our |the )?(?:rovor digital |rovor )?(?:public )?(?:website(?: homepage)?|homepage|site)|(?:https:\/\/(?:www\.)?)?rovordigital\.com\/?)$/.test(q))return {kind:'website'};
     if(/^(?:audit|inspect|check|refresh) (?:(?:my |our |the )?(?:rovor )?(?:search discovery|robots(?:\.txt)? and sitemap(?:\.xml)?|sitemap and robots(?:\.txt)?))$/.test(q))return {kind:'search-discovery'};
+    const path=/^(check|inspect|audit) (?:(?:the )?(?:public |website )?(?:page |link |http status (?:of )?|html (?:of )?))?(?:https:\/\/rovordigital\.com)?(\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?))\??$/i.exec(command);
+    if(path&&path[2].length<=120&&!path[2].split('/').some(x=>/^(?:api|admin|auth|oauth|account|login|logout|signin|signout|checkout|cart|reset|private|dashboard|billing|token|secret|password)$/i.test(x.replace(/\.html$/i,''))))return {kind:'website-link',path:path[2],mode:path[1].toLowerCase()==='check'?'head':'html'};
     return null;
   }
   function naturalEvolutionIntent(text){
@@ -2610,7 +2613,7 @@
     async function submitWebsiteTool(text,intent){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking your public website…';
       let result;
-      try{result=await window.ROVOR_OPERATOR_WORKSPACE.runPublicWebsiteTool(intent.kind);}
+      try{result=await window.ROVOR_OPERATOR_WORKSPACE.runPublicWebsiteTool(intent.kind,intent);}
       catch(e){result={text:e?.message==='browser_access_required'?'Use your existing HUD access key to run this check.':'The website check outcome could not be confirmed. Open Web Studio to read the original saved result; I did not retry.',unavailable:true};}
       try{
         const thread=sessions.find(s=>s.id===currentId);if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
