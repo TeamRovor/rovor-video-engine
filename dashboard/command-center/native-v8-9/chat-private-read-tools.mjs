@@ -4,7 +4,58 @@
 import * as quotaAtlas from './mission-atlas.mjs';
 import {validArtworkProvenance,artworkStatus} from './operator-workspace.mjs';
 const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
-const groundedRecent=(v,now,age)=>groundedTime(v,now)&&now-v<=age;
+const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
+const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,limit):'';
+const groundedCount=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+const groundedStamp=v=>new Date(v).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'cloudflare-ai':p.id,p.label]);
+  function groundedLiveCatalog(c,now,PROVIDERS){
+    if(c?.source!=='registered_private_railway_chat'||c.transport!=='hosted_omniroute'||c.mac_required!==false||
+      !Array.isArray(c.models)||c.models.length>100||typeof c.online!=='boolean'||new Set(c.models).size!==c.models.length)return null;
+    if(c.stopped===true)return c.online===false&&c.models.length===0?{stopped:true}:null;
+    if(c.online!==true||!c.models.length||!Number.isSafeInteger(c.last_seen_at)||c.last_seen_at>now+5000||now-c.last_seen_at>45000)return null;
+    const counts=new Map();
+    for(const model of c.models){
+      if(typeof model!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(model))return null;
+      const provider=model.split('/')[0];if(!model.includes('/')||model.endsWith('/')||!(provider==='bazaarlink'&&model==='bazaarlink/qwen/qwen3.7-flash:free')&&!PROVIDERS.some(p=>p[0]===provider))return null;
+      counts.set(provider,(counts.get(provider)||0)+1);
+    }
+    return {stopped:false,counts,models:c.models.length,at:c.last_seen_at};
+  }
+  export function groundedProviders(data,usage,now,catalog=null,PROVIDERS=defaultProviderNames){
+    const live=groundedLiveCatalog(catalog,now,PROVIDERS);
+    const valid=data?.source==='private_hosted_route_admission'&&data.mac_required===false&&groundedRecent(data.observed_at,now)&&Array.isArray(data.providers);
+    if(!valid&&!live)throw Error('provider_snapshot_unavailable');
+    const rows=valid?data.providers.filter(p=>p&&groundedText(p.provider)&&(p.selectable_routes===null||groundedCount(p.selectable_routes)!==null)):PROVIDERS.map(([provider])=>({provider,selectable_routes:null}));
+    if(valid&&(rows.length!==data.providers.length||new Set(rows.map(p=>p.provider)).size!==rows.length))throw Error('provider_snapshot_invalid');
+    if(live&&!live.stopped&&rows.some(p=>live.counts.has(p.provider)&&['owner_paused','cooldown','stopped'].includes(p.state)))throw Error('provider_snapshots_conflict');
+    const selected=rows.filter(p=>p.selectable_routes>0),unknown=rows.filter(p=>p.selectable_routes===null).length;
+    const lines=live?.stopped?['STOP is active. No model submission is currently allowed.']:
+      live? [live.counts.size+' providers have '+live.models+' selectable free model'+(live.models===1?'':'s')+' in Ask ROVOR’s current catalog.',
+        'Confirmed selectable models: '+live.models+'.']:
+      selected.length?[unknown?selected.length+' providers have confirmed selectable free routes; '+unknown+' provider readings are not yet verified.':selected.length+' of '+rows.length+' reported providers currently have selectable free routes.',
+        'Confirmed selectable models: '+selected.reduce((n,p)=>n+p.selectable_routes,0)+'.']:
+      ['No current selectable route is confirmed by this reading. That is not a count of saved OmniRoute connections.'];
+    if(usage?.source==='hosted_omniroute_saved_usage'&&groundedTime(usage.observed_at,now)&&Array.isArray(usage.connection_inventory)){
+      const known=usage.connection_inventory.filter(p=>groundedCount(p.connection_count)!==null&&groundedCount(p.enabled_count)!==null);
+      if(known.length===usage.connection_inventory.length)lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
+    }
+    const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[])].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
+    for(const p of display){
+      const name=p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
+      const n=live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
+      const state=live?.stopped?'dispatch stopped':p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':
+        n>0?n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':n===null?'selectability unverified':'no verified selectable route';
+      lines.push('• '+name+': '+state+'.');
+      if(live&&!live.stopped&&n>0){
+        const exact=catalog.models.filter(id=>id.startsWith(p.provider+'/'));
+        lines.push('  '+exact.slice(0,4).join(' · ')+(exact.length>4?' · '+(exact.length-4)+' more':''));
+      }
+    }
+    lines.push((live?.stopped?'Read from the authenticated chat STOP state.':live?'Read from the authenticated live chat catalog at '+groundedStamp(live.at)+'.':'Read from private route admission at '+groundedStamp(data.observed_at)+'.')+' A selectable route is not proof of current quota or successful inference.');
+    if(live&&!live.stopped)lines.push('Type Use followed by a provider or an exact listed model to select it. Use Smart restores automatic selection; neither command sends inference.');
+    return lines.join('\n');
+  }
 export function groundedGithub(data,now=Date.now()){
     const snap=data?.snapshot,sha=/^[a-f0-9]{40}$/,ids=v=>Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(v).size===v.length;
     if(data?.source!=='rovor_private_repo_catchup'||data.private_reader_required!==true||data.mac_required!==false||data.model_called!==false||data.repository_written!==false||

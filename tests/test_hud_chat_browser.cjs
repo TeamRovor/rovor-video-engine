@@ -757,6 +757,17 @@ async function main(){
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
     await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("openrouter/example:free"));route.click();return true');
     assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'openrouter/example:free');
+    if(width===320){
+      await evaluate('const i=document.querySelector("#rvc textarea");i.value="Use Mistral to summarize a report";i.dispatchEvent(new Event("input",{bubbles:true}));return true');
+      assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("mistral/owner-approved-test-route")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'explicit typed route wins over stale OpenRouter picker');
+      await evaluate('const i=document.querySelector("#rvc textarea");i.value="Do not use OpenRouter to summarize this";i.dispatchEvent(new Event("input",{bubbles:true}));return true');
+      assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&document.querySelector("#rvc .rvc-routing-note").textContent.includes("excludes the selected provider")'),'negative provider direction cannot send to the pinned model');
+      for(const [instruction,expected] of [['Use Mistral','mistral/owner-approved-test-route'],['Use Smart','__rovor_smart_route__'],['Use OpenRouter','openrouter/example:free']]){
+        await evaluate('const i=document.querySelector("#rvc textarea");i.value='+JSON.stringify(instruction)+';i.dispatchEvent(new Event("input",{bubbles:true}));i.form.requestSubmit();return true');
+        await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==='+JSON.stringify(expected)+'&&document.querySelector("#rvc textarea").value===""'),'standalone model choice sets actual selector in chat');
+        assert.equal(submits,0,'switching a model never submits inference');
+      }
+    }
     await evaluate('document.querySelector("#rvc textarea").value="Owner draft, do not send";document.querySelector("#rvc textarea").dispatchEvent(new Event("input",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send');
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-export").textContent'),'Export');
@@ -1683,8 +1694,8 @@ async function main(){
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new native conversation catalog');
   await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value="x".repeat(20001);box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&!document.querySelector("#rvc .rvc-prompt-notice").hidden&&document.querySelector("#rvc .rvc-prompt-notice").textContent.includes("20,000")'),'oversize draft stays intact and has a visible reason');
-  const nativeLongPrompt='Native explicit test prompt '+ 'x'.repeat(6200)+' EXACT TAIL';
-  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(nativeLongPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  const nativeLongPrompt='Use OpenRouter to answer. Native explicit test prompt '+ 'x'.repeat(6200)+' EXACT TAIL';
+  await evaluate('const p=document.querySelector("#rvc-model");p.value='+JSON.stringify(otherModel)+';p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(nativeLongPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   assert.equal(submits,3,'opening, selecting and typing native chat must not submit');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc form button[type=submit]").disabled'),'native Send enabled');
   const hotReadyRequests=readinessRequests;
@@ -1706,7 +1717,7 @@ async function main(){
   assert.equal(submits,4,'recovery must not submit a second model request');
   assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
-  assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'});
+  assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'},'actual intake uses the typed provider, not the older Mistral picker');
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');
   await evaluate('document.querySelector("#rvc .rvc-save-text").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-owner-create").hidden'),'model response staged in private Files');
