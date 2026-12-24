@@ -55,7 +55,7 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw-atlas[data-mode=list] .ma-plot{display:none}
 .rw-atlas[data-mode=list] .ma-list{display:grid}
 .rw .ma-row{grid-template-columns:minmax(82px,1fr) minmax(90px,1fr) minmax(40px,auto);align-items:center}
-.rw .ma-row-allowance{grid-column:1/-1;color:#b8cbd4;font-size:11px}
+.rw .ma-row-allowance{grid-column:1/-1;color:#b8cbd4;font-size:13px}
 .rw .ma-limit-meter::-webkit-meter-optimum-value{background:#87d8e5}
 .rw .ma-limit-meter::-webkit-meter-bar{background:#283b46;border:0}
 .rw .ma-node{transition:border-color .16s ease,background .16s ease}.rw .ma-lines line{transition:opacity .16s ease,color .16s ease}
