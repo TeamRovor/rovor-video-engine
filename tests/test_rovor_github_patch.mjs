@@ -1187,6 +1187,10 @@ test('natural visual change waits durably and retains the exact curated CSS scop
  const second=await queueDirectHudRepair(s.env,req(secondText),session,NOW+1,send);
  assert.equal(second.status,202);assert.equal(second.body.state,'waiting');assert.equal(second.body.job_id,null);
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,session)).body.state,'waiting');
+ const visible=(await workforceStatus(s.env.DB,NOW+1,true)).body.admission;
+ assert.equal(visible.source_requests_waiting,1);assert.equal(visible.oldest_source_request_at,NOW+1);
+ assert(!JSON.stringify(visible).includes(session));assert(!JSON.stringify(visible).includes(secondText));
+
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'b'.repeat(64))).status,404);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(first.body.job_id);
  const retry=await maintainDirectHudRequests(s.env,NOW+2,send);

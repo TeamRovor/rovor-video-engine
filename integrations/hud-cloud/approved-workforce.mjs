@@ -488,6 +488,12 @@ export async function status(db,now=Date.now(),hosted=false){
   const prior=await db.prepare(`SELECT 1 AS accepted FROM hud_cloud_workforce_jobs j
     WHERE ${priorOwnerPassSql} LIMIT 1`).bind(MODEL).first();
   const recurring=gate.enabled===1&&plan?.active===1&&plan.expires_at>now;
+  // Public-safe typed requests are durably saved before a source job exists.
+  // Expose only aggregate counts across the authorized HUD, never a browser
+  // session digest, request body, or individual pending request identifier.
+  const sourceWaiting=hosted&&recurring?await db.prepare("SELECT COUNT(*) n,MIN(created_at) oldest FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=? AND expires_at>?").bind(plan.approved_at,now).first():{n:0,oldest:null};
+  if(!Number.isSafeInteger(sourceWaiting?.n)||sourceWaiting.n<0||sourceWaiting.n>12||!(sourceWaiting.n===0?sourceWaiting.oldest===null:Number.isSafeInteger(sourceWaiting.oldest)&&sourceWaiting.oldest>0&&sourceWaiting.oldest<=now))throw Error('source_waiting_readback_invalid');
+
   const observed=[];
   if(gate.enabled!==1)observed.push('stop_closed');
   if(!recurring)observed.push('standing_authorization_inactive');
@@ -566,7 +572,7 @@ export async function status(db,now=Date.now(),hosted=false){
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
-      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,priority_reserve_active:counts.rolling_attempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
+      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,priority_reserve_active:counts.rolling_attempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
       observed_constraints:observed,provider_admission_verified_by_this_read:false},

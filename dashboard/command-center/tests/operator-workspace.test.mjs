@@ -38,7 +38,7 @@ test('phone shortcuts preserve stable home and more with exactly three distinct 
  const a=workspaceDockPreference(null);a[0]='bad';assert.equal(workspaceDockPreference(null)[0],'ai');
 });
 test('operator status uses actual D1 STOP, pending review and uncertain running count',()=>{
- assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
+ assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,sourceWaiting:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
  for(const bad of [{...snapshot,mac_required:true},{...snapshot,source:'legacy'},{...snapshot,enabled:'false'},
   {...snapshot,admission:{...snapshot.admission,observed_at:now-300001}},
   {...snapshot,admission:{...snapshot.admission,pending_reviews:-1}}])assert.equal(workforceEvidence(bad,now),null);
@@ -477,6 +477,12 @@ test('background reserve shows the actual next slot and sends the operator to ch
  assert.equal(next.title,'Routine work waiting for its next slot');assert.equal(next.action,'Open Ask ROVOR');assert.match(next.detail,/19 attempts remain reserved/);
  const priority=workforceEvidence({...data,admission:{...data.admission,queued_jobs:1,priority_queued_jobs:1}},now);
  assert.equal(workforceNext(priority).title,'Tasks queued');
+ const waiting=workforceEvidence({...data,admission:{...data.admission,source_requests_waiting:2,oldest_source_request_at:now-1000}},now);
+ assert.equal(waiting.sourceWaiting,2);assert.equal(workforceNext(waiting).title,'Saved source edits waiting for the worker');
+ assert.equal(workforceNext(waiting).action,'Open Ask ROVOR');
+ const invalidWaiting=workforceEvidence({...data,admission:{...data.admission,source_requests_waiting:2,oldest_source_request_at:now+1000}},now);
+ assert.equal(invalidWaiting.sourceWaiting,null);
+
  const invalid=workforceEvidence({...data,admission:{...data.admission,earliest_background_slot_at:now-1}},now);
  assert.notEqual(workforceNext(invalid).title,'Routine work waiting for its next slot');
 });
