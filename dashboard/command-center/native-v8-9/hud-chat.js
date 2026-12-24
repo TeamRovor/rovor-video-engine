@@ -2678,7 +2678,7 @@
         }
         if(d.source!=='authorized_hud_autonomy'||d.inference_started!==false||d.mac_required!==false||!['already_working','awaiting_review','queued','outcome_unknown','recently_scanned','waiting','no_new_exact_candidate'].includes(d.state)||d.job_id!==null&&!/^gc-patch-src-[a-f0-9]{40}$/.test(d.job_id||''))throw Error('autonomy_scan_unconfirmed');
         const messages={already_working:'The workforce is already handling an exact HUD change. No duplicate assignment was created.',awaiting_review:'An employee produced a real source change. Its independent review is in progress; no duplicate assignment was created.',queued:'A real approved HUD improvement is queued. The workforce will continue in the cloud.',outcome_unknown:'An existing source attempt has an unknown outcome. No blind retry was started.',recently_scanned:'The autonomous source scanner checked recently. It remains active; no duplicate scan was started.',waiting:'The existing source lane is occupied or a result is awaiting its safe handoff. The scheduled worker will continue.',no_new_exact_candidate:'The approved HUD source was checked. No additional exact repair was queued right now, and the autonomous worker remains active.'};
-        recordWorkExchange(text,messages[d.state],d.job_id||null);
+        recordWorkExchange(text,messages[d.state],d.job_id||null);if(d.state==='queued')setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
       }catch{stateLabel.textContent='Autonomous scan was not confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
