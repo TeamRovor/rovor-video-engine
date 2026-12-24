@@ -1100,7 +1100,7 @@
 #rvc .rvc-routing-note:not([data-error=true])::before{content:'✦ ';color:#7ed2ff}
 @media(max-width:760px){#rvc .rvc-routing-note{font-size:11px;max-height:70px;overflow:auto}}
 `}));
-    const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Edit HUD',title:'Send an actual bounded visual change to the cloud workforce',hidden:!reviewHost});
+    const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Advanced exact HUD editor',title:'Optional manual scoped source preview and edit',hidden:!reviewHost});
     const form=el('form',{},input,reviewHost?editHud:queueIdea,send,stop);
     const promptNotice=el('small',{className:'rvc-prompt-notice',hidden:true});
     promptNotice.setAttribute('role','status');promptNotice.setAttribute('aria-live','polite');
@@ -1240,7 +1240,7 @@
           if(editJob&&!brief.value.trim()&&!displayed&&!editBusy)void resultCheck();
         }catch{if(dialog.open&&epoch===historyEpoch){historyList.replaceChildren();historyStatus.textContent='Saved history could not be verified. Open workforce review for recorded results.';}}
       }
-      closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{if(dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
+      closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{if(dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;(editHud.getClientRects().length?editHud:input).focus({preventScroll:true});});
       refreshEdit.onclick=resultCheck;
       const openEdit=async(proposal=null)=>{if(busy||editBusy||dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'',fromResponse=typeof proposal==='string'&&!resumeBrief,keptExisting=typeof proposal==='string'&&resumeBrief,oversizedBrief=!resumeBrief&&!fromResponse&&input.value.length>500;if(!resumeBrief){editBriefFromResponse=fromResponse;if(!oversizedBrief)brief.value=fromResponse?proposal:input.value;}area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
         try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
@@ -1537,8 +1537,8 @@
           ['work','Describe a task','Tell the workforce what to do'],
           ['report','Workforce report','See actual progress and results'],
           ['projects','Open projects','Continue existing work'],
-          ['edit','Edit HUD','Review a visual improvement'],
-          ['github-edit','Edit GitHub','Prepare a reviewed source change']
+          ['edit','Edit HUD','Describe the change in chat'],
+          ['github-edit','Edit GitHub','Describe the source change in chat']
         ]){
           const action=el('button',{type:'button',className:'rvc-quick-action'},
             el('strong',{},title),el('small',{},detail));
@@ -1547,8 +1547,7 @@
             if(busy)return;
             // Use the same existing owner tools as the typed commands. Opening
             // a tool never submits inference, queues a job, or discards a draft.
-            if(key==='edit')editHud.click();
-            else if(key==='github-edit')openGithubEdit(input.value);
+            if(key==='edit'||key==='github-edit')stageEditInstruction(key);
             else window.ROVOR_OPERATOR_WORKSPACE.chatAction(key);
           };
           actions.append(action);
@@ -2546,9 +2545,10 @@
     };
     repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
     teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
-    function openGithubEdit(text){
-      if(text.length>500){promptNotice.hidden=false;promptNotice.dataset.error='true';promptNotice.textContent='Keep the full draft here. Shorten the source-change objective to 500 characters before opening GitHub edits.';return false;}
-      return window.ROVOR_OPERATOR_WORKSPACE.chatAction('github-edit',text);
+    function stageEditInstruction(kind){
+      if(busy||input.disabled)return false;
+      if(!input.value.trim()){input.value=kind==='github-edit'?'Edit GitHub: ':'Edit the HUD: ';input.dispatchEvent(new Event('input',{bubbles:true}));}
+      input.focus({preventScroll:true});return true;
     }
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null){
       const thread=sessions.find(s=>s.id===currentId);
@@ -2765,7 +2765,7 @@
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
       close.hidden=true;advanced.hidden=false;
-      advanced.append(teamRow,repoRow,workforceDetails,ideaInbox);
+      advanced.append(editHud,teamRow,repoRow,workforceDetails,ideaInbox);
       toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot)log.scrollTop=log.scrollHeight;});}return true;
     };
     // The native Projects action stages a new conversation with the reviewed
@@ -2811,7 +2811,7 @@
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
       footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);
-      advanced.hidden=true;advanced.open=false;document.body.append(panel);
+      form.insertBefore(editHud,send);advanced.hidden=true;advanced.open=false;document.body.append(panel);
     };
     close.onclick=()=>{if(!workspaceHost)toggle(false);};fab.onclick=()=>{if(!workspaceHost)toggle(panel.dataset.open!=='true');};
     document.addEventListener('keydown',e=>{

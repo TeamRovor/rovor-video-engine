@@ -989,10 +989,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function leaveFocusedChat(){aiFocusCleanup?.();unmountChat?.();}
  function openHudEditor(){
   navigate('ai');
-  // The existing authenticated editor owns preview, consent, STOP and task submission.
-  // Opening it from Overview never creates a job or invokes a model.
-  const edit=aiMount.querySelector('#rvc .rvc-edit-hud');
-  if(edit&&!edit.hidden&&!edit.disabled)edit.click();
+  // A shortcut starts the same ordinary conversation. The optional exact
+  // editor remains under advanced tools; never overwrite an unsent draft.
+  const input=aiMount.querySelector('#rvc form textarea');
+  if(!input||input.disabled)return;
+  if(!input.value.trim()){input.value='Edit the HUD: ';input.dispatchEvent(new win.Event('input',{bubbles:true}));}
+  input.focus({preventScroll:true});
  }
  const projects=views.get('projects'),projectStart=group(doc,'EXECUTION','Assign work','Describe what needs doing in Ask ROVOR; the workforce chooses a role. Link saved results to this private project separately.');
  projectStart.append(button(doc,'Describe work in chat',()=>openTaskComposer(),'rw-button rw-primary'),linked(doc,'Advanced source task','/workforce-review.html#first-pr'),button(doc,'Open task queue',()=>openNative('tasks')),linked(doc,'Review actual output','/workforce-review.html'));

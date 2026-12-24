@@ -597,10 +597,10 @@ async function main(){
     }
 
     await evaluate('const edit=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Edit HUD");edit.click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens real editor '+width);
-    assert.equal(editQueues,0,'opening the editor from Overview never queues work');
-    assert.equal(submits,0,'opening the editor from Overview never invokes inference');
-    await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();document.querySelector("[data-nav=overview]").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc textarea").value==="Edit the HUD: "&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens ordinary conversational composer '+width);
+    assert.equal(editQueues,0,'opening chat from Overview never queues work');
+    assert.equal(submits,0,'opening chat from Overview never invokes inference');
+    await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("[data-nav=overview]").click();return true');
     await evaluate('document.querySelector(".rw-ask").focus();document.querySelector(".rw-ask").click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector(".rw-ai-mount #rvc").dataset.open==="true"'),'real inline AI workspace '+width);
     assert.equal(submits,0,'opening composer must not invoke any model');
@@ -608,6 +608,8 @@ async function main(){
     // No duplicate composer or hidden-only actions, and history is opt-in on
     // desktop as well as phones.
     assert(await evaluate('return document.querySelector("#rvc").classList.contains("rw-chat-focused")'));
+    assert(await evaluate('const form=document.querySelector("#rvc form"),edit=document.querySelector("#rvc .rvc-edit-hud"),tools=document.querySelector("#rvc .rvc-workspace-options");return !form.contains(edit)&&tools.contains(edit)&&!tools.open&&form.querySelector("textarea").getBoundingClientRect().width>form.querySelector("button[type=submit]").getBoundingClientRect().width'),'conversation keeps one wide input and Send, exact editor is optional inside Tools');
+
     assert(await evaluate('return document.querySelector("#rvc header").contains(document.querySelector("#rvc .rvc-connection-bar"))'),'native status and refresh share the model toolbar');
     assert(await evaluate('const h=document.querySelector("#rvc header");const s=document.querySelector("#rvc .rvc-state");const check=document.querySelector("#rvc .rvc-refresh");return h.getBoundingClientRect().height<=(innerWidth>=1200?80:135)&&s.getBoundingClientRect().width>0&&check.getBoundingClientRect().height>=44'),'compact readable toolbar retains the full refresh target');
     assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
@@ -636,8 +638,11 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Task: "&&!document.querySelector(".rw-assign-dialog")?.open'),'welcome assignment stages the normal composer only');
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));return true');
       await clickWelcome('edit');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog")?.open'),'welcome editor opens real review');
-      await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc form textarea").value==="Edit the HUD: "&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'welcome edit shortcut stages ordinary chat');
+      await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+      await clickWelcome('github-edit');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc textarea").value==="Edit GitHub: "&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'welcome GitHub shortcut stages ordinary chat');
+      await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
       await clickWelcome('projects');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'welcome projects navigates to actual workspace');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
@@ -1697,7 +1702,7 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector(".rw-owner-documents").textContent.includes("No private text files saved")'),'cleanup exact conversation archive fixture');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
   await cmd('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await evaluate('const input=document.querySelector("#rvc textarea");input.value="Increase mobile header text size.";input.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-edit-hud").click();return true');
+  await evaluate('const input=document.querySelector("#rvc textarea");input.value="Increase mobile header text size.";input.dispatchEvent(new Event("input",{bubbles:true}));const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'native edit action available');
   assert(await evaluate('const r=document.querySelector("#rvc .rvc-edit-dialog").getBoundingClientRect();return r.width<=innerWidth&&r.height<innerHeight'));
   assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-status").textContent.includes("Suggested Mobile panel headers")'),'editor selects the actual available area from a precise request');
@@ -1707,7 +1712,7 @@ async function main(){
   assert.equal(editQueues,0);assert.equal(submits,4);assert(await evaluate('return document.querySelector("#rvc .rvc-edit-start").disabled'));
   await evaluate('const c=document.querySelector("#rvc-edit-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#rvc .rvc-edit-heading button").click();return true');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'),'edit dialog closes without starting a job');
-  await evaluate('document.querySelector("#rvc .rvc-edit-hud").click();return true');
+  await evaluate('const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'reopen unsent HUD change');
   assert(await evaluate('return document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size."&&document.querySelector("#rvc .rvc-edit-source").hidden&&document.querySelector("#rvc .rvc-edit-start").disabled&&!document.querySelector("#rvc-edit-consent").checked'));
   assert.equal(editQueues,0,'reopening an unsent change cannot reuse approval or queue work');
@@ -1717,7 +1722,7 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Assignment queued")'),'browser edit assignment receipt');
   assert.equal(editQueues,1);assert.equal(submits,4);assert.deepEqual(editPayload,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,brief:'Increase mobile header text size.',confirm:'authorize_public_hud_css_draft'});
   await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();localStorage.removeItem("rovor-last-hud-edit-v1");return true');
-  await evaluate('document.querySelector("#rvc .rvc-edit-hud").click();return true');
+  await evaluate('const advanced=document.querySelector("#rvc .rvc-workspace-options");if(advanced&&!advanced.hidden)advanced.open=true;document.querySelector("#rvc .rvc-edit-hud").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-history summary").textContent.includes("· 1")'),'durable edit history rediscovered');
   await evaluate('document.querySelector("#rvc .rvc-edit-history").open=true;document.querySelector("#rvc [data-edit-history-id]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("Waiting for free cloud execution")'),'history opens the existing recorded job');
