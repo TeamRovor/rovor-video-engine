@@ -82,6 +82,11 @@ export async function enrichArtworkProvenance(db,items){
  }
  return items;
 }
+export async function privateConceptRecord(db,id,now=Date.now()){
+ if(!UUID.test(id||''))return null;
+ const row=await byId(db,id);if(!row)return null;
+ const items=[record(row,now)];await enrichArtworkProvenance(db,items);return items[0];
+}
 export async function conceptIndex(db,params,now=Date.now()){
  const keys=[...params.keys()],before=params.get('before_at'),id=params.get('before_id');
  if(keys.some(k=>!['before_at','before_id'].includes(k))||new Set(keys).size!==keys.length||

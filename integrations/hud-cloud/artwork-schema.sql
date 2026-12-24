@@ -60,3 +60,12 @@ CREATE TABLE IF NOT EXISTS hud_artwork_feedback (
 );
 
 
+
+-- Explicit normal-HUD-key Cloudflare image requests share the existing
+-- scheduled artwork account, reservation, STOP and private image library.
+CREATE TABLE IF NOT EXISTS hud_artwork_manual_requests (
+ id TEXT PRIMARY KEY, prompt TEXT NOT NULL,aspect TEXT NOT NULL CHECK(aspect IN ('square','landscape','portrait')),
+ created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('waiting','claimed','cancelled','expired'))
+);
+CREATE INDEX IF NOT EXISTS hud_artwork_manual_wait ON hud_artwork_manual_requests(state,created_at);

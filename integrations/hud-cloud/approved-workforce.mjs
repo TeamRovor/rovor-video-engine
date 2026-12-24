@@ -297,6 +297,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
    const results=await db.batch([
     db.prepare('UPDATE hud_cloud_workforce_series SET active=0 WHERE id=1').bind(),
     db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').bind(),
+    db.prepare("UPDATE hud_artwork_manual_requests SET state='cancelled' WHERE state='waiting'").bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,
      error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
     // Explicit owner chats queued before STOP must not revive on a later START.

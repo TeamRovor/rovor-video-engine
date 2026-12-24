@@ -497,7 +497,7 @@ export function recoveredCanonicalAssignments(doc,selected,submittedAt,now=Date.
 }
 
 export {providerCards};
-export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readConceptImage,readSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,isConversationArchive,restoreConversation,now=()=>Date.now(),
+export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,readDirectCatalog,readWorkforce,readWorkforceOwner,writeWorkforceControl,readWorkforceDraft,saveWorkforceDecision,readCanonicalAssignments,queueCanonicalAssignment,readChatRoutes,requestChatRoutes,readRouteAdmission,changeProviderPause,readFiles,readArtifact,readOwnerDocuments,readOwnerDocument,changeOwnerDocument,readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,readProjectReports,changeProjectReport,readConcepts,generateConcept,readArtworkRequest,readConceptImage,readSearch,readToolReports,readToolReport,readWebsite,inspectWebsite,readWebsiteLink,checkWebsiteLink,readDiscovery,auditDiscovery,openAsk,openNative,getEngineering,refreshEngineering,readDeployedSource,readPublicSource,mountChat,unmountChat,stageChatContext,isConversationArchive,restoreConversation,now=()=>Date.now(),
   intervalMs=60000}={}){
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
@@ -1848,17 +1848,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  appearance.append(appearanceSummary,appearanceChoices,appearanceStatus,button(doc,'Reset appearance',()=>{layout={};saveLayout();}),button(doc,'View Home',()=>navigate('overview')));
  launch.prepend(appearance);launch.append(dockSettings);
  const creative=views.get('creative');
- const concept=group(doc,'CONCEPT STUDIO','Generate a visual concept','Free Pollinations Classic / SANA · no API key, account or paid fallback. Draft imagery only; includes the provider watermark.');
+ const concept=group(doc,'CONCEPT STUDIO','Generate ROVOR artwork','Cloudflare FLUX.2 · existing Workers Free account, approved logo reference and independent AI review. No paid fallback.');
  const conceptLayout=make(doc,'div','rw-concept-layout'),conceptForm=make(doc,'form','rw-concept-form'),conceptPreview=make(doc,'div','rw-concept-preview');
- const promptLabel=make(doc,'label','rw-project-field','Public image prompt'),conceptPrompt=make(doc,'textarea','rw-project-input');conceptPrompt.rows=5;conceptPrompt.required=true;conceptPrompt.minLength=8;conceptPrompt.maxLength=480;conceptPrompt.placeholder='Describe the subject, lighting, composition and style…';conceptPrompt.setAttribute('aria-label','Public image prompt');promptLabel.append(conceptPrompt);
+ const promptLabel=make(doc,'label','rw-project-field','Public image prompt'),conceptPrompt=make(doc,'textarea','rw-project-input');conceptPrompt.rows=5;conceptPrompt.required=true;conceptPrompt.minLength=8;conceptPrompt.maxLength=260;conceptPrompt.placeholder='Describe the subject, lighting, composition and style…';conceptPrompt.setAttribute('aria-label','Public image prompt');promptLabel.append(conceptPrompt);
  const aspectRow=make(doc,'fieldset','rw-concept-aspects'),legend=make(doc,'legend','','Canvas');aspectRow.append(legend);
- for(const [id,label,detail] of [['square','Square','512 × 512'],['landscape','Landscape','768 × 432'],['portrait','Portrait','432 × 768']]){
+ for(const [id,label,detail] of [['square','Square','448 × 448'],['landscape','Landscape','512 × 384'],['portrait','Portrait','384 × 512']]){
   const l=make(doc,'label','rw-concept-aspect'),radio=make(doc,'input');radio.type='radio';radio.name='concept-aspect';radio.value=id;radio.checked=id==='square';
   l.append(radio,make(doc,'span','',label),make(doc,'small','',detail));aspectRow.append(l);
  }
- const consent=make(doc,'label','rw-concept-consent'),consentCheck=make(doc,'input');consentCheck.type='checkbox';consentCheck.required=true;
- consent.append(consentCheck,make(doc,'span','','I approve sending this public prompt to Pollinations. It may be cached or logged. No confidential business, client or personal information.'));
- const conceptSend=make(doc,'button','rw-button rw-primary','Generate concept');conceptSend.type='submit';conceptSend.disabled=true;
+ const consent=make(doc,'p','rw-muted','Generate sends only this public-safe prompt and the approved ROVOR mark to Cloudflare. Do not include credentials or client information.');
+ const conceptSend=make(doc,'button','rw-button rw-primary','Generate artwork');conceptSend.type='submit';conceptSend.disabled=true;
  const conceptAvailability=make(doc,'p','rw-source','Reading private availability…'),conceptNotice=make(doc,'p','rw-source');conceptNotice.setAttribute('role','status');
  const conceptTitle=make(doc,'strong','','Saved preview'),conceptImage=make(doc,'img','rw-concept-image');conceptImage.alt='Generated concept';conceptImage.hidden=true;
  const conceptEmpty=make(doc,'p','rw-muted','Select a saved image or create a new concept.'),conceptInfo=make(doc,'p','rw-source'),conceptReview=make(doc,'div','rw-concept-review');
@@ -1877,7 +1876,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const exportStatus=make(doc,'p','rw-source');exportStatus.setAttribute('role','status');
  const exportButton=button(doc,'Prepare PNG',()=>prepareConceptExport(),'rw-button rw-primary');exportButton.disabled=true;
  const exportDownload=linked(doc,'Download PNG','#','rw-button');exportDownload.download='';exportDownload.hidden=true;
- conceptExport.append(exportSummary,make(doc,'p','rw-muted','A private browser-only copy. Fits the entire original with a neutral background; preserves the watermark. No new image detail or provider request.'),exportLabel,exportCanvas,exportStatus,exportButton,exportDownload);
+ conceptExport.append(exportSummary,make(doc,'p','rw-muted','A private browser-only copy. Fits the entire original with a neutral background; preserves the full original, including any existing watermark. No new image detail or provider request.'),exportLabel,exportCanvas,exportStatus,exportButton,exportDownload);
 
  conceptForm.append(promptLabel,aspectRow,consent,conceptAvailability,conceptSend,conceptNotice);
  conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptReview,conceptDownload,conceptExport);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
@@ -1885,7 +1884,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const conceptRows=make(doc,'div','rw-project-rows'),conceptMeta=make(doc,'p','rw-source');conceptMeta.setAttribute('role','status');
  const conceptNav=make(doc,'div','rw-actions'),conceptPrev=button(doc,'Previous',()=>{if(conceptStack.length>1){conceptStack.pop();void loadConcepts();}}),conceptNext=button(doc,'Next',()=>{if(conceptDoc?.next){conceptStack.push(conceptDoc.next);void loadConcepts();}}),conceptRefresh=button(doc,'Refresh',()=>{conceptStack=[null];void loadConcepts();});
  conceptNav.append(conceptPrev,conceptNext,conceptRefresh);conceptGallery.append(conceptMeta,conceptRows,conceptNav);creative.append(concept,conceptGallery);
- let conceptDoc=null,conceptBusy=false,conceptCtl=null,conceptImageCtl=null,conceptObjectUrl=null,conceptTimer=null,conceptStack=[null],conceptRequest=null,selectedConcept=null;
+ let conceptDoc=null,conceptBusy=false,conceptCtl=null,conceptImageCtl=null,conceptObjectUrl=null,conceptTimer=null,conceptRequestTimer=null,conceptStack=[null],conceptRequest=null,selectedConcept=null;
  const conceptPath=x=>'/api/hud/tools/concept-image/'+x.id+'/'+x.sha256;
  let exportUrl=null,exportEpoch=0,exportItem=null,exportBusy=false;
  function clearExportCopy(){
@@ -1964,7 +1963,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const d=conceptDoc,remaining=d?Math.max(0,d.hold_until-now()):0;
   const blocked=!d||!d.stop_open||d.saved_count>=d.saved_limit||d.attempts_rolling_day>=d.attempt_limit||remaining>0;
   conceptSend.disabled=conceptBusy||blocked||typeof generateConcept!=='function';
-  conceptAvailability.textContent=!d?'Private availability unknown. Refresh the library.':!d.stop_open?'STOP is active. No image request will be sent.':d.saved_count>=d.saved_limit?'Saved image library is at its safety limit.':d.attempts_rolling_day>=d.attempt_limit?'ROVOR daily concept attempt limit reached.':remaining>0?'Please wait '+Math.ceil(remaining/1000)+'s before a new request.':'Ready for an explicitly approved public prompt. · '+d.attempts_rolling_day+'/'+d.attempt_limit+' ROVOR attempts in 24h';
+  conceptAvailability.textContent=!d?'Private availability unknown. Refresh the library.':!d.stop_open?'STOP is active. No image request will be sent.':d.saved_count>=d.saved_limit?'Saved image library is at its safety limit.':d.attempts_rolling_day>=d.attempt_limit?'ROVOR daily concept attempt limit reached.':remaining>0?'Please wait '+Math.ceil(remaining/1000)+'s before a new request.':'Ready for a public artwork prompt. · '+d.attempts_rolling_day+'/'+d.attempt_limit+' ROVOR attempts in 24h';
   if(remaining>0&&remaining<=86400000&&current==='creative')conceptTimer=win.setTimeout(()=>void loadConcepts(),Math.min(remaining+100,2147483647));
  }
  const conceptReasons={provider_rate_limit:'Provider limit reached',classic_route_unavailable:'Classic route unavailable',unverified_provider_response:'Unverified provider response',invalid_or_oversized_image:'Invalid or oversized image',provider_result_unknown:'Provider result unconfirmed',provider_unavailable:'Provider unavailable',stopped_before_fetch:'STOP blocked request'};
@@ -1989,20 +1988,44 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   catch{if(conceptCtl===ctl&&!destroyed&&current==='creative')paintConcepts(null);}
   finally{win.clearTimeout(timer);}
  }
+ function paintArtworkRequest(value,id){
+  if(value?.source!=='private_d1_cloudflare_artwork_request'||value.id!==id||!['waiting','claimed','running','saved','failed','uncertain','cancelled','expired'].includes(value.state))throw Error('unconfirmed');
+  const x=value.item;
+  if(x!==null&&(!conceptItem(x,now())||x.id!==id||x.state!==value.state||x.state==='saved'&&!validArtworkProvenance(x.artwork)))throw Error('unconfirmed');
+  const pending=['waiting','claimed','running'].includes(value.state);
+  conceptNotice.textContent=value.state==='saved'?'Cloudflare image saved privately. Independent review follows.':pending?'Your Cloudflare image request is saved. It will run when the verified Free account is ready.':value.state==='cancelled'?'STOP cancelled this queued request.':value.state==='expired'?'The request expired without a verified image.':x&&conceptReasons[x.reason]||'No confirmed saved image. No automatic retry.';
+  if(!pending){conceptRequest=null;if(x?.state==='saved'&&!destroyed&&current==='creative')void showConcept(x);}
+  return pending;
+ }
+ function followArtworkRequest(){
+  win.clearTimeout(conceptRequestTimer);
+  if(!conceptRequest||typeof readArtworkRequest!=='function'||destroyed)return;
+  if(now()-conceptRequest.startedAt>16*60000){conceptRequest=null;conceptNotice.textContent='No confirmed image yet. Refresh your private library; no automatic generation retry.';return;}
+  const id=conceptRequest.id;
+  conceptRequestTimer=win.setTimeout(async()=>{
+   if(destroyed||conceptRequest?.id!==id)return;
+   if(current!=='creative'||doc.hidden){followArtworkRequest();return;}
+   const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),8000);
+   try{
+    const value=await readArtworkRequest(id,ctl.signal);
+    if(conceptRequest?.id!==id)return;
+    if(paintArtworkRequest(value,id))followArtworkRequest();else{conceptStack=[null];void loadConcepts();}
+   }catch{if(conceptRequest?.id===id)followArtworkRequest();}
+   finally{win.clearTimeout(timer);}
+  },5000);
+ }
  conceptForm.addEventListener('submit',async event=>{
-  event.preventDefault();if(conceptBusy||conceptSend.disabled||!consentCheck.checked)return;
+  event.preventDefault();if(conceptBusy||conceptSend.disabled)return;
   const prompt=conceptPrompt.value.trim(),aspect=aspectRow.querySelector('input:checked')?.value,signature=prompt+'/'+aspect;
-  if(conceptRequest?.signature!==signature)conceptRequest={signature,id:win.crypto.randomUUID()};
-  const request={id:conceptRequest.id,prompt,aspect,confirm_public_prompt:'pollinations_classic_public_v1'};
-  conceptBusy=true;conceptControl();consentCheck.checked=false;const controls=[...conceptForm.elements].map(x=>[x,x.disabled]);for(const [x] of controls)x.disabled=true;
-  conceptNotice.textContent='Sending approved public prompt to the free route…';const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),65000);
+  if(conceptRequest?.signature!==signature)conceptRequest={signature,id:win.crypto.randomUUID(),startedAt:now()};
+  const request={id:conceptRequest.id,prompt,aspect,confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+  conceptBusy=true;conceptControl();const controls=[...conceptForm.elements].map(x=>[x,x.disabled]);for(const [x] of controls)x.disabled=true;
+  conceptNotice.textContent='Submitting to your Cloudflare Free artwork queue…';const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),65000);
   try{
    const value=await generateConcept(request,ctl.signal);
-   if(value?.source!=='private_d1_concept_images'||!conceptItem(value.item,now())||value.item.id!==request.id)throw Error('unconfirmed');
-   const x=value.item;conceptRequest=x.state==='running'||x.state==='uncertain'?conceptRequest:null;
-   conceptNotice.textContent=x.state==='saved'?(x.cache==='MISS'?'New image saved privately.':'Cached image saved privately.'):x.state==='running'?'This request is still in progress. Refresh the private library.':conceptReasons[x.reason]||'No confirmed saved image.';
-   if(!destroyed&&current==='creative'&&x.state==='saved')void showConcept(x);
-  }catch(err){if(!destroyed)conceptNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed to generate.':err?.message==='concept_hold_or_limit'?'A local safety limit or wait period is active.':err?.message==='stopped'?'STOP blocked this request.':err?.message==='invalid_or_sensitive_public_prompt'?'Use a public description with no credentials or personal details.':'Request outcome unconfirmed. No automatic retry; refresh the library.';}
+   if(paintArtworkRequest(value,request.id))followArtworkRequest();
+  }catch(err){if(!destroyed)conceptNotice.textContent=err?.message==='browser_session_required'?'Use your existing HUD access key.':err?.message==='concept_hold_or_limit'?'The free artwork queue is busy, paused or at its safety limit.':err?.message==='invalid_or_sensitive_public_prompt'?'Use a public description with no credentials or personal details.':'Request outcome unconfirmed. No automatic generation retry; checking the saved request.';
+   if(err?.message==='concept_hold_or_limit'||err?.message==='invalid_or_sensitive_public_prompt'||err?.message==='browser_session_required')conceptRequest=null;else followArtworkRequest();}
   finally{win.clearTimeout(timer);conceptBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;conceptDoc=null;conceptControl();conceptStack=[null];void loadConcepts();}
  });
  const mediaTools=mountLazyMedia({doc,win,creative,group,make,button,linked,isActive:()=>current==='creative',isDestroyed:()=>destroyed});
@@ -2633,6 +2656,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment:openTaskComposer,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
  return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
+   destroyed=true;closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

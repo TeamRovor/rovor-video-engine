@@ -20,7 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 let terminalRateLimit=false;
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
-let conceptEnabled=false,conceptSubmits=0;
+let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
 let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
 const controlExpiry=Date.now()+7*86400000;
@@ -164,10 +164,17 @@ async function main(){
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
     if(route==='/api/hud/tools/concept-images')return respond(res,{source:'private_d1_concept_images',observed_at:Date.now(),items:fixtureConcepts,next:null,saved_count:fixtureConcepts.length,saved_limit:100,attempts_rolling_day:fixtureConcepts.length,attempt_limit:12,hold_until:0,stop_open:conceptEnabled});
-    if(route==='/api/hud/owner/concept-image'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,'pollinations_classic_public_v1');assert(conceptEnabled);conceptSubmits++;
-      const item={id:b.id,prompt:b.prompt,aspect:b.aspect,started_at:Date.now(),finished_at:Date.now(),state:'saved',reason:null,cache:'MISS',width:64,height:64,bytes:fixtureJpeg.length,sha256:fixtureJpegSha};
-      fixtureConcepts.unshift(item);return respond(res,{source:'private_d1_concept_images',item,duplicate:false});
+    if(route==='/api/hud/tools/artwork-request'&&req.method==='POST'){
+      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,'cloudflare_free_brand_artwork_v1');assert(conceptEnabled);conceptSubmits++;
+      const item={id:b.id,prompt:b.prompt,aspect:b.aspect,started_at:Date.now(),finished_at:Date.now(),state:'saved',reason:null,cache:null,width:64,height:64,bytes:fixtureJpeg.length,sha256:fixtureJpegSha,artwork:{generator:'@cf/black-forest-labs/flux-2-klein-4b',review_model:'@cf/moondream/moondream3.1-9B-A2B',source_blob:'c'.repeat(40),reference_sha256:'a'.repeat(64),mime:'image/jpeg',review_state:'pending',score:null,recommendation:null,reason:null,review_sha256:null}};
+      if(b.prompt.endsWith('390')){manualConceptPending.set(b.id,item);return respond(res,{source:'private_d1_cloudflare_artwork_request',id:b.id,state:'waiting',item:null});}
+      fixtureConcepts.unshift(item);return respond(res,{source:'private_d1_cloudflare_artwork_request',id:b.id,state:'saved',item});
+    }
+    if(route.startsWith('/api/hud/tools/artwork-request/')){
+      const id=route.split('/').at(-1),pending=manualConceptPending.get(id),item=pending||fixtureConcepts.find(x=>x.id===id);
+      if(!item)return respond(res,{error:'not_found'},404);
+      if(pending){manualConceptPending.delete(id);fixtureConcepts.unshift(item);}
+      return respond(res,{source:'private_d1_cloudflare_artwork_request',id,state:'saved',item});
     }
     if(route.startsWith('/api/hud/tools/concept-image/')){
       const [,id,sha]=/^\/api\/hud\/tools\/concept-image\/([a-f0-9-]+)\/([a-f0-9]+)$/.exec(route)||[];
@@ -1289,9 +1296,9 @@ async function main(){
     await evaluate('[...document.querySelectorAll("[data-view-section=creative] button")].find(x=>x.textContent==="Refresh").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-form button[type=submit]").disabled'),'concept free manual route ready');
     const beforeConcept=conceptSubmits,conceptPrompt='Public fixture concept '+width;
-    await evaluate('document.querySelector("[aria-label=\'Public image prompt\']").value='+JSON.stringify(conceptPrompt)+';document.querySelector(".rw-concept-form").requestSubmit();return true');
-    await delay(100);assert.equal(conceptSubmits,beforeConcept,'no public disclosure without consent');
-    await evaluate('document.querySelector(".rw-concept-consent input").checked=true;document.querySelector(".rw-concept-form").requestSubmit();return true');
+    await evaluate('document.querySelector("[aria-label=\'Public image prompt\']").value='+JSON.stringify(conceptPrompt)+';return true');
+    await delay(100);assert.equal(conceptSubmits,beforeConcept,'typing alone never sends an image prompt');
+    await evaluate('document.querySelector(".rw-concept-form").requestSubmit();return true');
     await waitFor(()=>evaluate('const img=document.querySelector(".rw-concept-image");return !img.hidden&&img.naturalWidth===64&&img.alt==='+JSON.stringify(conceptPrompt)),'actual fixture JPEG decoded after private digest verification');
     assert.equal(conceptSubmits,beforeConcept+1);
     assert(await evaluate('return document.querySelector(".rw-concept-preview a").href.endsWith('+JSON.stringify('/'+fixtureJpegSha)+')'));

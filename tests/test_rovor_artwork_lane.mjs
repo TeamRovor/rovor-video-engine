@@ -1,11 +1,13 @@
 import {policyResponse} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {control} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory,queueManualArtwork,manualArtworkStatus} from '../integrations/hud-cloud/artwork-lane.mjs';
 import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
 import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
 import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
@@ -218,4 +220,43 @@ test('exact labelled vision scores survive harmless Markdown, semicolons and mis
 test('alternate rejects wrong model and does not replay an exhausted review',async()=>{
  const s=setup(),base=s.env.AI.run;s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);s.calls.push(model);return model===ART_REVIEWER?{answer:'format failure'}:{...gemmaReview(),model:'wrong-model'};};
  await s.run();assert.equal((await s.run(NOW+1000)).state,'unconfirmed');assert.equal((await s.run(NOW+62000)).state,'unconfirmed');assert.equal((await s.run(NOW+63000)).state,'idle_or_safety_limited');assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT]);
+});
+
+test('manual Cloudflare artwork uses exact same free account and brand bytes, no extra provider or repeated inference',async()=>{
+ const s=setup(),id=crypto.randomUUID(),body={id,prompt:'A cinematic graphite and blue ROVOR poster',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+ const first=await queueManualArtwork(s.env,body,NOW,()=>NOW);
+ assert.equal(first.status,200,JSON.stringify(first));assert.equal(first.body.state,'saved');assert.equal(first.body.item.artwork.generator,ART_GENERATOR);
+ assert.equal(first.body.item.artwork.review_state,'pending');assert.deepEqual(s.calls,[ART_GENERATOR]);
+ const duplicate=await queueManualArtwork(s.env,body,NOW+1,()=>NOW+1);assert.equal(duplicate.body.item.sha256,first.body.item.sha256);assert.equal(s.calls.length,1);
+ assert.equal((await queueManualArtwork(s.env,{...body,prompt:'different prompt'},NOW+1,()=>NOW+1)).status,409);
+ assert.equal((await s.run(NOW+1000)).state,'shortlisted');assert.equal((await manualArtworkStatus(s.env,id,NOW+1000)).body.item.artwork.review_model,ART_REVIEWER);
+ assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER]);
+});
+test('manual request on a closed scheduled slot wakes fresh proof and executes once; STOP cancels waiting',async()=>{
+ const s=setup();
+ await s.run();await s.run(NOW+1000);const at=NOW+70000;
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(at-90001);
+ const id=crypto.randomUUID(),body={id,prompt:'Blue glass ROVOR campaign graphic',aspect:'portrait',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+ const waiting=await queueManualArtwork(s.env,body,at,()=>at);assert.equal(waiting.body.state,'waiting',JSON.stringify(waiting));assert.equal(s.calls.length,2);
+ assert.equal(await artworkProofDemand(s.env,at),true);assert.equal((await s.run(at)).state,'artwork_entitlement_or_stop_hold');
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(at+1000);
+ assert.equal((await s.run(at+1000)).state,'artwork_generated');assert.equal((await manualArtworkStatus(s.env,id,at+1000)).body.state,'saved');
+ assert.equal((await s.run(at+2000)).state,'shortlisted');
+ const nextAt=at+70000;s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(nextAt-90001);
+ const next={...body,id:crypto.randomUUID()};assert.equal((await queueManualArtwork(s.env,next,nextAt,()=>nextAt)).body.state,'waiting');
+ await control(s.DB,false,null,nextAt+1);assert.equal((await manualArtworkStatus(s.env,next.id,nextAt+1)).body.state,'cancelled');assert.equal(s.calls.length,4);
+});
+test('normal signed-in HUD key can queue manual art without owner elevation; bearer and cross-origin cannot',async()=>{
+ const s=setup(),at=Date.now(),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',reader='r'.repeat(40),writer='w'.repeat(40);
+ s.env.HUD_READER_TOKEN=reader;s.env.HUD_WRITER_TOKEN=writer;
+ s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET approved_at=?,expires_at=? WHERE id=1').run(at-1000,at+86400000);
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(at-90001);
+ const id=crypto.randomUUID(),body={id,prompt:'Public blue ROVOR concept artwork',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},url=origin+'/api/hud/tools/artwork-request';
+ const post=(headers,b=body)=>handle(new Request(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(b)}),s.env,at,()=>{throw Error('no external fetch');});
+ assert.equal((await post({Origin:origin,Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await post({Origin:'https://outside.invalid',Cookie:'rovor_hud_reader='+reader})).status,403);
+ assert.equal((await post({Origin:origin,Cookie:'rovor_hud_reader='+reader},{...body,prompt:'api key: private material'})).status,400);
+ const result=await post({Origin:origin,Cookie:'rovor_hud_reader='+reader});assert.equal(result.status,200,await result.clone().text());assert.equal((await result.json()).state,'waiting');assert.equal(s.calls.length,0);
+ const status=await handle(new Request(url+'/'+id,{headers:{Cookie:'rovor_hud_reader='+reader}}),s.env,at,()=>{throw Error('no fetch');});
+ assert.equal(status.status,200);assert.equal((await status.json()).state,'waiting');
 });
