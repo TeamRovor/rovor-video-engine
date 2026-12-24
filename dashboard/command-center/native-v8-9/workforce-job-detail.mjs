@@ -152,3 +152,41 @@ export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
   check.recurring_execution_authorized===true&&Number.isSafeInteger(saved.expires_at)&&saved.expires_at>now&&
   check.standing_plan?.expires_at===saved.expires_at;
 }
+
+export function mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment,active}){
+ // Workspace actions never enter the conversation or a provider request.
+ const report=make(doc,'dialog','rw-local-report'),reportBody=make(doc,'div','rw-local-data');
+ report.setAttribute('aria-label','Workforce report');reportBody.setAttribute('role','status');
+ report.append(make(doc,'h2','','Workforce report'),reportBody);
+ const reportActions=make(doc,'div','rw-actions');
+ reportActions.append(button(doc,'Open Workforce',()=>{report.close();navigate('work');},'rw-button rw-primary'),
+  button(doc,'Close',()=>report.close()));report.append(reportActions);root.append(report);
+ let reportRead=null;
+ report.addEventListener('close',()=>{reportRead?.abort();reportRead=null;reportBody.replaceChildren();});
+ async function openReport(){
+  if(report.open)return;
+  reportBody.textContent='Reading the hosted queue…';report.showModal();
+  const ctl=new AbortController();reportRead=ctl;
+  const deadline=win.setTimeout(()=>ctl.abort(),10000);
+  try{
+   const model=workforceEvidence(await readWorkforce(ctl.signal),now());
+   if(reportRead!==ctl||!report.open)return;
+   if(!model||ctl.signal.aborted)throw Error('unavailable');
+   const next=workforceNext(model),box=make(doc,'div','rw-ledger');
+   renderLedger(box,model);
+   reportBody.replaceChildren(make(doc,'strong','',next.title),make(doc,'p','rw-muted',next.detail),box,
+    make(doc,'small','rw-source','Private HUD · '+time(model.observedAt)+' · No model call'));
+  }catch{if(reportRead===ctl)reportBody.textContent='Could not verify the queue. Open Workforce to check access and retry.';}
+  finally{win.clearTimeout(deadline);if(reportRead===ctl)reportRead=null;}
+ }
+ function chatAction(action){
+  if(!active())return false;
+  if(action==='report')void openReport();
+  else if(action==='work')openAssignment();
+  else if(action==='github'){navigate('system');showSystem('developer');}
+  else if(action==='network')navigate('network');
+  else return false;
+  return true;
+ }
+ return {chatAction,destroy:()=>reportRead?.abort()};
+}
