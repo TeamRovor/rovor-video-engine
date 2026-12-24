@@ -1,4 +1,4 @@
-import {mountHomeRouteReadiness} from '../native-v8-9/mission-atlas.mjs';
+import {mountHomeRouteReadiness,providerCards,groupLiveProviderRoutes} from '../native-v8-9/mission-atlas.mjs';
 import {mountLazyMedia} from '../native-v8-9/studio-media-loader.mjs';
 import {savedResultProof} from '../native-v8-9/workforce-job-detail.mjs';
 import {assignmentReadinessMessage,matchingAssignmentPreview,assignmentPreviewReadinessKey} from '../native-v8-9/assignment-readiness.mjs';
@@ -263,6 +263,22 @@ test('public plan chat context is pinned, bounded and excludes unrequested priva
  assert(result.includes(sha)&&result.includes('Fix the real issue')&&result.includes('preserve STOP')&&result.includes('additional criteria'));
  assert(!result.includes(m.privateNote));
  assert.equal(publicMissionPrompt({...m,source:'https://example.org/private'}),null);
+});
+
+test('optional BazaarLink appears only as exact admitted candidate and preserves nine original inventory slots',()=>{
+ const ids=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'],at=now;
+ const rows=ids.map(provider=>({provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null}));
+ const base={source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers:rows};
+ assert.equal(providerCards(null,hostedAdmissionEvidence(base,at),at).rows.length,9);
+ const candidate={...rows[0],provider:'bazaarlink',verified_policy_routes:1,selectable_routes:1,state:'selectable'};
+ const extended={...base,providers:[...rows,candidate]},valid=hostedAdmissionEvidence(extended,at);
+ assert.equal(valid.rows.length,10);const cards=providerCards(null,valid,at);
+ assert.equal(cards.rows.length,10);assert.equal(cards.rows.at(-1).provider,'bazaarlink');assert.equal(cards.selectable,1);
+ assert.equal(hostedAdmissionEvidence({...base,providers:[...rows.slice(1),candidate]},at),null);
+ assert.equal(hostedAdmissionEvidence({...base,providers:[...rows,{...candidate,provider:'unknown'}]},at),null);
+ const route={state:'selectable',observedAt:at,models:['bazaarlink/qwen/qwen3.7-flash:free']};
+ assert.equal(groupLiveProviderRoutes(route,at).providers,1);
+ assert.equal(groupLiveProviderRoutes({...route,models:['bazaarlink/other']},at),null);
 });
 
 test('provider admission visibility never invents quota or makes stale proof selectable',()=>{

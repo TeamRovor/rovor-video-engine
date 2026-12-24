@@ -25,6 +25,7 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
+import {prepareBazaarBootstrap,activateBazaarBootstrap,revokeBazaarBootstrap} from './hosted-bazaarlink-bootstrap.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,changeHostedProviderPause} from './hosted-workforce.mjs';
 import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions} from './hosted-chat-relay.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
@@ -1125,6 +1126,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(!await authenticateConsoleWorker(request,env.DB))return response(401,{error:'private_worker_unauthorized'});
       const op=url.pathname.slice('/api/hud/hosted-worker/'.length);
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_hosted_worker_body'});}
+      if(['bazaar-bootstrap','bazaar-activate','bazaar-revoke'].includes(op)){
+        if(!await bootstrapMode(env.DB))return response(409,{error:'bootstrap_not_active'});
+        const result=op==='bazaar-bootstrap'?await prepareBazaarBootstrap(env,body,now,fetcher):op==='bazaar-activate'?await activateBazaarBootstrap(env,body,now):await revokeBazaarBootstrap(env,body);
+        return response(result.status,result.body);
+      }
       if(op==='cf-bootstrap'||op==='cf-activate'){
         const result=op==='cf-bootstrap'?await prepareCloudflareBootstrap(env,body,now):await activateCloudflareBootstrap(env,body,now);
         return response(result.status,result.body);

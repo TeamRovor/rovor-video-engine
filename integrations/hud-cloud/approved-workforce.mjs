@@ -34,7 +34,7 @@ const REPO='https://github.com/TeamRovor/rovor-video-engine';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const validId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(id);
 const verifiedCount=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,15})$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
-const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']);
 // This is the authorized claim, NOT a provider completion receipt. Never
 // expose lease digests, connection IDs, credentials or extra private data.
 function projectAuthorizedAttempt(row,now){

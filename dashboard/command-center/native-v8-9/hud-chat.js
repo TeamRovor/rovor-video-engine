@@ -66,7 +66,7 @@
     const aliases={google:'gemini',gemini:'gemini',cloudflare:'cloudflare-ai',
       'cloudflare-ai':'cloudflare-ai',hf:'huggingface',huggingface:'huggingface'};
     const provider=aliases[prefix]||prefix;
-    const match=PROVIDERS.find(([key])=>key===provider);
+    const match=provider==='bazaarlink'?['bazaarlink','BazaarLink']:PROVIDERS.find(([key])=>key===provider);
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
   // Retry only the explicit pre-enqueue session rejection. A timeout, network
@@ -389,10 +389,10 @@
      .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: now| please)?$/.exec(q);
     if(wf)return {kind:'workforce',action:wf[1]==='stop'?'stop':'start'};
-    const p=/^(pause|resume|stop using) (?:the |my |our )?(google gemini|gemini|groq|openrouter|open router|cloudflare(?: workers ai| ai)?|nvidia|mistral|cohere|sambanova|samba nova|hugging face|huggingface)(?: provider)?(?: for (?:hosted |future )?(?:jobs|workforce|chat))?(?: now| please)?$/.exec(q);
+    const p=/^(pause|resume|stop using) (?:the |my |our )?(google gemini|gemini|groq|openrouter|open router|cloudflare(?: workers ai| ai)?|nvidia|mistral|cohere|sambanova|samba nova|hugging face|huggingface|bazaarlink|bazaar link)(?: provider)?(?: for (?:hosted |future )?(?:jobs|workforce|chat))?(?: now| please)?$/.exec(q);
     if(!p)return null;
     const name=p[2],provider=name.startsWith('cloudflare')?'cloudflare-ai':name==='google gemini'?'gemini':name.replaceAll(' ','');
-    if(!PROVIDERS.some(x=>x[0]===provider))return null;
+    if(provider!=='bazaarlink'&&!PROVIDERS.some(x=>x[0]===provider))return null;
     return {kind:'provider',provider,action:p[1]==='resume'?'resume':'pause'};
   }
   async function executeHudControl(intent,fetcher=fetch,clock=Date.now){
@@ -408,7 +408,7 @@
         if(matches.length!==1||!(r.owner_paused_at===null||Number.isSafeInteger(r.owner_paused_at)&&r.owner_paused_at>0&&r.owner_paused_at<=now+5000))throw Error('provider_state_unconfirmed');
         return r.owner_paused_at;
       };
-      const before=await read(),pause=intent.action==='pause',name=PROVIDERS.find(x=>x[0]===intent.provider)[1];
+      const before=await read(),pause=intent.action==='pause',name=intent.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===intent.provider)[1];
       if((before!==null)===pause)return name+(pause?' is already paused for future hosted requests.':' is already resumed. Free eligibility, STOP and limits still apply.');
       const value=await rpc('/api/hud/owner/omniroute-provider',{provider:intent.provider,action:intent.action,expected_paused_at:before,confirm:pause?'pause_one_hosted_provider':'resume_one_hosted_provider'});
       if(value.source!=='private_hosted_provider_pause'||value.provider!==intent.provider||value.model_call_started!==false||value.global_stop_changed!==false||value.connection_changed!==false||
@@ -458,7 +458,7 @@
       const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
       return {kind:'workforce',employee:employee?employee[0].toUpperCase()+employee.slice(1):null};
     }
-    if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova)\b/.test(q)){
+    if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink)\b/.test(q)){
       if(/\b(?:best|better|recommend|difference between|compare|meaning|choose|which model should)\b/.test(q))return null;
       return {kind:'providers'};
     }
@@ -532,7 +532,7 @@
     const counts=new Map();
     for(const model of c.models){
       if(typeof model!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(model))return null;
-      const provider=model.split('/')[0];if(!model.includes('/')||model.endsWith('/')||!PROVIDERS.some(p=>p[0]===provider))return null;
+      const provider=model.split('/')[0];if(!model.includes('/')||model.endsWith('/')||!(provider==='bazaarlink'&&model==='bazaarlink/qwen/qwen3.7-flash:free')&&!PROVIDERS.some(p=>p[0]===provider))return null;
       counts.set(provider,(counts.get(provider)||0)+1);
     }
     return {stopped:false,counts,models:c.models.length,at:c.last_seen_at};
@@ -555,9 +555,9 @@
       const known=usage.connection_inventory.filter(p=>groundedCount(p.connection_count)!==null&&groundedCount(p.enabled_count)!==null);
       if(known.length===usage.connection_inventory.length)lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
     }
-    const display=live&&!live.stopped?PROVIDERS.map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
+    const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[])].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
     for(const p of display){
-      const name=PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
+      const name=p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
       const n=live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
       const state=live?.stopped?'dispatch stopped':p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':
         n>0?n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':n===null?'selectability unverified':'no verified selectable route';
@@ -613,7 +613,7 @@
       ['sambanova',/\bsambanova\b|\bsamba nova\b/i],
       ['cloudflare-ai',/\bcloudflare\b/i],['groq',/\bgroq\b/i],
       ['openrouter',/\bopenrouter\b|\bopen router\b/i],
-      ['huggingface',/\bhugging\s*face\b|\bhuggingface\b/i]
+      ['huggingface',/\bhugging\s*face\b|\bhuggingface\b/i],['bazaarlink',/\bbazaar\s*link\b/i]
     ];
     // In native one-model Smart mode a provider mentioned as a subject
     // (e.g. compare Groq and Gemini) is not a request to send to that account.
@@ -632,10 +632,10 @@
     // provider preference or task-fit ranking. A catalog miss must never
     // quietly send the conversation to a different model on that provider.
     if(hosted){
-      const exactRequests=[...text.matchAll(/\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf)\/[a-z0-9._:/+@-]{1,180})/g)]
+      const exactRequests=[...text.matchAll(/\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf|bazaarlink)\/[a-z0-9._:/+@-]{1,180})/g)]
         .map(match=>match[1]);
       if(exactRequests.length){
-        for(const match of text.matchAll(/\b(?:and|plus)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf)\/[a-z0-9._:/+@-]{1,180})/g))exactRequests.push(match[1]);
+        for(const match of text.matchAll(/\b(?:and|plus)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf|bazaarlink)\/[a-z0-9._:/+@-]{1,180})/g))exactRequests.push(match[1]);
       }
       const requested=[...new Set(exactRequests)];
       if(requested.length>1||requested.length&&named.length>1)return {routes:[],reason:'Multiple models requested',error:'Smart sends to one hosted model. Choose a single model; nothing was sent.'};

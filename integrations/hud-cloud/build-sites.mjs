@@ -70,6 +70,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const runtimeImport="import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';";
   if(core.split(runtimeImport).length!==2)throw Error('Unexpected hosted runtime import');
   const runtimeUnavailable='const recordHostedRuntime=()=>false;\n';
+  const bazaarBootstrapImport="import {prepareBazaarBootstrap,activateBazaarBootstrap,revokeBazaarBootstrap} from './hosted-bazaarlink-bootstrap.mjs';";
+  if(core.split(bazaarBootstrapImport).length!==2)throw Error('Unexpected BazaarLink bootstrap import');
+  const bazaarBootstrapUnavailable='const prepareBazaarBootstrap=__cloudflareOnlyWorkforce,activateBazaarBootstrap=__cloudflareOnlyWorkforce,revokeBazaarBootstrap=__cloudflareOnlyWorkforce;\n';
   const hostedWorkerImport = "import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,changeHostedProviderPause} from './hosted-workforce.mjs';";
   if(core.split(hostedWorkerImport).length!==2)throw Error('Unexpected hosted workforce import');
   const hostedWorkerUnavailable = 'const policyResponse=__cloudflareOnlyWorkforce,claimHosted=__cloudflareOnlyWorkforce,authorizeHosted=__cloudflareOnlyWorkforce,retryHosted=__cloudflareOnlyWorkforce,finishHosted=__cloudflareOnlyWorkforce,closeHostedUncertain=__cloudflareOnlyWorkforce,verifiedHostedChatRoutes=()=>[],hostedRouteAdmissionSummary=__cloudflareOnlyWorkforce,changeHostedProviderPause=__cloudflareOnlyWorkforce;\n';
@@ -146,9 +149,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(canonicalAssignmentImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +

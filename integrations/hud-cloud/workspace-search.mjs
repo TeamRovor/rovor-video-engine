@@ -4,7 +4,7 @@
 import {hostedUsageSnapshot} from './omniroute-access.mjs';
 import {enrichArtworkProvenance} from './concept-image.mjs';
 const LIMIT=8,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,SHA=/^[a-f0-9]{64}$/;
-const providers=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface']);
+const providers=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface','bazaarlink']);
 const valid=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n;
 function group(rows){return {items:rows.slice(0,LIMIT),more:rows.length>LIMIT};}
 export async function findWorkspace(db,params,now=Date.now(),owner=false){
