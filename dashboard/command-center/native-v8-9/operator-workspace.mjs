@@ -934,6 +934,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
   const provider=q('.rvc-provider-inspect');if(provider){provider.open=false;move(provider,advanced);}
   const reviewLink=q('.rvc-review-link');move(reviewLink,advanced);
+  // Keep the real model state and refresh beside the picker. In narrow
+  // viewports the same bar wraps below it; unmount restores its original DOM.
+  move(q('.rvc-connection-bar'),header);
   if(reviewLink){const inWorkspace=event=>{
    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
    if(openWorkforceInbox())event.preventDefault();
