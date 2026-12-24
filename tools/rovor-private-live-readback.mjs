@@ -36,10 +36,13 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   }
   throw Error('expected_release_not_observed');
  };
- // After deployment, a valid older edge isolate must not produce an
- // apparent current-release receipt. Scheduled observation has no expected
- // SHA and continues to report exactly the marker it really reads.
- const [release,work,route,patch,art,web,discovery,usage,catalog]=await Promise.all([releaseRead(),...[...paths].filter(path=>path!=='/api/hud/release').map(path=>read(path,path.endsWith('/artwork')?100000:60000))]);
+ // Establish the release before sampling any other endpoint. A concurrent
+ // old-isolate read cannot be labeled with a new deployment marker just
+ // because marker propagation eventually caught up. Check again at the end.
+ const release=await releaseRead();
+ const [work,route,patch,art,web,discovery,usage,catalog]=await Promise.all([...paths].filter(path=>path!=='/api/hud/release').map(path=>read(path,path.endsWith('/artwork')?100000:60000)));
+ const confirmedRelease=await read('/api/hud/release');
+ if(confirmedRelease?.source!=='private_hud_release'||confirmedRelease.release_sha!==release.release_sha)throw Error('release_changed_during_observation');
  const now=clock(),timeline=workforceTimeline(work,now),model=workforceEvidence(work,now),admission=hostedAdmissionEvidence(route,now);
  // Verify actual direct registered-gateway evidence independently of model
  // availability and the former Site. Log counts/age only, never raw quotas,
@@ -89,6 +92,16 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  // print model prose, private assignment names/IDs, image paths or digests.
  const releases=patch.native_releases.filter(r=>Number.isSafeInteger(r.pr_number)&&r.pr_number>0&&r.state==='merged'&&SHA.test(r.merge_sha||'')).map(r=>({pr_number:r.pr_number,merge_sha:r.merge_sha,deployment_verified:at(r.deployed_at,now)&&Number.isSafeInteger(r.deployment_run_id)&&r.deployment_run_id>0}));
  const native=work.items.filter(x=>nativeAreas.has(x.title)&&x.employee==='Mike'&&verifiedHostedWorkforceReceipt(x,now)).map(x=>({area:nativeAreas.get(x.title),positive_zero_cost_receipt:true,independent_review:['walter_accepted','walter_escalated'].includes(x.walter_verdict)?x.walter_verdict:null,source_write_state:['queued','running','opened','failed','uncertain'].includes(x.source_write_state)?x.source_write_state:null,source_continuation:['same_blob','retained','unconfirmed'].includes(x.source_continuation_state)?x.source_continuation_state:null,source_write_pr:Number.isSafeInteger(x.source_write_pr)&&x.source_write_pr>0?x.source_write_pr:null,applied_commit:SHA.test(x.applied_commit||'')?x.applied_commit:null}));
+ // Fixed public objective, not arbitrary private assignment titles. Track
+ // selection, actual execution, independent review and applied release separately.
+ const functionalJob=work.items.filter(x=>x.employee==='Mike'&&x.title==='Refresh the real workforce queue immediately after autonomous assignment'&&at(x.created_at,now)&&['queued','running','uncertain','needs_review','failed'].includes(x.state)).sort((a,b)=>b.created_at-a.created_at)[0];
+ const functionalReceipt=!!functionalJob&&verifiedHostedWorkforceReceipt(functionalJob,now);
+ const applied=functionalReceipt&&SHA.test(functionalJob.applied_commit||'')?functionalJob.applied_commit:null;
+ const functionalRepair=functionalJob?{state:functionalJob.state,created_at:functionalJob.created_at,started_at:at(functionalJob.started_at,now)?functionalJob.started_at:null,
+  positive_zero_cost_receipt:functionalReceipt,independent_review:functionalReceipt&&['walter_accepted','walter_escalated'].includes(functionalJob.walter_verdict)?functionalJob.walter_verdict:null,
+  source_write_state:['queued','running','opened','failed','uncertain'].includes(functionalJob.source_write_state)?functionalJob.source_write_state:null,
+  source_write_pr:Number.isSafeInteger(functionalJob.source_write_pr)&&functionalJob.source_write_pr>0?functionalJob.source_write_pr:null,
+  applied_commit:applied,deployment_verified:!!applied&&releases.some(r=>r.merge_sha===applied&&r.deployment_verified)}:null;
  const rejected=saved.filter(x=>x.review_state==='rejected'&&DIGEST.test(x.review_sha256||''));
  const feedbackCategories=Object.fromEntries(['logo_fidelity','unwanted_text','composition','contrast','sharpness'].map(c=>[c,rejected.filter(x=>artworkFeedbackCategory(x.reason)===c).length]));
  const mimeCounts={png:saved.filter(x=>x.image_mime==='image/png').length,jpeg:saved.filter(x=>x.image_mime==='image/jpeg').length};
@@ -106,7 +119,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    saved_allowance_count:atlas.source?atlas.rows.reduce((sum,p)=>sum+p.limits.length,0):null,
    current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null,refresh:refresh?{state:refresh.state,last_attempt_at:refresh.last_attempt_at,next_eligible_at:refresh.next_eligible_at}:null},
   gemini_project_limits:{state:gemini?'verified_limits':safeGeminiState==='verified_limits'?'response_unavailable':safeGeminiState,observed_at:gemini?.observedAt??null,exact_ceiling_count:gemini?.rows.length??0},
-  functional_writer_window:functionalState?{state:functionalState,ready:fw.ready}:null,
+  functional_writer_window:functionalState?{state:functionalState,ready:fw.ready}:null,functional_repair:functionalRepair,
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_public_release_prs:releases,native_readability_repairs:native,
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
   search_discovery:{in_progress:search.inProgress,actor:search.receipt?.actor??null,observed_at:search.receipt?.observedAt??null,files:search.receipt?.files.map(f=>({kind:f.kind,state:f.state,http_status:f.http_status,...(f.kind==="robots"&&f.state==="observed_robots"?{declares_site_sitemap:f.declares_site_sitemap,root_disallow_directive:f.root_disallow_directive}:{}),...(f.kind==="sitemap"&&f.state==="observed_sitemap"?{homepage_listed:f.homepage_listed,location_elements:f.location_elements}:{})}))??[]},

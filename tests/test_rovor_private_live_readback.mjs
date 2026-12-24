@@ -32,7 +32,7 @@ function fixture({expose='',tamper=false}={}){
 }
 test('only GETs, actual D1 receipts and exact original artwork verified, no private material or model calls in output',async()=>{
  const f=fixture(),result=await observePrivateHud({token,send:f.send,clock:()=>now});
- assert.equal(f.calls.length,20);
+ assert.equal(f.calls.length,22);
  assert.deepEqual(result.provider_usage,{observed_at:now-1000,age_ms:1000,fresh:true,reported_providers:1,configured_providers:9,enabled_providers:9,unknown_enabled_providers:0,saved_allowance_count:1,current_exact_allowance_count:1,refresh:null});
  assert(!JSON.stringify(result.provider_usage).includes('676'));
  assert.deepEqual(result.gemini_project_limits,{state:'verified_limits',observed_at:now-500,exact_ceiling_count:1});assert(!JSON.stringify(result).includes('34567'));
@@ -69,7 +69,7 @@ test('protected release observer retries only a valid older marker and never lab
   return f.send(url,init);
  };
  const result=await observePrivateHud({token,send,clock:()=>now,expectedRelease:release,pause:async()=>{pauses++;}});
- assert.equal(result.live_release_sha,release);assert.equal(pauses,1);
+ assert.equal(result.live_release_sha,release);assert.equal(pauses,1);assert.deepEqual(f.calls.slice(0,2),['/api/hud/release','/api/hud/release']);
  const stale=fixture();let denied=0;
  const onlyOld=async(url,init)=>new URL(url).pathname==='/api/hud/release'&&init.headers.Authorization?Response.json({source:'private_hud_release',release_sha:old}):(denied++,stale.send(url,init));
  await assert.rejects(()=>observePrivateHud({token,send:onlyOld,clock:()=>now,expectedRelease:release,pause:async()=>{}}),/expected_release_not_observed/);
@@ -91,4 +91,21 @@ test('production release observation precedes browser demand and uses the exact 
  assert(publish>=0&&observe>publish&&browser>observe);
  assert.equal(deploy.match(/run: node \.\.\/\.\.\/tools\/rovor-private-live-readback\.mjs/g)?.length,1);
  assert.match(deploy.slice(observe,browser),/ROVOR_EXPECTED_RELEASE_SHA: \$\{\{ github\.sha \}\}/);
+});
+
+test('fixed functional repair shows actual queue or positive receipt without exposing a private job identity',async()=>{
+ const f=fixture(),old=f.work.items[0];
+ f.work.items.push({...old,id:'private-functional-queue',title:'Refresh the real workforce queue immediately after autonomous assignment',state:'queued',created_at:now-500,started_at:null,finished_at:null,output_sha256:null,tokens_input:null,tokens_output:null,provider:null,actual_model:null,requested_model:null,walter_verdict:null,source_write_state:null,source_write_pr:null});
+ const queued=await observePrivateHud({token,send:f.send,clock:()=>now});
+ assert.equal(queued.functional_repair.state,'queued');assert.equal(queued.functional_repair.positive_zero_cost_receipt,false);
+ assert(!JSON.stringify(queued).includes('private-functional-queue'));
+ f.work.items[1]={...old,id:'private-functional-receipt',title:'Refresh the real workforce queue immediately after autonomous assignment'};
+ const done=await observePrivateHud({token,send:f.send,clock:()=>now});
+ assert.equal(done.functional_repair.state,'needs_review');assert.equal(done.functional_repair.positive_zero_cost_receipt,true);assert.equal(done.functional_repair.independent_review,'walter_accepted');
+ assert(!JSON.stringify(done).includes('private-functional-receipt'));
+});
+test('read-only observer refuses to combine status across a release change',async()=>{
+ const f=fixture();let markers=0;
+ const send=async(url,init)=>new URL(url).pathname==='/api/hud/release'&&init.headers.Authorization&&++markers===2?Response.json({source:'private_hud_release',release_sha:'b'.repeat(40)}):f.send(url,init);
+ await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now}),/release_changed_during_observation/);
 });
