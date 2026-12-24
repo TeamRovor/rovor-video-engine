@@ -926,7 +926,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   relabel(summary,'Tools & saved ideas');
   const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
   advanced.append(safetyCopy);restores.push(()=>safetyCopy.remove());
-  relabel(context,'Send shares this conversation with the selected model via Railway. No files are attached. Save idea stays private.');
+  relabel(context,'Send shares chat via Railway. No files attached. Workspace actions stay private.');
   const defaultFeedback=feedback.textContent;
   if(defaultFeedback.startsWith('Ideas are private and need owner approval')){
    advanced.append(make(doc,'p','rw-chat-safety rw-chat-inbox-note',defaultFeedback));
@@ -2570,7 +2570,41 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
- return {navigate,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+ // Workspace actions never enter the conversation or a provider request.
+ const report=make(doc,'dialog','rw-local-report'),reportBody=make(doc,'div','rw-local-data');
+ report.setAttribute('aria-label','Workforce report');reportBody.setAttribute('role','status');
+ report.append(make(doc,'h2','','Workforce report'),reportBody);
+ const reportActions=make(doc,'div','rw-actions');
+ reportActions.append(button(doc,'Open Workforce',()=>{report.close();navigate('work');},'rw-button rw-primary'),
+  button(doc,'Close',()=>report.close()));report.append(reportActions);root.append(report);
+ let reportRead=null;
+ report.addEventListener('close',()=>{reportRead?.abort();reportRead=null;reportBody.replaceChildren();});
+ async function openReport(){
+  if(report.open)return;
+  reportBody.textContent='Reading the hosted queue…';report.showModal();
+  const ctl=new AbortController();reportRead=ctl;
+  const deadline=win.setTimeout(()=>ctl.abort(),10000);
+  try{
+   const model=workforceEvidence(await readWorkforce(ctl.signal),now());
+   if(reportRead!==ctl||!report.open)return;
+   if(!model||ctl.signal.aborted)throw Error('unavailable');
+   const next=workforceNext(model),box=make(doc,'div','rw-ledger');
+   renderLedger(box,model);
+   reportBody.replaceChildren(make(doc,'strong','',next.title),make(doc,'p','rw-muted',next.detail),box,
+    make(doc,'small','rw-source','Private HUD · '+time(model.observedAt)+' · No model call'));
+  }catch{if(reportRead===ctl)reportBody.textContent='Could not verify the queue. Open Workforce to check access and retry.';}
+  finally{win.clearTimeout(deadline);if(reportRead===ctl)reportRead=null;}
+ }
+ function chatAction(action){
+  if(destroyed||current!=='ai')return false;
+  if(action==='report')void openReport();
+  else if(action==='work')openAssignment();
+  else if(action==='github'){navigate('system');showSystem('developer');}
+  else if(action==='network')navigate('network');
+  else return false;
+  return true;
+ }
+ return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
+   destroyed=true;reportRead?.abort();assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
  }};
 }
