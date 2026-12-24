@@ -684,7 +684,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const networkSummary=make(doc,'div','rw-net-summary'),networkCalls=metric(doc,'Logged calls'),networkSuccess=metric(doc,'Logged successes'),networkCoverage=metric(doc,'Reported providers');
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
  const atlas=mountAtlas(atlasRoot,{inspector,hostedOnly:true,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
-  onInspect(id){win.location.assign(providerLink(id));},onUseModel(model){if(routeView?.state==='selectable'&&now()-routeView.observedAt<=45000&&routeView.models.includes(model))navigate('ai',model);},now});
+  onInspect(id){win.location.assign(providerLink(id));},onUseModel(model){if(routeView?.state==='selectable'&&now()-routeView.observedAt<=45000&&routeView.models.includes(model)){navigate('ai',model);return true;}return false;},now});
  const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','Manage keys in OmniRoute. Pause a provider here for future jobs and chats.');
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions'),usageRefreshStatus=make(doc,'p','rw-source');usageRefreshStatus.setAttribute('role','status');usageRefreshStatus.hidden=true;
@@ -918,7 +918,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   relabel(summary,'Tools & saved ideas');
   const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
   advanced.append(safetyCopy);restores.push(()=>safetyCopy.remove());
-  relabel(context,'Send shares chat via Railway. No files attached. Workspace actions stay private.');
+  relabel(context,'Send shares chat via the cloud worker. No files attached. Workspace actions stay private.');
   const defaultFeedback=feedback.textContent;
   if(defaultFeedback.startsWith('Ideas are private and need owner approval')){
    advanced.append(make(doc,'p','rw-chat-safety rw-chat-inbox-note',defaultFeedback));
@@ -1730,7 +1730,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const managerMode=button(doc,'Management',()=>showSystem('management'),'rw-mode');
  const developerMode=button(doc,'Developer',()=>showSystem('developer'),'rw-mode');
  modeStrip.append(ownerMode,managerMode,developerMode);
- const resources=group(doc,'LIVE RESOURCE METER','Railway workforce runtime','Actual registered worker process measurements. Does not include OmniRoute or other services, and is not a hosting bill.');
+ const resources=group(doc,'LIVE RESOURCE METER','Cloud workforce runtime','Actual registered worker process measurements. Does not include OmniRoute or other services, and is not a hosting bill.');
  const resourceValues=make(doc,'div','rw-resource-grid'),resourceStamp=make(doc,'p','rw-source');
  resources.append(resourceValues,resourceStamp);
  const devSection=make(doc,'div','rw-system-section');devSection.append(resources,developer,systemCard);
@@ -1745,7 +1745,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    card.append(make(doc,'h3','',name),make(doc,'strong','rw-resource-value',value),make(doc,'p','rw-source',detail));
    resourceValues.append(card);return card;
   };
-  add('Worker uptime',uptime,'Current process only; resets when Railway restarts it.');
+  add('Worker uptime',uptime,'Current process only; resets when the hosted process restarts.');
   add('Process memory',mib(model.rss),'Resident memory; JS heap '+mib(model.heap)+'.');
   if(model.cpu!==null)add('Worker CPU',num(model.cpu/1000,3)+' cores','Average over '+num(model.interval/1000,1)+' seconds.');
   if(model.container!==null){
@@ -1754,7 +1754,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    meter.min=0;meter.max=model.containerLimit;meter.value=Math.min(model.container,model.containerLimit);
    meter.setAttribute('aria-label','Container memory in use');memory.append(meter);
   }
-  resourceStamp.textContent='Registered Railway worker · sampled '+time(model.observedAt)+' · no inferred budget or cost.';
+  resourceStamp.textContent='Registered cloud worker · sampled '+time(model.observedAt)+' · no inferred budget or cost.';
  }
 
  projects.append(engineering);
@@ -2578,11 +2578,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   navigate(id,null,false);
  };
  win.addEventListener('popstate',followWorkspaceLocation);win.addEventListener('hashchange',followWorkspaceLocation);
+ const openModelDirectory=()=>{if(destroyed||current!=='ai')return;navigate('network');directory.open=true;atlas.openModels();void refresh();};
+ win.addEventListener('rovor:open-model-directory',openModelDirectory);
  const visible=()=>{if(!doc.hidden)void refresh();};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
  return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;closeActions();assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);root.remove();
+   destroyed=true;closeActions();assignmentPreview.clear();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }
