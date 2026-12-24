@@ -60,7 +60,7 @@ test('existing reader login enables explicit native chat, not general API or own
  assert.equal((await req('claim','POST',{Authorization:'Bearer '+writer})).status,409);
  assert.equal((await req('bridge','POST',{Authorization:'Bearer '+writer},{models:[BOOTSTRAP_ROUTE]})).status,409);
  const anon=await handle(new Request(origin+'/api/hud/hosted-worker/chat-claim',{method:'POST',body:'{}'}),f.env,NOW);assert.equal(anon.status,401);
- for(const path of ['/api/hud/owner/documents','/api/hud/owner/canonical-assignments']){
+ for(const path of ['/api/hud/owner/documents']){
   assert.equal((await handle(new Request(origin+path,{headers:{Cookie:cookie}}),f.env,NOW)).status,403);
  }
  assert.equal((await handle(new Request(origin+'/api/hud/workforce/control',{method:'POST',headers:{Cookie:cookie,Origin:origin},body:'{}'}),f.env,NOW)).status,401);
@@ -215,8 +215,8 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
  assert.equal((await statusHostedChat(f.DB,c.body.job_id,now,session)).body.state,'complete');
 });
 
-test('native owner can preview and queue exactly one reviewed public canonical assignment, never raw prompts or replay',async()=>{
- const f=await enrolled(),cookie=await loginCookie(f,owner),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
+test('normal HUD browser previews and queues exactly one reviewed public canonical assignment, never raw prompts or replay',async()=>{
+ const f=await enrolled(),cookie=await loginCookie(f,reader),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
  f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,NOW-1000,NOW+86400000);
  f.sqlite.prepare('INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(NOW);
  const packet=(id,employee='Hank',revision='v2',approved_for_cloud=false,data_class='public_repository')=>({
@@ -301,8 +301,8 @@ test('native owner can preview and queue exactly one reviewed public canonical a
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
 
-test('owner reviewed batch queues multiple exact public packets atomically with private project links',async()=>{
- const f=await enrolled(),cookie=await loginCookie(f,owner),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
+test('normal signed-in browser queues a reviewed batch with exact private project links',async()=>{
+ const f=await enrolled(),cookie=await loginCookie(f,reader),commit='b'.repeat(40),path='/api/hud/owner/canonical-assignments';
  f.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(commit,NOW-1000,NOW+86400000);
  f.sqlite.prepare('INSERT INTO hud_hosted_worker_contact(id,observed_at) VALUES(1,?)').run(NOW);
  const packet=(id,employee)=>({id,title:'Review public website '+id,status:'active',owner:'owner',scopes:['public-source'],depends_on:[],
@@ -317,7 +317,7 @@ test('owner reviewed batch queues multiple exact public packets atomically with 
  f.sqlite.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at)
  VALUES(?,1,'unique','PRIVATE PROJECT','PRIVATE OBJECTIVE','PRIVATE NEXT','normal','active','[]',?)`).run(projectId,NOW);
  const body={confirm:'queue_selected_public_canonical_batch',source_commit:commit,project,items:view.candidates.map(x=>({task_id:x.task_id,revision:x.revision,packet_sha256:x.packet_sha256}))};
- assert.equal((await req('POST',{Cookie:await loginCookie(f),Origin:origin},body)).status,403);
+ assert.equal((await req('POST',{Authorization:'Bearer '+reader,Origin:origin},body)).status,403);
  for(const invalid of [{...body,items:[body.items[0]]},{...body,items:[body.items[0],body.items[0]]},{...body,items:[...body.items,{...body.items[0]}]},{...body,items:[{...body.items[0],prompt:'private'},body.items[1]]}])
   assert.equal((await req('POST',{Cookie:cookie,Origin:origin},invalid)).status,400);
  assert.equal((await req('POST',{Cookie:cookie,Origin:origin},{...body,items:[body.items[0],{...body.items[1],packet_sha256:'c'.repeat(64)}]})).status,409);
