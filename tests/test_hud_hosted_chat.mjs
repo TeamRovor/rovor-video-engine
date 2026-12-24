@@ -790,3 +790,20 @@ test('Smart alternate never runs for an unknown refusal, a paused provider or ST
   assert.equal((await statusHostedChat(f.DB,id,NOW+2,session)).body.state,'failed');
  }
 });
+
+test('a first genuine chat after quiet time goes before starting another employee, while continuous chat retains fair scheduling',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ const job='gc-interactive-priority-fixture';
+ assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id:job,task_id:'interactive-first',employee:'Hank',kind:'research',title:'Review public example',prompt:'Review the public example file.',source_commit:'a'.repeat(40),data_class:'public_repository'}},NOW)).status,201);
+ await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
+ assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'pending','heartbeat alone does not suspend employees');
+ const a=await enqueueHostedChat(f.DB,prompt,NOW,session);
+ const b=await enqueueHostedChat(f.DB,prompt,NOW,session);
+ assert.equal(a.status,202);assert.equal(b.status,202);
+ assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'idle','one newly waiting chat gets first claim');
+ const picked=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+ assert([a.body.job_id,b.body.job_id].includes(picked.id));
+ assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'pending','after the first claim, fair employee dispatch resumes even with another chat');
+ await control(f.DB,false,null,NOW+1);
+ assert.equal((await policyResponse(f.env,NOW+1)).body.chat_demand,false);
+});

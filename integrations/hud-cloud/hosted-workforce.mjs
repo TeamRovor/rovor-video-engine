@@ -257,7 +257,24 @@ export async function policyResponse(env,now=Date.now()){
  // Existing VPS understands pending work. Artwork needs its live billing
  // proof even when there is no text claim; never override a reconciliation.
  const art=active&&enabled&&open&&textWork==='idle'&&await artworkProofDemand(env,now);
- const work=art?'pending':textWork;
+ // When a genuine new interactive message arrives after quiet chat, let
+ // the registered VPS take that one claim before starting another employee
+ // job. After a chat has been claimed in the last minute the existing
+ // worker's alternating policy resumes. A browser heartbeat alone never
+ // delays autonomous work; STOP, cooldown, reconciliation and normal
+ // authorization still independently gate the actual claim.
+ let interactiveFirst=false;
+ if(chat&&textWork==='pending'){
+  const ready=routes.filter(r=>!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
+  if(ready.length)try{
+   interactiveFirst=!!await env.DB.prepare(`SELECT 1 AS found FROM hud_hosted_chat_jobs j
+    WHERE j.state='queued' AND j.created_at BETWEEN ? AND ?
+    AND j.model IN(SELECT value FROM json_each(?))
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs recent WHERE recent.started_at BETWEEN ? AND ?)
+    LIMIT 1`).bind(now-90000,now,JSON.stringify(ready),now-60000,now).first();
+  }catch{/* Unknown activity retains the ordinary fair scheduling path. */}
+ }
+ const work=interactiveFirst?'idle':art?'pending':textWork;
  // Existing VPS binds at most once per 60 seconds. Request the next
  // read-only Gemini refresh before its 90-second proof expires, rather
  // than waiting for a user-visible gap. Authorization freshness is unchanged.

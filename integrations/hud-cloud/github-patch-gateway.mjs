@@ -392,9 +392,7 @@ const validRange=(start,end)=>Number.isSafeInteger(start)&&Number.isSafeInteger(
 // Heuristic defense only: the owner must explicitly classify the exact
 // excerpt and brief as public-safe before any external model receives it.
 const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
-async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=false,anchor=null,span=null,includeContent=false}={}){
- if(!ready(env)||!pathPolicy(env).includes(path)||!validRange(start,end))
-  throw Error('patch_source_scope_invalid');
+async function readSourceSnapshot(env,now,send){
  const token=await mintGithubReadToken(env,now,send),api=client(token,send);
  const ref=await api('/git/ref/heads/main'),baseCommit=ref.object?.sha;
  if(!SHA.test(baseCommit||''))throw Error('github_base_invalid');
@@ -402,6 +400,12 @@ async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=fa
  if(base.sha!==baseCommit||!SHA.test(base.tree?.sha))throw Error('github_base_invalid');
  const tree=await api('/git/trees/'+base.tree.sha+'?recursive=1');
  if(tree.sha!==base.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree))throw Error('github_tree_invalid');
+ return {api,baseCommit,tree};
+}
+async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=false,anchor=null,span=null,includeContent=false,snapshot=null}={}){
+ if(!ready(env)||!pathPolicy(env).includes(path)||!validRange(start,end))
+  throw Error('patch_source_scope_invalid');
+ const {api,baseCommit,tree}=snapshot||await readSourceSnapshot(env,now,send);
  const entry=tree.tree.find(x=>x.path===path);
  if(!entry||entry.type!=='blob'||entry.mode!=='100644'||!SHA.test(entry.sha))throw Error('patch_blob_mismatch');
  const blob=await api('/git/blobs/'+entry.sha);
@@ -531,10 +535,13 @@ function targetAllowed(env,target){
  return !!target&&(target.id==='search'?pathPolicy(env).some(p=>HUD_BROWSER_PATHS.has(p)):pathPolicy(env).includes(target.path));
 }
 async function searchDirectHudSource(env,text,now,send){
- const paths=pathPolicy(env).filter(p=>HUD_BROWSER_PATHS.has(p)),sources=[];
- for(const path of paths){
-  try{const s=await readScopedSource(env,path,1,1,now,send,{includeContent:true});sources.push(s);}catch{}
- }
+ const paths=pathPolicy(env).filter(p=>HUD_BROWSER_PATHS.has(p));
+ if(!ready(env)||!paths.length)throw Error('patch_source_unavailable');
+ // Read one pinned public tree and scoped read token for all already allowed
+ // files, then fetch their independent exact blobs concurrently. The final
+ // queue admission still re-pins current main and compares the exact excerpt.
+ const snapshot=await readSourceSnapshot(env,now,send);
+ const sources=(await Promise.all(paths.map(path=>readScopedSource(env,path,1,1,now,send,{includeContent:true,snapshot}).catch(()=>null)))).filter(Boolean);
  if(!sources.length||new Set(sources.map(s=>s.base_commit)).size!==1)throw Error('patch_source_unavailable');
  const scope=rankHudRepairSource(text,sources);
  if(!scope)throw Error('hud_repair_target_unclear');
@@ -651,6 +658,12 @@ async function processDirectHudRequest(env,row,series,now,send){
  const target=directHudRepairTarget(row.request_text,{visual:row.target.startsWith('visual_')});
  if(!target||target.id!==row.target||!targetAllowed(env,target))return result(409,{error:'hud_repair_target_unclear'});
  try{
+  // The same one-outstanding-source gate is repeated atomically at intake.
+  // While it is visibly occupied, the saved request can wait without paying
+  // the latency of reading multiple GitHub files that cannot yet be queued.
+  if(await env.DB.prepare(`SELECT id FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
+    AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})) LIMIT 1`).first())
+   return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   const scope=target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
