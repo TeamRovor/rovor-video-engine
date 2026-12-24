@@ -443,6 +443,15 @@ async function refreshOwner(){
   githubPatchReadiness.textContent=messages[patch.readiness]||'GitHub draft PRs: configuration has not been verified.';
   if(patch.readiness==='write_scope_verified_at_deployment'&&Number.isSafeInteger(patch.write_scope_verified_at))
    githubPatchReadiness.textContent+=' Verified '+formatTime(patch.write_scope_verified_at)+'.';
+  if(patch.trusted_native_release===true){
+   githubPatchReadiness.textContent+=' Exact independently reviewed native CSS improvements may publish automatically after protected CI; all other code remains draft-only.';
+   const last=Array.isArray(patch.native_releases)?patch.native_releases[0]:null;
+   if(last&&Number.isSafeInteger(last.pr_number)&&last.pr_number>0){
+    if(last.state==='merged'&&Number.isSafeInteger(last.deployed_at)&&last.deployed_at>0)githubPatchReadiness.textContent+=' Latest automatic change #'+last.pr_number+' passed live deployment '+formatTime(last.deployed_at)+'.';
+    else if(last.state==='merged')githubPatchReadiness.textContent+=' Latest automatic change #'+last.pr_number+' merged; live deployment awaiting proof.';
+    else if(last.state==='uncertain')githubPatchReadiness.textContent+=' An automatic release needs reconciliation; no retry will run.';
+   }
+  }
   const current=patchPath.value;patchPath.textContent='';
   if(patchConfigured)for(const path of allowed){
    if(typeof path!=='string')continue;

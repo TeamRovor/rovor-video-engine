@@ -279,6 +279,22 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_events (
  reference TEXT NOT NULL,recorded_at INTEGER NOT NULL,PRIMARY KEY(job_id,step)
 );
 
+-- A trusted deterministic native-CSS release is separate from the model's
+-- draft writer. The claim is durable before any GitHub state change; a
+-- lost response never permits a second merge attempt.
+CREATE TABLE IF NOT EXISTS hud_github_native_releases (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_patch_jobs(job_id),
+ head_sha TEXT NOT NULL CHECK(length(head_sha)=40),
+ pr_number INTEGER NOT NULL,
+ started_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('claimed','merged','failed','uncertain')),
+ finished_at INTEGER,
+ merge_sha TEXT,
+ error_code TEXT,
+ deployed_at INTEGER,
+ deployment_run_id INTEGER
+);
+
 -- Exact owner-classified source excerpt for the independent patch task.
 -- This is private; only the owner-approved public-safe excerpt is sent
 -- to the pinned free model. It cannot expand to other files or lines.
