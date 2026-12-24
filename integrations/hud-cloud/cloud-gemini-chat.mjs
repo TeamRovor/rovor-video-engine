@@ -211,7 +211,7 @@ export async function cloudGeminiUsage(env,now=Date.now()){
       last_error_code:['provider_429','provider_error','invalid_response','no_completed_text',
         'transport_error','receipt_error','google_400_request_rejected','google_401_auth_denied',
         'google_403_access_denied','google_404_model_unavailable','google_5xx_service_error',
-        'google_other_http_error',null].includes(m.last_error_code)?m.last_error_code:null
+        'google_other_http_error','google_model_version_unverified','google_model_version_mismatch',null].includes(m.last_error_code)?m.last_error_code:null
     }));
     return Response.json({source:'cloud_gemini_direct',provider:'google',mac_required:false,
       day,observed_at:new Date(now).toISOString(),scope:'this_hud_direct_api_only',
@@ -322,6 +322,19 @@ export async function cloudGeminiChat(body,env,now=Date.now(),send=fetch){
     await modelFailed(env.DB,day,model,'no_completed_text');
     return fixedError(502,'gemini_no_completed_text');
   }
+  // Google returns the model version that actually generated the response.
+  // The URL is only the requested pin: retired models can be redirected by
+  // Google internally even when the HTTP endpoint and status are unchanged.
+  // Never mint a verified model/token receipt from absent or different identity.
+  const actualModel=data?.modelVersion;
+  if(typeof actualModel!=='string'||!actualModel.trim()){
+    await modelFailed(env.DB,day,model,'google_model_version_unverified');
+    return fixedError(502,'google_model_version_unverified');
+  }
+  if(actualModel!==model){
+    await modelFailed(env.DB,day,model,'google_model_version_mismatch');
+    return fixedError(502,'google_model_version_mismatch');
+  }
   const usage=data?.usageMetadata||{};
   if(!Number.isSafeInteger(usage.promptTokenCount)||usage.promptTokenCount<0||
      !Number.isSafeInteger(usage.candidatesTokenCount)||usage.candidatesTokenCount<0){
@@ -347,7 +360,7 @@ export async function cloudGeminiChat(body,env,now=Date.now(),send=fetch){
   return new Response(payload,{status:200,headers:{
     'Content-Type':'text/event-stream','Cache-Control':'no-store',
     'X-Content-Type-Options':'nosniff','X-ROVOR-Provider':'google-gemini-cloud',
-    'X-ROVOR-Requested-Model':body.model,'X-ROVOR-Resolved-Model':model,
+    'X-ROVOR-Requested-Model':body.model,'X-ROVOR-Resolved-Model':actualModel,
     'X-ROVOR-Input-Tokens':String(inTok),'X-ROVOR-Output-Tokens':String(outTok)
   }});
 }
