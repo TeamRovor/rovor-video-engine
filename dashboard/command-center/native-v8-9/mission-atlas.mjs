@@ -442,7 +442,9 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   const n=r?.verified_policy_routes,h=r?.held_routes,q=r?.selectable_routes,retry=r?.cooldown_retry_at,pausedAt=r?.owner_paused_at;
   const setupPresent=Object.hasOwn(r||{},'setup');
   if(setupPresent&&(r.provider!=='gemini'||!validGeminiSetup(r.setup,doc.observed_at)))return null;
-  const keys=Object.keys(r||{}).filter(k=>k!=='setup').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
+  const priorCheck=Object.hasOwn(r||{},'last_free_check_at')?r.last_free_check_at:null;
+  if(Object.hasOwn(r||{},'last_free_check_at')&&(!['gemini','openrouter','cloudflare-ai'].includes(r.provider)||!Number.isSafeInteger(priorCheck)||priorCheck<1||priorCheck>doc.observed_at))return null;
+  const keys=Object.keys(r||{}).filter(k=>k!=='setup'&&k!=='last_free_check_at').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
   if(!ADMISSION_PROVIDERS.includes(r?.provider)||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
    (at===null?q!==null:!validCount(q)||q>n-h||(pausedAt!==null&&q!==0))||
    (pausedAt!==null&&(!Number.isSafeInteger(pausedAt)||pausedAt<1||pausedAt>doc.observed_at))||
@@ -452,7 +454,7 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   const expected=!doc.stop_open?'stopped':pausedAt!==null?'owner_paused':n===0?'no_current_free_policy':h===n?'cooldown':
    q>0?'selectable':at===null?'awaiting_live_check':'not_advertised';
   if(r.state!==expected)return null;
-  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at,pausedAt,...(receiptTokens&&r.tokens_input_30d!==null?{receiptInput:r.tokens_input_30d,receiptOutput:r.tokens_output_30d}:{})});
+  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at,pausedAt,...(priorCheck!==null?{lastFreeCheckAt:priorCheck}:{}),...(receiptTokens&&r.tokens_input_30d!==null?{receiptInput:r.tokens_input_30d,receiptOutput:r.tokens_output_30d}:{})});
  }
  // A live catalog cannot remain advertised after the underlying proof expires.
  if(at!==null&&now-at>45000)return null;

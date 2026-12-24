@@ -239,7 +239,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   cooldownProviders=model.rows.filter(r=>r.held>0).length;
   outputProviders=model.rows.filter(r=>r.outputCount>0).length;outputCount=model.rows.reduce((n,r)=>n+r.outputCount,0);
   ownerPausedProviders=model.rows.filter(r=>r.pausedAt!==null).length;
-  providerRouteStates=model.rows.map(r=>({provider:r.provider,state:r.state,policy:r.policy,held:r.held,output_count_30d:r.outputCount}));
+  providerRouteStates=model.rows.map(r=>({provider:r.provider,state:r.state,policy:r.policy,held:r.held,output_count_30d:r.outputCount,last_free_check_at:r.lastFreeCheckAt??null}));
   const g=data.providers.find(x=>x.provider==='gemini')?.setup;
   const config=['model_not_enabled','inference_key_format_unconfirmed','monitor_project_unconfigured','monitor_identity_unconfirmed','monitor_credential_unconfigured','configured'];
   const stages=['connection_identity_mismatch','metadata_token_unavailable','free_status_token_unavailable','key_lookup_unavailable','key_lookup_mismatch','free_status_unavailable','project_identity_unavailable','project_identity_mismatch','project_not_unbilled','catalog_unavailable','model_not_listed','proof_unconfirmed','verified'];
@@ -382,6 +382,9 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
       positive_zero_cost_receipt:verifiedHostedWorkforceReceipt(x,admission.observed_at),
       patch:verifyArtifact&&verifiedHostedWorkforceReceipt(x,admission.observed_at)?await inspectScopedArtifact(x,request,functionalPatchProjection):null,
       independent_review:['walter_accepted','walter_escalated'].includes(x.walter_verdict)?x.walter_verdict:null,
+      review_state:['queued','running','uncertain','needs_review','failed','succeeded'].includes(x.walter_state)?x.walter_state:null,
+      review_format:preservedReviewFormat(x),
+      review_failure:['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','response_too_large','invalid_receipt','lease_expired','owner_closed_unknown_result'].includes(x.walter_verdict)?x.walter_verdict:null,
       applied_commit:/^[a-f0-9]{40}$/.test(x.applied_commit||'')?x.applied_commit:null}))),
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,

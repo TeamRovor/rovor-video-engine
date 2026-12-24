@@ -778,9 +778,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    selectable:'Selectable hosted route',awaiting_live_check:'Waiting for a fresh gateway check',not_advertised:'Approved route not currently advertised'};
   for(const r of cards.rows){
    if(fleetFilter==='Selectable'&&r.state!=='selectable'||fleetFilter==='With outputs'&&!r.outputCount||fleetFilter==='Paused'&&r.pausedAt===null&&r.state!=='stopped')continue;
-   const row=make(doc,'div','rw-tool-row'),detail=labels[r.state]+(r.pausedAt!==null&&r.state==='stopped'?' · Individually paused':'')+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
+   const row=make(doc,'div','rw-tool-row'),detail=(r.state==='no_current_free_policy'&&r.lastFreeCheckAt?'Previous free check · fresh proof required':labels[r.state])+(r.pausedAt!==null&&r.state==='stopped'?' · Individually paused':'')+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
     (r.retry!==null?' · cooldown until '+time(r.retry):'');
    row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'div','rw-saved-state',r.connection),make(doc,'span','',detail));
+   if(r.lastFreeCheckAt)row.append(make(doc,'small','rw-source','Last verified free check '+time(r.lastFreeCheckAt)+' · not a quota or current authorization'));
    for(const q of r.limits){
     const limit=make(doc,'div','rw-card-limit',q.label+' · '+q.left.toLocaleString('en-US',{maximumFractionDigits:4})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:4})+(q.currency?' '+q.currency:'')+' left');
     limit.append(make(doc,'div','',q.reset===null?'Reset unknown':'Resets '+time(q.reset)));row.append(limit);
@@ -849,40 +850,64 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  // Readiness wakes the existing VPS proof refresh; it never submits inference.
  function scheduleVisibleRouteRefresh(ms){
   win.clearTimeout(routeTimer);
-  routeTimer=win.setTimeout(()=>{routeTimer=null;if(current==='network'&&!doc.hidden&&!destroyed&&latestLedger?.enabled!==false&&!routeCtl)void loadLiveRoutes(false);},ms);
+  routeTimer=win.setTimeout(()=>{routeTimer=null;if(current==='network'&&!doc.hidden&&doc.hasFocus?.()!==false&&!destroyed&&latestLedger?.enabled!==false&&!routeCtl)void loadLiveRoutes(false);},ms);
  }
  function paintLiveRoutes(result){
-  routeView=result;routeRows.replaceChildren();routeRows.hidden=true;win.clearTimeout(routeTimer);atlas.setLiveRoutes(result);
+  const sameModels=result?.state==='selectable'&&routeView?.state==='selectable'&&
+   result.models.length===routeView.models.length&&result.models.every((m,i)=>m===routeView.models[i])&&routeRows.childElementCount>0;
+  routeView=result;if(!sameModels){routeRows.replaceChildren();routeRows.hidden=true;}
+  win.clearTimeout(routeTimer);atlas.setLiveRoutes(result);
   if(result?.state==='stopped'){routeMisses=0;routeStatus.textContent='STOP is active. No models can be selected.';return;}
   if(result?.state!=='selectable'){routeStatus.textContent='Waiting for a verified model list · refreshes while this page is open.';routeMisses=Math.min(3,routeMisses+1);scheduleVisibleRouteRefresh(30000*routeMisses);return;}
   routeMisses=0;
   const groups=groupLiveProviderRoutes(result,now());
   routeStatus.textContent=result.models.length+' selectable '+(result.models.length===1?'model':'models')+(groups?' across '+groups.providers+' provider'+(groups.providers===1?'':'s'):'')+' · checked '+time(result.observedAt)+' · quota not confirmed';
   routeRows.hidden=false;
-  for(const model of result.models.slice(0,12))routeRows.append(button(doc,model,()=>{
-   if(routeView!==result||now()-result.observedAt>45000){paintLiveRoutes(null);return;}
-   navigate('ai',model);
-  },'rw-button rw-live-route'));
-  if(result.models.length>12)routeRows.append(button(doc,'Browse all selectable models',()=>navigate('ai'),'rw-button'));
-  scheduleVisibleRouteRefresh(Math.max(1,45001-(now()-result.observedAt)));
+  if(!sameModels){
+   for(const model of result.models.slice(0,12))routeRows.append(button(doc,model,()=>{
+    if(routeView?.state!=='selectable'||!routeView.models.includes(model)||now()-routeView.observedAt>45000){paintLiveRoutes(null);return;}
+    navigate('ai',model);
+   },'rw-button rw-live-route'));
+   if(result.models.length>12)routeRows.append(button(doc,'Browse all selectable models',()=>navigate('ai'),'rw-button'));
+  }
+  // Renew read-only readiness before its 100-second idle lease expires.
+  scheduleVisibleRouteRefresh(Math.min(30000,Math.max(1000,45001-(now()-result.observedAt))));
  }
  async function loadLiveRoutes(explicit=false){
   if(typeof readChatRoutes!=='function'||typeof requestChatRoutes!=='function')return;
-  clearLiveRoutes();const ctl=new AbortController();routeCtl=ctl;routeCheck.disabled=true;
+  // A background refresh must not flash an empty model list if valid
+  // evidence is still visible. Only its current readback can renew it.
+  if(explicit||!routeView||routeView.state!=='selectable'||now()-routeView.observedAt>45000)clearLiveRoutes();
+  else {routeCtl?.abort();win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);}
+  const ctl=new AbortController();routeCtl=ctl;routeCheck.disabled=true;
   const currentCheck=()=>!ctl.signal.aborted&&routeCtl===ctl&&current==='network'&&!destroyed;
-  const setDeadline=ms=>{win.clearTimeout(routeDeadline);routeDeadline=win.setTimeout(()=>{if(routeCtl===ctl){ctl.abort();paintLiveRoutes(null);routeCheck.disabled=false;}},ms);};
+  const setDeadline=ms=>{win.clearTimeout(routeDeadline);routeDeadline=win.setTimeout(()=>{if(routeCtl===ctl){ctl.abort();if(routeView?.state!=='selectable'||now()-routeView.observedAt>45000)paintLiveRoutes(null);routeCheck.disabled=false;}},ms);};
   setDeadline(explicit?55000:8000);
   routeStatus.textContent=explicit?'Checking live models…':'Reading last cloud route check…';
   try{
    if(!explicit){
     // An owner opening Connection Center should see the current selectable
     // models, not have to initiate a second action when idle made the saved
-    // catalogue stale. A fresh read remains passive and STOP never wakes work.
+    // catalogue stale. A fresh focused view can renew readiness; STOP never wakes work.
     let saved=null;try{saved=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());}catch{}
     if(!currentCheck())return;
-    if(saved?.state==='selectable'||saved?.state==='stopped'){
+    if(saved?.state==='stopped'){
      paintLiveRoutes(saved);void loadAdmission(false);return;
     }
+    if(saved?.state==='selectable'){
+     paintLiveRoutes(saved);void loadAdmission(false);
+     // Passive reads alone eventually let the VPS idle. A visible focused
+     // provider panel is explicit model-readiness demand, never inference.
+     if(!doc.hidden&&doc.hasFocus?.()!==false&&latestLedger?.enabled!==false){
+      try{const renewed=hostedRouteEvidence(await requestChatRoutes(ctl.signal),now());if(currentCheck()&&renewed)paintLiveRoutes(renewed);}catch{}
+     }
+     return;
+    }
+    if(routeView?.state==='selectable')paintLiveRoutes(null);
+    // Explicit entry to a visible provider view is readiness demand even on
+    // mobile browsers that report no document focus. Background timers and
+    // focus renewal remain separately guarded.
+    if(doc.hidden)return;
     if(latestLedger?.enabled===false){paintLiveRoutes({state:'stopped',models:[]});void loadAdmission(false);return;}
     routeStatus.textContent='Checking live models…';setDeadline(55000);
    }
@@ -899,7 +924,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     await new Promise(resolve=>win.setTimeout(resolve,1800));
    }
   }catch{if(currentCheck())paintLiveRoutes(null);}
-  finally{if(routeCtl===ctl){win.clearTimeout(routeDeadline);routeDeadline=null;routeCtl=null;routeCheck.disabled=false;}}
+  finally{if(routeCtl===ctl){win.clearTimeout(routeDeadline);routeDeadline=null;routeCtl=null;routeCheck.disabled=false;
+   if(current==='network'&&routeView?.state==='selectable'&&!doc.hidden&&!destroyed)scheduleVisibleRouteRefresh(Math.min(30000,Math.max(1000,45001-(now()-routeView.observedAt))));
+  }}
  }
  // Primary action first; measured usage and the full saved catalog follow.
  network.insertBefore(connectionHub,allowancePanel);
@@ -2663,11 +2690,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  win.addEventListener('popstate',followWorkspaceLocation);win.addEventListener('hashchange',followWorkspaceLocation);
  const openModelDirectory=()=>{if(destroyed||current!=='ai')return;navigate('network');directory.open=true;atlas.openModels();void refresh();};
  win.addEventListener('rovor:open-model-directory',openModelDirectory);
- const visible=()=>{if(!doc.hidden){void refresh();if(current==='network'&&!routeCtl&&latestLedger?.enabled!==false){if(!routeView||routeView.state!=='selectable'||now()-routeView.observedAt>45000)void loadLiveRoutes(false);else scheduleVisibleRouteRefresh(Math.max(1,45001-(now()-routeView.observedAt)));}}};
+ const visible=()=>{if(!doc.hidden){void refresh();if(current==='network'&&!routeCtl&&latestLedger?.enabled!==false&&doc.hasFocus?.()!==false)void loadLiveRoutes(false);}};
+ win.addEventListener('focus',visible);
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment:openTaskComposer,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
  return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
+   destroyed=true;closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

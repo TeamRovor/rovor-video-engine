@@ -212,6 +212,18 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
     GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all()).results||[];
   const geminiSetup=await geminiSetupSummary(env,now);
+  // Historical proof is informational only. Idle expiry must not turn a
+  // previously verified provider into an apparently never-connected one.
+  // Never promote these timestamps into effectivePolicies or route admission.
+  const previous=(row)=>n(row?.activated_at)&&row.activated_at>0&&n(row?.verified_at)&&row.verified_at>0&&row.verified_at<=now?row.verified_at:null;
+  const [orHistory,cfHistory]=await Promise.all([
+   env.DB.prepare('SELECT activated_at,verified_at FROM hud_hosted_bootstrap_route WHERE id=1').first(),
+   env.DB.prepare('SELECT activated_at,verified_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').first()
+  ]);
+  const historicalChecks={
+   gemini:geminiSetup.last_binding_state==='verified'?geminiSetup.last_binding_checked_at:null,
+   openrouter:previous(orHistory),'cloudflare-ai':previous(cfHistory)
+  };
   const providers=[...PROVIDERS].map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
     outputs:(a?.outputs??0)+r.outputs,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
@@ -227,7 +239,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
    return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
+    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   // Model rows are available only to the existing owner session and only
   // when the exact same receipt query produced a bounded valid breakdown.
