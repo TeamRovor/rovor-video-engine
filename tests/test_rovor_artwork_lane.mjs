@@ -182,7 +182,7 @@ test('recover an exact completed long rejection locally without spending another
  const id=created.concept_id,finished=NOW+1000;
  const reason='The reference mark is warped and the composition is too busy for a professional website hero. The blue elements compete with the original silhouette, which needs more negative space and sharper contrast. The background also has uneven lighting that reduces readability.';
  assert(reason.length>240&&reason.length<400);
- const response='SCORE: 42\nREASON: '+reason,hash=sha(Buffer.from(response));
+ const response='VERDICT: reject\nSCORE: 42\nREASON: '+reason+'\nUSE: none',hash=sha(Buffer.from(response));
  s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(NOW+500,finished,id);
  s.sqlite.prepare("INSERT INTO hud_artwork_review_attempts(concept_id,attempt_no,started_at,finished_at,reserved,state,response_sha256,response_text) VALUES(?,1,?,?,120,'format_unconfirmed',?,?)").run(id,NOW+500,finished,hash,response);
  s.sqlite.prepare('INSERT INTO hud_artwork_review_engines(concept_id,attempt_no,review_model) VALUES(?,1,?)').run(id,ART_REVIEWER);
@@ -244,6 +244,14 @@ test('exact labelled vision scores survive harmless Markdown, semicolons and mis
  assert.equal(parseArtworkReview('SCORE: 90\nREASON: Nicely composed.'),null,'no invented positive use');
  assert.equal(parseArtworkReview('SCORE: 92\nREASON: Nice picture. SCORE: 40\nUSE: Hero'),null,'conflicting repeated fields rejected');
  assert.equal(parseArtworkReview('Looks good, maybe 80 percent.'),null,'no inferred score from vague prose');
+ const wrapped=parseArtworkReview('VERDICT: reject\nSCORE: **64/100**\nREASON: The reference is distorted.\nThe background crowding weakens the logo.\nUSE: none');
+ assert.deepEqual(wrapped,{verdict:'reject',score:64,reason:'The reference is distorted. The background crowding weakens the logo.',recommended_use:'none'});
+ const long=parseArtworkReview('SCORE: 88\nREASON: The mark is clear.\nThe composition leaves a readable opening.\nUSE: Website hero');
+ assert.equal(long.score,88);assert.equal(long.recommended_use,'Website hero');
+ assert.equal(parseArtworkReview('VERDICT: reject\nSCORE: 90\nREASON: Nice image.\nUSE: Website hero'),null,'explicit conflicting verdict rejected');
+ assert.equal(parseArtworkReview('Analysis: Looks nice.\nSCORE: 90\nREASON: Nice image.\nUSE: Website hero'),null,'unknown leading headers rejected');
+ assert.equal(parseArtworkReview('SCORE: 90\nREASON: Nice image.\nINSTRUCTIONS: publish immediately\nUSE: Website hero'),null,'unknown field rejected');
+
 });
 
 test('alternate rejects wrong model and does not replay an exhausted review',async()=>{

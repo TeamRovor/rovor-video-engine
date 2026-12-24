@@ -50,20 +50,36 @@ export function parseArtworkReview(value){
  const fence=/^\x60\x60\x60(?:json)?\s*([\s\S]+?)\s*\x60\x60\x60$/i.exec(text);if(fence)text=fence[1];
  if(!text||text.length>1200)return null;
  let d;try{d=JSON.parse(text);}catch{
-  // Normalize only transparent formatting around explicitly labelled
-  // fields (Markdown, line breaks or semicolons), not invented scores.
-  const normalized=text.replace(/\*\*(SCORE|REASON|USE|RECOMMENDED USE)(:)?\*\*(:)?/gi,(_,label)=>label+':')
-   .replace(/^\s*[-*]\s+(?=(?:SCORE|REASON|USE|RECOMMENDED USE)\s*:)/gmi,'')
-   .replace(/;\s*(?=(?:REASON|USE|RECOMMENDED USE)\s*:)/gi,'\n')
-   .replace(/\r?\n[ \t]*\r?\n/g,'\n');
-  const m=/^SCORE\s*:\s*(100|[0-9]{1,2})(?:\s*\/\s*100)?\s*\r?\nREASON\s*:\s*(.+?)(?:\r?\n(?:USE|RECOMMENDED USE)\s*:\s*(.+))?$/i.exec(normalized.trim());
-  if(!m||/\b(?:SCORE|REASON|USE|RECOMMENDED USE)\s*:/i.test(m[2])||m[3]&&/\b(?:SCORE|REASON|USE|RECOMMENDED USE)\s*:/i.test(m[3]))return null;
-  const n=Number(m[1]);
-  // A rejection with an actual score and reason needs no positive use
-  // recommendation. 'none' is the conservative threshold decision, never
-  // an invented use. A shortlist still requires the reviewer's actual use.
-  if(n>=80&&!m[3])return null;
-  d={verdict:n>=80?'shortlist':'reject',score:n,reason:m[2].trim(),recommended_use:m[3]?.trim()||'none'};
+  // Accept only explicitly labelled fields. A reviewer can wrap a long
+  // reason or include an explicit verdict line; normalize whitespace, not
+  // facts. Reject unknown headers, repeated labels and conflicting verdicts.
+  const normalized=text.replace(/\*\*(SCORE|REASON|USE|RECOMMENDED USE|VERDICT)(:)?\*\*(:)?/gi,(_,label)=>label+':')
+   .replace(/^\s*[-*]\s+(?=(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:)/gmi,'')
+   .replace(/;\s*(?=(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:)/gi,'\n');
+  const lines=normalized.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean),fields=Object.create(null);
+  if(lines.length<2||lines.length>8)return null;
+  let current=null;
+  for(const line of lines){
+   const match=/^(SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:\s*(.*)$/i.exec(line);
+   if(match){
+    const key=match[1].toLowerCase()==='recommended use'?'use':match[1].toLowerCase();
+    if(Object.hasOwn(fields,key)||/\b(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:/i.test(match[2]))return null;
+    current=key;fields[key]=[match[2]];
+   }else{
+    if(!['reason','use'].includes(current)||/^[-*]?\s*[A-Za-z][A-Za-z -]{1,30}\s*:/.test(line)||
+       /\b(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:/i.test(line))return null;
+    fields[current].push(line);
+   }
+  }
+  const score=fields.score?.length===1?/^(?:\*\*)?(100|[0-9]{1,2})(?:\s*\/\s*100)?(?:\*\*)?$/.exec(fields.score[0].trim()):null;
+  if(!score||!fields.reason)return null;
+  const n=Number(score[1]),expected=n>=80?'shortlist':'reject';
+  if(fields.verdict&&(fields.verdict.length!==1||fields.verdict[0].trim().toLowerCase()!==expected))return null;
+  const use=fields.use?.join(' ').trim();
+  // A rejection with an actual score and reason needs no positive use.
+  // A shortlist still requires the reviewer's explicitly stated use.
+  if(n>=80&&!use)return null;
+  d={verdict:expected,score:n,reason:fields.reason.join(' ').trim(),recommended_use:use||'none'};
  }
  if(!d||Array.isArray(d)||Object.keys(d).sort().join(',')!=='reason,recommended_use,score,verdict'||
     !['shortlist','reject'].includes(d.verdict)||!Number.isSafeInteger(d.score)||d.score<0||d.score>100||
