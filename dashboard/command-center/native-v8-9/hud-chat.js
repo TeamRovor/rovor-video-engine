@@ -248,7 +248,10 @@
       ['workspace_navigation',/\b(?:workspace navigation|workspace nav|sidebar navigation)\b/],
       ['workforce_state',/\b(?:job status labels?|workforce status labels?)\b/],
       ['app_status',/\b(?:tool status badges?|app status badges?)\b/],
-      ['network_summary',/\b(?:network metric values?|ai network metrics?)\b/]
+      ['network_summary',/\b(?:network metric values?|ai network metrics?)\b/],
+      ['provider_allowance',/\b(?:provider allowance (?:text|labels?|readings?)|quota labels?|usage readings?)\b/],
+      ['provider_model_metadata',/\b(?:model metadata|provider model notes?)\b/],
+      ['file_metadata',/\b(?:file metadata|saved file details?)\b/]
     ];
     const found=patterns.filter(([,pattern])=>pattern.test(text)).map(([id])=>id);
     // Broad/multiple requests are not silently converted to one unrelated CSS rule.
@@ -326,7 +329,7 @@
       intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take) )/.test(q);
     const edit=intent?.[0]==='edit'||intent?.[0]==='github-edit'||explicit||
       /^(?:edit|fix|change|improve|update|redesign|make)\b/.test(q);
-    const areas=['drawer','header','workload','dashboard','navigation','chat_messages','chat_welcome','chat_suggestions','chat_model','chat_status','overview_heading','workspace_navigation','workforce_state','app_status','network_summary'];
+    const areas=['drawer','header','workload','dashboard','navigation','chat_messages','chat_welcome','chat_suggestions','chat_model','chat_status','overview_heading','workspace_navigation','workforce_state','app_status','network_summary','provider_allowance','provider_model_metadata','file_metadata'];
     const area=edit?suggestEditArea(q,areas):null;
     const visual=/\b(?:font|text size|readability|legibility|readable|padding|spacing|contrast|colour|color|font size|font-size|line height|alignment|border|rounded|size|layout|easier to tap)\b/.test(q);
     if(area&&visual&&/\b(?:edit|fix|change|improve|update|redesign|make|increase|reduce|adjust)\b/.test(q))return ['work-edit','Assign edit',area];

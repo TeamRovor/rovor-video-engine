@@ -766,7 +766,7 @@ test('native workspace edit scope previews only explicit public rules and preser
  assert(!hudChatEditOptions(s.env).areas.some(x=>x.id==='chat_messages'));
  s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path,nativePath]);
  const nativeAreas=hudChatEditOptions(s.env).areas.filter(x=>x.label.includes(' · '));
- assert.equal(nativeAreas.length,10);
+ assert.equal(nativeAreas.length,13);
  for(const a of nativeAreas){let p=await previewHudChatEdit(s.env,{area:a.id},NOW,send);assert.equal(p.status,200,a.id);assert.equal(p.body.path,nativePath);assert.equal(p.body.end_line,p.body.start_line);}
  const scope=(await previewHudChatEdit(s.env,{area:'chat_messages'},NOW,send)).body;
  assert.equal(scope.snippet,before);
@@ -874,6 +874,29 @@ test('autonomous native HUD work advances from a current exact issue through Wal
  const n=calls.length;assert.equal(await maintainNativeDraft(s.env,NOW+5,send),undefined);assert.equal(calls.length,n);
 });
 
+test('autonomous scanner finds actual tiny provider allowance and model/file metadata, not a fabricated candidate',async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source=readFileSync(new URL('../'+nativePath,import.meta.url),'utf8');
+ const targets=['.rw .ma-row-allowance{','.rw .ma-model-meta,.rw .ma-model-note{','.rw-file-name small{'];
+ const discovered=targets.map(anchor=>nativeStandingCandidate(source.split('\n').find(x=>x.startsWith(anchor))));
+ assert.deepEqual(discovered.map(x=>x?.area),['provider_allowance','provider_model_metadata','file_metadata']);
+ for(const x of discovered){assert.match(x.after,/font-size:13px/);assert.match(x.objective,/Change only the existing font-size/);}
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ // Preserve prior completed/attempted candidates; only new real defects enter.
+ for(const anchor of ['.rw .rw-app-status{','body.rw-active #rvc[data-workspace=true] .rvc-msg{','body.rw-active #rvc[data-workspace=true] .rvc-connection-bar .rvc-state{']){
+  const line=source.split('\n').find(x=>x.startsWith(anchor)),old=nativeStandingCandidate(line);
+  if(!old)continue;
+  const id='gc-patch-src-'+digest(JSON.stringify([nativePath,line,old.objective])).slice(0,40);
+  db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,?,?,?,?,?,?,?,'failed')").run(id,id,'Mike','code_review','Prior observed issue','Prior bounded objective',base,'v2',NOW-500);
+ }
+ const next=await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}));
+ assert.equal(next.status,202,JSON.stringify(next.body));
+ const pinned=db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(next.body.job_id).snippet;
+ assert(pinned.startsWith(targets[0]));assert.match(pinned,/font-size:11px/);
+ const row=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(next.body.job_id);
+ assert.match(row.prompt,/Make provider allowance readings easier to read/);
+ assert.match(row.prompt,/"autonomous_native":true/);
+});
 test('native standing scan fails closed on ambiguous anchors, stale scope and revoked standing authorization',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',line='.rw .rw-app-status{font-size:12px;color:#abc}',s=setup();
  s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);enable(s);
