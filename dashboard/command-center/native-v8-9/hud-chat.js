@@ -110,6 +110,15 @@
     response_too_large:'The hosted response exceeded the safe output limit.'
   }[error]||'The hosted request ended without a verified response.');
 
+  // A fresh alternative is offered only for the last exact terminal 429,
+  // never for an uncertain request, timeout, restored text or old thread.
+  function rateLimitedPrompt(history,item){
+    if(!Array.isArray(history)||history.at(-1)!==item||item?.role!=='assistant'||item.platform!=='omniroute'||item.outcome!=='failed'||
+       item.retryable_reason!=='chat_rate_limited'||!hostedJobId(item.receipt)||!exactRoute(item.model))return null;
+    const previous=history.at(-2);
+    return previous?.role==='user'&&typeof previous.content==='string'&&previous.content.trim()?previous.content:null;
+  }
+
   // A pin is a local UI preference, never an admission grant or model fallback.
   const MODEL_PINS_KEY='rovor_hud_model_pins_v1',MODEL_PIN_LIMIT=40;
   function modelPinKey(source,id){
@@ -1066,6 +1075,11 @@
           recover.onclick=()=>void checkStoredReply(meta,recover);
           n.append(recover);
         }
+        if(reviewHost&&rateLimitedPrompt(history,meta)!==null){
+          const retry=el('button',{className:'rvc-copy rvc-retry',type:'button',textContent:'Prepare another model'});
+          retry.setAttribute('aria-label','Prepare a retry with a different eligible model');
+          retry.onclick=()=>prepareRateLimitRetry(meta);n.append(retry);
+        }
         if(meta.outcome==='complete'){
           const copy=el('button',{className:'rvc-copy',type:'button',textContent:'Copy response'});
           copy.setAttribute('aria-label','Copy this model response');
@@ -1092,7 +1106,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;save();currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();};
+        b.onclick=()=>{if(busy)return;save();retryDraft=null;currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -1109,6 +1123,17 @@
       const paint=()=>{log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
       if(preserveScroll)paintChatLog(log,paint);else{paint();log.scrollTop=log.scrollHeight;}
     };
+    function prepareRateLimitRetry(item){
+      if(busy)return;
+      const original=rateLimitedPrompt(history,item);
+      if(original===null)return;
+      if(input.value.trim()&&input.value!==original){stateLabel.textContent='Your unsent draft is preserved. Finish it before preparing another model.';return;}
+      retryDraft={thread:currentId,receipt:item.receipt,route:item.model,prompt:original};
+      input.value=original;workspaceRouteIntent=null;
+      const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source='omniroute';thread.model=AUTO_ROUTE;save();}
+      if(Array.from(select.options).some(o=>o.value===AUTO_ROUTE))select.value=AUTO_ROUTE;
+      void load();updatePlan();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
+    }
     // The browser keeps only the already authorized job reference in its
     // existing local transcript. Read back the same session-bound receipt;
     // never POST, re-submit, attach context, wake a route or retry inference.
@@ -1130,7 +1155,7 @@
           const verified=await verifyHostedReply(result,item.model);
           updated={...item,outcome:'complete',content:result.output,hosted_receipt:verified,recordedAt:Date.now()};
         }else if(result.state==='failed'){
-          updated={...item,outcome:'failed',content:hostedFailureText(result.error),recordedAt:Date.now()};
+          updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         }else if(result.state==='queued'||result.state==='running'){
           updated={...item,content:result.state==='queued'?'Still queued · Railway has not claimed this request.':'Railway claimed this request. Check again for the exact result.'};
         }else throw Error('invalid_receipt');
@@ -1391,7 +1416,7 @@
         providerList.textContent='';
       }
     }
-    let loadEpoch=0,readySource=null,activeCatalogLoad=null,workspaceRouteIntent=null,lastHostedProof=null;
+    let loadEpoch=0,readySource=null,activeCatalogLoad=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null;
     // A recent exact registered route list is only a UI shortcut. The
     // existing enqueue endpoint still enforces STOP, admission and the
     // current route list, and the worker still authorizes exact inference.
@@ -1541,11 +1566,15 @@
       if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
-      const plan=planRoutes(message,Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt:[...history].reverse().find(m=>m.role==='user')?.content||''});
+      const retry=reviewHost&&select.value===AUTO_ROUTE&&retryDraft?.thread===currentId&&retryDraft.prompt===message&&history.at(-1)?.receipt===retryDraft.receipt;
+      const previous=retry?history.slice(0,-2):history;
+      const allowed=Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value).filter(id=>!retry||id!==retryDraft.route);
+      const plan=planRoutes(message,allowed,select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt:[...previous].reverse().find(m=>m.role==='user')?.content||''});
+      if(retry&&plan.error)return {...plan,routes:[],retryPrepared:true,error:plan.error.includes('requested')?plan.error:'No other eligible free model is ready. Your full request remains in the composer.'};
       if(reviewHost&&message.trim()&&!plan.error&&plan.routes.length===1){
-        const packed=packHostedConversation(history,message,plan.routes[0]);
+        const packed=packHostedConversation(previous,message,plan.routes[0]);
         if(packed.error)return {...plan,routes:[],error:packed.error,promptError:true};
-        return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted};
+        return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted,retryPrepared:!!retry};
       }
       return plan;
     }
@@ -1568,8 +1597,8 @@
         }
       }
       const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':'';
-      const notice=reviewHost&&!action&&plan.promptError?plan.error:storageNotice||(reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
-      promptNotice.hidden=!notice;promptNotice.textContent=notice;promptNotice.dataset.error=String(!!(plan.promptError&&!action||storageNotice));
+      const notice=reviewHost&&!action&&(plan.promptError||plan.retryPrepared&&plan.error)?plan.error:storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
+      promptNotice.hidden=!notice;promptNotice.textContent=notice;promptNotice.dataset.error=String(!!((plan.promptError||plan.retryPrepared&&plan.error)&&!action||storageNotice));
       routingNote.dataset.error=String(!!plan.error);
       routingNote.textContent=plan.error
         ?plan.error
@@ -1579,7 +1608,7 @@
       if(!busy)send.disabled=!action&&(!ready||!!plan.error||!plan.routes.length);
       return plan;
     }
-    input.addEventListener('input',()=>{if(!busy)updatePlan();});
+    input.addEventListener('input',()=>{if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;if(!busy)updatePlan();});
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
     refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();void refreshOwnerAccess();}};
     sourceSelect.onchange=()=>{if(!busy){
@@ -1590,7 +1619,7 @@
       load();refreshProviderInventory();updatePlan();
     }};
     select.onchange=()=>{
-      workspaceRouteIntent=null;
+      workspaceRouteIntent=null;retryDraft=null;
       const active=sessions.find(s=>s.id===currentId);
       if(active){active.source=sourceSelect.value;active.model=select.value;save();}
       try{localStorage.setItem(KEY+'_model_'+sourceSelect.value,select.value);}catch{}
@@ -1718,6 +1747,9 @@
         return;
       }
       if(platform==='omniroute'&&plan.routes.length>1)return askBoth(text,plan);
+      retryDraft=null;
+      const wasSmart=reviewHost&&select.value===AUTO_ROUTE;
+      let prepareAfterFailure=false;
       const target=plan.routes[0],attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
       const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value===AUTO_ROUTE?AUTO_ROUTE:target;}
@@ -1872,10 +1904,13 @@
         // Keep failures in local conversation history, but never send their
         // text to the next model as if it were an assistant answer.
         const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||null,
-          outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',recordedAt:Date.now()};
+          outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
+        prepareAfterFailure=wasSmart&&failed.retryable_reason==='chat_rate_limited';
         redraw(true);
-      }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();if(platform==='gemini'&&panel.dataset.open==='true'){refreshProviderInventory();load();}}
+      }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();
+        if(prepareAfterFailure&&!input.value.trim())prepareRateLimitRetry(history.at(-1));
+        if(platform==='gemini'&&panel.dataset.open==='true'){refreshProviderInventory();load();}}
     }
 
     // The review API requires the separate signed owner session. A reader
@@ -2138,7 +2173,7 @@
       controller.abort(); // Already running: only stops this device waiting.
     };
     clear.onclick=()=>{if(busy)return;history=[];save();redraw();};
-    newChat.onclick=()=>{if(busy)return;save();panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];
+    newChat.onclick=()=>{if(busy)return;save();retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];
       sessions.unshift({id:currentId,title:'New conversation',source:reviewHost?'omniroute':sourceSelect.value,model:reviewHost?AUTO_ROUTE:select.value||null,history:[]});sessions=sessions.slice(0,16);
       if(reviewHost){workspaceRouteIntent=null;if(ready&&readySource==='omniroute'&&Array.from(select.options).some(o=>o.value===AUTO_ROUTE)){select.value=AUTO_ROUTE;updatePlan();}else load();}
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};

@@ -334,6 +334,16 @@ test('a full browser storage does not silently pretend chat history was saved',(
  fail=false;state.save();assert.equal(state.isFailed(),false);
  assert.match(src,/Chat history is not saving on this device/);
 });
+test('only an exact terminal 429 from the latest hosted user turn can prepare a retry',()=>{
+ const start=src.indexOf('  const AUTO_ROUTE='),end=src.indexOf('  // A pin is a local UI preference',start);
+ const eligibility=vm.runInNewContext(src.slice(start,end)+'\nrateLimitedPrompt');
+ const user={role:'user',content:'Full original request'},item={role:'assistant',platform:'omniroute',outcome:'failed',model:'groq/openai/gpt-oss-20b',receipt:'123e4567-e89b-42d3-a456-426614174000',retryable_reason:'chat_rate_limited'};
+ assert.equal(eligibility([user,item],item),user.content);
+ for(const changed of [{...item,outcome:'pending'},{...item,retryable_reason:'relay_timeout'},{...item,receipt:'legacy'},{...item,platform:'gemini'}])assert.equal(eligibility([user,changed],changed),null);
+ assert.equal(eligibility([user,item,{role:'user',content:'later'}],item),null);
+ assert.match(src,/retry\?history\.slice\(0,-2\):history/);
+ assert.match(src,/id!==retryDraft\.route/);
+});
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
   assert.equal(plan('Ask Groq',[]).routes.length,0);

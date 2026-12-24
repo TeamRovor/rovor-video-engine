@@ -17,6 +17,7 @@ const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad lands
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[],archivedIdeas=new Set();
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
+let terminalRateLimit=false;
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 let conceptEnabled=false,conceptSubmits=0;
@@ -354,7 +355,7 @@ async function main(){
       let raw='';for await(const part of req)raw+=part.toString();
       submittedPayload=JSON.parse(raw);
       const id='051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
-      submittedJobs.set(id,{model:submittedPayload.model,polls:0});
+      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit});
       return respond(res,{job_id:id},202);}
     if(route.startsWith('/api/hud/chat/status/')){
       const id=route.slice('/api/hud/chat/status/'.length),job=submittedJobs.get(id);
@@ -362,6 +363,7 @@ async function main(){
       polls++;job.polls++;
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
+        job.rateLimited?{state:'failed',requested_model:job.model,error:'chat_rate_limited'}:
         {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update('Confirmed mocked backend response. '+job.model).digest('hex'),model_attribution:'exact_hosted_receipt',output:'Confirmed mocked backend response. '+job.model});}
     if(route.startsWith('/api/hud/chat/cancel/'))return respond(res,{cancelled:false,error:'request_already_running'},409);
     if(route==='/api/chat'){res.writeHead(200,{'Content-Type':'text/event-stream'});
@@ -1607,6 +1609,36 @@ async function main(){
   assert.equal(editQueues,1,'history cannot queue another job');assert.equal(submits,4,'history cannot invoke inference');
   await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
 
+  const beforeRetry=submits,retryPrompt='Write a useful creative brief';
+  terminalRateLimit=true;providerPauseAt=null;hostedCatalogVerified=true;routeCatalogStale=false;
+  await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+  await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new exact retry conversation');
+  await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(retryPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>evaluate('return !!document.querySelector("#rvc .rvc-retry")&&!document.querySelector("#rvc .rvc-retry").disabled'),'terminal rate limit receives explicit alternative action',400);
+  assert.equal(submits,beforeRetry+1);
+  terminalRateLimit=false;
+  await evaluate('document.querySelector("#rvc .rvc-retry").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&document.querySelector("#rvc .rvc-routing-note").textContent.includes("mistral/owner-approved-test-route")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'prepares only the alternate available route');
+  assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),retryPrompt);
+  assert.equal(submits,beforeRetry+1,'preparing an alternative never submits a second call');
+  await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Confirmed mocked backend response. mistral/owner-approved-test-route")'),'explicit alternate model received a response',400);
+  assert.equal(submits,beforeRetry+2);
+  assert.equal(submittedPayload.model,otherModel);
+  assert.equal(submittedPayload.messages.filter(m=>m.content===retryPrompt).length,1,'original user prompt is not duplicated as context');
+  
+  const smartRetryStart=submits,smartRetryPrompt='Compare approaches to a public project';
+  terminalRateLimit=true;
+  await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&!document.querySelector("#rvc form button[type=submit]").disabled'),'new Smart retry conversation');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(smartRetryPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc textarea").value==='+JSON.stringify(smartRetryPrompt)+'&&document.querySelector("#rvc .rvc-prompt-notice").textContent.includes("Press Send")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'Smart terminal 429 automatically prepares a ready alternate',400);
+  const rejectedSmartModel=submittedPayload.model;
+  assert.equal(submits,smartRetryStart+1,'automatic draft preparation never sends another model call');
+  assert(!(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent')).includes(rejectedSmartModel),'automatic draft excludes the definitively rejected route');
+  terminalRateLimit=false;
+  
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
