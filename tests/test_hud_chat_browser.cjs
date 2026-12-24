@@ -578,6 +578,8 @@ async function main(){
     // No duplicate composer or hidden-only actions, and history is opt-in on
     // desktop as well as phones.
     assert(await evaluate('return document.querySelector("#rvc").classList.contains("rw-chat-focused")'));
+    assert(await evaluate('return document.querySelector("#rvc header").contains(document.querySelector("#rvc .rvc-connection-bar"))'),'native status and refresh share the model toolbar');
+    assert(await evaluate('const h=document.querySelector("#rvc header");const s=document.querySelector("#rvc .rvc-state");const check=document.querySelector("#rvc .rvc-refresh");return h.getBoundingClientRect().height<=(innerWidth>=1200?80:135)&&s.getBoundingClientRect().width>0&&check.getBoundingClientRect().height>=44'),'compact readable toolbar retains the full refresh target');
     assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
     assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-model-slot").length'),1);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false);
@@ -683,6 +685,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector("#rvc").dataset.open'),'false');
     assert(await evaluate(`return !document.querySelector("#rvc").classList.contains("rw-chat-focused") && document.querySelector("#rvc header").contains(document.querySelector("#rvc-source")) && document.querySelector("#rvc header").contains(document.querySelector('#rvc button[title="Clear this conversation"]'))`));
     assert.equal(await evaluate('return document.querySelectorAll("#rvc .rw-chat-history-head").length'),0,'native host restores the original chat DOM when leaving');
+    assert(await evaluate('return !document.querySelector("#rvc header").contains(document.querySelector("#rvc .rvc-connection-bar"))'),'legacy connection bar position restored');
 
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
     assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send');
