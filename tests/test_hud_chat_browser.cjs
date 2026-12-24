@@ -383,7 +383,7 @@ async function main(){
       submittedPayload=JSON.parse(raw);
       const id=submittedPayload.client_request_id||'051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
       const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
-      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output});
+      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output,readyAtSubmit:readinessRequests});
       // Simulate an intermediary dropping the success acknowledgement after acceptance.
       if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){return respond(res,{error:'transport_unconfirmed'},502);}
       return respond(res,{job_id:id},202);}
@@ -1723,7 +1723,7 @@ async function main(){
   await waitFor(()=>evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")||"[]")[0]?.history.some(x=>x.outcome==="pending"&&x.receipt)'),'durably remembered accepted hosted request');
   await waitFor(()=>submits>=4,'server accepted original receipt handle');
   assert.equal(submits,4);
-  assert.equal(readinessRequests,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
+  assert.equal(submittedJobs.get(submittedPayload.client_request_id).readyAtSubmit,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
   await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'original network attempt settled before sleep');
   // Emulate an overnight browser sleep after the lost acknowledgement.
   // The fixture server retains the original receipt; browser must still check it.

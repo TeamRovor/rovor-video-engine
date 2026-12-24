@@ -2403,7 +2403,7 @@
           (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
       }catch(e){
-        if(reviewHost)lastHostedProof=null;
+        if(reviewHost&&(!savedPending||terminalReceipt||cancelConfirmed||!currentHostedProof(lastHostedProof,target)))lastHostedProof=null;
         const messages={
           credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',signed_in_browser_required:'Sign in with your existing private HUD login first.',chat_session_required:'Private chat session could not reconnect. Refresh this workspace and send again.',
           omniroute_offline:reviewHost?'Hosted chat unavailable. No model call was confirmed.':'The Mac bridge is offline. No model call was confirmed.',
