@@ -217,6 +217,8 @@ test('browser sign-in requires same origin, sets private cookie, and reads witho
 });
 test('sign-in preserves only allowlisted native workspace deep links with the same login',async()=>{
  const env=environment(),page=await handle(new Request('https://hud.example/login'),env,NOW),html=await page.text();
+ assert.match(html,/existing ROVOR access key to open Ask ROVOR, provider controls and the workforce/);
+ assert.match(html,/No second sign-in is needed/);assert.doesNotMatch(html,/Owner access also unlocks|sign in as owner/i);
  assert.equal(page.status,200);assert.match(html,/Use your existing ROVOR access key/);assert.match(html,/autocomplete="current-password"/);
  assert.match(page.headers.get('Content-Security-Policy'),/connect-src 'self'/);
  assert(!html.includes(READER)&&!html.includes(WRITER));
