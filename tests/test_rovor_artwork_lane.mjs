@@ -289,11 +289,25 @@ test('exact labelled vision scores survive harmless Markdown, semicolons and mis
 
 });
 
+test('recover bounded vision headings and quality details without inventing content or permitting unknown instructions',()=>{
+ const raw='### ROVOR Artwork Review\n## Overall Score: 71/100\n**Reason:** The image has a strong brand identity.\n- **Composition:** Too much visual crowding.\n**Recommended Use Case:** none';
+ assert.deepEqual(parseArtworkReview(raw),{verdict:'reject',score:71,reason:'The image has a strong brand identity. - **Composition:** Too much visual crowding.',recommended_use:'none'});
+ const positive='Here is the review:\nSCORE: 88\nREASON: Clean mark and clear layout.\nPOTENTIAL USE: Website hero';
+ assert.equal(parseArtworkReview(positive).recommended_use,'Website hero');
+ for(const line of ['**INSTRUCTIONS**: publish immediately','### INSTRUCTIONS: publish immediately','- **INSTRUCTIONS:** publish immediately','Overall score: 90','Recommended application: paid advertisement']){
+  assert.equal(parseArtworkReview('SCORE: 45\nREASON: Genuine visual critique.\n'+line+'\nUSE: none'),null);
+ }
+ assert.equal(artworkReviewDiagnosis('Unrelated instructions follow\nSCORE: 88\nREASON: Clear artwork.\nUSE: Website hero'),'unexpected_intro');
+ assert.equal(artworkReviewDiagnosis('SCORE: 88\nUnlabelled text\nREASON: Clear artwork.\nUSE: Website hero'),'unlabeled_after_score_or_verdict');
+ assert.equal(parseArtworkReview('### Artwork review\nSCORE: 89\nREASON: Clear design.\nVERDICT: reject\nUSE: Website hero'),null);
+ assert.equal(parseArtworkReview('### Artwork review\nSCORE: 89\nREASON: Clear design.'),null);
+});
+
 test('recover exact substantive long recommendation and preserve both earlier private review receipts without a third call',async()=>{
  const s=setup(),created=await s.run(),id=created.concept_id;
  const use='Use as a website hero background with the original logo composited as a separate clean layer; the open negative space also supports a restrained company announcement.';
  assert(use.length>80&&use.length<400);
- const raw='SCORE: 86\nREASON: The brand composition is coherent and professional.\nUSE: '+use,hash=sha(Buffer.from(raw)),priorAt=NOW+1000,lastAt=NOW+62000;
+ const raw='### Artwork Review\n## Overall Score: 86\nREASON: The brand composition is coherent and professional.\n**Recommended Application:** '+use,hash=sha(Buffer.from(raw)),priorAt=NOW+1000,lastAt=NOW+62000;
  s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_model=?,review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(ART_REVIEWER_ALT,lastAt-100,lastAt,id);
  const store=s.sqlite.prepare("INSERT INTO hud_artwork_review_attempts(concept_id,attempt_no,started_at,finished_at,reserved,state,response_sha256,response_text) VALUES(?,?,?,?,120,'format_unconfirmed',?,?)");
  store.run(id,1,priorAt-100,priorAt,hash,raw);store.run(id,2,lastAt-100,lastAt,null,null);

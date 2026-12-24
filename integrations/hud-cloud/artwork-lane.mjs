@@ -55,21 +55,32 @@ export function parseArtworkReview(value,diagnose=null){
   // Accept only explicitly labelled fields. A reviewer can wrap a long
   // reason or include an explicit verdict line; normalize whitespace, not
   // facts. Reject unknown headers, repeated labels and conflicting verdicts.
-  const normalized=text.replace(/\*\*(SCORE|REASON|USE|RECOMMENDED USE|VERDICT)(:)?\*\*(:)?/gi,(_,label)=>label+':')
-   .replace(/^\s*[-*]\s+(?=(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:)/gmi,'')
-   .replace(/;\s*(?=(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:)/gi,'\n');
+  const labels='OVERALL SCORE|SCORE|REASON|RECOMMENDED USE CASE|RECOMMENDED USE|POTENTIAL USE|RECOMMENDED APPLICATION|USE|VERDICT';
+  const field=new RegExp('^('+labels+')\\s*:\\s*(.*)$','i');
+  const embedded=new RegExp('\\b(?:'+labels+')\\s*:','i');
+  const normalized=text.replace(new RegExp('\\*\\*('+labels+')(:)?\\*\\*(:)?','gi'),(_,label)=>label+':')
+   .replace(new RegExp('^\\s*(?:[-*]|#{1,4})\\s+(?=(?:'+labels+')\\s*:)','gmi'),'')
+   .replace(new RegExp(';\\s*(?=(?:'+labels+')\\s*:)','gi'),'\n');
   const lines=normalized.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean),fields=Object.create(null);
+  // These are fixed, content-free headings only, not arbitrary preambles.
+  if(/^(?:#{1,4}\s+)?(?:\*\*)?(?:ROVOR artwork review|Artwork review|Image review|Artwork assessment|Image assessment|Evaluation|Here is the (?:review|assessment))\s*:?(?:\*\*)?$/i.test(lines[0]||''))lines.shift();
   if(lines.length<2||lines.length>8)return fail('label_line_count');
   let current=null;
   for(const line of lines){
-   const match=/^(SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:\s*(.*)$/i.exec(line);
+   const match=field.exec(line);
    if(match){
-    const key=match[1].toLowerCase()==='recommended use'?'use':match[1].toLowerCase();
-    if(Object.hasOwn(fields,key)||/\b(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:/i.test(match[2]))return fail('duplicate_or_embedded_label');
+    const label=match[1].toLowerCase();
+    const key=label==='overall score'?'score':/^(?:recommended |potential )/.test(label)?'use':label;
+    if(Object.hasOwn(fields,key)||embedded.test(match[2]))return fail('duplicate_or_embedded_label');
     current=key;fields[key]=[match[2]];
    }else{
-    if(!['reason','use'].includes(current)||/^[-*]?\s*[A-Za-z][A-Za-z -]{1,30}\s*:/.test(line)||
-       /\b(?:SCORE|REASON|USE|RECOMMENDED USE|VERDICT)\s*:/i.test(line))return fail('unexpected_label_or_line');
+    if(embedded.test(line))return fail('duplicate_or_embedded_label');
+    if(!current)return fail('unexpected_intro');
+    if(!['reason','use'].includes(current))return fail('unlabeled_after_score_or_verdict');
+    // Quality labels are genuine reason detail, not new instructions or a
+    // new verdict. Preserve the actual words and never infer a score/use.
+    const subheading=/^(?:(?:[-*]|#{1,4})\s+)?(?:\*\*)?([A-Za-z][A-Za-z -]{1,30})(?:\*\*)?\s*:(?:\*\*)?\s*(.*)$/.exec(line);
+    if(subheading&&(current!=='reason'||!/^(?:logo fidelity|composition|contrast|sharpness|brand fit|typography|image quality|readability|lighting|unwanted text|distortion)$/i.test(subheading[1].trim())||!subheading[2]))return fail('unexpected_label_or_line');
     fields[current].push(line);
    }
   }
