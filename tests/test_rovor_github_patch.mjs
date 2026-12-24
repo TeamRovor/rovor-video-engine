@@ -1560,7 +1560,7 @@ test('natural source discovery selects a bounded relevant current public excerpt
  const scope=rankHudRepairSource('Fix the gallery image preview',[{path,content:source}]);
  assert.equal(scope.path,path);assert.match(scope.snippet,/image|preview/);assert(!/password|authenticateSession/.test(scope.snippet));
  assert.equal(rankHudRepairSource('Fix the gallery image preview',[{path:'.github/workflows/deploy.yml',content:source}]),null);
- const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path,'dashboard/command-center/native-v8-9/hud-chat.js']);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const calls=[],send=upstream(s,calls,{source,sourcePath:path});
@@ -1568,6 +1568,11 @@ test('natural source discovery selects a bounded relevant current public excerpt
  assert.equal(queued.status,202,JSON.stringify(queued.body));assert.equal(queued.body.state,'queued',JSON.stringify(queued.body));
  const pinned=db.prepare('SELECT path,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(queued.body.job_id);
  assert.equal(pinned.path,path);assert.equal(pinned.snippet,scope.snippet);assert(!pinned.snippet.includes('password'));assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+ assert.equal(calls.filter(x=>x.url.includes('/git/trees/')).length,2,'one pinned tree for source search and one independent admission recheck');
+ const seen=calls.length;
+ const waiting=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix the sidebar filter missing'},'a'.repeat(64),NOW+1,send);
+ assert.equal(waiting.body.state,'waiting');
+ assert.equal(calls.length,seen,'an occupied source lane saves the user instruction without redundant GitHub reads');
 });
 
 test('explicit local-code change gets a real draft after independent receipts without human approval, unsafe code never qualifies',async()=>{
