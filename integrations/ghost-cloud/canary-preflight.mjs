@@ -113,7 +113,7 @@ export async function runCanary({provider,cfg,env,approval,fetcher=(...args)=>gl
      if(!response.ok){
        error_code=response.status===429?'rate_limited':response.status===401||response.status===403?'auth_rejected':'upstream_http';
        // A rate-limited canary cannot authorize more requests; require operator review.
-       if(response.status===429)retry_after=Number.MAX_SAFE_INTEGER;
+       if(response.status===429)retry_after=now+15*60*1000;
        status='failed';await response.body?.cancel();
      }else{
        const data=await boundedResponse(response),choice=data?.choices?.[0];
