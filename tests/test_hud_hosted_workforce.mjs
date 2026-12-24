@@ -548,3 +548,28 @@ test('live Gemini setup metadata preserves strict provider admission across UI a
  const other=structuredClone(actual);other.providers.find(p=>p.provider==='groq').setup=gemini.setup;
  assert.equal(hostedAdmissionEvidence(other,NOW),null);
 });
+
+test('Google authorization keys and standard keys use only the existing exact provider proof',async()=>{
+ const {GEMINI_MODEL,GEMINI_ROUTE,geminiConfigurationState,geminiKeyMarkerShape,verifyGeminiFreeProject}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
+ const f=setup(),project='example-project',number='123456789012',token='oauth-fixture-read-only';
+ const authKey='AQ.'+'b'.repeat(67);
+ Object.assign(f.env,{GEMINI_MONITOR_PROJECT:project,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'monitor@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY-----fixture',GEMINI_API_KEY:authKey,ROVOR_HOSTED_GEMINI_MODEL:GEMINI_MODEL});
+ const masked=authKey.slice(0,8)+'****'+authKey.slice(-4);
+ assert.equal(geminiConfigurationState(f.env),'configured');
+ assert(geminiKeyMarkerShape(masked));assert(geminiKeyMarkerShape('AIzaabcd****abcd'));
+ for(const malformed of ['x'.repeat(40),'AQ.short','AQ.'+'x'.repeat(510),'AQ.'+'x'.repeat(25)+'\n','AQ.'+'*'.repeat(24)]){
+  assert.equal(geminiConfigurationState({...f.env,GEMINI_API_KEY:malformed}),'inference_key_format_unconfirmed');
+  assert(!geminiKeyMarkerShape(malformed));
+ }
+ let paid=false;const calls=[];
+ const send=async(url,opt)=>{const u=new URL(url);calls.push(u.origin+u.pathname);assert.equal(opt.method,'GET');assert.equal(opt.redirect,'manual');
+  if(u.origin==='https://apikeys.googleapis.com'){assert.equal(u.searchParams.get('keyString'),authKey);return Response.json({parent:'projects/'+number+'/locations/global',name:'projects/'+number+'/locations/global/keys/fixture-key'});}
+  if(u.origin==='https://cloudbilling.googleapis.com')return Response.json({name:'projects/'+project+'/billingInfo',projectId:project,billingEnabled:paid});
+  if(u.origin==='https://cloudresourcemanager.googleapis.com')return Response.json({name:'projects/'+number,projectId:project,state:'ACTIVE'});
+  if(u.origin==='https://generativelanguage.googleapis.com'){assert.equal(opt.headers['x-goog-api-key'],authKey);return Response.json({name:'models/'+GEMINI_MODEL,supportedGenerationMethods:['generateContent']});}
+  throw Error('unexpected destination');
+ };
+ const proof=await verifyGeminiFreeProject(f.env,NOW,send,async()=>token);
+ assert.equal(proof.marker,createHash('sha256').update(masked).digest('hex'));assert.equal(calls.length,4);assert(!JSON.stringify(proof).includes(authKey));assert(!calls.some(x=>x.includes('generateContent')));
+ paid=true;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,async()=>token),null);
+});
