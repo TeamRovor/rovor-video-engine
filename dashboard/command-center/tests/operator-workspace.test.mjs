@@ -38,7 +38,7 @@ test('phone shortcuts preserve stable home and more with exactly three distinct 
  const a=workspaceDockPreference(null);a[0]='bad';assert.equal(workspaceDockPreference(null)[0],'ai');
 });
 test('operator status uses actual D1 STOP, pending review and uncertain running count',()=>{
- assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
+ assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
  for(const bad of [{...snapshot,mac_required:true},{...snapshot,source:'legacy'},{...snapshot,enabled:'false'},
   {...snapshot,admission:{...snapshot.admission,observed_at:now-300001}},
   {...snapshot,admission:{...snapshot.admission,pending_reviews:-1}}])assert.equal(workforceEvidence(bad,now),null);
