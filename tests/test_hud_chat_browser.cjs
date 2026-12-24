@@ -699,8 +699,10 @@ async function main(){
       groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log .rvc-work-message")].some(x=>x.textContent.includes("rolling day"))'),'actual queue report appears as local conversational response');
+      await evaluate('window.previousPrivateReadNodes=Array.from(document.querySelector("#rvc-log").children);return true');
       await runAction('Show me my projects');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log .rvc-work-message")].some(x=>x.textContent.includes("private project library"))'),'natural-language reads actual projects in chat');
+      assert(await evaluate('return window.previousPrivateReadNodes.length>0&&window.previousPrivateReadNodes.every((node,i)=>document.querySelector("#rvc-log").children[i]===node)'),'new workspace reads retain previously rendered messages');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
       assert.equal(submits,0,'private reads and navigation do not send inference');
       await runAction('What changed in GitHub?');
@@ -740,6 +742,7 @@ async function main(){
       assert.equal(typedWorkSubmissions,1);assert.deepEqual(typedWorkPayload,{text:roleRequest,confirm:'assign_public_typed_work_v1'});
       assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'', 'confirmed assignment clears the composer');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
+      await evaluate('window.previousWorkNodes=Array.from(document.querySelector("#rvc-log").children);return true');
       const beforeLostWork=typedWorkSubmissions,beforeLookup=workLookupRequests;
       await runAction('Have Hank draft a public recovery checklist');
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-log a[href$=gc-chat-task-"+("8".repeat(40))+"]")'),'lost work acknowledgement restores the exact canonical job automatically');
@@ -747,6 +750,8 @@ async function main(){
       assert(workLookupRequests>beforeLookup,'only the existing receipt was recovered');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Public recovery checklist:")&&document.querySelector("#rvc-log").textContent.includes("verified written result")'),'original verified written output appears directly in Ask ROVOR');
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("<script>inert fixture</script>")&&!document.querySelector("#rvc-log script")'),'written model output is inert display text');
+      assert(await evaluate('return window.previousWorkNodes.length>0&&window.previousWorkNodes.every((node,i)=>document.querySelector("#rvc-log").children[i]===node)'),'assignment acknowledgement and recovered written result do not restart older receipt watchers');
+
       assert.equal(submits,0);
       assert(await evaluate('return !document.querySelector(".rw-assign-dialog")?.open'));
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;[...document.querySelectorAll("#rvc .rw-ai-resources button")].find(b=>b.textContent==="Describe a task in chat").click();return true');
@@ -1846,11 +1851,15 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&document.querySelector("#rvc .rvc-routing-note").textContent.includes("mistral/owner-approved-test-route")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'prepares only the alternate available route');
   assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),retryPrompt);
   assert.equal(submits,beforeRetry+1,'preparing an alternative never submits a second call');
+  await evaluate('window.previousModelNodes=Array.from(document.querySelector("#rvc-log").children);return true');
+
   await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Confirmed mocked backend response. mistral/owner-approved-test-route")'),'explicit alternate model received a response',400);
   assert.equal(submits,beforeRetry+2);
   assert.equal(submittedPayload.model,otherModel);
   assert.equal(submittedPayload.messages.filter(m=>m.content===retryPrompt).length,1,'original user prompt is not duplicated as context');
+  assert(await evaluate('return window.previousModelNodes.length>0&&window.previousModelNodes.every((node,i)=>document.querySelector("#rvc-log").children[i]===node)&&!document.querySelector("#rvc-log .rvc-retry")'),'ordinary model completion preserves earlier messages but retires their latest-only retry controls');
+
   
   const smartRetryStart=submits,smartRetryPrompt='Compare approaches to a public project';
   terminalRateLimit=true;
