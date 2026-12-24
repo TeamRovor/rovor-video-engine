@@ -1320,3 +1320,30 @@ test('trusted functional scanner advances to direct-control refresh while preser
  const pinned=s.sqlite.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(actual.body.job_id);assert.equal(pinned.snippet,line);
  const task=s.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(actual.body.job_id).prompt;assert.match(task,/Refresh|refresh/i);assert.match(task,/"autonomous_functional":true/);
 });
+
+test('a definitive nonexact functional output releases the lane once, repins a corrective task, and never replays its receipt',async()=>{
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',line="      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';}",source=line+'\n';
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const send=upstream(s,[],{source,sourcePath:path});
+ const first=await maintainFunctionalDraft(s.env,NOW,send);assert.equal(first.status,202,JSON.stringify(first.body));const original=first.body.job_id;
+ const bad=JSON.stringify({...proposal,change:{path,blob_sha:blob,before:line,after:line.replace('recordWorkExchange(text,outcome);','')}}),hash=digest(bad);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(bad,hash,original);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(original,hash,NOW,'original-functional');
+ assert.equal(await prepareWalterReview(s.env,original,bad,hash,NOW),null);
+ const retry=await maintainFunctionalDraft(s.env,NOW+1,send);assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,original);
+ const saved=db.prepare('SELECT * FROM hud_functional_repair_rejections WHERE job_id=?').get(original);
+ assert.equal(saved.reason,'unsupported_proposal');assert.equal(saved.output_sha256,hash);assert.equal(saved.corrective_job_id,retry.body.job_id);
+ assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(original).output,bad);
+ const packet=JSON.parse(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt.split('\n').at(-1));
+ assert.equal(packet.functional_corrective,true);assert.equal(packet.source_excerpt,line);assert.match(packet.expected_exact_after,/setTimeout/);
+ assert.equal(await maintainFunctionalDraft(s.env,NOW+2,send),undefined,'an active correction is not duplicated');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(bad,hash,retry.body.job_id);
+ usage.run(retry.body.job_id,hash,NOW+3,'corrective-functional');
+ assert.equal(await maintainFunctionalDraft(s.env,NOW+4,send),undefined,'second malformed output is retired but does not trigger a third call');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_functional_repair_rejections').get().n,2);
+ assert.equal((await review(s.env.DB,{job_id:original,output_sha256:hash,verdict:'passed'},NOW+5)).status,409);
+ const status=await workforceStatus(s.env.DB,NOW+5,true);assert.equal(status.body.items.find(x=>x.id===original).functional_rejection,'unsupported_proposal');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE ?').get('gc-patch-src-%').n,2);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_jobs').get().n,0);
+});

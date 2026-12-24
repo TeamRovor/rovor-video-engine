@@ -305,6 +305,16 @@ CREATE TABLE IF NOT EXISTS hud_github_direct_release_observations (
  observed_at INTEGER NOT NULL,deployed_at INTEGER,deployment_run_id INTEGER
 );
 
+-- A definitive unsupported functional proposal is never counted as an
+-- approval or replayed. One fresh exact corrective task may supersede it.
+CREATE TABLE IF NOT EXISTS hud_functional_repair_rejections (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ reason TEXT NOT NULL CHECK(reason IN ('unsupported_proposal','unsafe_metadata')),
+ observed_at INTEGER NOT NULL,
+ corrective_job_id TEXT UNIQUE REFERENCES hud_cloud_workforce_jobs(id)
+);
+
 -- Exact owner-classified source excerpt for the independent patch task.
 -- This is private; only the owner-approved public-safe excerpt is sent
 -- to the pinned free model. It cannot expand to other files or lines.
