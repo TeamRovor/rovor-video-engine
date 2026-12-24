@@ -949,6 +949,34 @@ test('trusted native visual publication allows only bounded typography/spacing f
 
 });
 
+for(const variant of ['verified_prewrite','write_event','other_failure','four_prior'])test('native writer budget counts real external writes and permits only one bounded stale-blob preflight: '+variant,async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=nativeStandingCandidate(before).after;
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const id=(await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).body.job_id;
+ const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nOnly the font-size changed.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(output,hash,NOW,id);
+ await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ usage.run(id,hash,NOW,'budget-mike');usage.run('wr-'+id,whash,NOW,'budget-walter');
+ assert.equal((await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).status,202);
+ const prior=db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256)
+ VALUES(?,?,'Mike','code_review','Prior native result','{"autonomous_native":true}',?,'v2',?,'needs_review',?,?)`);
+ const patch=db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,error_code,commit_sha,pr_number)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+ for(let i=0;i<(variant==='four_prior'?4:3);i++){
+  const old='gc-prior-native-'+i;prior.run(old,old,base,NOW-900,output,hash);
+  const success=i<2;patch.run(old,hash,base,nativePath,'old-'+i,NOW-900,NOW+100000,NOW-800,NOW-700,success?'opened':'failed',success?null:variant==='other_failure'?'patch_base_stale':'patch_blob_mismatch',success?commit:null,success?90+i:null);
+  if(!success&&variant==='write_event')db.prepare("INSERT INTO hud_github_patch_events VALUES(?, 'tree', ?, ?)").run(old,newTree,NOW-750);
+ }
+ const calls=[];const result=await githubPatchTick(s.env,NOW+1,upstream(s,calls,{source,sourcePath:nativePath,expectedSource:source.replace(before,after)}));
+ assert.equal(result.state,variant==='verified_prewrite'?'opened':'idle_or_safety_limited');
+ assert.equal(calls.some(x=>x.url.endsWith('/git/trees')&&x.method==='POST'),variant==='verified_prewrite');
+ assert.equal(db.prepare("SELECT state FROM hud_github_patch_jobs WHERE job_id=?").get(id).state,variant==='verified_prewrite'?'opened':'queued');
+ assert.equal(db.prepare("SELECT state FROM hud_github_patch_jobs WHERE job_id='gc-prior-native-2'").get().state,'failed','original failure never replayed');
+});
+
 test('trusted native publisher promotes only exact reviewed CSS after protected CI and records actual merge and deploy',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=nativeStandingCandidate(before).after,expected=source.replace(before,after);
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);

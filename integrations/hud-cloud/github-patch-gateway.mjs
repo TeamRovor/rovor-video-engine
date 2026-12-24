@@ -949,10 +949,16 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until reconciled. Keep one generic draft per day, three exact
- // native visual repairs, three explicit reviewed direct code drafts and two
- // exact functional repairs. Visual work must not exhaust the nonvisual lane.
+ // native visual writes, three explicit reviewed direct code drafts and two
+ // exact functional repairs. A definitively stale blob fails before the
+ // first GitHub mutation; it may consume a fourth native preflight but
+ // never an additional external write. Every uncertain or evidence-bearing
+ // attempt still consumes the normal write budget. No failed job replays.
  // One writer at a time; selecting a different lane cannot bypass STOP.
  const nativeLane=alias=>`(${alias}.path='${NATIVE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_native":true')>0))`;
+ const nativeNoWrite=alias=>`(${alias}.state='failed' AND ${alias}.error_code='patch_blob_mismatch'
+  AND ${alias}.finished_at>=${alias}.started_at AND ${alias}.commit_sha IS NULL AND ${alias}.pr_number IS NULL
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=${alias}.job_id))`;
  const functionalLane=alias=>`(${alias}.path='${CHAT_CODE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_functional":true')>0))`;
  const directCodeLane=alias=>`(${alias}.path IN ('${CHAT_CODE}','${WORKSPACE_CODE}','${JOB_CODE}') AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${alias}.job_id AND a.state='queued'))`;
  const genericLane=alias=>`(NOT ${nativeLane(alias)} AND NOT ${functionalLane(alias)} AND NOT ${directCodeLane(alias)})`;
@@ -960,12 +966,14 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   WHERE job_id=(SELECT p.job_id FROM hud_github_patch_jobs p WHERE p.state='queued' AND p.expires_at>?
     AND ((${directCodeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${directCodeLane('n')})<3)
       OR (${functionalLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${functionalLane('n')})<2)
-      OR (${nativeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')})<3)
+      OR (${nativeLane('p')}
+          AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')})<4
+          AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')} AND NOT COALESCE(${nativeNoWrite('n')},0))<3)
       OR (${genericLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${genericLane('n')})))
     ORDER BY CASE WHEN ${directCodeLane('p')} THEN 0 WHEN ${functionalLane('p')} THEN 1 ELSE 2 END,p.authorized_at,p.job_id LIMIT 1)
   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain'))
-  RETURNING *`).bind(now,now,now-DAY,now-DAY,now-DAY,now-DAY).first();
+  RETURNING *`).bind(now,now,now-DAY,now-DAY,now-DAY,now-DAY,now-DAY).first();
  if(!claim)return {state:'idle_or_safety_limited'};
  let state='failed',error='patch_execution_failed',commitSha=null,prNumber=null,wrote=false;
  try{
