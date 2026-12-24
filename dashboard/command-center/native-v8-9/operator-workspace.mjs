@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {providerCards,providerLabels,mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
+import {providerCards,providerLabels,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
@@ -16,17 +16,7 @@ const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export {workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl};
 // The same signed-in browser route catalog as Ask ROVOR. A model can be
 // selected, not presumed to have remaining quota or a successful inference.
-export {hostedAdmissionEvidence};
-export function hostedRouteEvidence(doc,now=Date.now()){
- const route=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
- if(doc?.source!=='registered_private_railway_chat'||doc.transport!=='hosted_omniroute'||doc.mac_required!==false||
-  typeof doc.online!=='boolean'||!Array.isArray(doc.models)||doc.models.length>100||
-  doc.models.some(m=>typeof m!=='string'||!route.test(m))||new Set(doc.models).size!==doc.models.length)return null;
- if(doc.stopped===true)return !doc.online&&!doc.models.length?{state:'stopped',models:[]}:null;
- if(doc.online!==true||!doc.models.length||!Number.isSafeInteger(doc.last_seen_at)||
-  doc.last_seen_at>now+5000||now-doc.last_seen_at>45000)return {state:'unknown',models:[]};
- return {state:'selectable',models:doc.models.slice(),observedAt:doc.last_seen_at};
-}
+export {hostedAdmissionEvidence,hostedRouteEvidence};
 export function engineeringEvidence(state){
  if(state?.mode!=='verified'||!Array.isArray(state.tasks)||typeof state.sha!=='string'||!/^[a-f0-9]{7,64}$/i.test(state.sha))return null;
  const counts={active:0,blocked:0,ready:0,done:0};
@@ -639,57 +629,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'AI models ready'),readSuccess=metric(doc,'Hosted employee outputs');
  const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Only measured allowances'),readSuccessSub=make(doc,'small','rw-readout-note','Waiting for workforce ledger');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
- // Home uses the same ordinary signed-in hosted catalog as Ask ROVOR.
- // A visible dashboard may ask the existing worker to refresh entitlement
- // evidence, but never submits a model prompt or starts an employee job.
- let homeRouteView=null,homeRouteCtl=null,homeRouteRetryAt=0,homeRouteTimer=null,homeMeasured=0,homeRouteLastDemandAt=null;
- readAISub.setAttribute('role','status');
- function paintHomeModels(checking=false){
-  const live=homeRouteView?.state==='selectable'&&Number.isSafeInteger(homeRouteView.observedAt)&&now()-homeRouteView.observedAt<=45000;
-  const stopped=latestLedger?.enabled===false||homeRouteView?.state==='stopped';
-  const value=stopped?'Paused':live?String(homeRouteView.models.length):'—';
-  if(readAI.value.textContent!==value)readAI.value.textContent=value;
-  const detail=(stopped?'STOP active':live?'Across '+new Set(homeRouteView.models.map(m=>m.split('/')[0])).size+' providers · live catalog':checking?'Checking verified free models':'No current free-model check')+' · Account limits verified: '+homeMeasured;
-  if(readAISub.textContent!==detail)readAISub.textContent=detail;
- }
- function clearHomeModels(){
-  homeRouteCtl?.abort();homeRouteCtl=null;win.clearTimeout(homeRouteTimer);homeRouteTimer=null;homeRouteView=null;homeRouteRetryAt=0;
- }
- async function refreshHomeModels(){
-  if(destroyed||current!=='overview'||doc.hidden||latestLedger?.enabled!==true||
-    typeof readChatRoutes!=='function'||typeof requestChatRoutes!=='function'||homeRouteCtl||now()<homeRouteRetryAt)return;
-  if(homeRouteView?.state==='selectable'&&now()-homeRouteView.observedAt<30000)return;
-  const ctl=new AbortController();homeRouteCtl=ctl;homeRouteRetryAt=now()+45000;
-  const active=()=>!destroyed&&current==='overview'&&!doc.hidden&&!ctl.signal.aborted&&homeRouteCtl===ctl&&latestLedger?.enabled===true;
-  const timer=win.setTimeout(()=>ctl.abort(),48000);paintHomeModels(true);
-  try{
-   let view=null;try{view=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());}catch{}
-   if(!active())return;
-   if(view?.state==='selectable'||view?.state==='stopped'){homeRouteView=view;paintHomeModels();return;}
-   // One visible, signed-in readiness request; bounded reads only after it.
-   homeRouteLastDemandAt=now();
-   view=hostedRouteEvidence(await requestChatRoutes(ctl.signal),now());
-   if(!active())return;
-   for(let i=0;i<16&&view?.state!=='selectable'&&view?.state!=='stopped';i++){
-    if(!active())return;
-    await new Promise(resolve=>win.setTimeout(resolve,2200));
-    if(!active())return;
-    view=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());
-   }
-   if(active()){homeRouteView=view;paintHomeModels();}
-  }catch{if(active())paintHomeModels();}
-  finally{
-   win.clearTimeout(timer);
-   if(homeRouteCtl===ctl){
-    homeRouteCtl=null;paintHomeModels();win.clearTimeout(homeRouteTimer);
-    if(!destroyed&&current==='overview'&&!doc.hidden&&latestLedger?.enabled===true&&homeRouteView?.state!=='stopped'){
-     const wait=homeRouteView?.state==='selectable'?Math.max(1000,Math.min(homeRouteView.observedAt+45001-now(),45000)):60000;
-     homeRouteTimer=win.setTimeout(()=>{paintHomeModels();void refreshHomeModels();},wait);
-    }
-   }
-  }
- }
-
+ let homeRouteLastDemandAt=null;
+ const homeModels=mountHomeRouteReadiness({doc,win,now,active:()=>!destroyed&&current==='overview',ledger:()=>latestLedger,
+  readRoutes:readChatRoutes,requestRoutes:requestChatRoutes,parseRoutes:hostedRouteEvidence,value:readAI.value,note:readAISub,onDemand:at=>{homeRouteLastDemandAt=at;}});
  readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,mission);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
  const totals=make(doc,'div','rw-metrics'),calls=metric(doc,'Logged calls'),ok=metric(doc,'Logged successes'),coverage=metric(doc,'Reported providers');
@@ -2601,7 +2543,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(!views.has(id))return;
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
-  if(current==='overview'&&id!=='overview')clearHomeModels();
+  if(current==='overview'&&id!=='overview')homeModels.clear();
   if(current==='network'&&id!=='network'){clearLiveRoutes();clearAdmission();clearDirectAllowance();if(usageRefreshCtl){usageRefreshCtl.abort();usageRefreshCtl=null;usageEpoch++;refreshProviderButton.disabled=false;}usageRefreshStatus.hidden=true;}
   if(current==='ai'&&id!=='ai'){leaveFocusedChat();aiPromptNotice.hidden=true;aiPromptNotice.textContent='';}
   if(current==='projects'&&id!=='projects'&&sourceCtl)resetSource();
@@ -2616,7 +2558,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat,stageSavedIdea)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='overview'){paintHomeModels();void refreshHomeModels();}
+  if(id==='overview'){homeModels.paint();void homeModels.refresh();}
   if(id==='network'){paintAdmission(admissionView);void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
@@ -2664,7 +2606,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   readContact.value.textContent=ledger?.contact==='fresh'?'Connected':ledger?.contact==='stale'?'Stale':ledger?.transport==='direct_gemini'?'Cloud':'Unknown';
   readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
-  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;if(current==='overview'){if(ledger?.enabled!==true)clearHomeModels();paintHomeModels(!!homeRouteCtl);if(ledger?.enabled===true)void refreshHomeModels();}assignmentControls();paintControls();renderCapabilities();
+  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;if(current==='overview'){if(ledger?.enabled!==true)homeModels.clear();homeModels.paint();if(ledger?.enabled===true)void homeModels.refresh();}assignmentControls();paintControls();renderCapabilities();
  }
  function renderEngineering(){
   let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}
@@ -2681,7 +2623,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
   coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
   const measured=measuredHostedLimits(m,now());hostedOpenRouterRead=measured.some(q=>q.provider==='openrouter'&&q.label==='Requests / day');paintDirectAllowance();
-  homeMeasured=measured.length;paintHomeModels(!!homeRouteCtl);
+  homeModels.measured(measured.length);
   const signature=JSON.stringify(measured);
   if(measuredSignature!==signature){measuredSignature=signature;allowanceRows.replaceChildren(...measured.map(q=>{
    const tile=make(doc,'article','rw-measured'),title=make(doc,'h3','',q.name+' · '+q.label);
@@ -2726,7 +2668,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  win.addEventListener('popstate',followWorkspaceLocation);win.addEventListener('hashchange',followWorkspaceLocation);
  const openModelDirectory=()=>{if(destroyed||current!=='ai')return;navigate('network');directory.open=true;atlas.openModels();void refresh();};
  win.addEventListener('rovor:open-model-directory',openModelDirectory);
- const visible=()=>{if(doc.hidden&&current==='overview'){clearHomeModels();return;}if(!doc.hidden){void refresh();if(current==='overview')void refreshHomeModels();if(current==='network'&&!routeCtl&&latestLedger?.enabled!==false&&doc.hasFocus?.()!==false)void loadLiveRoutes(false);}};
+ const visible=()=>{if(doc.hidden&&current==='overview'){homeModels.clear();return;}if(!doc.hidden){void refresh();if(current==='overview')void homeModels.refresh();if(current==='network'&&!routeCtl&&latestLedger?.enabled!==false&&doc.hasFocus?.()!==false)void loadLiveRoutes(false);}};
  win.addEventListener('focus',visible);
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
@@ -2739,6 +2681,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);}
  }
  return {navigate,chatAction,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
-   destroyed=true;clearHomeModels();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
+   destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

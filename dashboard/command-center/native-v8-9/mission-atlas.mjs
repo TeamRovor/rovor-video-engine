@@ -485,3 +485,65 @@ export function providerCards(usage,admission,at){
   measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
 }
 export const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face'});
+
+
+export function hostedRouteEvidence(doc,now=Date.now()){
+ const route=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
+ if(doc?.source!=='registered_private_railway_chat'||doc.transport!=='hosted_omniroute'||doc.mac_required!==false||
+  typeof doc.online!=='boolean'||!Array.isArray(doc.models)||doc.models.length>100||
+  doc.models.some(m=>typeof m!=='string'||!route.test(m))||new Set(doc.models).size!==doc.models.length)return null;
+ if(doc.stopped===true)return !doc.online&&!doc.models.length?{state:'stopped',models:[]}:null;
+ if(doc.online!==true||!doc.models.length||!Number.isSafeInteger(doc.last_seen_at)||
+  doc.last_seen_at>now+5000||now-doc.last_seen_at>45000)return {state:'unknown',models:[]};
+ return {state:'selectable',models:doc.models.slice(),observedAt:doc.last_seen_at};
+}
+
+// Home shares ordinary signed-in readiness with the provider directory but
+// never sends a prompt. Keep the controller separate from the large reviewed
+// workspace source snapshot; its user-visible state is always live or unknown.
+export function mountHomeRouteReadiness({doc,win,now,active,ledger,readRoutes,requestRoutes,parseRoutes,value,note,onDemand=()=>{}}){
+ let view=null,ctl=null,retryAt=0,timer=null,measured=0;
+ const canWake=()=>active()&&!doc.hidden&&ledger()?.enabled===true;
+ note.setAttribute('role','status');
+ function paint(checking=!!ctl){
+  const live=view?.state==='selectable'&&Number.isSafeInteger(view.observedAt)&&now()-view.observedAt<=45000;
+  const stopped=ledger()?.enabled===false||view?.state==='stopped';
+  const label=stopped?'Paused':live?String(view.models.length):'—';
+  if(value.textContent!==label)value.textContent=label;
+  const detail=(stopped?'STOP active':live?'Across '+new Set(view.models.map(m=>m.split('/')[0])).size+' providers · live catalog':checking?'Checking verified free models':'No current free-model check')+' · Account limits verified: '+measured;
+  if(note.textContent!==detail)note.textContent=detail;
+ }
+ function clear(){ctl?.abort();ctl=null;win.clearTimeout(timer);timer=null;view=null;retryAt=0;}
+ async function refresh(){
+  if(!canWake()||typeof readRoutes!=='function'||typeof requestRoutes!=='function'||ctl||now()<retryAt)return;
+  if(view?.state==='selectable'&&now()-view.observedAt<30000)return;
+  const controller=new AbortController();ctl=controller;retryAt=now()+45000;
+  const current=()=>canWake()&&!controller.signal.aborted&&ctl===controller;
+  const deadline=win.setTimeout(()=>controller.abort(),48000);paint(true);
+  try{
+   let checked=null;try{checked=parseRoutes(await readRoutes(controller.signal),now());}catch{}
+   if(!current())return;
+   if(checked?.state==='selectable'||checked?.state==='stopped'){view=checked;paint(false);return;}
+   onDemand(now());checked=parseRoutes(await requestRoutes(controller.signal),now());
+   if(!current())return;
+   for(let i=0;i<16&&checked?.state!=='selectable'&&checked?.state!=='stopped';i++){
+    if(!current())return;
+    await new Promise(resolve=>win.setTimeout(resolve,2200));
+    if(!current())return;
+    checked=parseRoutes(await readRoutes(controller.signal),now());
+   }
+   if(current()){view=checked;paint(false);}
+  }catch{if(current())paint(false);}
+  finally{
+   win.clearTimeout(deadline);
+   if(ctl===controller){
+    ctl=null;paint();win.clearTimeout(timer);
+    if(canWake()&&view?.state!=='stopped'){
+     const delay=view?.state==='selectable'?Math.max(1000,Math.min(view.observedAt+45001-now(),45000)):60000;
+     timer=win.setTimeout(()=>{paint();void refresh();},delay);
+    }
+   }
+  }
+ }
+ return {refresh,clear,paint,measured(n){measured=Number.isSafeInteger(n)&&n>=0?n:0;paint();}};
+}
