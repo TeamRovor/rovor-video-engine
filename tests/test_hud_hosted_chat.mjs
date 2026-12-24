@@ -68,7 +68,7 @@ test('existing reader login enables explicit native chat, not general API or own
  const rows=await verifiedHostedChatRoutes(f.env,[proof],NOW);
  assert.equal((await publishHostedChat(f.DB,rows,NOW)).body.count,1);
  assert.deepEqual((await (await req('models','GET',{Cookie:cookie})).json()).models,[BOOTSTRAP_ROUTE]);
- for(const unsafe of [{...prompt,confirm_send:undefined},{...prompt,context:true},{...prompt,repo_file:'coordination/TASK-INTAKE.md'},{...prompt,messages:[{role:'user',content:'gsk_'+'a'.repeat(32)}]}]){
+ for(const unsafe of [{...prompt,confirm_send:undefined},{...prompt,context:true},{...prompt,repo_file:'coordination/TASK-INTAKE.md'},{...prompt,messages:[{role:'user',content:'gsk_'+'a'.repeat(32)}]},{...prompt,messages:[{role:'user',content:'AQ.'+'b'.repeat(67)}]}]){
   assert.equal((await req('submit','POST',{Cookie:cookie,Origin:origin},unsafe)).status,400);
  }
  assert.equal((await req('submit','POST',{Cookie:login,Origin:origin},prompt)).status,403);
