@@ -1330,9 +1330,17 @@ function nativeReleaseCheck(runs,head,event,branch=null){
     !Array.isArray(runs.workflow_runs)||runs.workflow_runs.length!==runs.total_count)return null;
  const rows=runs.workflow_runs;
  if(rows.some(r=>r.head_sha!==head||r.event!==event||(branch!==null&&r.head_branch!==branch)||
-    r.status!=='completed'||r.conclusion!=='success'||!Number.isSafeInteger(r.id)||!Number.isSafeInteger(r.workflow_id)))return null;
- if(event==='pull_request'&&NATIVE_REQUIRED_PR_CHECKS.some(id=>!rows.some(r=>r.workflow_id===id)))return null;
- const protectedRun=rows.find(r=>r.workflow_id===PRIVATE_HUD_CHECK_ID);
+    !Number.isSafeInteger(r.id)||r.id<1||!Number.isSafeInteger(r.workflow_id)||r.workflow_id<1))return null;
+ // A reopened exact-head PR may have newer checks against the updated base.
+ // A historical failed run is not current if the same workflow has a newer
+ // run. Every latest applicable check must succeed; an in-flight or failed
+ // newer run blocks approval even if an older run was green.
+ const latest=new Map();
+ for(const r of rows){const prev=latest.get(r.workflow_id);if(!prev||r.id>prev.id)latest.set(r.workflow_id,r);}
+ const current=[...latest.values()];
+ if(current.some(r=>r.status!=='completed'||r.conclusion!=='success'))return null;
+ if(event==='pull_request'&&NATIVE_REQUIRED_PR_CHECKS.some(id=>!latest.has(id)))return null;
+ const protectedRun=latest.get(PRIVATE_HUD_CHECK_ID);
  return protectedRun||null;
 }
 async function markNativeReady(token,pr,send){
