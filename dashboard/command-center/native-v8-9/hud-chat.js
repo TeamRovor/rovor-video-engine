@@ -1812,7 +1812,7 @@
       const previousModel=select.value;
       const keepReady=background&&ready&&readySource===requestedSource&&!!previousModel;
       if(!keepReady){
-        ready=false;send.disabled=true;modelBrowse.disabled=true;closeModelSheet();
+        ready=false;send.disabled=busy||!localIntent(input.value);modelBrowse.disabled=true;closeModelSheet();
         stateLabel.textContent='Checking '+requestedSource+' model availability…';
       }
       try{
