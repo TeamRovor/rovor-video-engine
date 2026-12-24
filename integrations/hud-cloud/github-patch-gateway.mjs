@@ -943,6 +943,56 @@ export function replaceExact(text,before,after,path=null){
  if(!safeText(next,fileLimit(path))||next===text)throw Error('patch_file_invalid');
  return next;
 }
+async function exactGithubText(api,sha,path){
+ const b=await api('/git/blobs/'+sha);
+ if(b.sha!==sha||b.encoding!=='base64'||typeof b.content!=='string'||!Number.isSafeInteger(b.size)||b.size<1||b.size>fileLimit(path))throw Error('patch_file_invalid');
+ const bytes=Uint8Array.from(atob(b.content.replace(/\s/g,'')),v=>v.charCodeAt(0));
+ if(bytes.length!==b.size)throw Error('patch_file_invalid');
+ return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+}
+async function exactGithubSourceBlob(api,commit,path,sha){
+ const c=await api('/git/commits/'+commit);
+ if(c.sha!==commit||!SHA.test(c.tree?.sha||''))return false;
+ const t=await api('/git/trees/'+c.tree.sha+'?recursive=1');
+ return t.sha===c.tree.sha&&t.truncated===false&&Array.isArray(t.tree)&&t.tree.filter(x=>x.path===path).length===1&&
+  t.tree.some(x=>x.path===path&&x.type==='blob'&&x.mode==='100644'&&x.sha===sha);
+}
+// A reviewed native proposal may wait while another exact standing rule is
+// independently deployed in the same stylesheet. Accept only the full
+// original blob plus ONE different, already-deployed, verified exact rule;
+// any arbitrary byte, missing receipt, supersession or unrelated change
+// fails closed. No model output, source approval or review is rewritten.
+export async function exactNativeReviewedContinuation(env,api,job,p,{currentMain,currentBlob,currentContent=null},now){
+ const c=p?.change,db=env.DB;
+ if(c?.path!==NATIVE||job.human_review!=='not_recorded'||!SHA.test(currentMain||'')||!SHA.test(currentBlob||'')||currentBlob===c.blob_sha)return null;
+ const row=await db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(job.id).first();
+ let packet;try{packet=JSON.parse(row?.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return null;}
+ if(!matchesNativeStanding(packet,c)||packet.base_commit!==job.source_commit)return null;
+ const candidates=(await db.prepare(`SELECT j.id,j.source_commit,j.output,j.output_sha256,j.human_review,j.prompt,
+  a.commit_sha AS applied_commit,a.blob_sha AS applied_blob,a.observed_at AS applied_at,r.deployed_at,r.deployment_run_id
+  FROM hud_github_patch_applied_sources a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id AND j.output_sha256=a.output_sha256
+  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=? AND s.base_commit=j.source_commit AND s.blob_sha=?
+  JOIN hud_github_native_releases r ON r.job_id=j.id AND r.state='merged' AND r.merge_sha=a.commit_sha
+  WHERE a.job_id<>? AND a.blob_sha=? AND j.state='needs_review' AND j.human_review='not_recorded' AND instr(j.prompt,'"autonomous_native":true')>0
+  AND r.deployed_at>=a.observed_at AND r.deployed_at<=? AND r.deployment_run_id>0 LIMIT 2`).bind(NATIVE,c.blob_sha,job.id,currentBlob,now).all()).results||[];
+ if(candidates.length!==1)return null;
+ const prior=candidates[0];
+ if(!SHA.test(prior.applied_commit||'')||!DIGEST.test(prior.output_sha256||'')||typeof prior.output!=='string'||await digest(prior.output)!==prior.output_sha256||
+  !Number.isSafeInteger(prior.applied_at)||!Number.isSafeInteger(prior.deployed_at)||!Number.isSafeInteger(prior.deployment_run_id)||
+  !(await acceptedCuratedCss(env,prior)))return null;
+ let earlier,earlierPacket;try{earlier=parsePatch(prior.output,prior.source_commit,env);earlierPacket=JSON.parse(prior.prompt.slice(prior.prompt.indexOf('\n')+1));}catch{return null;}
+ const a=earlier.change;
+ if(!matchesNativeStanding(earlierPacket,a)||earlierPacket.base_commit!==prior.source_commit||nativeStandingCandidate(a.before)?.area===nativeStandingCandidate(c.before)?.area)return null;
+ await verifyApprovedSourceScope(db,prior.id,earlier);
+ if(!await nativeBaseAncestor(api,job.source_commit,currentMain)||!await nativeBaseAncestor(api,prior.applied_commit,currentMain)||
+    !await exactGithubSourceBlob(api,job.source_commit,NATIVE,c.blob_sha)||
+    !await exactGithubSourceBlob(api,prior.applied_commit,NATIVE,currentBlob))return null;
+ const proof=nativeReleaseCheck(await api('/actions/runs?event=push&head_sha='+prior.applied_commit+'&per_page=25'),prior.applied_commit,'push','main');
+ if(proof?.id!==prior.deployment_run_id)return null;
+ const old=await exactGithubText(api,c.blob_sha,NATIVE),actual=currentContent??await exactGithubText(api,currentBlob,NATIVE);
+ if(replaceExact(old,a.before,a.after,NATIVE)!==actual||replaceExact(actual,c.before,c.after,NATIVE)===actual)return null;
+ return actual;
+}
 async function event(db,job,step,reference,now){
  const r=await db.prepare('INSERT INTO hud_github_patch_events(job_id,step,reference,recorded_at) VALUES(?,?,?,?)')
   .bind(job,step,reference,now).run();
@@ -1022,8 +1072,9 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   const currentMain=main.object?.sha;
   if(!SHA.test(currentMain||''))throw Error('github_base_invalid');
   // Always validate that the originally approved blob really existed in
-  // the pinned source commit. A newer main is acceptable only when it is a
-  // descendant of that commit AND contains the exact same Git blob.
+  // the pinned source commit. A newer main must be its descendant and
+  // contain the same blob, except the exact previously deployed native rule
+  // continuation verified independently below.
   const base=await api('/git/commits/'+claim.base_commit);
   if(base.sha!==claim.base_commit||!SHA.test(base.tree?.sha))throw Error('github_base_invalid');
   const tree=await api('/git/trees/'+base.tree.sha+'?recursive=1');
@@ -1031,7 +1082,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   const entry=tree.tree.find(x=>x.path===p.change.path);
   if(!entry||entry.type!=='blob'||entry.mode!=='100644'||entry.sha!==p.change.blob_sha)
    throw Error('patch_blob_mismatch');
-  let targetCommit=currentMain,targetTree=base.tree.sha;
+  let targetCommit=currentMain,targetTree=base.tree.sha,targetBlob=entry.sha;
   if(currentMain!==claim.base_commit){
    const compare=await api('/compare/'+claim.base_commit+'...'+currentMain+'?per_page=1');
    if(compare.status!=='ahead'||compare.base_commit?.sha!==claim.base_commit||
@@ -1043,16 +1094,15 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
    if(snapshot.sha!==newer.tree.sha||snapshot.truncated!==false||
       !Array.isArray(snapshot.tree))throw Error('github_tree_invalid');
    const target=snapshot.tree.find(x=>x.path===p.change.path);
-   if(!target||target.type!=='blob'||target.mode!=='100644'||target.sha!==entry.sha)
+   if(!target||target.type!=='blob'||target.mode!=='100644'||!SHA.test(target.sha||''))
     throw Error('patch_blob_mismatch');
-   targetTree=newer.tree.sha;
+   targetTree=newer.tree.sha;targetBlob=target.sha;
+   if(targetBlob!==entry.sha&&p.change.path!==NATIVE)throw Error('patch_blob_mismatch');
   }
-  const blob=await api('/git/blobs/'+entry.sha);
-  if(blob.sha!==entry.sha||blob.encoding!=='base64'||typeof blob.content!=='string'||
-     !Number.isSafeInteger(blob.size)||blob.size<1||blob.size>fileLimit(p.change.path))throw Error('patch_file_invalid');
-  const bytes=Uint8Array.from(atob(blob.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
-  if(bytes.length!==blob.size)throw Error('patch_file_invalid');
-  const content=replaceExact(new TextDecoder('utf-8',{fatal:true}).decode(bytes),p.change.before,p.change.after,p.change.path);
+  const current=targetBlob===entry.sha?await exactGithubText(api,entry.sha,p.change.path):
+   await exactNativeReviewedContinuation(env,api,job,p,{currentMain:targetCommit,currentBlob:targetBlob},now);
+  if(current===null)throw Error('patch_blob_mismatch');
+  const content=replaceExact(current,p.change.before,p.change.after,p.change.path);
   // Check current main again before the first external write, then never
   // follow a moving ref or overwrite an existing branch.
   await check();const latest=await api('/git/ref/heads/main');
@@ -1074,7 +1124,9 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   await check();
   const pr=await api('/pulls','POST',{title:'ROVOR: '+p.title,head:claim.branch,base:'main',draft:true,
    body:(job.human_review==='passed'?'Owner':'Walter')+'-reviewed ROVOR patch.\nApproved source commit: '+claim.base_commit+'\nPatch parent: '+targetCommit+
-    '.\n\n'+p.summary+'\n\nDraft only. Independent CI and human release approval required.'});
+    '.\n\n'+p.summary+'\n\n'+(automatic&&p.change.path===NATIVE?
+      'Draft only. Exact standing native review and protected CI are required before autonomous publication.':
+      'Draft only. Independent CI and human release approval required.')});
   if(!Number.isSafeInteger(pr.number)||pr.number<1||pr.draft!==true||pr.head?.sha!==commitSha||
      pr.head?.ref!==claim.branch||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO)
    throw Error('github_pull_invalid');
@@ -1602,6 +1654,42 @@ export async function reconcileNativeStandingAttempts(env,now){
    AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources p WHERE p.job_id=j.id)`).bind(reason,now,row.id,row.output_sha256,series.approved_at,now,reason,reason,reason,reason,row.reviewer_hash??null).run();
  }
 }
+// While the independent writer's rolling budget is full, perform at most
+// one read-only source-continuation observation per exact queued result.
+// The eventual writer/publisher independently repeats its proof; this
+// observation never authorizes a change or schedules inference.
+export async function observeQueuedNativeContinuation(env,now,send=fetch){
+ const db=env.DB;
+ if(!ready(env)||!pathPolicy(env).includes(NATIVE)||!await gate(db))return null;
+ const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ if(!validDirectRequestSeries(series,now))return null;
+ const row=await db.prepare(`SELECT p.job_id,p.output_sha256,s.start_line,s.end_line
+  FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256
+  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
+  WHERE p.path=? AND p.state='queued' AND p.expires_at>? AND j.created_at>=? AND instr(j.prompt,'"autonomous_native":true')>0 AND j.human_review='not_recorded'
+  AND NOT EXISTS(SELECT 1 FROM hud_native_source_continuation_checks c WHERE c.job_id=j.id)
+  ORDER BY p.authorized_at LIMIT 1`).bind(NATIVE,now,series.approved_at).first();
+ if(!row)return null;
+ let state='unconfirmed',commit=null,blob=null;
+ try{
+  const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now),p=parsePatch(job.output,job.source_commit,env);
+  await verifyApprovedSourceScope(db,job.id,p);
+  const source=await readScopedSource(env,NATIVE,row.start_line,row.end_line,now,send,{includeContent:true});
+  if(source.snippet===p.change.before){
+   commit=source.base_commit;blob=source.blob_sha;
+   const api=client(await mintGithubReadToken(env,now,send),send);
+   if(blob===p.change.blob_sha&&await nativeBaseAncestor(api,job.source_commit,commit))state='same_blob';
+   else if(await exactNativeReviewedContinuation(env,api,job,p,{currentMain:commit,currentBlob:blob,currentContent:source.content},now)!==null)state='retained';
+  }
+ }catch{}
+ const saved=await db.prepare(`INSERT OR IGNORE INTO hud_native_source_continuation_checks(job_id,output_sha256,observed_at,state,current_commit,current_blob)
+  SELECT j.id,j.output_sha256,?,?,?,? FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
+  WHERE j.id=? AND j.output_sha256=? AND p.state='queued' AND p.expires_at>? AND j.state='needs_review'
+   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=? AND z.expires_at>?)`)
+  .bind(now,state,commit,blob,row.job_id,row.output_sha256,now,series.approved_at,now).run();
+ return saved.meta?.changes===1?state:null;
+}
 export async function maintainNativeDraft(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!ready(env)||!pathPolicy(env).includes(NATIVE)||!await gate(db))return;
@@ -1621,12 +1709,13 @@ export async function maintainNativeDraft(env,now=Date.now(),send=fetch){
   const draft=await queueGithubPatch(env,{job_id:j.id,output_sha256:j.output_sha256},now);
   if(draft.status===202)return draft;
  }
+ const budget=await nativeWriterBudget(db,now);
+ if(budget?.queued>0&&budget.next_at!==null)await observeQueuedNativeContinuation(env,now,send);
  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') OR (state='queued' AND id NOT LIKE 'gc-rec-%') LIMIT 1").first())return;
  if(await db.prepare("SELECT job_id FROM hud_github_patch_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return;
  // Avoid pinning a second stylesheet proposal to the blob a current draft
  // is about to change, or spending finite inference when publication cannot
  // start. Previously saved/reviewed work and other source lanes are intact.
- const budget=await nativeWriterBudget(db,now);
  if(!budget||budget.pending_opened>0||budget.queued>0||budget.next_at!==null)return;
  const scope=await readScopedSource(env,NATIVE,1,1,now,send,{anchor:HUD_EDIT_AREAS.app_status.anchor,includeContent:true});
  const lines=scope.content.split('\n');
@@ -1790,7 +1879,9 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   // replacement of the current public main file. The PR file list must be
   // exactly one modified file, never an executable or alternate path.
   const source=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true});
-  if(source.blob_sha!==c.blob_sha||(row.direct_request_id?source.snippet!==packet.source_excerpt||source.snippet.split(c.before).length!==2:source.snippet!==c.before)||!await nativeBaseAncestor(read,pr.base.sha,source.base_commit))return {state:'source_changed'};
+  if((row.direct_request_id?source.snippet!==packet.source_excerpt||source.snippet.split(c.before).length!==2:source.snippet!==c.before)||!await nativeBaseAncestor(read,pr.base.sha,source.base_commit))return {state:'source_changed'};
+  if(source.blob_sha!==c.blob_sha&&(!matchesNativeStanding(packet,c)||
+    await exactNativeReviewedContinuation(env,read,job,p,{currentMain:source.base_commit,currentBlob:source.blob_sha,currentContent:source.content},now)===null))return {state:'source_changed'};
   const baseStillCompatible=p=>p.base.sha===pr.base.sha||p.base.sha===source.base_commit;
   const files=await read('/pulls/'+row.pr_number+'/files?per_page=2');
   if(!Array.isArray(files)||files.length!==1||files[0].filename!==row.path||files[0].status!=='modified'||files[0].previous_filename||!SHA.test(files[0].sha||''))return {state:'pr_file_scope_invalid'};

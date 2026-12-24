@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,maintainFunctionalIndependentApplied,functionalPatchProjection,nativeWriterBudget,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,maintainFunctionalIndependentApplied,functionalPatchProjection,nativeWriterBudget,observeQueuedNativeContinuation,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -1017,6 +1017,79 @@ for(const variant of ['verified_prewrite','write_event','other_failure','four_pr
  assert.equal(db.prepare("SELECT state FROM hud_github_patch_jobs WHERE job_id='gc-prior-native-2'").get().state,'failed','original failure never replayed');
 });
 
+for(const variant of ['valid','unrelated_byte','not_deployed','wrong_protected_run','tampered_prior_receipt'])test('previously reviewed native rule survives only an exact independently deployed different rule: '+variant,async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',first='.rw .rw-app-status{font-size:12px;color:#abc}',second='.rw .ma-row-allowance{grid-column:1/-1;color:#b8cbd4;font-size:11px}',source=first+'\n'+second+'\n';
+ const a=nativeStandingCandidate(first),b=nativeStandingCandidate(second),current=source.replace(first,a.after),expected=current.replace(second,b.after);
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const originalSend=upstream(s,[],{source,sourcePath:nativePath});
+ const prior=(await maintainNativeDraft(s.env,NOW,originalSend)).body.job_id,series=db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').get();
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ async function finish(id,before,after){
+  const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nOnly the exact font-size changed.',whash=digest(verdict);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(output,hash,NOW,id);
+  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=? WHERE id=?").run(verdict,whash,NOW,'wr-'+id);
+  usage.run(id,hash,NOW,id+'-mike');usage.run('wr-'+id,whash,NOW,id+'-walter');return hash;
+ }
+ const priorHash=await finish(prior,first,a.after);
+ // Two exact independent results were already approved against the old
+ // blob before the new anti-speculation guard. Preserve both receipts.
+ const queued=await queueGithubPatchTask(s.env,{path:nativePath,base_commit:base,blob_sha:blob,snippet_sha256:digest(second),start_line:2,end_line:2,brief:b.objective,confirm:'authorize_public_safe_patch_inference'},NOW,originalSend,{standingSeries:series});
+ assert.equal(queued.status,202,JSON.stringify(queued.body));const id=queued.body.job_id,hash=await finish(id,second,b.after);
+ assert.equal((await queueGithubPatch(s.env,{job_id:prior,output_sha256:priorHash},NOW)).status,202);
+ db.prepare("UPDATE hud_github_patch_jobs SET state='opened',started_at=?,finished_at=?,commit_sha=?,pr_number=98 WHERE job_id=?").run(NOW,NOW+1,commit,prior);
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(prior,priorHash,ahead,changedBlob,NOW+2);
+ db.prepare(`INSERT INTO hud_github_native_releases(job_id,head_sha,pr_number,started_at,state,finished_at,merge_sha,deployed_at,deployment_run_id)
+ VALUES(?,?,98,?,'merged',?,?,?,?)`).run(prior,commit,NOW+1,NOW+2,ahead,variant==='not_deployed'?null:NOW+3,variant==='not_deployed'?null:1234);
+ if(variant==='tampered_prior_receipt')db.prepare("UPDATE hud_cloud_workforce_jobs SET output=output||' ' WHERE id=?").run(prior);
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW+4)).status,202);
+ const calls=[],actual=variant==='unrelated_byte'?current+'/* unrelated */':current;
+ const originalUpstream=upstream(s,calls,{source,sourcePath:nativePath,expectedSource:expected,stale:true});
+ const json=(x,status=200)=>Response.json(x,{status});
+ const proof=()=>json({total_count:1,workflow_runs:[{id:variant==='wrong_protected_run'?1235:1234,workflow_id:398705089,head_sha:ahead,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
+ let merged=false,draftFlag=true;const finalSha='9'.repeat(40),finalTree='8'.repeat(40),resultBlob='7'.repeat(40);
+ const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/git/blobs/'+changedBlob)return json({sha:changedBlob,encoding:'base64',size:Buffer.byteLength(actual),content:Buffer.from(actual).toString('base64')});
+  if(route==='/actions/runs?event=push&head_sha='+ahead+'&per_page=25')return proof();
+  return originalUpstream(url,init);
+ };
+ const observed=await observeQueuedNativeContinuation(s.env,NOW+5,send);
+ assert.equal(observed,variant==='valid'?'retained':'unconfirmed');
+ const callsBefore=calls.length;
+ assert.equal(await observeQueuedNativeContinuation(s.env,NOW+6,send),null);assert.equal(calls.length,callsBefore);
+ assert(!calls.some(x=>x.method==='POST'&&x.url.endsWith('/git/trees')),'preflight is read-only');
+ const priorObservation=(await workforceStatus(s.env.DB,NOW+6,true)).body.items.find(x=>x.id===id);
+ assert.equal(priorObservation.source_continuation_state,observed);
+ assert.equal(priorObservation.source_continuation_blob,variant==='valid'?changedBlob:undefined);
+ const tickResult=await githubPatchTick(s.env,NOW+6,send);
+ assert.equal(tickResult.state,variant==='valid'?'opened':'failed',JSON.stringify(tickResult));
+ assert.equal(calls.some(x=>x.method==='POST'&&x.url.endsWith('/git/trees')),variant==='valid');
+ if(variant!=='valid'){assert.equal(db.prepare('SELECT error_code FROM hud_github_patch_jobs WHERE job_id=?').get(id).error_code,'patch_blob_mismatch');return;}
+ assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output_sha256,hash);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ const patch=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+ const releaseSend=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1];
+  if(url.endsWith('/access_tokens'))return originalUpstream(url,init);
+  if(url==='https://api.github.com/graphql'){draftFlag=false;return json({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});}
+  if(route==='/pulls/99')return json({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:patch.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:ahead,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
+  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return json({total_count:3,workflow_runs:[398705089,393717671,393727147].map((workflow_id,i)=>({id:2000+i,workflow_id,head_sha:commit,head_branch:patch.branch,event:'pull_request',status:'completed',conclusion:'success'}))});
+  if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return json({total_count:1,workflow_runs:[{id:3001,workflow_id:398705089,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
+  if(route==='/pulls/99/files?per_page=2')return json([{filename:nativePath,status:'modified',sha:resultBlob}]);
+  if(route==='/git/ref/heads/main')return json({object:{sha:merged?finalSha:ahead}});
+  if(route==='/git/commits/'+commit)return json({sha:commit,tree:{sha:newTree},parents:[{sha:ahead}]});
+  if(route==='/git/commits/'+finalSha)return json({sha:finalSha,tree:{sha:finalTree}});
+  if(route==='/git/trees/'+newTree+'?recursive=1'||route==='/git/trees/'+finalTree+'?recursive=1')return json({sha:route.includes(finalTree)?finalTree:newTree,truncated:false,tree:[{path:nativePath,mode:'100644',type:'blob',sha:resultBlob}]});
+  if(route==='/git/blobs/'+resultBlob)return json({sha:resultBlob,encoding:'base64',size:Buffer.byteLength(expected),content:Buffer.from(expected).toString('base64')});
+  if(route==='/pulls/99/merge'){assert(!draftFlag);assert.equal(JSON.parse(init.body).sha,commit);merged=true;return json({merged:true,sha:finalSha});}
+  return send(url,init);
+ };
+ assert.equal((await releaseNativeHudDraft(s.env,NOW+6,releaseSend)).state,'merged_pending_protected_deploy');
+ assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
+ assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(id).output_sha256,hash);
+});
 for(const rebased of [false,true])test('trusted native publisher promotes only exact reviewed CSS after protected CI and records actual merge and deploy (same-blob rebase '+rebased+')',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=nativeStandingCandidate(before).after,expected=source.replace(before,after);
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);

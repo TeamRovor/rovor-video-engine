@@ -39,7 +39,7 @@ const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','n
 // expose lease digests, connection IDs, credentials or extra private data.
 function projectAuthorizedAttempt(row,now){
  const {claim_route:route,claim_provider:provider,claim_authorized_at:authorizedAt,claim_expires_at:expiresAt,
-  walter_reason:walterReason,functional_rejection:rejection,functional_rejected_at:rejectedAt,functional_corrective_job_id:corrective,native_source_resolution:nativeResolution,native_source_resolved_at:nativeResolvedAt,patch_state:patchState,patch_authorized_at:patchAt,patch_pr_number:patchPr,patch_error:patchError,...safe}=row;
+  walter_reason:walterReason,functional_rejection:rejection,functional_rejected_at:rejectedAt,functional_corrective_job_id:corrective,native_source_resolution:nativeResolution,native_source_resolved_at:nativeResolvedAt,patch_state:patchState,patch_authorized_at:patchAt,patch_pr_number:patchPr,patch_error:patchError,continuation_state:continuationState,continuation_at:continuationAt,continuation_blob:continuationBlob,...safe}=row;
  if(typeof walterReason==='string'&&walterReason.length>0){
   safe.walter_response_format=walterReviewFormat(walterReason);
   // Keep the exact short reason; the complete private output remains on its
@@ -57,6 +57,11 @@ function projectAuthorizedAttempt(row,now){
   safe.source_write_state=patchState;safe.source_write_at=patchAt;
   if(patchState==='opened'&&Number.isSafeInteger(patchPr)&&patchPr>0)safe.source_write_pr=patchPr;
   if(['patch_stopped_or_expired','patch_proposal_invalid','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','github_operation_denied','github_write_receipt_unconfirmed','patch_source_scope_mismatch','patch_execution_unconfirmed'].includes(patchError))safe.source_write_error=patchError;
+ }
+ if(safe.source_write_state==='queued'&&['same_blob','retained','unconfirmed'].includes(continuationState)&&Number.isSafeInteger(continuationAt)&&
+  continuationAt>=safe.source_write_at&&continuationAt<=now&&(continuationState==='unconfirmed'||/^[a-f0-9]{40}$/.test(continuationBlob||''))){
+  safe.source_continuation_state=continuationState;safe.source_continuation_at=continuationAt;
+  if(['same_blob','retained'].includes(continuationState)&&/^[a-f0-9]{40}$/.test(continuationBlob||''))safe.source_continuation_blob=continuationBlob;
  }
  const unknown= safe.state==='uncertain'||safe.state==='running'||safe.error_code==='owner_closed_unknown_result';
  if(unknown&&safe.output_sha256==null&&ATTEMPT_PROVIDERS.has(provider)&&typeof route==='string'&&route.startsWith(provider+'/')&&
@@ -536,6 +541,7 @@ export async function status(db,now=Date.now(),hosted=false){
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
     ns.reason AS native_source_resolution,ns.observed_at AS native_source_resolved_at,
     pw.state AS patch_state,pw.authorized_at AS patch_authorized_at,pw.pr_number AS patch_pr_number,pw.error_code AS patch_error,
+    nc.state AS continuation_state,nc.observed_at AS continuation_at,nc.current_blob AS continuation_blob,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
     c.route AS claim_route,c.provider AS claim_provider,c.authorized_at AS claim_authorized_at,c.expires_at AS claim_expires_at,
     lim.limit_source AS rate_limit_source,lim.retry_not_before AS rate_retry_not_before,lim.hint_kind AS rate_hint_kind,
@@ -559,6 +565,7 @@ export async function status(db,now=Date.now(),hosted=false){
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
     LEFT JOIN hud_native_source_attempt_outcomes ns ON ns.job_id=j.id AND ns.output_sha256=j.output_sha256
     LEFT JOIN hud_github_patch_jobs pw ON pw.job_id=j.id AND pw.output_sha256=j.output_sha256
+    LEFT JOIN hud_native_source_continuation_checks nc ON nc.job_id=j.id AND nc.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_rate_limit_evidence lim ON lim.rowid=(SELECT e.rowid FROM hud_hosted_rate_limit_evidence e
@@ -619,6 +626,7 @@ export async function draft(db,id){
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
     ns.reason AS native_source_resolution,ns.observed_at AS native_source_resolved_at,
     pw.state AS patch_state,pw.authorized_at AS patch_authorized_at,pw.pr_number AS patch_pr_number,pw.error_code AS patch_error,
+    nc.state AS continuation_state,nc.observed_at AS continuation_at,nc.current_blob AS continuation_blob,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
     c.route AS claim_route,c.provider AS claim_provider,c.authorized_at AS claim_authorized_at,c.expires_at AS claim_expires_at
     FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
@@ -628,6 +636,7 @@ export async function draft(db,id){
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
     LEFT JOIN hud_native_source_attempt_outcomes ns ON ns.job_id=j.id AND ns.output_sha256=j.output_sha256
     LEFT JOIN hud_github_patch_jobs pw ON pw.job_id=j.id AND pw.output_sha256=j.output_sha256
+    LEFT JOIN hud_native_source_continuation_checks nc ON nc.job_id=j.id AND nc.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     WHERE j.id=?`).bind(id).first();
