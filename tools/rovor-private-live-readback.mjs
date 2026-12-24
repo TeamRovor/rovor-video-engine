@@ -50,6 +50,13 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
     usage.detail_mode!=='summary'||!Array.isArray(usage.model_details)||usage.model_details.length!==0||
     (!absent&&(atlas.source!==usage.source||Object.hasOwn(usage,'connection_inventory')&&!atlas.connectionInventory)))
    throw Error('private_hosted_usage_evidence_invalid');
+ const refresh=usage.refresh??null;
+ if(refresh!==null&&(refresh.source!=='registered_vps_usage_refresh_lease'||
+  !['stopped','not_attempted','last_refresh_confirmed','refresh_pending_or_unconfirmed','refresh_unconfirmed_backoff','unknown_lease'].includes(refresh.state)||
+  !(refresh.last_attempt_at===null||Number.isSafeInteger(refresh.last_attempt_at)&&refresh.last_attempt_at>0&&refresh.last_attempt_at<=now+60000)||
+  !(refresh.next_eligible_at===null||Number.isSafeInteger(refresh.next_eligible_at)&&refresh.last_attempt_at!==null&&
+    [600000,1200000].includes(refresh.next_eligible_at-refresh.last_attempt_at))))throw Error('private_hosted_refresh_evidence_invalid');
+
 
  if(release?.source!=='private_hud_release'||!SHA.test(release.release_sha||'')||!timeline||!model||!admission||
     Math.abs(now-admission.observedAt)>120000||work.items.some(x=>Object.hasOwn(x,'prompt')||Object.hasOwn(x,'output')))throw Error('private_evidence_invalid');
@@ -90,7 +97,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    reported_providers:atlas.source?atlas.reported:null,configured_providers:atlas.connectionInventory?.configured??null,
    enabled_providers:atlas.connectionInventory?.enabled??null,unknown_enabled_providers:atlas.connectionInventory?.enabledUnknown??null,
    saved_allowance_count:atlas.source?atlas.rows.reduce((sum,p)=>sum+p.limits.length,0):null,
-   current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null},
+   current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null,refresh:refresh?{state:refresh.state,last_attempt_at:refresh.last_attempt_at,next_eligible_at:refresh.next_eligible_at}:null},
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_public_release_prs:releases,native_readability_repairs:native,
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
   search_discovery:{in_progress:search.inProgress,actor:search.receipt?.actor??null,observed_at:search.receipt?.observedAt??null,files:search.receipt?.files.map(f=>({kind:f.kind,state:f.state,http_status:f.http_status,...(f.kind==="robots"&&f.state==="observed_robots"?{declares_site_sitemap:f.declares_site_sitemap,root_disallow_directive:f.root_disallow_directive}:{}),...(f.kind==="sitemap"&&f.state==="observed_sitemap"?{homepage_listed:f.homepage_listed,location_elements:f.location_elements}:{})}))??[]},

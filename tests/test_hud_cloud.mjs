@@ -517,9 +517,10 @@ test('registered VPS automatically maintains fresh allowance observations withou
  assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'refreshed');assert.equal(calls,1);
  now+=5*60000;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'not_due');
  now+=5*60000;assert.deepEqual((await Promise.all([scheduledHostedUsage(env.DB,now,get),scheduledHostedUsage(env.DB,now,get)])).map(x=>x.state).sort(),['not_due','refreshed']);assert.equal(calls,2);
- assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);const saved=now;
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);assert.deepEqual((await hostedUsageSnapshot(env.DB,now)).refresh,{source:'registered_vps_usage_refresh_lease',state:'last_refresh_confirmed',last_attempt_at:now,next_eligible_at:now+10*60000});const saved=now;
  now+=10*60000;fail=true;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'unconfirmed');assert.equal(calls,3);
  now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'not_due');assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,saved);
+ const evidence=(await hostedUsageSnapshot(env.DB,now)).refresh;assert.equal(evidence.state,'refresh_unconfirmed_backoff');assert.equal(evidence.last_attempt_at,saved+10*60000);assert.equal(evidence.next_eligible_at,saved+30*60000);
  now+=10*60000;fail=false;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'refreshed');assert.equal(calls,4);
  await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
  now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'not_due');assert.equal(calls,4);

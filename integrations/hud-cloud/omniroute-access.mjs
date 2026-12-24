@@ -319,8 +319,25 @@ export function assembleCatalog(parts,at,provider,reported){
 }
 // Same sanitized D1 aggregate used by the authenticated Cloud usage page.
  // No gateway wake, credentials, connection IDs, model requests, or mutation.
+// Derive current scheduled refresh evidence from the existing atomic lease.
+// A failed reservation cannot be confused with a completed gateway read.
+function vpsRefreshEvidence(row,now){
+ if(row?.origin!=='https://omni.rovordigital.com')return null;
+ const attempted=Number.isSafeInteger(row.attempted_at)&&row.attempted_at>0&&row.attempted_at<=now+60000?row.attempted_at:null;
+ const lease=attempted!==null&&Number.isSafeInteger(row.next_attempt_at)?row.next_attempt_at:null;
+ const confirmed=lease===attempted+USAGE_IDLE_INTERVAL&&attempted!==null;
+ const backoff=lease===attempted+USAGE_BACKOFF&&attempted!==null;
+ const state=row.enabled!==1?'stopped':attempted===null?'not_attempted':confirmed?'last_refresh_confirmed':
+   backoff?(now-attempted<=60000?'refresh_pending_or_unconfirmed':'refresh_unconfirmed_backoff'):'unknown_lease';
+ return {source:'registered_vps_usage_refresh_lease',state,last_attempt_at:attempted,
+   next_eligible_at:confirmed?attempted+USAGE_ACTIVE_INTERVAL:backoff?lease:null};
+}
 export async function hostedUsageSnapshot(db,now,includeModels=true){
- const record=await db.prepare('SELECT report FROM hud_omni_hosted WHERE id=1').first();
+ const record=await db.prepare(`SELECT h.report,c.origin,r.attempted_at,r.next_attempt_at,w.enabled
+  FROM (SELECT 1 AS id) anchor LEFT JOIN hud_omni_hosted h ON h.id=anchor.id
+  LEFT JOIN hud_omni_console c ON c.id=anchor.id LEFT JOIN hud_omni_usage_refresh r ON r.id=anchor.id
+  LEFT JOIN hud_cloud_workforce_control w ON w.id=anchor.id`).first();
+ const refresh=vpsRefreshEvidence(record,now);
  let hosted=null;
  try{if(record)hosted=hostedReport(JSON.parse(record.report),now);}catch{}
  const model_details=[];
@@ -345,7 +362,7 @@ export async function hostedUsageSnapshot(db,now,includeModels=true){
  }
  return {source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
   connection_checks_excluded:true,observed_at:hosted?.at??null,
-  providers:hosted?.rows??[],model_details,...(!includeModels?{detail_mode:'summary'}:{}),...(hosted?.inventory?{connection_inventory:hosted.inventory}:{})};
+  providers:hosted?.rows??[],model_details,...(!includeModels?{detail_mode:'summary'}:{}),...(hosted?.inventory?{connection_inventory:hosted.inventory}:{}),...(refresh?{refresh}:{})};
 }
 // Display only recent provider-reported balances with consistent arithmetic.
 // Cloudflare estimated neurons, missing data, and elapsed reset windows are
