@@ -239,7 +239,7 @@ export async function githubPatchStatus(env){
    allowed_paths:cfg.configured?pathPolicy(env):[],browser_allowed_paths:cfg.configured?pathPolicy(env).filter(p=>HUD_BROWSER_PATHS.has(p)):[],items:rows.results||[],
    mac_required:false,chatgpt_required:false,merges_allowed:false,
    trusted_native_release:cfg.configured&&pathPolicy(env).includes(NATIVE),
-   native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[]};
+   native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first()};
  }catch{return {source:'rovor_independent_github_patch',configured:false,readiness:'status_unavailable',
     write_scope_verified_at:null,items:[],storage_unavailable:true,merges_allowed:false};}
 }
@@ -327,6 +327,8 @@ const JOB_CODE='dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
 // Resolve a specific UI behavior to an already approved public source block.
 // Ambiguous generic requests fail closed rather than sending unrelated code.
 const DIRECT_HUD_TARGETS=[
+ {id:'provider_usage',pattern:/\b(?:provider(?:s| usage)? quotas?|provider usage|quota (?:levels?|meters?|display|readings?)|provider allowance|model usage levels?)\b/i,path:WORKSPACE_CODE,start:' function updateUsage(report){',end:"  readAISub.textContent=measured.length?'Current account readings':'No exact hosted reading';"},
+ {id:'chat_history',pattern:/\b(?:chat history (?:not saving|doesn.t save|won.t save|saving|persistence)|conversation history (?:not saving|saving|persistence))\b/i,path:CHAT_CODE,start:'  const save=()=>{try{',end:'  }catch{historyPersistenceFailed=true;}};'},
  {id:'chat_actions',pattern:/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing)\b/i,path:CHAT_CODE,start:'    function localIntent(text){',end:'    }'},
  {id:'chat_welcome',pattern:/\b(?:chat welcome|welcome heading|ask ai welcome)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_welcome.anchor},
  {id:'chat_suggestions',pattern:/\b(?:chat suggestions|suggested actions|prompt chips)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_suggestions.anchor},
@@ -343,15 +345,89 @@ const DIRECT_HUD_TARGETS=[
  {id:'job',pattern:/\b(?:job details?|task details?|workforce (?:job|task) (?:details?|inspector))\b/i,path:JOB_CODE,start:'export function workforceJobDetails(document,selected,now,validateTimeline){',end:'}'},
  {id:'runtime',pattern:/\b(?:runtime (?:meter|display)|worker resource (?:meter|display))\b/i,path:WORKSPACE_CODE,start:' function renderRuntime(model){',end:' }'}
 ];
+// Search only the currently approved public HUD source paths, locally within
+// the trusted Worker. No model receives the repository or a whole source file.
+// A lexical match pins one relevant bounded excerpt, then the normal exact
+// source/review protocol independently verifies that excerpt again.
+const DIRECT_WORDS=new Set('please fix edit change update modify redesign improve adjust repair make remove prevent build add implement show display create support enable let allow better working work broken need want should can could would just hud rovor github repository repo page screen panel section app website current real actual existing directly automatically useful more less it this that the an a my our your for from into with about and or to of is are be have has its on in at by how what when where why'.split(' '));
+const DIRECT_ALIASES=[
+ ['provider','model','network','route','connection'],['quota','usage','allowance','limit','remaining','meter'],
+ ['employee','workforce','worker','job','assignment','task'],['artwork','image','concept','gallery','creative'],
+ ['file','artifact','document','storage','library'],['chat','composer','conversation','message','assistant','chatbot'],
+ ['navigation','sidebar','nav','workspace','menu'],['search','find','filter'],['result','deliverable','receipt','progress','activity']
+];
+const words=s=>String(s||'').replace(/([a-z0-9])([A-Z])/g,'$1 $2').toLowerCase().match(/[a-z][a-z0-9]{2,}/g)?.map(t=>t.length>4&&t.endsWith('s')?t.slice(0,-1):t)||[];
+function directSearchTerms(text){
+ return [...new Set(words(text).filter(t=>!DIRECT_WORDS.has(t)))].slice(0,12);
+}
+const unsafeScope=/\b(?:authorization|bearer|password|api[_-]?key|access[_-]?token|refresh[_-]?token|secret|credential|billing|decrypt|encrypt|private[_-]?key)\b/i;
+const riskyHeading=/\b(?:auth[a-z]*|permission[a-z]*|credential[a-z]*|secret[a-z]*|token[a-z]*|billing|stop|encrypt[a-z]*|decrypt[a-z]*|session[a-z]*|owner activation)\b/i;
+function scopeTokens(text){return new Set(words(text));}
+function groupHit(tokens,term){
+ if(tokens.has(term))return 4;
+ const group=DIRECT_ALIASES.find(a=>a.includes(term));
+ return group&&group.some(t=>tokens.has(t))?1:0;
+}
+export function rankHudRepairSource(text,sources){
+ const wanted=directSearchTerms(text);
+ if(!wanted.length||!Array.isArray(sources))return null;
+ let best=null;
+ const wantsLabels=/\b(?:labels?|title|heading|appearance|design|style|wording)\b/i.test(text);
+ const wantsChat=/\b(?:chat|conversation|composer|chatbot|message)\b/i.test(text),wantsProvider=/\b(?:providers?|quotas?|models?|usage|allowances?)\b/i.test(text);
+ for(const entry of sources){
+  if(!HUD_BROWSER_PATHS.has(entry?.path)||typeof entry.content!=='string'||!safeText(entry.content,fileLimit(entry.path)))continue;
+  const lines=entry.content.split('\n'),isCode=HUD_CODE_PATHS.has(entry.path);
+  let heading='',headingAt=-1;
+  for(let at=0;at<lines.length;at++){
+   const line=lines[at];
+   if(isCode&&/^\s*(?:(?:export\s+)?(?:async\s+)?function\s+\w+|const\s+\w+\s*=.*=>\s*\{)/.test(line)){heading=line.length<=240?line:'';headingAt=at;}
+   if(at-headingAt>35)heading='';
+   if(!line.trim()||line.trim().startsWith('//')||isCode&&!wantsLabels&&/^(?:\s*import\b|\s*\{id:|\s*\[\s*['"])/.test(line)||isCode&&line.length>750||!safeText(line,1800)||unsafeScope.test(line)||riskyHeading.test(words(heading).join(' ')))continue;
+   const exact=scopeTokens(line),headline=scopeTokens(heading);
+   if(!wanted.some(t=>groupHit(exact,t)===4||groupHit(headline,t)===4))continue;
+   // Single native CSS rule, or a coherent code window around actual evidence.
+   let from=isCode?Math.max(0,at-4):at,to=isCode?Math.min(lines.length-1,at+5):at;
+   if(isCode&&headingAt>=from-3&&headingAt<=at)from=headingAt;
+   while(from<at&&unsafeScope.test(lines.slice(from,at).join('\n')))from++;
+   while(to>at&&unsafeScope.test(lines.slice(at+1,to+1).join('\n')))to--;
+   let snippet=lines.slice(from,to+1).join('\n');
+   while(!safeText(snippet,1750)&&to>at){to--;snippet=lines.slice(from,to+1).join('\n');}
+   while(!safeText(snippet,1750)&&from<at){from++;snippet=lines.slice(from,to+1).join('\n');}
+   if(!safeText(snippet,1750)||unsafeScope.test(snippet)||looksSensitive(snippet)||!validRange(from+1,to+1))continue;
+   const tokens=scopeTokens(snippet),exactCount=wanted.filter(t=>tokens.has(t)||headLineExact(headline,t)).length;
+   if(!exactCount||wanted.length>1&&exactCount<2&&wanted.every(t=>groupHit(tokens,t)<4||!DIRECT_ALIASES.some(g=>g.includes(t))))continue;
+   const score=wanted.reduce((n,t)=>n+groupHit(tokens,t)+groupHit(exact,t)+2*groupHit(headline,t),0)+exactCount*3+(isCode?2:0)+(wantsProvider&&!wantsChat&&entry.path===WORKSPACE_CODE?10:0)+(wantsChat&&entry.path===CHAT_CODE?6:0);
+   if(score<12)continue;
+   if(!best||score>best.score)best={path:entry.path,start_line:from+1,end_line:to+1,score,snippet,base_commit:entry.base_commit,blob_sha:entry.blob_sha};
+  }
+ }
+ return best;
+}
+function headLineExact(tokens,word){return tokens.has(word);}
+function targetAllowed(env,target){
+ return !!target&&(target.id==='search'?pathPolicy(env).some(p=>HUD_BROWSER_PATHS.has(p)):pathPolicy(env).includes(target.path));
+}
+async function searchDirectHudSource(env,text,now,send){
+ const paths=pathPolicy(env).filter(p=>HUD_BROWSER_PATHS.has(p)),sources=[];
+ for(const path of paths){
+  try{const s=await readScopedSource(env,path,1,1,now,send,{includeContent:true});sources.push(s);}catch{}
+ }
+ if(!sources.length||new Set(sources.map(s=>s.base_commit)).size!==1)throw Error('patch_source_unavailable');
+ const scope=rankHudRepairSource(text,sources);
+ if(!scope)throw Error('hud_repair_target_unclear');
+ return {...scope,snippet_sha256:await digest(scope.snippet)};
+}
 export function directHudRepairTarget(text){
  if(typeof text!=='string'||!safeText(text,500)||looksSensitive(text))return null;
  if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(text))return null;
- if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|please use|told me to use|asks me to use|keeps asking|cannot|can.t|won.t|should not have to|shouldn.t have to)\b/i.test(text))return null;
+ if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor|please use|told me to use|asks me to use|keeps asking|cannot|can.t|won.t|should not have to|shouldn.t have to)\b/i.test(text))return null;
  // Multiple related terms can describe the same underlying keyboard bug.
  const found=DIRECT_HUD_TARGETS.filter(x=>x.pattern.test(text));
  if(found.some(x=>x.id==='chat_actions'))return found.find(x=>x.id==='chat_actions');
  if(found.some(x=>x.id==='keyboard')&&found.every(x=>['keyboard','composer','scroll'].includes(x.id)))return found.find(x=>x.id==='keyboard');
- return found.length===1?found[0]:null;
+ if(found.length===1)return found[0];
+ if(found.length===0&&(/\b(?:hud|github|repo(?:sitory)?|workspace|dashboard|interface|screen|page|button|controls?|menu|layout|sidebar|preview|filters?|provider|quota|usage|model|chat|activity list|task list|job list|employee list|workforce progress)\b/i.test(text)||/\b(?:fix|repair|broken|not working|missing)\b/i.test(text)&&/\b(?:employee|workforce|gallery|artwork|file|document|storage|navigation|search|project)\b/i.test(text))&&directSearchTerms(text).length)return {id:'search'};
+ return null;
 }
 function validDirectRequestSeries(series,now){
  return series?.active===1&&SHA.test(series.source_commit||'')&&Number.isSafeInteger(series.approved_at)&&series.approved_at<=now&&Number.isSafeInteger(series.expires_at)&&series.expires_at>now;
@@ -371,9 +447,9 @@ export async function directHudRequestStatus(env,id,session){
 }
 async function processDirectHudRequest(env,row,series,now,send){
  const target=directHudRepairTarget(row.request_text);
- if(!target||target.id!==row.target||!pathPolicy(env).includes(target.path))return result(409,{error:'hud_repair_target_unclear'});
+ if(!target||target.id!==row.target||!targetAllowed(env,target))return result(409,{error:'hud_repair_target_unclear'});
  try{
-  const scope=await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
+  const scope=target.id==='search'?await searchDirectHudSource(env,row.request_text,now,send):await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
@@ -381,14 +457,14 @@ async function processDirectHudRequest(env,row,series,now,send){
   if(reply.status!==202)return reply;
   const {model,...receipt}=reply.body;
   return result(202,{...receipt,request_id:row.id,target:target.id,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free'});
- }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe'].includes(e.message)?e.message:'patch_source_unavailable'});}
+ }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear'].includes(e.message)?e.message:'patch_source_unavailable'});}
 }
 export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch){
  if(!DIGEST.test(session||'')||!exact(body,'confirm,text')||body.confirm!=='assign_public_hud_source_v1'||
     !safeText(body.text,500)||looksSensitive(body.text))return result(400,{error:'explicit_public_safe_source_approval_required'});
  const target=directHudRepairTarget(body.text);
  if(!target)return result(409,{error:'hud_repair_target_unclear'});
- if(!ready(env)||!pathPolicy(env).includes(target.path))return result(503,{error:'github_patch_not_enabled'});
+ if(!ready(env)||!targetAllowed(env,target))return result(503,{error:'github_patch_not_enabled'});
  try{
   const db=env.DB;
   if(!await bootstrapMode(db))return result(409,{error:'hosted_workforce_unavailable'});
@@ -668,6 +744,14 @@ async function event(db,job,step,reference,now){
   .bind(job,step,reference,now).run();
  if(r.meta?.changes!==1)throw Error('github_write_receipt_unconfirmed');
 }
+const NATIVE_RELEASE_STATES=new Set(['disabled_or_stopped','standing_inactive','release_reconciliation_required','no_eligible_draft',
+ 'exact_review_required','exact_native_scope_required','pr_not_exact_or_mergeable','exact_ci_not_green','source_changed','pr_file_scope_invalid','pr_blob_invalid','pr_blob_mismatch','pr_head_invalid','pr_tree_invalid','stopped_or_expired','release_already_claimed','merged_pending_protected_deploy','release_not_completed']);
+async function observeNativeRelease(db,now,result){
+ const state=NATIVE_RELEASE_STATES.has(result?.state)?result.state:'publisher_unconfirmed';
+ await db.prepare(`INSERT INTO hud_autonomous_lane_observations(lane,observed_at,state) VALUES('native_release',?,?)
+  ON CONFLICT(lane) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state
+  WHERE hud_autonomous_lane_observations.observed_at<=excluded.observed_at`).bind(now,state).run();
+}
 export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
@@ -677,7 +761,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}
   try{await maintainHudChatReview(env,now,send);await maintainHudChatDraft(env,now);}catch{console.warn('hud_chat_draft_maintenance_failed');}
-  try{if(pathPolicy(env).includes(NATIVE))await releaseNativeHudDraft(env,now,send);}catch{console.warn('native_release_maintenance_failed');}
+  try{if(pathPolicy(env).includes(NATIVE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
  }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until reconciled. Keep the existing one generic draft per day,

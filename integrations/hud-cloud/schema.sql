@@ -305,6 +305,13 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_task_sources (
  end_line INTEGER NOT NULL,authorized_at INTEGER NOT NULL
 );
 
+-- Last trusted periodic observation, not an inferred completion or model
+-- result. Enumerated state only; no private prompts, keys or error bodies.
+CREATE TABLE IF NOT EXISTS hud_autonomous_lane_observations (
+ lane TEXT PRIMARY KEY CHECK(lane IN ('native_release','artwork')),
+ observed_at INTEGER NOT NULL,state TEXT NOT NULL
+);
+
 -- Durable natural-language HUD requests. A busy source lane never loses the
 -- user's request. The source job is linked atomically with its exact excerpt.
 CREATE TABLE IF NOT EXISTS hud_direct_source_requests (

@@ -255,7 +255,7 @@ export async function verifyGithubPatchWorker(env,send=fetch,{attempts=16,pause=
     deployment_write_scope_readback_verified:enforceProof&&expectedEnabled,
     allowed_path_count:data.allowed_paths.length,allowlist_matches_deployment:true,
     permitted_action:nativeExpected?'owner_approved_drafts_and_exact_native_trusted_release':'owner_approved_draft_pr_only',merges_allowed:false,trusted_native_release:nativeExpected,
-    repository_written_by_verifier:false};
+    native_release_last_state:typeof data.native_release_observation?.state==='string'&&/^[a-z_]+$/.test(data.native_release_observation.state)?data.native_release_observation.state:null,native_release_last_at:Number.isSafeInteger(data.native_release_observation?.observed_at)?data.native_release_observation.observed_at:null,repository_written_by_verifier:false};
   // Cloudflare secret-bulk creates an independent version. Wait for exact
   // edge readback (never accept an old scope timestamp or loosen allowlists).
   // Fixed safe booleans make a real mismatch diagnosable without paths/keys.

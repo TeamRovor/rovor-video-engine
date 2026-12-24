@@ -1,6 +1,6 @@
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
-import {artworkTick,artworkIndex} from './artwork-lane.mjs';
+import {observeArtworkTick,artworkIndex} from './artwork-lane.mjs';
 import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
@@ -1799,7 +1799,7 @@ export default {
         if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now())]);
       },
       patch:()=>githubPatchTick(env,Date.now()),
-      artwork:()=>artworkTick(env,Date.now())
+      artwork:()=>observeArtworkTick(env,Date.now())
     });
   }
 };
