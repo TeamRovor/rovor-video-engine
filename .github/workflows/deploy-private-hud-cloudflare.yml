@@ -313,3 +313,27 @@ jobs:
         run: node verify-cloud-gemini.mjs
       - name: Independently inspect Groq catalogue from trusted GitHub runner (no inference)
         run: node verify-groq-key.mjs
+      - name: Issue one explicitly requested expiring private access link
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[hud-access-link:')
+        env:
+          REVIEWED_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Only the protected trusted-main deploy can issue a link. The commit
+          # contains a random token's digest only, never the redeemable token.
+          digest="$(python3 - <<'PY'
+          import os,re
+          matches=re.findall(r'^\[hud-access-link:([a-f0-9]{64})\]$',os.environ['REVIEWED_COMMIT_MESSAGE'],re.M)
+          if len(matches)!=1: raise SystemExit('exact access-link digest required')
+          print(matches[0])
+          PY
+          )"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          curl --fail --silent --show-error --max-time 20 https://rovor-hud-telemetry.rovordigital.workers.dev/access/continue >/dev/null
+          now="$(date +%s%3N)"
+          [[ "$now" =~ ^[0-9]{13}$ ]]
+          expires="$((now+900000))"
+          # Never reissue a consumed digest, including when this run is retried.
+          wrangler d1 execute DB --remote --config wrangler.github.jsonc --command="INSERT INTO hud_owner_access_links(digest,issued_at,expires_at) VALUES('$digest',$now,$expires)" >/dev/null
+          echo 'One use access link issued; expires in 15 minutes. No login token or link recorded.'
