@@ -1780,9 +1780,9 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(naturalRepair)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("This exact change is already deployed")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/pull/899")'),'duplicate request returns verified deployed GitHub link rather than an unconfirmed assignment');
   assert.equal(submits,beforeRepair);
-  const complaint='It just said please use the HUD edit selector. I should not have to do anything.';
+  const complaint='It just said please use the HUD edit selector. I should not have to do anything.',beforeComplaint=typedWorkSubmissions;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(complaint)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")'),'busy source lane saves request and automatically links the eventual job');
+  await waitFor(async()=>typedWorkSubmissions===beforeComplaint+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")&&!document.querySelector("#rvc textarea").disabled'),'busy source lane saves request and automatically links the eventual job');
   assert.equal(typedWorkPayload.text,complaint);assert.equal(submits,beforeRepair,'selector complaint never reaches model chat');
   const refusal="It just told me again it can't edit it again.",beforeRefusal=typedWorkSubmissions;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(refusal)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
