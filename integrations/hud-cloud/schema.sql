@@ -317,6 +317,18 @@ CREATE TABLE IF NOT EXISTS hud_functional_repair_rejections (
 
 -- Definitive standing visual source failures free the one scoped source
 -- lane without changing the original worker or independent reviewer receipt.
+-- A queued reviewed native source may retain its exact review across one
+-- previously deployed independent rule. This observation is not an approval
+-- or a write lease; publication rechecks the whole source independently.
+CREATE TABLE IF NOT EXISTS hud_native_source_continuation_checks (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ observed_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('same_blob','retained','unconfirmed')),
+ current_commit TEXT CHECK(current_commit IS NULL OR length(current_commit)=40),
+ current_blob TEXT CHECK(current_blob IS NULL OR length(current_blob)=40)
+);
+
 CREATE TABLE IF NOT EXISTS hud_native_source_attempt_outcomes (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
  output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),

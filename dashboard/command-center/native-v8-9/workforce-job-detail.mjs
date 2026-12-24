@@ -86,7 +86,8 @@ export function sourceWriteEvidence(d,now=Date.now()){
  const state=d.source_write_state,pr=state==='opened'&&Number.isSafeInteger(d.source_write_pr)&&d.source_write_pr>0?d.source_write_pr:null;
  if(state==='opened'&&!pr)return null;
  const labels={queued:'Reviewed · waiting for GitHub writer',running:'Writing reviewed change to GitHub',opened:'GitHub draft saved · release pending',failed:'GitHub write failed · not published',uncertain:'GitHub write unconfirmed · not published'};
- return {state,label:labels[state],pr};
+ const retained=state==='queued'&&d.source_continuation_state==='retained'&&validAt(d.source_continuation_at,now)&&d.source_continuation_at>=d.source_write_at&&/^[a-f0-9]{40}$/.test(d.source_continuation_blob||'');
+ return {state,label:retained?'Review retained · waiting for GitHub writer':labels[state],pr};
 }
 // The caller has independently checked the exact saved output SHA256. These
 // references must also match the selected D1 job and finished receipt.

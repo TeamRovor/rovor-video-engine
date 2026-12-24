@@ -485,6 +485,8 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
       source_write_state:['queued','running','opened','failed','uncertain'].includes(x.source_write_state)?x.source_write_state:null,
       source_write_error:['patch_stopped_or_expired','patch_proposal_invalid','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','github_operation_denied','github_write_receipt_unconfirmed','patch_source_scope_mismatch','patch_execution_unconfirmed'].includes(x.source_write_error)?x.source_write_error:null,
       source_write_pr:Number.isSafeInteger(x.source_write_pr)&&x.source_write_pr>0?x.source_write_pr:null,
+      source_continuation:['same_blob','retained','unconfirmed'].includes(x.source_continuation_state)?x.source_continuation_state:null,
+      source_continuation_blob:/^[a-f0-9]{40}$/.test(x.source_continuation_blob||'')?x.source_continuation_blob:null,
       applied_commit:/^[a-f0-9]{40}$/.test(x.applied_commit||'')?x.applied_commit:null}))),
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,

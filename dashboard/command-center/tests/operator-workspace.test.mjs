@@ -639,6 +639,9 @@ test('autonomous native terminal and actual GitHub write stages never ask for an
  const queued={...exact,source_write_state:'queued',source_write_at:now-300};
  row=workforceTimeline(timelineDoc([queued]),now).rows[0];assert.equal(row.category,'active');assert.match(row.label,/waiting for GitHub writer/);
  assert.equal(savedResultProof(queued,row,now).write.state,'queued');
+ const retained={...queued,source_continuation_state:'retained',source_continuation_at:now-200,source_continuation_blob:'a'.repeat(40)};
+ assert.equal(workforceTimeline(timelineDoc([retained]),now).rows[0].label,'Review retained · waiting for GitHub writer');
+ assert.equal(workforceTimeline(timelineDoc([{...retained,source_continuation_at:now-400}]),now).rows[0].label,'Reviewed · waiting for GitHub writer');
  const opened={...queued,source_write_state:'opened',source_write_pr:123};
  row=workforceTimeline(timelineDoc([opened]),now).rows[0];assert.equal(row.category,'result');assert.match(row.label,/release pending/);
  assert.equal(savedResultProof(opened,row,now).source.href,'https://github.com/TeamRovor/rovor-video-engine/pull/123');
