@@ -725,6 +725,13 @@ async function main(){
       assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored without blocking private status reply');
       await evaluate('delete document.hasFocus;return true');
+      await delay(250);
+      const beforeCatalogRefresh=readinessRequests;
+      await evaluate('const p=document.querySelector("#rvc-model");window.previousModelOptions=Array.from(p.options);window.previousModelSelection=p.value;window.dispatchEvent(new Event("focus"));return true');
+      await waitFor(()=>readinessRequests>beforeCatalogRefresh,'background catalog refresh checks current exact route proof');
+      await delay(250);
+      assert(await evaluate('const p=document.querySelector("#rvc-model");return p.value===window.previousModelSelection&&window.previousModelOptions.length===p.options.length&&window.previousModelOptions.every((option,i)=>option===p.options[i])'),'unchanged exact hosted catalog retains every model option and selection');
+
       groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("rolling day")'),'actual queue report appears as local conversational response');
