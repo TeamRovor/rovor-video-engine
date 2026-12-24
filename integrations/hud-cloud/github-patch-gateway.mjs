@@ -85,7 +85,12 @@ const FUNCTIONAL_HUD_REPAIRS=Object.freeze([
   before:"      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';}",
   after:"      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0);}",
   label:'Refresh provider availability after a real conversational control',
-  objective:'After a verified chat provider or workforce control the display is stale until polling. Preserve the given exact line and six leading spaces. Append setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0); before the closing try brace. This refreshes existing read-only state once busy clears. Never submit inference or bypass STOP.'}
+  objective:'After a verified chat provider or workforce control the display is stale until polling. Preserve the given exact line and six leading spaces. Append setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0); before the closing try brace. This refreshes existing read-only state once busy clears. Never submit inference or bypass STOP.'},
+ {path:'dashboard/command-center/native-v8-9/hud-chat.js',
+  before:'        recordWorkExchange(text,messages[d.state],d.job_id||null);',
+  after:"        recordWorkExchange(text,messages[d.state],d.job_id||null);if(d.state==='queued')setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);",
+  label:'Refresh the real workforce queue immediately after autonomous assignment',
+  objective:"A confirmed autonomous source assignment currently appears queued in chat but the real workforce HUD can remain stale until polling. Preserve the entire exact line and eight leading spaces; after recordWorkExchange append if(d.state==='queued')setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);. Only refresh the existing read-only workspace after an actual queued receipt; no duplicate assignment, inference or STOP bypass."}
 ]);
 function functionalStandingCandidate(path,snippet){
  return FUNCTIONAL_HUD_REPAIRS.find(x=>x.path===path&&x.before===snippet)||null;
@@ -357,6 +362,7 @@ export async function githubPatchStatus(env){
    mac_required:false,chatgpt_required:false,merges_allowed:false,
    trusted_native_release:cfg.configured&&pathPolicy(env).includes(NATIVE),
    native_writer_budget:await nativeWriterBudget(env.DB,Date.now()).catch(()=>null),
+   functional_writer_window:await functionalWriterWindow(env.DB,Date.now()).catch(()=>null),
    native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first(),
    functional_outcomes:(await env.DB.prepare(`SELECT j.title,j.state AS source_state,p.state AS draft_state,p.error_code,p.pr_number,p.started_at,
     r.reason AS source_rejection,CASE WHEN r.corrective_job_id IS NOT NULL THEN 1 ELSE 0 END AS correction_queued
@@ -1566,6 +1572,38 @@ export async function maintainFunctionalIndependentApplied(env,now,send=fetch){
    .bind(scope.base_commit,scope.blob_sha,now,row.id,row.output_sha256).run();
  }
 }
+// The sole active GitHub writer remains serialized. A positively reviewed
+// native CSS result parked behind its own rolling budget must not prevent a
+// distinct already-authorized functional repair on the chat source. Never
+// spend inference on a new functional job if its own writer budget is full.
+export async function functionalWriterWindow(db,now=Date.now()){
+ const used=await db.prepare(`SELECT COUNT(*) n FROM hud_github_patch_jobs p
+   JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
+   WHERE p.path=? AND p.started_at>? AND instr(j.prompt,'"autonomous_functional":true')>0`).bind(CHAT_CODE,now-DAY).first();
+ if(!Number.isSafeInteger(used?.n)||used.n<0)return {ready:false,state:'budget_unconfirmed'};
+ if(used.n>=2)return {ready:false,state:'functional_writer_budget_full'};
+ if(await db.prepare(`SELECT p.job_id FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
+  WHERE p.path=? AND p.state='opened' AND p.expires_at>? AND instr(j.prompt,'"autonomous_functional":true')>0
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources a WHERE a.job_id=p.job_id AND a.output_sha256=p.output_sha256)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources a WHERE a.job_id=p.job_id AND a.output_sha256=p.output_sha256)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id AND r.state='failed') LIMIT 1`).bind(CHAT_CODE,now).first())return {ready:false,state:'functional_release_pending'};
+ const blocked=(await db.prepare("SELECT job_id,state,path FROM hud_github_patch_jobs WHERE state IN ('queued','running','uncertain') LIMIT 2").all()).results||[];
+ if(!blocked.length)return {ready:true,state:'functional_writer_available'};
+ if(blocked.length!==1||blocked[0].state!=='queued'||blocked[0].path!==NATIVE)return {ready:false,state:'writer_busy_or_uncertain'};
+ const budget=await nativeWriterBudget(db,now);
+ if(!budget||budget.queued!==1||budget.next_at===null||budget.next_at<=now)return {ready:false,state:'native_writer_available'};
+ const parked=await db.prepare(`SELECT p.job_id FROM hud_github_patch_jobs p
+   JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.output_sha256=p.output_sha256 AND j.source_commit=p.base_commit
+   JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=p.path AND s.base_commit=p.base_commit
+   JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
+   JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+   JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0
+   WHERE p.job_id=? AND p.path=? AND p.state='queued' AND p.expires_at>? AND j.employee='Mike' AND w.employee='Walter'
+    AND j.state='needs_review' AND j.human_review='not_recorded' AND instr(j.prompt,'"autonomous_native":true')>0
+    AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review<>'failed'`)
+   .bind(blocked[0].job_id,NATIVE,now).first();
+ return parked?{ready:true,state:'independent_functional_slot'}:{ready:false,state:'native_review_unconfirmed'};
+}
 export async function maintainFunctionalDraft(env,now,send=fetch){
  const db=env.DB;
  if(!ready(env)||!await gate(db))return;
@@ -1580,7 +1618,7 @@ export async function maintainFunctionalDraft(env,now,send=fetch){
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources a WHERE a.job_id=j.id) ORDER BY j.created_at LIMIT 3`).all();
  for(const j of readyJobs.results||[]){const r=await queueGithubPatch(env,{job_id:j.id,output_sha256:j.output_sha256},now);if(r.status===202)return r;}
  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') OR (state='queued' AND id NOT LIKE 'gc-rec-%') LIMIT 1").first())return;
- if(await db.prepare("SELECT job_id FROM hud_github_patch_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return;
+ if(!(await functionalWriterWindow(db,now)).ready)return;
  for(const candidate of FUNCTIONAL_HUD_REPAIRS){
   if(!pathPolicy(env).includes(candidate.path))continue;
   const scope=await readScopedSource(env,candidate.path,1,1,now,send,{includeContent:true});
@@ -1616,7 +1654,11 @@ export async function requestAutonomousHudWork(env,body,now=Date.now(),send=fetc
     AND w.state IN ('queued','running','uncertain') ORDER BY j.created_at LIMIT 1`).first();
   if(reviewing&&ID.test(reviewing.id))return receipt(reviewing.state==='uncertain'?'outcome_unknown':'awaiting_review',reviewing.id);
   const draft=await db.prepare("SELECT job_id,state FROM hud_github_patch_jobs WHERE job_id LIKE 'gc-patch-src-%' AND state IN ('queued','running','uncertain') ORDER BY authorized_at LIMIT 1").first();
-  if(draft&&ID.test(draft.job_id))return receipt(draft.state==='uncertain'?'outcome_unknown':'already_working',draft.job_id);
+  if(draft&&ID.test(draft.job_id)){
+   if(draft.state==='uncertain')return receipt('outcome_unknown',draft.job_id);
+   if(draft.state==='running')return receipt('already_working',draft.job_id);
+   if(!(await functionalWriterWindow(db,now)).ready)return receipt('waiting',draft.job_id);
+  }
   const cooldown=await db.prepare(`INSERT INTO hud_autonomous_scan_requests(id,observed_at) SELECT 1,?
     WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=?`).bind(now,now-60000).run();
@@ -1627,7 +1669,7 @@ export async function requestAutonomousHudWork(env,body,now=Date.now(),send=fetc
    if(outcome?.status===202&&ID.test(outcome.body?.job_id||''))return receipt('queued',outcome.body.job_id);
    if(outcome?.status===409)return receipt('waiting');
   }
-  return receipt('no_new_exact_candidate');
+  return draft?receipt('waiting',draft.job_id):receipt('no_new_exact_candidate');
  }catch{return result(503,{error:'autonomy_scan_unavailable'});}
 }
 async function acceptedDirectCodeDraft(env,job,now){

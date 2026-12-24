@@ -1843,3 +1843,60 @@ test('explicit numbered HUD list saves all independently valid edits atomically,
  assert.equal(db.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
  assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_requests').get().n,2);
 });
+
+test('reviewed native publication parked by its own budget does not starve an actual independent functional repair',async()=>{
+ const {functionalWriterWindow,requestAutonomousHudWork}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const css='dashboard/command-center/native-v8-9/operator-workspace.css',chat='dashboard/command-center/native-v8-9/hud-chat.js';
+ const source='        recordWorkExchange(text,messages[d.state],d.job_id||null);\n';
+ const s=setup(),db=s.sqlite,calls=[],send=upstream(s,calls,{source,sourcePath:chat});enable(s);
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([css,chat]);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-100000,NOW+86400000);
+ for(let i=0;i<3;i++){
+  const id='gc-old-native-window-'+i,started=NOW-1000*(3-i);
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
+   VALUES(?,?,'Mike','code_review','Prior native writer','{"autonomous_native":true}',?,'v2',?,'failed')`).run(id,id,base,started);
+  db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,error_code)
+   VALUES(?,?,?,?,?,?,?,?,?,'failed','patch_base_stale')`).run(id,'a'.repeat(64),base,css,'old-window-'+i,started,started+86400000,started,started+1);
+ }
+ const id='gc-patch-src-'+'b'.repeat(40),hash=digest('existing reviewed CSS result'),whash=digest('independent accepted review'),wid='wr-'+id;
+ db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256)
+  VALUES(?,?,'Mike','code_review','Retained native repair','{"autonomous_native":true}',?,'v2',?,'needs_review',?,?)`).run(id,id,base,NOW-6000,'existing reviewed CSS result',hash);
+ db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,output,output_sha256,error_code)
+  VALUES(?,?,'Walter','code_review','Independent review','Fixture',?,?,?,'needs_review',?,?,'walter_accepted')`).run(wid,id,base,hash,NOW-5000,'independent accepted review',whash);
+ db.prepare('INSERT INTO hud_github_patch_task_sources VALUES(?,?,?,?,?,?,?,?,?)').run(id,css,base,blob,digest('fixture'), 'fixture',1,1,NOW-6000);
+ db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,state)
+  VALUES(?,?,?,?,?,?,?,'queued')`).run(id,hash,base,css,'parked-css',NOW-4000,NOW+86400000);
+ const run=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'groq','groq/test','test',5,7,?,?,0)");
+ run.run(id,hash,NOW-6000,'original-positive');run.run(wid,whash,NOW-5000,'review-positive');
+ assert.deepEqual(await functionalWriterWindow(s.env.DB,NOW),{ready:true,state:'independent_functional_slot'});
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='walter_escalated' WHERE id=?").run(wid);
+ assert.deepEqual(await functionalWriterWindow(s.env.DB,NOW),{ready:false,state:'native_review_unconfirmed'});
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='walter_accepted' WHERE id=?").run(wid);
+ db.prepare("UPDATE hud_github_patch_jobs SET state='uncertain' WHERE job_id=?").run(id);
+ assert.deepEqual(await functionalWriterWindow(s.env.DB,NOW),{ready:false,state:'writer_busy_or_uncertain'});
+ db.prepare("UPDATE hud_github_patch_jobs SET state='queued' WHERE job_id=?").run(id);
+ const outcome=await requestAutonomousHudWork(s.env,{confirm:'continue_public_hud_improvements_v1'},NOW,send);
+ assert.equal(outcome.body.state,'queued',JSON.stringify(outcome.body));assert.equal(outcome.body.inference_started,false);
+ const j=db.prepare('SELECT title,state,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(outcome.body.job_id);assert.equal(j.state,'queued');assert.match(j.title,/Refresh the real workforce queue/);
+ assert.equal(db.prepare('SELECT state FROM hud_github_patch_jobs WHERE job_id=?').get(id).state,'queued');
+ assert.equal((await nativeWriterBudget(s.env.DB,NOW)).writes,3);
+ assert.equal((await requestAutonomousHudWork(s.env,{confirm:'continue_public_hud_improvements_v1'},NOW+1,send)).body.job_id,outcome.body.job_id);
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+});
+test('separate functional writer cap prevents spending a model slot, with no GitHub scan or cap expansion',async()=>{
+ const {functionalWriterWindow}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const chat='dashboard/command-center/native-v8-9/hud-chat.js',s=setup(),db=s.sqlite,calls=[];enable(s);
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([chat]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-10000,NOW+3600000);
+ for(let i=0;i<2;i++){
+  const id='gc-functional-old-'+i,at=NOW-1000*(i+1);
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
+   VALUES(?,?,'Mike','code_review','Prior functional','{"autonomous_functional":true}',?,'v2',?,'failed')`).run(id,id,base,at);
+  db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,error_code)
+   VALUES(?,?,?,?,?,?,?,?,?,'failed','patch_base_stale')`).run(id,'a'.repeat(64),base,chat,'old-'+i,at,at+86400000,at,at+1);
+ }
+ assert.deepEqual(await functionalWriterWindow(s.env.DB,NOW),{ready:false,state:'functional_writer_budget_full'});
+ assert.equal(await maintainFunctionalDraft(s.env,NOW,upstream(s,calls,{source:'        recordWorkExchange(text,messages[d.state],d.job_id||null);\n',sourcePath:chat})),undefined);
+ assert.equal(calls.length,0);
+});
