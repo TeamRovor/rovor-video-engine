@@ -1,3 +1,4 @@
+import {mountHomeRouteReadiness} from '../native-v8-9/mission-atlas.mjs';
 import {mountLazyMedia} from '../native-v8-9/studio-media-loader.mjs';
 import {savedResultProof} from '../native-v8-9/workforce-job-detail.mjs';
 import {assignmentReadinessMessage,matchingAssignmentPreview,assignmentPreviewReadinessKey} from '../native-v8-9/assignment-readiness.mjs';
@@ -36,6 +37,18 @@ test('phone shortcuts preserve stable home and more with exactly three distinct 
  assert.deepEqual(workspaceDockPreference(['projects','files','creative']),['projects','files','creative']);
  for(const invalid of [['ai','ai','network'],['overview','work','network'],['ai','work','system'],['ai','work','bad'],['ai','work'],{}])assert.deepEqual(workspaceDockPreference(invalid),['ai','work','network']);
  const a=workspaceDockPreference(null);a[0]='bad';assert.equal(workspaceDockPreference(null)[0],'ai');
+});
+test('visible home checks actual regular free routes once, never wakes STOP, and clears hidden work',async()=>{
+ let enabled=false,visible=true,stamp=now,reads=0,demands=0,observedDemand=null,timer=0;
+ const doc={hidden:false},win={setTimeout(){return ++timer;},clearTimeout(){}},value={textContent:''},note={textContent:'',setAttribute(){}};
+ const verified={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model-one','openrouter/model-two'],last_seen_at:now};
+ const m=mountHomeRouteReadiness({doc,win,now:()=>stamp,active:()=>visible,ledger:()=>({enabled}),value,note,parseRoutes:hostedRouteEvidence,
+  readRoutes:async()=>{reads++;return {...verified,online:false,models:[]};},requestRoutes:async()=>{demands++;return verified;},onDemand:at=>{observedDemand=at;}});
+ m.measured(2);await m.refresh();assert.equal(value.textContent,'Paused');assert.equal(demands,0);assert.equal(reads,0);
+ enabled=true;await m.refresh();assert.equal(value.textContent,'2');assert.match(note.textContent,/Across 2 providers/);assert.match(note.textContent,/Account limits verified: 2/);
+ assert.equal(demands,1);assert.equal(observedDemand,now);await m.refresh();assert.equal(demands,1);
+ visible=false;m.clear();stamp+=60000;await m.refresh();assert.equal(demands,1);
+ enabled=false;m.paint();assert.equal(value.textContent,'Paused');
 });
 test('operator status uses actual D1 STOP, pending review and uncertain running count',()=>{
  assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,activeJobs:null,queuedJobs:null,sourceWaiting:null,nativeWriter:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
