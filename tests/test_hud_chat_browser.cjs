@@ -63,7 +63,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -1775,6 +1775,19 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(complaint)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")'),'busy source lane saves request and automatically links the eventual job');
   assert.equal(typedWorkPayload.text,complaint);assert.equal(submits,beforeRepair,'selector complaint never reaches model chat');
+  const refusal="It just told me again it can't edit it again.",beforeRefusal=typedWorkSubmissions;
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(refusal)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>typedWorkSubmissions===beforeRefusal+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("This exact change is already deployed")'),'an ordinary edit-refusal report goes directly to the real source action');
+  assert.equal(typedWorkPayload.text,'Fix chat editing access: '+refusal);
+  assert.equal(submits,beforeRepair);
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'refusal request receipt returned');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Fix it then";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>typedWorkSubmissions===beforeRefusal+2,'follow-up preserves the exact latest refusal objective');
+  assert.equal(typedWorkPayload.text,'Fix chat editing access: '+refusal);
+  assert.equal(submits,beforeRepair);
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'follow-up receipt returned');
+
+
   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
   conceptEnabled=true;const beforeImage=conceptSubmits,beforeImageChat=submits;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Generate a landscape poster for ROVOR with blue graphite glass.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');

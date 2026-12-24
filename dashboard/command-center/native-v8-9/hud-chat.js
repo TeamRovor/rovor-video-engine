@@ -259,8 +259,13 @@
 
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
-    if(/^(?:please\s+)?(?:fix|repair|change|do) (?:it|that|this)(?: (?:now|then|please))?[.!]?$/i.test(q)&&previous&&naturalSourceIntent(previous))return ['work-source','Send',previous];
+    if(/^(?:please\s+)?(?:fix|repair|change|do) (?:it|that|this)(?: (?:now|then|please))?[.!]?$/i.test(q)&&previous){const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];}
     if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(q))return null;
+    // A report that Ask ROVOR refused to edit is itself a HUD bug, even
+    // when the user refers to the assistant as "it". Pin the chat-action
+    // scope without requiring them to repeat the menu name or diagnose it.
+    const refusal=/\b(?:said|told me|tells me|keeps saying|responded|says|claims?)\b/i.test(q)&&/\b(?:it|the (?:ai|chatbot|assistant)|ai|chatbot|assistant|chat)\s+(?:(?:still|just|again)\s+)*(?:can['’]t|cannot|won['’]t|is unable to)\s+(?:edit|change|modify)\s+(?:it|anything|(?:the |my )?hud|(?:the |my )?github)(?:\b|$)/i.test(q);
+    if(refusal){const objective='Fix chat editing access: '+q;if(new TextEncoder().encode(objective).length<=500)return ['work-source','Send',objective];}
     if(/^(?:what|how|why|when|where|which|who|explain|describe)\b/i.test(q)&&! /\b(?:broken|doesn.t work|not working|can.t type|cannot type|can.t edit|cannot edit|won.t edit|edit selector|restricted actions|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck)\b/i.test(q))return null;
     const subject=/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing|chat welcome|welcome heading|ask ai welcome|chat suggestions|suggested actions|prompt chips|connection status|ask ai status|chat status|tool status badges?|app status badges?|network metric values?|ai network metrics?|hud|css|keyboard|typing|viewport|iphone zoom|input focus|software keyboard|scroll(?:ing)?|jump to latest|jump button|latest message|composer|send button|return key|enter key|message input|model (?:selector|picker|dropdown)|chat (?:messages?|text|controls?|layout)|conversation text|message bubbles?|workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?|overview (?:heading|title|layout)|dashboard heading|job details?|task details?|workforce (?:job|task) (?:details?|inspector)|runtime (?:meter|display)|worker resource (?:meter|display)|github|repo(?:sitory)?|workspace|providers?|models?|quotas?|usage|employees?|workforce|artwork|gallery|files?|documents?|projects?|storage|navigation|search|dashboard)\b/i.test(q);
     const action=/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor)\b/i.test(q);
@@ -2022,7 +2027,7 @@
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
-      const previousUser=[...history].reverse().find(m=>m.role==='user'&&naturalSourceIntent(m.content))?.content||'';
+      const previousUser=[...history].reverse().find(m=>m.role==='user')?.content||'';
       const repair=naturalSourceIntent(text,previousUser);
       if(repair)return repair;
       if(explicit)return explicit;

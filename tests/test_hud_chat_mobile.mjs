@@ -721,12 +721,17 @@ test('safe message formatting uses text nodes only and jump control occupies its
 
 test('natural source repair and local follow-up recognize complaints but not ordinary explanatory questions',()=>{
  const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
- const c={};vm.runInNewContext(src.slice(start,end)+'\nthis.repair=naturalSourceIntent;',c);
+ const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.repair=naturalSourceIntent;',c);
  assert.equal(c.repair('Fix the iPhone keyboard covering the composer')[0],'work-source');
  assert.equal(c.repair('The chat keyboard is broken')[0],'work-source');
  assert.equal(c.repair('fix it','The chat keyboard is broken')[2],'The chat keyboard is broken');
  assert.equal(c.repair('Fix it then','It just said please use the HUD edit selector')[0],'work-source');
  assert.equal(c.repair('It just said please use the HUD edit selector')[0],'work-source');
+ const refusal="It just told me again it can't edit it again.";
+ assert.equal(c.repair(refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair('Fix it then',refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair("It said it can't edit PDFs"),null);
+ assert.equal(c.repair("Don't fix the HUD. It said it can't edit it."),null);
  assert.equal(c.repair('fix it','Tell me a story'),null);
  assert.equal(c.repair('How does the keyboard work?'),null);
  assert.equal(c.repair('Do not fix the keyboard'),null);
