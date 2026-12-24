@@ -673,9 +673,9 @@ export function staticWebsiteNavigation(markup,url,complete){
 
 /** Read the fixed public home, without transmitting company secrets or running HTML.
  *  Metadata is observable HTML evidence only, not a rendered-browser QA verdict. */
-export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null){
- if(path!==null&&!safeWebsitePath(path))throw Error('invalid_website_path');
- const requested=path===null?WEBSITE_TOOL_URL:WEBSITE_TOOL_URL.replace(/\/$/,'')+path;
+export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null,home=WEBSITE_TOOL_URL){
+ if(path!==null&&(!safeWebsitePath(path)||!websiteTarget(new URL(home))))throw Error('invalid_website_path');
+ const requested=path===null?WEBSITE_TOOL_URL:new URL(home).origin+path;
  let url=new URL(requested);
  const base={source:'rovor_public_website_tool',tool:path===null?'website.inspect_home':'website.inspect_page',requested_url:requested,
   ...(path===null?{}:{path}),observed_at:now};
@@ -835,11 +835,13 @@ export async function checkObservedWebsiteLink(db,path,now,send,mode='head',acto
  if(!r||!['inspected','inspected_prefix'].includes(r.state)||!Number.isSafeInteger(r.observed_at)||r.observed_at>now+5000||now-r.observed_at>LINK_HOME_FRESH||
     r.navigation?.source!=='sampled_html_navigation'||!Array.isArray(r.navigation.paths)||!r.navigation.paths.includes(path))
   return {status:409,body:{error:'fresh_observed_website_path_required'}};
- const tool=mode==='html'?'website.inspect_page':'website.check_link';
+ let canonical;try{canonical=new URL(r.final_url);}catch{}
+ if(!canonical||!websiteTarget(canonical))return {status:409,body:{error:'fresh_observed_website_path_required'}};
+ const tool=mode==='html'?'website.inspect_page':'website.check_link',url=canonical.origin+path;
  const existing=await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NOT NULL
-  AND json_extract(report,'$.path')=? AND json_extract(report,'$.tool')=? AND started_at>? ORDER BY started_at DESC LIMIT 1`).bind(path,tool,now-60000).first();
+  AND json_extract(report,'$.path')=? AND json_extract(report,'$.tool')=? AND json_extract(report,'$.requested_url')=? AND started_at>? ORDER BY started_at DESC LIMIT 1`).bind(path,tool,url,now-60000).first();
  if(existing)return {status:200,body:{source:'rovor_website_link_receipts',in_progress:false,reused:true,receipt:websiteLinkReceipt(existing)}};
- const id=crypto.randomUUID(),wall=Date.now(),clock=()=>now+Math.max(0,Date.now()-wall),url=WEBSITE_TOOL_URL.replace(/\/$/,'')+path;
+ const id=crypto.randomUUID(),wall=Date.now(),clock=()=>now+Math.max(0,Date.now()-wall);
  const base={source:'rovor_public_website_tool',tool,path,requested_url:url,observed_at:now,state:'checking',http_status:null};
  const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor,report)
   SELECT ?,?,?,? WHERE
@@ -857,7 +859,7 @@ export async function checkObservedWebsiteLink(db,path,now,send,mode='head',acto
  if(claim.meta?.changes!==1)return {status:429,body:{error:'website_link_check_limit_or_busy'}};
  let report;
  if(actor==='worker'&&!await websiteWorkerAllowed(db,clock()))report={...base,observed_at:clock(),state:'stopped_before_fetch'};
- else if(mode==='html')report=await inspectPublicWebsite(send,clock(),path);
+ else if(mode==='html')report=await inspectPublicWebsite(send,clock(),path,canonical.href);
  else try{
   const result=await send(url,{method:'HEAD',redirect:'manual',credentials:'omit',headers:{Accept:'text/html,application/xhtml+xml'},signal:AbortSignal.timeout(8000)});
   await result.body?.cancel().catch(()=>{});
@@ -951,21 +953,47 @@ async function readDiscoveryFile(kind,path,send){
 export async function inspectSearchDiscovery(send=fetch,now=Date.now()){
  return {source:'rovor_public_search_discovery',observed_at:now,files:await Promise.all(DISCOVERY_FILES.map(([kind,path])=>readDiscoveryFile(kind,path,send)))};
 }
+const DISCOVERY_MAINTENANCE_INTERVAL=24*3600000;
+// Actor is stored in the immutable report. Legacy manual reports remain
+// owner-attributed, with no schema migration or rewriting of old bytes.
+const DISCOVERY_ACTOR_SQL="CASE WHEN json_valid(report) THEN CASE WHEN json_extract(report,'$.actor')='worker' THEN 'worker' ELSE 'owner' END ELSE 'owner' END";
 async function latestDiscoveryAudit(db,now){
  const latest=await db.prepare('SELECT id,started_at,finished_at,report FROM hud_search_discovery_audits ORDER BY started_at DESC LIMIT 1').first();
  const busy=!!latest&&latest.finished_at==null&&latest.started_at>now-WEBSITE_TOOL_INTERVAL;
  const saved=latest&&latest.finished_at==null?await db.prepare('SELECT id,started_at,finished_at,report FROM hud_search_discovery_audits WHERE finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1').first():latest;
- return {source:'rovor_search_discovery_receipts',in_progress:busy,receipt:saved?{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,result:JSON.parse(saved.report)}:null};
+ const report=saved?JSON.parse(saved.report):null;
+ return {source:'rovor_search_discovery_receipts',in_progress:busy,receipt:saved?{id:saved.id,started_at:saved.started_at,finished_at:saved.finished_at,actor:report?.actor==='worker'?'worker':'owner',result:report}:null};
 }
-async function runDiscoveryAudit(db,now,send){
+async function runDiscoveryAudit(db,now,send,actor='owner'){
  const id=crypto.randomUUID(),wall=Date.now(),clock=()=>now+Math.max(0,Date.now()-wall);
- const claim=await db.prepare('INSERT INTO hud_search_discovery_audits(id,started_at) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM hud_search_discovery_audits WHERE started_at>?)').bind(id,now,now-WEBSITE_TOOL_INTERVAL).run();
+ const interval=actor==='worker'?DISCOVERY_MAINTENANCE_INTERVAL:WEBSITE_TOOL_INTERVAL;
+ const claim=await db.prepare(`INSERT INTO hud_search_discovery_audits(id,started_at,report)
+  SELECT ?,?,? WHERE NOT EXISTS(SELECT 1 FROM hud_search_discovery_audits WHERE started_at>?)
+  AND (?='owner' OR ((SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?)))`)
+  .bind(id,now,actor==='worker'?JSON.stringify({actor:'worker'}):null,now-interval,actor,now,now).run();
  if(claim.meta?.changes!==1)return {...await latestDiscoveryAudit(db,now),reused:true};
- const report=await inspectSearchDiscovery(send,clock());
+ const guarded=actor==='worker'?async(url,opts)=>{
+  if(!await websiteWorkerAllowed(db,clock()))throw Error('website_worker_not_authorized');
+  return send(url,opts);
+ }:send;
+ const report=await inspectSearchDiscovery(guarded,clock());
+ if(actor==='worker')report.actor='worker';
  const save=await db.prepare('UPDATE hud_search_discovery_audits SET finished_at=?,report=? WHERE id=? AND finished_at IS NULL').bind(clock(),JSON.stringify(report),id).run();
  if(save.meta?.changes!==1)throw Error('discovery_audit_unconfirmed');
  const result=await latestDiscoveryAudit(db,now);if(result.receipt?.id!==id)throw Error('discovery_audit_readback_unconfirmed');
  return {...result,reused:false};
+}
+// The company website may be one page. Check its two fixed discovery
+// files daily even when the homepage exposes no additional link paths.
+// Reuse existing cron, standing public-site permission and STOP.
+export async function scheduledSearchDiscoveryAudit(env,now=Date.now(),send=fetch){
+ const db=env?.DB;
+ if(!db||!Number.isSafeInteger(now)||now<1||!await websiteWorkerAllowed(db,now))return {state:'not_authorized'};
+ const latest=await db.prepare('SELECT started_at FROM hud_search_discovery_audits ORDER BY started_at DESC LIMIT 1').first();
+ if(latest&&now-latest.started_at<DISCOVERY_MAINTENANCE_INTERVAL)return {state:'not_due'};
+ const result=await runDiscoveryAudit(db,now,send,'worker');
+ return {state:result.reused?'not_due':'recorded',receipt:result.receipt??null};
 }
 
 // Completed deterministic tool results are downloadable original JSON, not
@@ -997,7 +1025,7 @@ function toolReportCursor(q){
 async function toolReportIndex(db,cursor=null){
  let sql=`SELECT * FROM (
   SELECT 'website' AS kind,id,actor,started_at,finished_at,report FROM hud_website_tool_receipts WHERE finished_at IS NOT NULL
-  UNION ALL SELECT 'search-discovery' AS kind,id,'owner' AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE finished_at IS NOT NULL
+  UNION ALL SELECT 'search-discovery' AS kind,id,${DISCOVERY_ACTOR_SQL} AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE finished_at IS NOT NULL
  )`;
  if(cursor)sql+=' WHERE (finished_at,id,kind)<(?,?,?)';
  sql+=' ORDER BY finished_at DESC,id DESC,kind DESC LIMIT 21';
@@ -1010,7 +1038,7 @@ async function toolReportIndex(db,cursor=null){
 }
 async function toolReportRow(db,kind,id){
  const row=kind==='website'?await db.prepare("SELECT 'website' AS kind,id,actor,started_at,finished_at,report FROM hud_website_tool_receipts WHERE id=? AND finished_at IS NOT NULL").bind(id).first():
-  await db.prepare("SELECT 'search-discovery' AS kind,id,'owner' AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE id=? AND finished_at IS NOT NULL").bind(id).first();
+  await db.prepare(`SELECT 'search-discovery' AS kind,id,${DISCOVERY_ACTOR_SQL} AS actor,started_at,finished_at,report FROM hud_search_discovery_audits WHERE id=? AND finished_at IS NOT NULL`).bind(id).first();
  return row;
 }
 async function toolReportDownload(db,kind,id,digest){
@@ -1849,7 +1877,7 @@ export default {
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now()))]);
+        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]);
       },
       patch:()=>githubPatchTick(env,Date.now()),
       artwork:()=>observeArtworkTick(env,Date.now())

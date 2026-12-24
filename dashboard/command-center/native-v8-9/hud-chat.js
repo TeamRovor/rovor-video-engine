@@ -351,7 +351,7 @@
     const q=command.toLowerCase().replace(/[.!?]+$/,'');
     if(/^(?:inspect|check|audit|scan) (?:(?:my |our |the )?(?:rovor digital |rovor )?(?:public )?(?:website(?: homepage)?|homepage|site)|(?:https:\/\/(?:www\.)?)?rovordigital\.com\/?)$/.test(q))return {kind:'website'};
     if(/^(?:audit|inspect|check|refresh) (?:(?:my |our |the )?(?:rovor )?(?:search discovery|robots(?:\.txt)? and sitemap(?:\.xml)?|sitemap and robots(?:\.txt)?))$/.test(q))return {kind:'search-discovery'};
-    const path=/^(check|inspect|audit) (?:(?:the )?(?:public |website )?(?:page |link |http status (?:of )?|html (?:of )?))?(?:https:\/\/rovordigital\.com)?(\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?))\??$/i.exec(command);
+    const path=/^(check|inspect|audit) (?:(?:the )?(?:public |website )?(?:page |link |http status (?:of )?|html (?:of )?))?(?:https:\/\/(?:www\.)?rovordigital\.com)?(\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?))\??$/i.exec(command);
     if(path&&path[2].length<=120&&!path[2].split('/').some(x=>/^(?:api|admin|auth|oauth|account|login|logout|signin|signout|checkout|cart|reset|private|dashboard|billing|token|secret|password)$/i.test(x.replace(/\.html$/i,''))))return {kind:'website-link',path:path[2],mode:path[1].toLowerCase()==='check'?'head':'html'};
     return null;
   }

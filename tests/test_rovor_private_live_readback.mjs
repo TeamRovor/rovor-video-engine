@@ -15,7 +15,8 @@ function fixture({expose='',tamper=false}={}){
  const route={source:'private_hosted_route_admission',mac_required:false,stop_open:true,observed_at:now,catalog_observed_at:null,providers:providers.map(provider=>({provider,verified_policy_routes:provider==='groq'?1:0,held_routes:0,selectable_routes:null,cooldown_retry_at:null,owner_paused_at:null,output_count_30d:provider==='groq'?1:0,last_output_at:provider==='groq'?now-1000:null,state:provider==='groq'?'awaiting_live_check':'no_current_free_policy'}))};
  const art={source:'private_d1_brand_artwork',observed_at:now,artwork_count:1,shortlisted_count:0,review_attempt_count:2,review_format_failures:2,review_recovered_count:1,latest_review_recovered_at:now-1000,reserved_neuron_estimate_today:370,provider_usage_verified:false,last_tick:{observed_at:now-1000,state:'review_recovered'},items:[{id:privateId,state:'saved',href,image_sha256:digest,size:image.length,image_mime:'image/png',generator:'@cf/black-forest-labs/flux-2-klein-4b',review_model:'@cf/moondream/moondream3.1-9B-A2B',source_blob:'b'.repeat(40),reference_sha256:'a'.repeat(64),review_sha256:'c'.repeat(64),review_state:'rejected',score:42,reason:'Private reviewer criticism.',recommendation:'none',feedback_category:null}]};
  const web={source:'rovor_website_link_receipts',in_progress:false,receipt:{actor:'worker',id:'private-website-id',result:{source:'rovor_public_website_tool',tool:'website.check_link',path:'/private-evidence-fixture',requested_url:'https://rovordigital.com/private-evidence-fixture',observed_at:now-1000,state:'http_error',http_status:404}}};
- const payloads={'/api/hud/release':{source:'private_hud_release',release_sha:release},'/api/hud/workforce/status':work,'/api/hud/omniroute/route-admission':route,'/api/hud/workforce/github-patch':{source:'rovor_independent_github_patch',mac_required:false,merges_allowed:false,native_releases:[{pr_number:815,state:'merged',merge_sha:'f'.repeat(40),deployed_at:now-100, deployment_run_id:123,job_id:'private-release-id'}]},'/api/hud/tools/artwork':art,'/api/hud/tools/website-link':web};
+ const discovery={source:'rovor_search_discovery_receipts',in_progress:false,receipt:{id:'private-discovery-id',actor:'worker',started_at:now-2000,finished_at:now-1000,result:{source:'rovor_public_search_discovery',actor:'worker',observed_at:now-1500,files:[{kind:'robots',url:'https://www.rovordigital.com/robots.txt',state:'observed_robots',http_status:200,bytes:74,sha256:'a'.repeat(64),wildcard_agent:true,root_disallow_directive:false,declares_site_sitemap:true,sitemap_directives:1},{kind:'sitemap',url:'https://www.rovordigital.com/sitemap.xml',state:'observed_sitemap',http_status:200,bytes:172,sha256:'b'.repeat(64),document_type:'urlset',location_elements:1,homepage_listed:true} ]}}};
+ const payloads={'/api/hud/release':{source:'private_hud_release',release_sha:release},'/api/hud/workforce/status':work,'/api/hud/omniroute/route-admission':route,'/api/hud/workforce/github-patch':{source:'rovor_independent_github_patch',mac_required:false,merges_allowed:false,native_releases:[{pr_number:815,state:'merged',merge_sha:'f'.repeat(40),deployed_at:now-100, deployment_run_id:123,job_id:'private-release-id'}]},'/api/hud/tools/artwork':art,'/api/hud/tools/website-link':web,'/api/hud/tools/search-discovery':discovery};
  const send=async(url,init)=>{
   assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');assert.equal(init.body,undefined);
   const path=new URL(url).pathname;assert.equal(new URL(url).origin,'https://rovor-hud-telemetry.rovordigital.workers.dev');
@@ -24,17 +25,18 @@ function fixture({expose='',tamper=false}={}){
   if(path===href)return new Response(tamper?Buffer.from('corrupt'):image);
   assert(Object.hasOwn(payloads,path));return Response.json(payloads[path]);
  };
- return {send,calls,work,art,web};
+ return {send,calls,work,art,web,discovery};
 }
 test('only GETs, actual D1 receipts and exact original artwork verified, no private material or model calls in output',async()=>{
  const f=fixture(),result=await observePrivateHud({token,send:f.send,clock:()=>now});
- assert.equal(f.calls.length,14);
+ assert.equal(f.calls.length,16);
+ assert.equal(result.search_discovery.actor,'worker');assert.equal(result.search_discovery.files[0].declares_site_sitemap,true);assert.equal(result.search_discovery.files[1].homepage_listed,true);
  assert.deepEqual(result.website_link,{in_progress:false,actor:"worker",state:"http_error",http_status:404,observed_at:now-1000});
  assert.equal(result.workforce.outputs_30d,1);assert.equal(result.workforce.visible_receipts,1);
  assert.equal(result.artwork.recent_reviewed,1);assert.equal(result.artwork.recovered_count,1);assert.equal(result.artwork.original_sample_verified,true);
  assert.equal(result.native_readability_repairs[0].source_continuation,'retained');assert.equal(result.provider_admission.selectable_provider_count,null);
  assert.equal(result.inference_sent,false);assert.equal(result.repository_written,false);
- const json=JSON.stringify(result);for(const secret of [token,privateId,digest,'private-real-job','private-release-id','private-website-id','/private-evidence-fixture','Private reviewer criticism','private original image bytes',href])assert(!json.includes(secret));
+ const json=JSON.stringify(result);for(const secret of [token,privateId,digest,'private-real-job','private-release-id','private-website-id','private-discovery-id','/private-evidence-fixture','Private reviewer criticism','private original image bytes',href])assert(!json.includes(secret));
 });
 test('anonymous exposure, wrong original bytes and invalid private ledger fail closed',async()=>{
  for(const expose of ['/api/hud/workforce/status',href])await assert.rejects(()=>observePrivateHud({token,send:fixture({expose}).send,clock:()=>now}),/anonymous/);

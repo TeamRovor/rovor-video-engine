@@ -938,6 +938,44 @@ test('automatic worker HEAD maintenance checks only observed safe paths within S
  assert.equal(calls.length,3);assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').first()).n,0);
 });
 
+test('observed link checks use the verified canonical company home host without following page redirects',async()=>{
+ const {scheduledWebsiteInspection,scheduledWebsiteLinkMaintenance,checkObservedWebsiteLink}=await import('../integrations/hud-cloud/worker.mjs');
+ const env=environment(),calls=[];
+ const send=async(url,opts)=>{
+  calls.push([url,opts.method]);assert.equal(opts.redirect,'manual');
+  if(url==='https://rovordigital.com/')return new Response(null,{status:301,headers:{Location:'https://www.rovordigital.com/'}});
+  if(url==='https://www.rovordigital.com/')return new Response('<html><a href="/services">Services</a></html>',{headers:{'Content-Type':'text/html'}});
+  assert.equal(url,'https://www.rovordigital.com/services');return opts.method==='HEAD'?new Response(null,{status:200}):new Response('<html><title>Services</title></html>',{headers:{'Content-Type':'text/html'}});
+ };
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await env.DB.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').bind('a'.repeat(40),NOW-1000,NOW+86400000).run();
+ const home=await scheduledWebsiteInspection(env,NOW,send);assert.equal(home.receipt.result.final_url,'https://www.rovordigital.com/');
+ const link=await scheduledWebsiteLinkMaintenance(env,NOW+1000,send);assert.equal(link.receipt.result.requested_url,'https://www.rovordigital.com/services');assert.equal(link.receipt.result.state,'reachable');
+ const page=await checkObservedWebsiteLink(env.DB,'/services',NOW+2000,send,'html');assert.equal(page.body.receipt.result.requested_url,'https://www.rovordigital.com/services');assert.equal(page.body.receipt.result.state,'inspected');
+ assert.deepEqual(calls,[['https://rovordigital.com/','GET'],['https://www.rovordigital.com/','GET'],['https://www.rovordigital.com/services','HEAD'],['https://www.rovordigital.com/services','GET']]);
+});
+test('single-page company site receives bounded automatic discovery audit, original worker receipt and STOP',async()=>{
+ const {scheduledSearchDiscoveryAudit}=await import('../integrations/hud-cloud/worker.mjs');
+ const env=environment(),day=86400000,calls=[];
+ const send=async(url,opts)=>{calls.push(url);assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert.equal(opts.credentials,'omit');assert.equal(new Headers(opts.headers).has('Authorization'),false);
+  if(url.endsWith('/robots.txt'))return new Response('User-agent: *\nSitemap: https://www.rovordigital.com/sitemap.xml',{headers:{'Content-Type':'text/plain'}});
+  assert.equal(url,'https://www.rovordigital.com/sitemap.xml');return new Response('<?xml version="1.0"?><urlset><url><loc>https://www.rovordigital.com/</loc></url></urlset>',{headers:{'Content-Type':'application/xml'}});
+ };
+ assert.equal((await scheduledSearchDiscoveryAudit(env,NOW,send)).state,'not_authorized');
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ await env.DB.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').bind('a'.repeat(40),NOW-1000,NOW+3*day).run();
+ const results=await Promise.all([scheduledSearchDiscoveryAudit(env,NOW,send),scheduledSearchDiscoveryAudit(env,NOW,send)]);
+ const recorded=results.filter(x=>x.state==='recorded');assert.equal(recorded.length,1);assert.deepEqual(calls.sort(),['https://www.rovordigital.com/robots.txt','https://www.rovordigital.com/sitemap.xml']);
+ assert.equal(recorded[0].receipt.actor,'worker');assert.equal(recorded[0].receipt.result.actor,'worker');assert.equal(recorded[0].receipt.result.files[1].homepage_listed,true);
+ const saved=await(await handle(request('/api/hud/tools/search-discovery'),env,NOW+100)).json();assert.equal(saved.receipt.id,recorded[0].receipt.id);
+ const reports=await(await handle(request('/api/hud/tools/reports'),env,NOW+100)).json();assert.equal(reports.items.length,1);assert.equal(reports.items[0].actor,'worker');assert.equal(reports.unreadable,0);
+ const original=await handle(request(reports.items[0].href),env,NOW+100);assert.equal(original.status,200);assert.equal(JSON.parse(await original.text()).actor,'worker');
+ assert.equal((await scheduledSearchDiscoveryAudit(env,NOW+day-100,send)).state,'not_due');assert.equal(calls.length,2);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await scheduledSearchDiscoveryAudit(env,NOW+day,send)).state,'not_authorized');assert.equal(calls.length,2);
+ assert.equal((await env.DB.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').first()).n,0);
+});
+
 test('website maintenance readback follows the actual lease, STOP and plan expiry without running a tool',async()=>{
  const env=environment(),hour=3600000;
  const status=async(t)=> (await(await handle(request('/api/hud/tools/website'),env,t)).json()).maintenance;
