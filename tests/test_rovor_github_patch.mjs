@@ -874,28 +874,36 @@ test('autonomous native HUD work advances from a current exact issue through Wal
  const n=calls.length;assert.equal(await maintainNativeDraft(s.env,NOW+5,send),undefined);assert.equal(calls.length,n);
 });
 
-test('autonomous scanner finds actual tiny provider allowance and model/file metadata, not a fabricated candidate',async()=>{
+test('autonomous scanner detects only still-small actual provider and file labels and skips repaired rules',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source=readFileSync(new URL('../'+nativePath,import.meta.url),'utf8');
- const targets=['.rw .ma-row-allowance{','.rw .ma-model-meta,.rw .ma-model-note{','.rw-file-name small{'];
- const discovered=targets.map(anchor=>nativeStandingCandidate(source.split('\n').find(x=>x.startsWith(anchor))));
- assert.deepEqual(discovered.map(x=>x?.area),['provider_allowance','provider_model_metadata','file_metadata']);
- for(const x of discovered){assert.match(x.after,/font-size:13px/);assert.match(x.objective,/Change only the existing font-size/);}
+ const targets=[['.rw .ma-row-allowance{','provider_allowance'],['.rw .ma-model-meta,.rw .ma-model-note{','provider_model_metadata'],['.rw-file-name small{','file_metadata']];
+ const lines=source.split('\n'),discovered=[];
+ for(const [anchor,area] of targets){
+  const matches=lines.filter(x=>x.startsWith(anchor));assert.equal(matches.length,1,'exact tracked rule '+area);
+  const line=matches[0],sizes=[...line.matchAll(/(?:[;{])font-size:([1-9][0-9]?)px(?=[;}])/g)];assert.equal(sizes.length,1,'unique numeric rule '+area);
+  const size=Number(sizes[0][1]),candidate=nativeStandingCandidate(line);
+  // Prove the exact selector still detects the known defect even after the
+  // autonomous worker has repaired production CSS.
+  const synthetic=line.replace(/([;{])font-size:[1-9][0-9]?px(?=[;}])/,'$1font-size:11px');
+  const old=nativeStandingCandidate(synthetic);assert.equal(old?.area,area);assert.match(old.after,/font-size:13px/);assert.equal(nativeStandingCandidate(old.after),null);
+  if(size>=13){assert.equal(candidate,null,'already repaired '+area);continue;}
+  assert.equal(candidate?.area,area);assert.match(candidate.after,/font-size:13px/);assert.match(candidate.objective,/Change only the existing font-size/);discovered.push({line,candidate});
+ }
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
- // Preserve prior completed/attempted candidates; only new real defects enter.
  for(const anchor of ['.rw .rw-app-status{','body.rw-active #rvc[data-workspace=true] .rvc-msg{','body.rw-active #rvc[data-workspace=true] .rvc-connection-bar .rvc-state{']){
-  const line=source.split('\n').find(x=>x.startsWith(anchor)),old=nativeStandingCandidate(line);
+  const line=lines.find(x=>x.startsWith(anchor)),old=nativeStandingCandidate(line);
   if(!old)continue;
   const id='gc-patch-src-'+digest(JSON.stringify([nativePath,line,old.objective])).slice(0,40);
   db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,?,?,?,?,?,?,?,'failed')").run(id,id,'Mike','code_review','Prior observed issue','Prior bounded objective',base,'v2',NOW-500);
  }
  const next=await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}));
+ if(!discovered.length){assert.equal(next,undefined);return;}
  assert.equal(next.status,202,JSON.stringify(next.body));
  const pinned=db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(next.body.job_id).snippet;
- assert(pinned.startsWith(targets[0]));assert.match(pinned,/font-size:11px/);
- const row=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(next.body.job_id);
- assert.match(row.prompt,/Make provider allowance readings easier to read/);
- assert.match(row.prompt,/"autonomous_native":true/);
+ assert.equal(pinned,discovered[0].line);
+ const row=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(next.body.job_id),packet=JSON.parse(row.prompt.split('\n').at(-1));
+ assert.equal(packet.objective,discovered[0].candidate.objective);assert.equal(packet.autonomous_native,true);
 });
 for(const failedReview of [false,true])test('standing visual lane continues after '+(failedReview?'definitive invalid independent review':'a definitively invalid model proposal')+' without fabricated approval',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',before='.rw .rw-app-status{font-size:12px;color:#abc}',nextLine='.rw .ma-row-allowance{grid-column:1/-1;color:#b8cbd4;font-size:11px}',source=before+'\n'+nextLine+'\n';
@@ -977,7 +985,7 @@ for(const variant of ['verified_prewrite','write_event','other_failure','four_pr
  assert.equal(db.prepare("SELECT state FROM hud_github_patch_jobs WHERE job_id='gc-prior-native-2'").get().state,'failed','original failure never replayed');
 });
 
-test('trusted native publisher promotes only exact reviewed CSS after protected CI and records actual merge and deploy',async()=>{
+for(const rebased of [false,true])test('trusted native publisher promotes only exact reviewed CSS after protected CI and records actual merge and deploy (same-blob rebase '+rebased+')',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=nativeStandingCandidate(before).after,expected=source.replace(before,after);
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
@@ -995,29 +1003,30 @@ test('trusted native publisher promotes only exact reviewed CSS after protected 
  const opened=(await workforceStatus(s.env.DB,NOW,true)).body.items.find(x=>x.id===id);assert.equal(opened.source_write_state,'opened');assert.equal(opened.source_write_pr,99);assert.equal(opened.applied_commit,null);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
- let draftFlag=true,merged=false,green=false,tampered=false;const calls=[];
- const finalSha='9'.repeat(40),finalTree='8'.repeat(40),headBlob='7'.repeat(40),protectedId=398705089;
+ let draftFlag=true,merged=false,green=false,tampered=false,oldTampered=false;const calls=[];
+ const finalSha='9'.repeat(40),finalTree='8'.repeat(40),headBlob='7'.repeat(40),protectedId=398705089,head=rebased?'6'.repeat(40):commit,headTree=rebased?'5'.repeat(40):newTree;
  const doc=(value,state=200)=>Response.json(value,{status:state});
  const send=async(url,init)=>{
   calls.push({url,method:init.method});
   if(url.endsWith('/access_tokens'))return upstream(s,[],{source,sourcePath:nativePath})(url,init);
   if(url==='https://api.github.com/graphql'){
    assert(green&&!tampered&&!merged);assert(draftFlag);draftFlag=false;
-   return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});
+   return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:head,baseRefName:'main'}}}});
   }
   const route=url.split('/rovor-video-engine')[1];
-  if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
-  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
+  if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:head,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
+  if(route==='/actions/runs?event=pull_request&head_sha='+head+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:head,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
   if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
   if(route==='/pulls/99/files?per_page=2')return doc([{filename:nativePath,status:'modified',sha:headBlob}]);
   if(route==='/git/ref/heads/main')return doc({object:{sha:merged?finalSha:base}});
   if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
   if(route==='/git/commits/'+commit)return doc({sha:commit,tree:{sha:newTree},parents:[{sha:base}]});
+  if(rebased&&route==='/git/commits/'+head)return doc({sha:head,tree:{sha:headTree},parents:[{sha:base}]});
   if(route==='/git/commits/'+finalSha)return doc({sha:finalSha,tree:{sha:finalTree}});
   if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path:nativePath,mode:'100644',type:'blob',sha:blob}]});
-  if(route==='/git/trees/'+newTree+'?recursive=1'||route==='/git/trees/'+finalTree+'?recursive=1')return doc({sha:route.includes(finalTree)?finalTree:newTree,truncated:false,tree:[{path:nativePath,mode:'100644',type:'blob',sha:headBlob}]});
+  if(route==='/git/trees/'+newTree+'?recursive=1'||route==='/git/trees/'+headTree+'?recursive=1'||route==='/git/trees/'+finalTree+'?recursive=1')return doc({sha:route.includes(finalTree)?finalTree:route.includes(headTree)?headTree:newTree,truncated:false,tree:[{path:nativePath,mode:'100644',type:'blob',sha:oldTampered&&route.includes(newTree)?changedBlob:headBlob}]});
   if(route==='/git/blobs/'+blob||route==='/git/blobs/'+headBlob){const data=route.endsWith(blob)?source:tampered?expected+'/* unexpected */':expected;return doc({sha:route.endsWith(blob)?blob:headBlob,encoding:'base64',size:Buffer.byteLength(data),content:Buffer.from(data).toString('base64')});}
-  if(route==='/pulls/99/merge'){assert.equal(init.method,'PUT');assert.deepEqual(JSON.parse(init.body),{sha:commit,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#99)'});assert(!draftFlag);merged=true;return doc({merged:true,sha:finalSha});}
+  if(route==='/pulls/99/merge'){assert.equal(init.method,'PUT');assert.deepEqual(JSON.parse(init.body),{sha:head,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#99)'});assert(!draftFlag);merged=true;return doc({merged:true,sha:finalSha});}
   throw Error('unexpected release route '+route);
  };
  assert.equal((await releaseNativeHudDraft(s.env,NOW+1,send)).state,'exact_ci_not_green');
@@ -1026,10 +1035,11 @@ test('trusted native publisher promotes only exact reviewed CSS after protected 
  assert.equal((await releaseNativeHudDraft(s.env,NOW+2,send)).state,'pr_blob_mismatch');
  assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
  tampered=false;
+ if(rebased){oldTampered=true;assert.equal((await releaseNativeHudDraft(s.env,NOW+2,send)).state,'pr_blob_mismatch');assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));oldTampered=false;}
  const result=await releaseNativeHudDraft(s.env,NOW+3,send);
  assert.equal(result.state,'merged_pending_protected_deploy');assert.equal(result.merge_sha,finalSha);
  const saved=db.prepare('SELECT * FROM hud_github_native_releases WHERE job_id=?').get(id);
- assert.equal(saved.state,'merged');assert.equal(saved.deployed_at,null);
+ assert.equal(saved.state,'merged');assert.equal(saved.head_sha,head);assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_jobs WHERE job_id=?').get(id).commit_sha,commit);assert.equal(saved.deployed_at,null);
  assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
  assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
  assert.equal(db.prepare('SELECT deployment_run_id FROM hud_github_native_releases WHERE job_id=?').get(id).deployment_run_id,1002);

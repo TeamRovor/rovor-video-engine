@@ -1746,13 +1746,13 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   const read=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
   const originalHead=row.commit_sha,rebased=pr.head?.sha!==originalHead;
-  // Only an exact deterministic functional patch may use a maintainer-rebase
+  // Only exact deterministic standing functional or native CSS patches may use a maintainer-rebase
   // of the same draft. Preserve the original immutable writer receipt; the
   // release claim below records the actual new head. Before any mutation
   // require identical old/new source blob, current approved source, full
   // file, sole-file PR, Git ancestry and all exact new-head checks.
   if(rebased){
-   if(!matchesFunctionalStanding(packet,c)||!SHA.test(pr.head?.sha||''))return {state:'pr_not_exact_or_mergeable'};
+   if(!(matchesFunctionalStanding(packet,c)||matchesNativeStanding(packet,c))||!SHA.test(pr.head?.sha||''))return {state:'pr_not_exact_or_mergeable'};
    row={...row,commit_sha:pr.head.sha};
   }
   if(!exactNativePr(pr,row))return {state:'pr_not_exact_or_mergeable'};
