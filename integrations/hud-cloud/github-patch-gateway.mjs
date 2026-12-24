@@ -683,7 +683,62 @@ async function processDirectHudRequest(env,row,series,now,send){
   return result(202,{...receipt,request_id:row.id,target:target.id,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free'});
  }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear'].includes(e.message)?e.message:'patch_source_unavailable'});}
 }
+// Only an explicit, independently actionable numbered list becomes a
+// batch. Never split prose, guess a missing target, or widen a source scope.
+export function directHudBatchParts(text){
+ if(typeof text!=='string'||!/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return null;
+ if(!safeText(text,1600)||looksSensitive(text))return [];
+ const lines=text.trim().split(/\r?\n/).slice(1),parts=[];
+ if(lines.length<2||lines.length>3)return [];
+ for(const [i,line] of lines.entries()){
+  const match=new RegExp('^\\s*'+(i+1)+'[.)]\\s+(.+?)\\s*$').exec(line);
+  const value=match?.[1];
+  if(!value||! /^(?:please\s+)?(?:fix|repair|improve|change|edit|adjust|update|redesign|modify|refactor|make)\b/i.test(value)||!safeText(value,500)||looksSensitive(value)||!directHudRepairTarget(value)||parts.includes(value))return [];
+  parts.push(value);
+ }
+ return parts;
+}
+async function directBatchRows(text,session,approvedAt){
+ const parts=directHudBatchParts(text);
+ if(!parts?.length)return null;
+ return Promise.all(parts.map(async request_text=>({request_text,target:directHudRepairTarget(request_text),id:await digest(JSON.stringify([session,approvedAt,request_text]))})));
+}
+export async function recoverDirectHudBatch(env,text,session,approvedAt){
+ if(!DIGEST.test(session||'')||!Number.isSafeInteger(approvedAt))return result(400,{error:'invalid_source_request'});
+ const rows=await directBatchRows(text,session,approvedAt);if(!rows)return result(400,{error:'invalid_source_batch'});
+ const receipts=await Promise.all(rows.map(row=>directSourceRequest(env.DB,row.id,session)));
+ return receipts.every(Boolean)?result(200,{source:'private_hud_source_batch',receipts:receipts.map(directRequestReceipt)}):result(404,{error:'source_request_not_found'});
+}
+async function queueDirectHudBatch(env,body,session,now){
+ const parts=directHudBatchParts(body.text);
+ if(!parts?.length)return result(400,{error:'invalid_source_batch'});
+ if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
+ if(!parts.every(text=>targetAllowed(env,directHudRepairTarget(text))))return result(400,{error:'invalid_source_batch'});
+ try{
+  const db=env.DB;
+  if(!await bootstrapMode(db))return result(409,{error:'hosted_workforce_unavailable'});
+  if(!await gate(db))return result(409,{error:'workforce_stopped'});
+  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});
+  const entries=await directBatchRows(body.text,session,series.approved_at);
+  const data=JSON.stringify(entries.map(r=>({id:r.id,text:r.request_text,target:r.target.id})));
+  // One SQL statement saves all missing distinct requests or none. The
+  // same queue capacity and active approval are checked at the actual write.
+  // The existing scheduler independently coalesces and pins each objective.
+  await db.prepare(`INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state)
+   SELECT json_extract(item.value,'$.id'),?,json_extract(item.value,'$.text'),json_extract(item.value,'$.target'),?,?+CAST(item.key AS INTEGER),?,'waiting'
+   FROM json_each(?) item WHERE NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.id=json_extract(item.value,'$.id'))
+   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at=? AND expires_at>?)
+   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?) +
+    (SELECT COUNT(*) FROM json_each(?) r WHERE NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.id=json_extract(r.value,'$.id')))<=12`)
+   .bind(session,series.approved_at,now,series.expires_at,data,series.approved_at,series.source_commit,series.expires_at,now,now,data).run();
+  const recovered=await recoverDirectHudBatch(env,body.text,session,series.approved_at);
+  return recovered.status===200?result(202,recovered.body):result(409,{error:'source_request_capacity_unavailable'});
+ }catch{return result(503,{error:'source_batch_unconfirmed'});}
+}
 export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch){
+ if(DIGEST.test(session||'')&&exact(body,'confirm,text')&&body.confirm==='assign_public_hud_source_v1'&&directHudBatchParts(body.text)!==null)return queueDirectHudBatch(env,body,session,now);
  if(!DIGEST.test(session||'')||!exact(body,'confirm,text')||body.confirm!=='assign_public_hud_source_v1'||
     !safeText(body.text,500)||looksSensitive(body.text))return result(400,{error:'explicit_public_safe_source_approval_required'});
  const target=directHudRepairTarget(body.text);

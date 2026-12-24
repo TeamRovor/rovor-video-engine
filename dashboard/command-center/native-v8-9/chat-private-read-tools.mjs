@@ -354,6 +354,12 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
 // Normalize confirmed intake and recovered receipts through the same gate.
 export function workSubmissionReceipt(r,source){
  if(!r)return null;
+ if(source&&r.source==='private_hud_source_batch'){
+  if(!Array.isArray(r.receipts)||r.receipts.length<2||r.receipts.length>3)return null;
+  const rows=r.receipts.map(x=>x?.source==='private_hud_source_batch'?null:workSubmissionReceipt(x,true));
+  if(rows.some(x=>!x?.source_request)||new Set(rows.map(x=>x.source_request)).size!==rows.length)return null;
+  return {content:'Saved '+rows.length+' independent HUD changes. Mike will handle them through the existing source lane; track each below.',outcome:'work_notice',source_requests:rows.map(x=>x.source_request)};
+ }
  const out=(content,job=null,request=null)=>({content,outcome:job?'work_queued':'work_notice',...(job?{work_id:job}:{}),...(request?{[source?'source_request':'typed_request']:request}:{})});
  const request=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
  if(source){
@@ -390,4 +396,28 @@ export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fet
  };
  // The caller appends the fragment before this first deferred read.
  setTimeout(read,500);
+}
+
+export function watchSourceRequest(id,container,statusLine,visible,validate,job=null,prefix=''){
+ let attempts=0,jobLink=null,prLink=null;
+ const link=(label,href)=>{const a=container.ownerDocument.createElement('a');a.className='rvc-copy';a.textContent=label;a.href=href;container.append(a);return a;};
+ if(/^gc-patch-src-[a-f0-9]{40}$/.test(job||''))jobLink=link('Follow this assignment','/workforce-review.html#job-'+job);
+ const read=async()=>{
+  if(!container.isConnected&&attempts>0)return;
+  if(attempts>0&&!visible()){setTimeout(read,60000);return;}
+  attempts++;
+  try{
+   const r=await fetch('/api/hud/chat/source-request/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+   const evidence=r.ok?validate(await r.json(),id):null;
+   if(!evidence)throw Error('request_status_unavailable');
+   statusLine.textContent=prefix+evidence.text;
+   if(evidence.job){if(!jobLink)jobLink=link('Follow this assignment','/workforce-review.html#job-'+evidence.job);jobLink.href='/workforce-review.html#job-'+evidence.job;}
+   else if(jobLink){jobLink.remove();jobLink=null;}
+   if(evidence.pr){if(!prLink){prLink=link('Open GitHub change','https://github.com/TeamRovor/rovor-video-engine/pull/'+evidence.pr);prLink.target='_blank';prLink.rel='noopener noreferrer';}prLink.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+evidence.pr;prLink.textContent='Open GitHub change #'+evidence.pr;}
+   else if(prLink){prLink.remove();prLink=null;}
+   if(evidence.terminal)return;
+  }catch{statusLine.textContent=prefix+'Saved request · current status unavailable';}
+  if(container.isConnected)setTimeout(read,attempts<12?15000:60000);
+ };
+ void read();
 }
