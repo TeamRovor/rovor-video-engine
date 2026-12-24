@@ -193,6 +193,19 @@
   function workspaceIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
       .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    // Role-specific commands open the genuine reviewed assignment list.
+    // The requested task wording remains local in the composer; the owner
+    // chooses an actual currently reviewed task rather than inventing one.
+    const roleNames='(walter|gus|mike|jesse|gale|jane|saul|hank)';
+    const roleCommand=[
+      new RegExp('^assign (?:a (?:task|job) to |work to )?(?:employee )?'+roleNames+'(?:$| )'),
+      new RegExp('^give (?:employee )?'+roleNames+' (?:a (?:task|job)|work)(?:$| )'),
+      new RegExp('^(?:have (?:employee )?'+roleNames+'|(?:ask|tell) (?:employee )?'+roleNames+' to) (?:work|review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take)(?:$| )')
+    ].map(re=>re.exec(q)).find(Boolean);
+    if(roleCommand){
+      const name=(roleCommand[1]||roleCommand[2]);const role=name[0].toUpperCase()+name.slice(1);
+      return ['work','Assign '+role,role];
+    }
     if(/^(?:\/?work|assign (?:a )?(?:task|job)|start work|make yourself useful|give (?:my |the )?employees (?:a )?(?:task|job|work))$/.test(q))return ['work','Assign task'];
     if(/^(?:(?:last|latest|workforce|show|show me the latest) )?(?:\/?report|status|workforce status)$/.test(q)||
       /^(?:what (?:are|is) (?:my |the )?(?:employees|workforce) (?:doing|working on)|how is (?:my |the )?workforce doing|show(?: me)? (?:my |the )?employee (?:status|progress))$/.test(q))return ['report','View report'];
@@ -2188,7 +2201,7 @@
       const intent=localIntent(text);
       if(intent){
         if(intent[0]==='edit'){editHud.click();return;}
-        if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0])){input.value='';updatePlan();}
+        if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
         return;
       }
       if(!ready||currentPlan(text).error||!currentPlan(text).routes.length)return;input.value='';updatePlan();ask(text);};
