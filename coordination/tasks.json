@@ -7823,6 +7823,25 @@
       "next_update": "After both production intake suites and protected release",
       "next_action": "Check latest workflow result before recording a push failure in D1",
       "acceptance": "No stale push submission, preserve manual cases, STOP, daily cap and immutable IDs."
+    },
+    {
+      "id": "hud-provider-directory-interaction-20261224",
+      "title": "Make provider model directory actions discoverable and reliable",
+      "priority": 1,
+      "status": "active",
+      "owner": "Codex / Amar provider directory quality session 20261224",
+      "branch": "fix/hud-provider-directory-interaction-20261224",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/mission-atlas.mjs",
+        "dashboard/command-center/tests/mission-atlas.test.mjs"
+      ],
+      "depends_on": [
+        "hud-hosted-exact-model-usage-20261222"
+      ],
+      "updated_at": "2026-12-24T05:10:19.850Z",
+      "next_update": "After focused atlas regression checks and review PR",
+      "next_action": "Improve direct model inspection, copy exact IDs and show stale route selection feedback; retain existing admission gates. No model calls or job replay.",
+      "acceptance": "Provider model drill-down opens on direct selection; exact ID copy reports success only after clipboard acknowledgement, failure provides a manual path; an expired route never dispatches and explains refresh. Focused tests and existing protected CI."
     }
   ]
 }
