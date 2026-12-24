@@ -611,3 +611,11 @@ test('hosted Gemini native connection issues identify the first blocker without 
  }
  assert.equal(geminiCandidateIssue(valid,'other-connection'),'connection_identity_mismatch');
 });
+
+test('Gemini model refresh trusts only exact same-connection live generateContent catalog evidence',async()=>{
+ const {geminiDiscoveryHasExactModel}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const connectionId='fixture-gemini',model={id:'gemini-3.5-flash-lite',supportedEndpoints:['chat'],supportedGenerationMethods:['generateContent']};
+ const valid={provider:'gemini',connectionId,source:'api',models:[model]};
+ assert(geminiDiscoveryHasExactModel(valid,connectionId));
+ for(const changed of [{...valid,source:'local_catalog'},{...valid,connectionId:'other'},{...valid,provider:'openrouter'},{...valid,discoveryFailure:{code:'denied'}},{...valid,models:[model,model]},{...valid,models:[{...model,id:'gemini-3.5-flash-lite-preview'}]},{...valid,models:[{...model,supportedGenerationMethods:['embedContent']}]}])assert(!geminiDiscoveryHasExactModel(changed,connectionId));
+});
