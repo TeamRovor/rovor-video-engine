@@ -308,6 +308,32 @@ export async function queueOwnerPassedHostedPatch(env,jobId,outputHash,now=Date.
  if(!row||(browserOnly&&!browserPatchPath(env,row.path)))return null;
  return queueGithubPatch(env,{job_id:jobId,output_sha256:outputHash},now);
 }
+const nativeLane=alias=>`(${alias}.path='${NATIVE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_native":true')>0))`;
+const nativeNoWrite=alias=>`(${alias}.state='failed' AND ${alias}.error_code='patch_blob_mismatch'
+  AND ${alias}.finished_at>=${alias}.started_at AND ${alias}.commit_sha IS NULL AND ${alias}.pr_number IS NULL
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=${alias}.job_id))`;
+// Read-only capacity evidence uses exactly the same rolling predicates as
+// the atomic writer. A reviewed result stays queued without spending another
+// model request while no actual source-write slot exists.
+export async function nativeWriterBudget(db,now=Date.now()){
+ const count=await db.prepare(`SELECT COUNT(*) starts,COALESCE(SUM(CASE WHEN NOT COALESCE(${nativeNoWrite('n')},0) THEN 1 ELSE 0 END),0) writes
+  FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')}`).bind(now-DAY).first();
+ const queued=await db.prepare(`SELECT COUNT(*) n FROM hud_github_patch_jobs p WHERE p.state='queued' AND p.expires_at>? AND ${nativeLane('p')}`).bind(now).first();
+ const open=await db.prepare(`SELECT COUNT(*) n FROM hud_github_patch_jobs p WHERE p.path=? AND p.state='opened' AND p.expires_at>?
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources a WHERE a.job_id=p.job_id AND a.output_sha256=p.output_sha256)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources a WHERE a.job_id=p.job_id AND a.output_sha256=p.output_sha256)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id AND r.state='failed')`).bind(NATIVE,now).first();
+ if(![count?.starts,count?.writes,queued?.n,open?.n].every(n=>Number.isSafeInteger(n)&&n>=0)||count.writes>count.starts)return null;
+ let next=null;
+ for(const [full,offset,filter] of [[count.starts>=4,3,''],[count.writes>=3,2,`AND NOT COALESCE(${nativeNoWrite('n')},0)`]]){
+  if(!full)continue;
+  const row=await db.prepare(`SELECT started_at FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')} ${filter}
+    ORDER BY started_at DESC LIMIT 1 OFFSET ?`).bind(now-DAY,offset).first();
+  if(!Number.isSafeInteger(row?.started_at)||row.started_at>now)return null;
+  next=Math.max(next??0,row.started_at+DAY+1);
+ }
+ return {source:'read_only_native_writer',observed_at:now,starts:count.starts,writes:count.writes,start_limit:4,write_limit:3,queued:queued.n,pending_opened:open.n,next_at:next};
+}
 export async function githubPatchStatus(env){
  const cfg=githubPatchConfiguration(env);
  const ownerRequested=env?.ROVOR_GITHUB_PATCH_OWNER_REQUESTED==='true';
@@ -330,6 +356,7 @@ export async function githubPatchStatus(env){
    allowed_paths:cfg.configured?pathPolicy(env):[],browser_allowed_paths:cfg.configured?pathPolicy(env).filter(p=>HUD_BROWSER_PATHS.has(p)):[],items:rows.results||[],
    mac_required:false,chatgpt_required:false,merges_allowed:false,
    trusted_native_release:cfg.configured&&pathPolicy(env).includes(NATIVE),
+   native_writer_budget:await nativeWriterBudget(env.DB,Date.now()).catch(()=>null),
    native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first(),
    functional_outcomes:(await env.DB.prepare(`SELECT j.title,j.state AS source_state,p.state AS draft_state,p.error_code,p.pr_number,p.started_at,
     r.reason AS source_rejection,CASE WHEN r.corrective_job_id IS NOT NULL THEN 1 ELSE 0 END AS correction_queued
@@ -955,10 +982,6 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  // never an additional external write. Every uncertain or evidence-bearing
  // attempt still consumes the normal write budget. No failed job replays.
  // One writer at a time; selecting a different lane cannot bypass STOP.
- const nativeLane=alias=>`(${alias}.path='${NATIVE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_native":true')>0))`;
- const nativeNoWrite=alias=>`(${alias}.state='failed' AND ${alias}.error_code='patch_blob_mismatch'
-  AND ${alias}.finished_at>=${alias}.started_at AND ${alias}.commit_sha IS NULL AND ${alias}.pr_number IS NULL
-  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_events e WHERE e.job_id=${alias}.job_id))`;
  const functionalLane=alias=>`(${alias}.path='${CHAT_CODE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_functional":true')>0))`;
  const directCodeLane=alias=>`(${alias}.path IN ('${CHAT_CODE}','${WORKSPACE_CODE}','${JOB_CODE}') AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${alias}.job_id AND a.state='queued'))`;
  const genericLane=alias=>`(NOT ${nativeLane(alias)} AND NOT ${functionalLane(alias)} AND NOT ${directCodeLane(alias)})`;
@@ -1600,6 +1623,11 @@ export async function maintainNativeDraft(env,now=Date.now(),send=fetch){
  }
  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') OR (state='queued' AND id NOT LIKE 'gc-rec-%') LIMIT 1").first())return;
  if(await db.prepare("SELECT job_id FROM hud_github_patch_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return;
+ // Avoid pinning a second stylesheet proposal to the blob a current draft
+ // is about to change, or spending finite inference when publication cannot
+ // start. Previously saved/reviewed work and other source lanes are intact.
+ const budget=await nativeWriterBudget(db,now);
+ if(!budget||budget.pending_opened>0||budget.queued>0||budget.next_at!==null)return;
  const scope=await readScopedSource(env,NATIVE,1,1,now,send,{anchor:HUD_EDIT_AREAS.app_status.anchor,includeContent:true});
  const lines=scope.content.split('\n');
  for(const rule of NATIVE_READABILITY){
