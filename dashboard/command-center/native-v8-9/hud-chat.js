@@ -1423,8 +1423,10 @@
       if(e.shiftKey&&document.activeElement===controls[0]){e.preventDefault();controls.at(-1).focus();}
       else if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
     });
+    const messageNodes=new WeakMap();
     const add=(cls,text,meta=null,target=log)=>{
       const n=el('div',{className:'rvc-msg '+cls});
+      if(meta&&typeof meta==='object')messageNodes.set(meta,n);
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
       if(meta?.role==='assistant'&&meta.outcome==='local_read'){
         n.classList.add('rvc-work-message');
@@ -1446,7 +1448,7 @@
         n.classList.add('rvc-work-message');
         if(meta.work_lookup){
           const line=el('div',{className:'rvc-receipt',textContent:'Checking original assignment…'});n.append(line);
-          void import('/chat-private-read-tools.mjs').then(tools=>tools.watchUnconfirmedWork(meta.work_lookup,n,line,()=>!busy&&panel.dataset.open==='true'&&!document.hidden,result=>{if(!history.includes(meta))return;Object.assign(meta,result);delete meta.work_lookup;save();redraw(true);})).catch(()=>{});
+          void import('/chat-private-read-tools.mjs').then(tools=>tools.watchUnconfirmedWork(meta.work_lookup,n,line,()=>!busy&&panel.dataset.open==='true'&&!document.hidden,result=>{if(!history.includes(meta))return;Object.assign(meta,result);delete meta.work_lookup;save();replaceRecordedMessage(meta);})).catch(()=>{});
         }else if(/^[a-f0-9]{64}$/.test(meta.typed_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved assignment · checking cloud queue…'});n.append(statusLine);
           void import('/chat-private-read-tools.mjs').then(tools=>tools.watchTypedWorkReceipt(meta.typed_request,n,statusLine,()=>panel.dataset.open==='true'&&!document.hidden,fetch,renderText)).catch(()=>{statusLine.textContent='Saved assignment · current status unavailable';});
@@ -1589,6 +1591,31 @@
       const paint=()=>{log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
       if(preserveScroll)paintChatLog(log,paint);else{paint();log.scrollTop=log.scrollHeight;}
     };
+    // A new private exchange must not rebuild the entire conversation.
+    // Keeping older message nodes also keeps their existing receipt watchers,
+    // image previews and focus intact instead of starting redundant reads.
+    function retireLastReplyActions(){
+      // These two operations are intentionally valid only on the newest reply.
+      for(const button of log.querySelectorAll('.rvc-retry,.rvc-review-proposal'))button.remove();
+    }
+    function appendRecordedExchange(){
+      const n=history.length;
+      if(n<2||n>2&&(log.children.length!==n-2||messageNodes.get(history[n-3])!==log.lastElementChild)){redraw();return;}
+      if(n===2)log.textContent='';else retireLastReplyActions();
+      const batch=document.createDocumentFragment();
+      const user=history[n-2],reply=history[n-1];
+      add('rvc-user',user.content,user,batch);
+      add(reply.outcome==='failed'?'rvc-err':'rvc-bot',reply.content,reply,batch);
+      log.append(batch);log.scrollTop=log.scrollHeight;
+    }
+    function replaceRecordedMessage(meta){
+      const node=messageNodes.get(meta);
+      if(!history.includes(meta))return;
+      if(node?.parentNode!==log){redraw(true);return;}
+      const batch=document.createDocumentFragment();
+      add(meta.role==='user'?'rvc-user':meta.outcome==='failed'?'rvc-err':'rvc-bot',meta.content,meta,batch);
+      paintChatLog(log,()=>node.replaceWith(batch));
+    }
     function prepareRateLimitRetry(item){
       if(busy)return;
       const original=rateLimitedPrompt(history,item);
@@ -1643,11 +1670,11 @@
            receipt_unavailable:'The server has not confirmed this original receipt. No new request was sent.',
            receipt_route_mismatch:'The receipt does not match the selected route. No response was accepted.',
            invalid_receipt:'The response could not be verified. No new request was sent.'};
-          const next=messages[error.message]||'Could not check the existing receipt. No new request was sent.';if(item.content!==next){item.content=next;save();redraw(true);}
+          const next=messages[error.message]||'Could not check the existing receipt. No new request was sent.';if(item.content!==next){item.content=next;save();replaceRecordedMessage(item);}
         }
       }finally{
         if(same()&&updated){
-          const changed=item.content!==updated.content||item.outcome!==updated.outcome;Object.assign(item,updated);if(changed){save();redraw(true);}
+          const changed=item.content!==updated.content||item.outcome!==updated.outcome;Object.assign(item,updated);if(changed){save();replaceRecordedMessage(item);}
           if(updated.outcome==='complete'&&verifiedHash){recordHostedTiming(item.model,item.hosted_receipt,item.receipt);void acknowledgeSavedReply(item,verifiedHash);}
           stateLabel.textContent=updated.outcome==='complete'?'Recovered verified reply · '+item.model+' · $0 inference':updated.outcome==='failed'?'Existing request ended · no verified reply':'Existing request still pending · no new inference submitted';
         }
@@ -2260,7 +2287,8 @@
       let target=plan.routes[0];const attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
       const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value||target;}
-      history.push({role:'user',content:text});add('rvc-user',text);
+      if(!history.length)log.textContent='';else retireLastReplyActions();
+      const userMessage={role:'user',content:text};history.push(userMessage);add('rvc-user',text,userMessage);
       const active=sessions.find(s=>s.id===currentId);
       if(active?.title==='New conversation')active.title=text.replace(/\s+/g,' ').slice(0,55);
       save();drawSessions();
@@ -2400,7 +2428,8 @@
         const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,completed);else history.push(completed);save();
         if(savedPending&&hostedOutputHash)void acknowledgeSavedReply(savedPending,hostedOutputHash);
-        redraw(true);
+        const finalMessage=savedPending||completed;
+        messageNodes.set(finalMessage,bubble.parentElement);replaceRecordedMessage(finalMessage);
         stateLabel.textContent=platform==='omniroute'?
           (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
@@ -2427,7 +2456,8 @@
           outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
         prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';
-        redraw(true);
+        const finalMessage=savedPending||failed;
+        messageNodes.set(finalMessage,bubble.parentElement);replaceRecordedMessage(finalMessage);
       }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();
         if(prepareAfterFailure&&!input.value.trim())prepareRateLimitRetry(history.at(-1));
         if(platform==='gemini'&&panel.dataset.open==='true'){refreshProviderInventory();load();}}
@@ -2616,8 +2646,7 @@
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
       history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{}),recordedAt:Date.now()});
       input.value='';save();drawSessions();
-      if(workLookup){if(history.length===2)log.textContent='';add('rvc-user',text,history.at(-2));add('rvc-bot',result,history.at(-1));}
-      else redraw();
+      appendRecordedExchange();
     }
     async function submitGroundedRead(text,intent){
       setBusy(true);stop.hidden=true;
@@ -2627,7 +2656,7 @@
         const thread=sessions.find(s=>s.id===currentId);
         if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
         history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:intent.kind,local_unavailable:result.unavailable,local_links:result.links,recordedAt:Date.now()});
-        input.value='';save();drawSessions();redraw();
+        input.value='';save();drawSessions();appendRecordedExchange();
         stateLabel.textContent=result.unavailable?'Private read unavailable · nothing sent to a model.':'Private workspace response · no inference used.';
       }finally{setBusy(false);updatePlan();}
     }
@@ -2643,7 +2672,7 @@
         }
         const content=rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n');
         history.push({role:'user',content:text,work_request:true},{role:'assistant',content,outcome:'local_read',local_kind:'source-status',...(ids.length>1?{source_requests:ids}:{source_request:id}),local_links:links,recordedAt:Date.now()});
-        input.value='';save();redraw();stateLabel.textContent='Saved source status verified · no new assignment or model call.';
+        input.value='';save();appendRecordedExchange();stateLabel.textContent='Saved source status verified · no new assignment or model call.';
       }catch{stateLabel.textContent='Current source status unavailable. No new work was submitted; your question is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
@@ -2678,7 +2707,7 @@
         const thread=sessions.find(s=>s.id===currentId);
         if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
         history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:'capacity',local_unavailable:!result.refreshConfirmed,local_links:result.links,recordedAt:Date.now()});
-        input.value='';save();drawSessions();redraw();
+        input.value='';save();drawSessions();appendRecordedExchange();
         stateLabel.textContent=result.refreshConfirmed?'Hosted usage refresh independently confirmed · no inference.':'Fresh usage reading not confirmed; no retry.';
         if(result.refreshConfirmed)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
       }finally{setBusy(false);updatePlan();}
@@ -2691,7 +2720,7 @@
       try{
         const thread=sessions.find(s=>s.id===currentId);if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
         history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:'website-tool',local_unavailable:result.unavailable,local_links:[{href:'/#workspace=website',label:'Web Studio'}],recordedAt:Date.now()});
-        input.value='';save();drawSessions();redraw();
+        input.value='';save();drawSessions();appendRecordedExchange();
         stateLabel.textContent=result.unavailable?'Website result not confirmed · no model call.':'Website receipt verified · no model call.';
       }finally{setBusy(false);updatePlan();}
     }
@@ -2749,13 +2778,13 @@
         const queue=async data=>{try{return await rpc('work-queue',data);}catch(e){if(e.status!==403||e.message!=='chat_session_required')throw e;await rpc('ready',{});return rpc('work-queue',data);}};
         const r=await queue({text:trimmed,confirm}),receipt=(await import('/chat-private-read-tools.mjs')).workSubmissionReceipt(r,sourceRepair);
         if(!receipt)throw Error('work_unconfirmed');
-        Object.assign(pending,receipt);delete pending.work_lookup;save();redraw(true);
+        Object.assign(pending,receipt);delete pending.work_lookup;save();replaceRecordedMessage(pending);
       }catch(e){
         const messages={invalid_source_batch:'Use two or three separately actionable numbered HUD changes. Your draft is preserved.',hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',source_request_capacity_unavailable:'The source queue has no room for the entire list. Your draft is preserved.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
         const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required','source_request_capacity_unavailable'].includes(e.message);
         if(definite){pending.content=messages[e.message]||'This assignment was not accepted. Your draft is preserved.';delete pending.work_lookup;input.value=text;}
         else pending.content='The assignment acknowledgement was interrupted. Checking its original receipt automatically; no duplicate instruction will be sent.';
-        stateLabel.textContent=pending.content;save();redraw(true);
+        stateLabel.textContent=pending.content;save();replaceRecordedMessage(pending);
       }finally{setBusy(false);updatePlan();}
     }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel)return;
