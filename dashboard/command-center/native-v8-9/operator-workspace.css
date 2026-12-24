@@ -88,7 +88,7 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw .rw-app-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .rw .rw-app{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:17px;border:1px solid #3a4853;background:#18232c;border-radius:14px}
 .rw .rw-app h3{font-size:17px;letter-spacing:-.015em;margin:0;line-height:1.3;color:var(--rw-text)}
-.rw .rw-app-status{font-size:12px;font-weight:640;color:#c2d9e0;border:1px solid #4b616d;background:#253940;padding:5px 8px;border-radius:7px;line-height:1.3}
+.rw .rw-app-status{font-size:13px;font-weight:640;color:#c2d9e0;border:1px solid #4b616d;background:#253940;padding:5px 8px;border-radius:7px;line-height:1.3}
 .rw .rw-app[data-state=unverified] .rw-app-status,.rw .rw-app[data-state=usage_dated] .rw-app-status{color:#f0d1a5;background:#362d23;border-color:#69553c}
 .rw .rw-app-detail{color:var(--rw-sub);font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .rw .rw-app .rw-button{margin-top:auto}
