@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,nativeStandingCandidate,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -823,4 +823,64 @@ test('normal signed-in HUD browser queues only explicitly approved frontend code
  assert.equal((await queueGithubPatch(s.env,{job_id:receipt.job_id,output_sha256:hash},NOW)).status,202);
  assert.equal((await githubPatchTick(s.env,NOW,send)).state,'opened');
  const pr=calls.find(c=>c.url.endsWith('/pulls'));assert.equal(pr.body.draft,true);assert.equal(pr.body.base,'main');
+});
+
+
+test('autonomous native HUD work advances from a current exact issue through Walter to one real draft without a manual task',async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css';
+ const source='.rw .rw-app-status{font-size:12px;color:#abc;padding:5px 8px}\nbody.rw-active #rvc[data-workspace=true] .rvc-msg{font-size:15px;line-height:1.65}\n';
+ const before=source.split('\n')[0],candidate=nativeStandingCandidate(before),after=candidate.after;
+ assert.equal(after,before.replace('12px','13px'));
+ assert.equal(nativeStandingCandidate(after),null);
+ assert.equal(nativeStandingCandidate(before.replace('font-size:12px','font-size:12px;font-size:9px')),null);
+ assert.equal(nativeStandingCandidate('.unapproved{font-size:12px}'),null);
+ const s=setup(),calls=[],send=upstream(s,calls,{source,expectedSource:source.replace(before,after),sourcePath:nativePath});
+ enable(s);
+ assert.equal(await maintainNativeDraft(s.env,NOW,send),undefined);
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ assert.equal(await maintainNativeDraft(s.env,NOW,send),undefined);
+ assert.equal(calls.length,0);
+ s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const queued=await maintainNativeDraft(s.env,NOW,send);
+ assert.equal(queued.status,202);
+ const id=queued.body.job_id,db=s.sqlite;
+ const job=db.prepare('SELECT prompt,title,state FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ const packet=JSON.parse(job.prompt.slice(job.prompt.indexOf('\n')+1));
+ assert.equal(packet.source_excerpt,before);assert.equal(packet.autonomous_native,true);
+ assert.equal(job.state,'queued');assert.equal(job.title,candidate.label);
+ assert.equal(await maintainNativeDraft(s.env,NOW+1,send),undefined);
+ const bad=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after:after.replace('#abc','#fff')}});
+ assert.equal(await prepareWalterReview(s.env,id,bad,digest(bad),NOW),null);
+ const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output);
+ const verdict='ACCEPT\nThe connection badge text is more legible.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ assert.equal((await (await prepareWalterReview(s.env,id,output,hash,NOW)).run()).meta.changes,1);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
+ usage.run(id,hash,NOW,'native-standing-mike');
+ assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,409);
+ usage.run('wr-'+id,whash,NOW,'native-standing-walter');
+ assert.equal((await maintainNativeDraft(s.env,NOW+2,send)).status,202);
+ assert.equal((await githubPatchTick(s.env,NOW+3,send)).state,'opened');
+ assert.equal(calls.filter(c=>c.method==='POST'&&c.url.endsWith('/pulls')).length,1);
+ assert(!calls.some(c=>/merge|deploy/.test(c.url)));
+ // Subsequent discovery does not replay the same rule even when unrelated
+ // main changes; it advances to the next still actionable source rule.
+ const step2=await maintainNativeDraft(s.env,NOW+4,send);assert.equal(step2.status,202);
+ assert.notEqual(step2.body.job_id,id);
+ const next=db.prepare('SELECT title FROM hud_cloud_workforce_jobs WHERE id=?').get(step2.body.job_id);
+ assert.match(next.title,/fallback conversation/);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ const n=calls.length;assert.equal(await maintainNativeDraft(s.env,NOW+5,send),undefined);assert.equal(calls.length,n);
+});
+
+test('native standing scan fails closed on ambiguous anchors, stale scope and revoked standing authorization',async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',line='.rw .rw-app-status{font-size:12px;color:#abc}',s=setup();
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);enable(s);
+ s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ await assert.rejects(maintainNativeDraft(s.env,NOW,upstream(s,[],{source:line+'\n'+line,sourcePath:nativePath})),/patch_source_scope_invalid/);
+ const read=upstream(s,[],{source:line,sourcePath:nativePath});
+ const revoked=async(url,opts)=>{s.sqlite.exec('UPDATE hud_cloud_workforce_series SET active=0');return read(url,opts);};
+ assert.equal((await maintainNativeDraft(s.env,NOW,revoked)).status,409);
+ assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
 });

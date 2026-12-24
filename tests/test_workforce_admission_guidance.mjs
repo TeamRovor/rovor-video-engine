@@ -27,7 +27,7 @@ test('owner sees observed daily cap, exact counts and earliest slot without prom
  assert.match(text,/Earliest daily slot: 2026-11-11T08:20:00.000Z/);
  assert.match(text,/No job is queued/);
  assert.match(text,/does not guarantee execution/);
- assert(source.includes("guidance.textContent+=' '+admissionGuidance(data.admission)"));
+ assert(source.includes("guidance.textContent+=' '+admissionGuidance(data.admission,Date.now(),hosted)"));
 });
 test('all independently observed wait conditions remain visible together',()=>{
  const text=guidance({...snapshot,pending_reviews:3,running_or_uncertain:1,
@@ -52,4 +52,11 @@ test('invalid slot stays unknown and an empty list of constraints never claims p
  const text=guidance({...snapshot,observed_constraints:[],rolling_day_attempts:0},now);
  assert.match(text,/Provider checks still apply/);
  assert.doesNotMatch(text,/Earliest daily slot|ready to run|will run/);
+});
+
+
+test('hosted workload reports a review target without falsely claiming reviews block new scoped work',()=>{
+ const text=guidance({...snapshot,pending_reviews:4,rolling_day_attempts:2,observed_constraints:['no_queued_job']},now,true);
+ assert.match(text,/4 reviews waiting \(review target 3\)/);
+ assert.doesNotMatch(text,/4 of 3|review queue is full|pauses new recurring jobs/);
 });
