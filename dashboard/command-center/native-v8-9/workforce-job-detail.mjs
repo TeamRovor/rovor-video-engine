@@ -185,6 +185,8 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
   else if(action==='work')openAssignment();
   else if(action==='github'){navigate('system');showSystem('developer');}
   else if(action==='network')navigate('network');
+  else if(['projects','files','website','creative','activity'].includes(action))navigate(action);
+  else if(action==='workforce')navigate('work');
   else return false;
   return true;
  }
