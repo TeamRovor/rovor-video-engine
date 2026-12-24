@@ -1016,6 +1016,12 @@
 `}));
     const context=el('input',{type:'checkbox',checked:true,id:'rvc-ctx'});
     const input=el('textarea',{placeholder:'Message… (Enter to send, Shift+Enter for a new line)'});input.setAttribute('aria-label','Message');
+    let drafts=null;
+    const rememberDraft=()=>drafts?.stage(currentId,input.value,sessions.map(s=>s.id));
+    const flushDraft=()=>{rememberDraft();drafts?.flush();};
+    const restoreDraft=()=>{if(drafts)input.value=drafts.get(currentId);};
+    window.ROVOR_HUD_CHAT.attachDraftStore=s=>{drafts=s;if(!busy&&!input.value)restoreDraft();updatePlan();};
+    window.addEventListener('pagehide',flushDraft);
     const send=el('button',{type:'submit',textContent:'Send'});
     const queueIdea=el('button',{type:'button',className:'rvc-queue-idea',textContent:reviewHost?'Save idea':'Queue idea',title:reviewHost?'Save this idea privately. No model or GitHub job runs.':'Store this idea in the private cloud inbox for owner review. No model or GitHub job runs.'});
     queueIdea.setAttribute('aria-label',reviewHost?'Save idea without starting a model':'Queue idea for owner review without starting a model');
@@ -1531,7 +1537,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;save();retryDraft=null;currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
+        b.onclick=()=>{if(busy)return;flushDraft();save();retryDraft=null;currentId=s.id;history=s.history.slice();restoreDraft();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -1725,8 +1731,7 @@
       fab.setAttribute('aria-expanded',String(open));
       if(open){
         if(!workspaceHost){priorOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
-        // Recover automatically if the Mac bridge appears after the HUD opens.
-        // Avoid interrupting typing, in-flight jobs or the model browser.
+        // Keep readiness current without blocking typing.
         clearInterval(autoRefresh);
         autoRefresh=setInterval(()=>{
           if(panel.dataset.open!=='true'||busy||document.hidden)return;
@@ -1751,7 +1756,7 @@
     };
 
     // Recheck immediately when the owner returns to the open workspace.
-    const resumeVisibleChat=()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
+    const resumeVisibleChat=()=>{if(document.hidden){flushDraft();return;}if(reviewHost&&panel.dataset.open==='true'&&!busy){receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
     window.addEventListener('focus',resumeVisibleChat);
     window.addEventListener('pageshow',resumeVisibleChat);
     document.addEventListener('visibilitychange',resumeVisibleChat);
@@ -2096,6 +2101,7 @@
     }
     let planFrame=null;
     function updatePlan(){
+      rememberDraft();
       if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
       const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,action?.[1]||'Send');
@@ -2110,7 +2116,7 @@
           auto.title=route||'Automatically choose a current free-eligible model';
         }
       }
-      const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':'';
+      const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':drafts?.notice()||'';
       const notice=reviewHost&&!action&&(plan.promptError||plan.retryPrepared&&plan.error)?plan.error:storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':reviewHost&&!action&&plan.smartAlternate?'Smart may switch once to another free model only after a confirmed rate limit.':'');
       promptNotice.hidden=!notice;put(promptNotice,notice);promptNotice.dataset.error=String(!!((plan.promptError||plan.retryPrepared&&plan.error)&&!action||storageNotice));
       routingNote.dataset.error=String(!action&&!!plan.error);
@@ -2124,7 +2130,7 @@
     }
     input.addEventListener('input',event=>{
       if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;
-      if(busy)return;
+      if(busy){rememberDraft();return;}
       if(!event.isTrusted){updatePlan();return;}
       if(planFrame===null)planFrame=requestAnimationFrame(updatePlan);
     });
@@ -2630,7 +2636,7 @@
       const thread=sessions.find(s=>s.id===currentId);
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
       history.push({role:'user',content:text,work_request:true},{role:'assistant',...message,recordedAt:Date.now()});
-      input.value='';save();drawSessions();appendRecordedExchange();
+      input.value='';flushDraft();save();drawSessions();appendRecordedExchange();
     }
     function recordPrivateRead(text,result,kind,extra={}){
       appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,...extra});
@@ -2638,8 +2644,7 @@
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
     }
-    // Read-only workspace requests show their original question immediately.
-    // The result replaces its own bubble, never the user's next unsent draft.
+    // Replace only the pending private read, not the next draft.
     function beginPrivateRead(text,kind,message,extra={}){
       appendPrivateExchange(text,{content:message,outcome:'local_read',local_kind:kind,local_unavailable:true,...extra});
       return history.at(-1);
@@ -2793,7 +2798,7 @@
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
         return;
       }
-      const plan=currentPlan(text);if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';ask(text,plan);};
+      const plan=currentPlan(text);if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';flushDraft();ask(text,plan);};
     // Touch keyboards use Return for a newline. Sending always needs an
     // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
@@ -2852,7 +2857,7 @@
       controller.abort(); // Already running: only stops this device waiting.
     };
     clear.onclick=()=>{if(busy)return;history=[];save();redraw();};
-    newChat.onclick=()=>{if(busy)return;save();retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];
+    newChat.onclick=()=>{if(busy)return;flushDraft();save();retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];restoreDraft();
       sessions.unshift({id:currentId,title:'New conversation',source:reviewHost?'omniroute':sourceSelect.value,model:reviewHost?AUTO_ROUTE:select.value||null,history:[]});sessions=sessions.slice(0,16);
       if(reviewHost){workspaceRouteIntent=null;if(ready&&readySource==='omniroute'&&Array.from(select.options).some(o=>o.value===AUTO_ROUTE)){select.value=AUTO_ROUTE;updatePlan();}else load();}
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};
@@ -2878,8 +2883,7 @@
       const blob=new Blob([conversationText()],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob);
       const a=el('a',{href:url,download:'rovor-conversation.txt'});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     };
-    // Only the private workspace host invokes these hooks. Reparent the same
-    // controller and DOM; no duplicate conversation, model or queue.
+    // Reparent the same private chat controller.
     window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null,preparePrivateText=null,prepareIdea=null)=>{
       if(!slot?.isConnected||slot.ownerDocument!==document)return false;
       if(reviewHost&&!busy&&typeof route==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(route))workspaceRouteIntent=route;
@@ -2891,9 +2895,7 @@
       advanced.append(editHud,teamRow,repoRow,workforceDetails,ideaInbox);
       toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot)log.scrollTop=log.scrollHeight;});}return true;
     };
-    // The native Projects action stages a new conversation with the reviewed
-    // public plan only. Never append an old/private transcript or overwrite
-    // the owner's unsent text; this never invokes a model.
+    // Stage public context only, without overwriting a draft or inference.
     window.ROVOR_HUD_CHAT.stagePublicContext=(text,kind='plan')=>{
       if(!reviewHost||!workspaceHost||busy||input.value.trim()){
         if(reviewHost&&workspaceHost)stateLabel.textContent='Existing conversation or draft preserved. Finish it before opening another public source.';
@@ -2909,8 +2911,7 @@
       if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       return true;
     };
-    // Explicit restore into a new local chat. No network, model selection,
-    // queued receipt recovery, or replacement of another conversation.
+    // Explicit restore into a separate local chat; no inference.
     window.ROVOR_HUD_CHAT.restoreConversation=text=>{
       const a=parseConversationArchive(text);
       if(!reviewHost||busy||input.value.trim()||!a)return false;
@@ -2924,8 +2925,7 @@
       stateLabel.textContent='RESTORED CONVERSATION · no request sent';
       return true;
     };
-    // Updates cannot discard an unsent instruction, in-flight model call,
-    // failed local history save, or staged advanced edit.
+    // Do not update over unsent text or active work.
     window.ROVOR_HUD_CHAT.canReloadForUpdate=()=>!busy&&!historyPersistenceFailed&&!input.value.trim()&&
       !panel.querySelector('dialog[open]')&&!panel.querySelector('#rvc-edit-brief')?.value?.trim();
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
