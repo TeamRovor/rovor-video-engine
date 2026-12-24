@@ -84,6 +84,22 @@ const FUNCTIONAL_HUD_REPAIRS=Object.freeze([
 function functionalStandingCandidate(path,snippet){
  return FUNCTIONAL_HUD_REPAIRS.find(x=>x.path===path&&x.before===snippet)||null;
 }
+// A known exact one-line repair may have harmless leading/trailing
+// whitespace stripped in a model's JSON. Match BOTH complete trusted lines,
+// never infer absent statements or repair arbitrary source.
+function functionalTransportChange(c){
+ if(typeof c?.before!=='string'||typeof c?.after!=='string'||/[\r\n]/.test(c.before+c.after))return null;
+ const candidate=FUNCTIONAL_HUD_REPAIRS.find(x=>x.path===c.path&&x.before.trim()===c.before.trim()&&x.after.trim()===c.after.trim());
+ return candidate?{...c,before:candidate.before,after:candidate.after}:null;
+}
+export function functionalPatchProjection(raw,sourceCommit){
+ const path='dashboard/command-center/native-v8-9/hud-chat.js';
+ const format=typeof raw==='string'&&/^```/.test(raw.trim())?'fenced_json':'plain';
+ let p;try{p=parsePatch(raw,sourceCommit,{ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([path])});}catch{return {state:'schema_or_source_mismatch',format};}
+ if(looksSensitive(p.title)||looksSensitive(p.summary)||looksSensitive(p.change.after))return {state:'unsafe_metadata',format};
+ const fixed=functionalStandingCandidate(p.change.path,p.change.before);
+ return {state:fixed&&p.change.after===fixed.after?'exact_functional_replacement':'not_exact_functional_replacement',format};
+}
 function matchesFunctionalStanding(packet,c){
  const candidate=functionalStandingCandidate(c.path,c.before);
  return !!candidate&&packet?.autonomous_functional===true&&packet.path===c.path&&packet.source_excerpt===c.before&&packet.blob_sha===c.blob_sha&&packet.objective===candidate.objective&&c.after===candidate.after;
@@ -219,13 +235,15 @@ export function parsePatch(raw,sourceCommit,env){
  // extra objects, or an alternate schema. All exact source checks still run.
  const fenced=/^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/i.exec(raw.trim());
  let p;try{p=JSON.parse(fenced?fenced[1]:raw);}catch{throw Error('patch_proposal_invalid');}
- if(fenced&&!cssPath(p?.change?.path)&&!(functionalStandingCandidate(p?.change?.path,p?.change?.before)?.after===p?.change?.after&&typeof p?.change?.after==='string'))throw Error('patch_proposal_invalid');
+ if(fenced&&!cssPath(p?.change?.path)&&!functionalTransportChange(p?.change))throw Error('patch_proposal_invalid');
  if(!exact(p,'base_commit,change,summary,title,version')||p.version!==1||p.base_commit!==sourceCommit||
     !safeText(p.title,90)||/[\r\n\x00-\x1f]/.test(p.title)||
     !safeText(p.summary,700)||!exact(p.change,'after,before,blob_sha,path')||
     !pathPolicy(env).includes(p.change.path)||!SHA.test(p.change.blob_sha)||
     !safeText(p.change.before,4000)||!safeText(p.change.after,4000)||p.change.before===p.change.after)
   throw Error('patch_proposal_invalid');
+ const functional= functionalTransportChange(p.change);
+ if(functional)return {...p,change:functional};
  // Some models double-escape the LF characters inside valid JSON.
  // Decode only that transport artifact for a curated, one-declaration CSS
  // proposal. The stored output/digest stays immutable and the exact approved

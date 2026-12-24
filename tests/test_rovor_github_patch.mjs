@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,functionalPatchProjection,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -958,7 +958,8 @@ test('worker detects and publishes the exact cold-model local-command functional
  const NOW=Date.now(),s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const id=(await maintainFunctionalDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).body.job_id;
- const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nLocal commands remain available without enabling model inference.',whash=digest(verdict);
+ const output='\x60\x60\x60json\n'+JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before:before.trim(),after:after.trim()}})+'\n\x60\x60\x60',hash=digest(output),verdict='ACCEPT\nLocal commands remain available without enabling model inference.',whash=digest(verdict);
+ assert.deepEqual(functionalPatchProjection(output,base),{state:'exact_functional_replacement',format:'fenced_json'});
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
  const wrong=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after:before.replace('send.disabled=true','send.disabled=false')}});assert.equal(await prepareWalterReview(s.env,id,wrong,digest(wrong),NOW),null);
  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
