@@ -538,11 +538,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const accessRow=make(doc,'div','rw-actions');
  accessRow.append(accessState,customize);views.get('overview').append(accessRow);
  function ownerLink(view){
-  const link=linked(doc,'Sign in as owner','/login#workspace='+view,'rw-button rw-primary');
+  const link=linked(doc,'Unlock restricted actions','/login#workspace='+view,'rw-button rw-primary');
   link.target='_blank';link.rel='noopener noreferrer';link.title='Opens sign-in in a new tab. Return here after signing in.';
   return link;
  }
- const homeLogin=ownerLink('overview');homeLogin.hidden=true;accessRow.append(homeLogin);
+
  // Keep common owner actions inside the workspace. The original links remain
  // usable through modified clicks or when the native result reader is unavailable.
  function followInWorkspace(link,action){
@@ -577,10 +577,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    ['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>latestLedger.readiness[k]===true);
  }
  function paintControls(){
-  accessState.textContent=controlsOwner?'Owner':!ownerSessionKnown?'Access unverified':ownerAccessConfigured?'Viewer · Chat available':'Viewer · Owner sign-in unavailable';
-  homeLogin.hidden=controlsOwner||!ownerSessionKnown||!ownerAccessConfigured;
+  accessState.textContent='Signed in';
   if(controlsOwner&&assignDialog.open&&!assignRecovery.hidden&&!assignBusy)void loadAssignments();
-  ownerAccessLink.hidden=!ownerSessionKnown||!ownerAccessConfigured||controlsOwner;
+  gatewaySettingsLink.hidden=!controlsOwner;
   const canStart=canStartWorkforce();
   if(!canStart&&controlArmed){controlArmed=false;controlNote='';}
   for(const {start,stop,cancel,note} of controlSurfaces){
@@ -685,13 +684,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  networkSummary.append(networkCalls.root,networkSuccess.root,networkCoverage.root);
  const atlas=mountAtlas(atlasRoot,{inspector,hostedOnly:true,onSelect(){if(win?.matchMedia('(max-width:620px)').matches)inspector.scrollIntoView({block:'start'});},
   onInspect(id){win.location.assign(providerLink(id));},onUseModel(model){if(routeView?.state==='selectable'&&now()-routeView.observedAt<=45000&&routeView.models.includes(model)){navigate('ai',model);return true;}return false;},now});
- const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','Manage keys in OmniRoute. Pause a provider here for future jobs and chats.');
+ const connectionHub=group(doc,'HOSTED OMNIROUTE','Manage your AI providers','Choose a verified free model, pause or resume providers, and refresh usage here.');
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions'),usageRefreshStatus=make(doc,'p','rw-source');usageRefreshStatus.setAttribute('role','status');usageRefreshStatus.hidden=true;
  const refreshProviderButton=button(doc,'Refresh provider readings',()=>void refreshProviderReadings(),'rw-button');
- const ownerAccessLink=ownerLink('network');ownerAccessLink.textContent='Use existing owner access';ownerAccessLink.hidden=true;
- hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),
-  typeof refreshHostedUsage==='function'?refreshProviderButton:linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions,usageRefreshStatus,ownerAccessLink);
+ const gatewaySettingsLink=linked(doc,'Advanced gateway settings','/api/hud/owner/omniroute','rw-button');gatewaySettingsLink.hidden=true;
+ hubActions.append(button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'),gatewaySettingsLink,
+  typeof refreshHostedUsage==='function'?refreshProviderButton:linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions,usageRefreshStatus);
  let usageRefreshCtl=null,usageEpoch=0;
  async function refreshProviderReadings(){
   if(typeof refreshHostedUsage!=='function'||usageRefreshCtl||destroyed||current!=='network')return;
@@ -708,7 +707,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const rendered=updateUsage(report);void loadDirectAllowance(true);void loadAdmission(true);
    if(rendered?.observedAt!==report.observed_at)throw Error('hosted_reading_unconfirmed');
    usageRefreshStatus.textContent=(r.state==='reused'&&report.observed_at===r.observed_at?'Recent reading reused':'Provider readings updated')+' · '+time(report.observed_at)+'. No inference.';
-  }catch(e){if(!destroyed&&usageRefreshCtl===ctl&&current==='network')usageRefreshStatus.textContent=e?.message==='owner_access_required'?'Existing owner access is required to refresh. Saved readings remain available.':'Could not confirm a fresh reading. Saved readings remain available.';}
+  }catch(e){if(!destroyed&&usageRefreshCtl===ctl&&current==='network')usageRefreshStatus.textContent=e?.message==='browser_access_required'?'Your HUD session expired. Sign in with your existing access key. Saved readings remain available.':'Could not confirm a fresh reading. Saved readings remain available.';}
   finally{win.clearTimeout(deadline);if(usageRefreshCtl===ctl){usageRefreshCtl=null;refreshProviderButton.disabled=false;usageEpoch++;}}
  }
 
@@ -756,7 +755,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     limit.append(make(doc,'div','',q.reset===null?'Reset unknown':'Resets '+time(q.reset)));row.append(limit);
    }
    appendEmployeeUsage(doc,make,row,r,time,expanded.has(r.provider));
-   if(model&&typeof changeProviderPause==='function'&&controlsOwner){
+   if(model&&typeof changeProviderPause==='function'){
     const action=r.pausedAt===null?'pause':'resume',word=action==='pause'?'Pause':'Resume';
     const armed=providerPauseArmed?.provider===r.provider&&providerPauseArmed.pausedAt===r.pausedAt;
     const actionButton=button(doc,armed?'Confirm '+word.toLowerCase():word,()=>{
@@ -784,7 +783,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(next)admissionTimer=win.setTimeout(()=>{if(current==='network'){paintAdmission(admissionView);void loadAdmission();}},Math.max(100,next-now()));
  }
  async function confirmProviderPause(r){
-  if(providerPauseCtl||!controlsOwner||providerPauseArmed?.provider!==r.provider||providerPauseArmed.pausedAt!==r.pausedAt||current!=='network')return;
+  if(providerPauseCtl||providerPauseArmed?.provider!==r.provider||providerPauseArmed.pausedAt!==r.pausedAt||current!=='network')return;
   const ctl=new AbortController(),action=r.pausedAt===null?'pause':'resume';providerPauseCtl=ctl;providerPauseArmed=null;
   admissionCtl?.abort();admissionCtl=null;providerPauseStatus.hidden=false;providerPauseStatus.textContent='Saving the hosted provider control…';paintAdmission(admissionView);
   const timer=win.setTimeout(()=>ctl.abort(),18000);
@@ -795,7 +794,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const actual=hostedAdmissionEvidence(await readRouteAdmission(ctl.signal),now());
    if(!actual||actual.rows.find(x=>x.provider===r.provider)?.pausedAt!==value.paused_at)throw Error('provider_state_unconfirmed');
    if(!destroyed&&current==='network'&&providerPauseCtl===ctl){paintAdmission(actual);providerPauseStatus.hidden=false;providerPauseStatus.textContent=providerNames[r.provider]+(action==='pause'?' paused for future hosted jobs.':' resumed eligibility checks.');clearLiveRoutes();void loadLiveRoutes(false);}
-  }catch(e){if(!destroyed&&current==='network'&&providerPauseCtl===ctl){providerPauseStatus.hidden=false;providerPauseStatus.textContent=e?.message==='provider_busy_or_state_changed'?'Provider is busy or changed elsewhere. No pause is confirmed; refresh first.':e?.message==='owner_access_required'?'Existing owner access is required.':'Provider control could not be confirmed. Refresh before retrying.';}}
+  }catch(e){if(!destroyed&&current==='network'&&providerPauseCtl===ctl){providerPauseStatus.hidden=false;providerPauseStatus.textContent=e?.message==='provider_busy_or_state_changed'?'Provider is busy or changed elsewhere. No pause is confirmed; refresh first.':e?.message==='browser_access_required'?'Your HUD session expired. Sign in with your existing access key.':'Provider control could not be confirmed. Refresh before retrying.';}}
   finally{win.clearTimeout(timer);if(providerPauseCtl===ctl){providerPauseCtl=null;if(!destroyed&&current==='network'){paintAdmission(admissionView);void loadAdmission(true);}}}
  }
  async function loadAdmission(force=false){
