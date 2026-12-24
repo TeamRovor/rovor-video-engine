@@ -98,6 +98,8 @@ test('private VPS worker can prove, admit one exact candidate, then prove actual
    else if(op==='bazaar-bootstrap')result=await prepareBazaarBootstrap(f.env,b,now,send);
    else if(op==='bazaar-activate')result=await activateBazaarBootstrap(f.env,b,now);
    else if(op==='bazaar-revoke')result=await revokeBazaarBootstrap(f.env,b);
+   else if(op==='chat-bridge')result=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,b.proofs,now),now);
+   else if(op==='chat-claim')result=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,b.proofs,now),now);
    else if(op==='claim')result=await claimHosted(f.env,b,now);
    else if(op==='authorize')result=await authorizeHosted(f.env,b,now);
    else if(op==='result')result=await finishHosted(f.env,b,now);

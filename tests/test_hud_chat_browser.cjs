@@ -668,10 +668,17 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-quick-action")'),'welcome returns to same conversation');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);assert.equal(editQueues,0);
       const runAction=message=>evaluate('const input=document.querySelector("#rvc form textarea");input.value='+JSON.stringify(message)+';input.dispatchEvent(new Event("input"));input.form.requestSubmit();return true');
-      groundedAdmissionCold=true;await runAction('where we at');
+      // Reproduce an old mobile Safari tab with a stale hosted catalogue
+      // and document focus false even though the page is visibly active.
+      const reconnectChecks=readinessRequests;groundedAdmissionCold=true;routeCatalogStale=true;
+      await evaluate('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false});document.dispatchEvent(new Event("visibilitychange"));return true');
+      await runAction('where we at');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Jobs:")&&document.querySelector("#rvc-log").textContent.includes("PRIVATE HUD READ")'),'grounded overview appears in conversation');
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("confirmed selectable")||document.querySelector("#rvc-log").textContent.includes("Confirmed selectable")'));
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("2 providers have 2 selectable free models")&&document.querySelector("#rvc-log").textContent.includes("authenticated live chat catalog")'),'normal-key chat catalog wins over the idle provider-admission snapshot');
+      assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
+      assert(await evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored, no blank picker');
+      await evaluate('delete document.hasFocus;return true');
       groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log .rvc-work-message")].some(x=>x.textContent.includes("rolling day"))'),'actual queue report appears as local conversational response');

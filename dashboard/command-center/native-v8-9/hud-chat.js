@@ -510,60 +510,6 @@
     if(/\b(?:status|progress)\b/.test(q)&&/\b(?:hud|rovor|workflow|project)\b/.test(q))return {kind:'overview'};
     return null;
   }
-  const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,limit):'';
-  const groundedCount=v=>Number.isSafeInteger(v)&&v>=0?v:null;
-  const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
-  const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
-  const groundedStamp=v=>new Date(v).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
-  function groundedWork(data,intent,now){
-    const a=data?.admission;
-    if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||
-       a?.source!=='read_only_private_D1'||!groundedRecent(a.observed_at,now)||
-       !['queued_jobs','running_or_uncertain','pending_reviews','rolling_day_attempts','rolling_day_limit'].every(k=>groundedCount(a[k])!==null)||!Array.isArray(data.items))
-      throw Error('workforce_snapshot_unavailable');
-    const h=data.hosted_presence;
-    const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
-    const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
-    const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
-    const order=r=>r.state==='running'?0:r.state==='queued'?1:2;
-    const shown=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0)).slice(0,5);
-    const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
-      online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
-      'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
-      'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
-    if(data.enabled&&Number.isSafeInteger(a.source_requests_waiting)&&a.source_requests_waiting>0&&a.source_requests_waiting<=12&&
-       Number.isSafeInteger(a.oldest_source_request_at)&&a.oldest_source_request_at>0&&a.oldest_source_request_at<=a.observed_at)
-      summary.push(a.source_requests_waiting+' source edit request'+(a.source_requests_waiting===1?' is':'s are')+' saved and waiting for automatic pickup. No repeated instruction is needed.');
-
-    if(data.enabled&&online&&a.priority_reserve_active===true&&Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&
-       a.rolling_day_attempts>=a.background_attempt_limit&&a.rolling_day_attempts<a.rolling_day_limit&&a.priority_queued_jobs===0&&
-       !(a.source_requests_waiting>0)&&Number.isSafeInteger(a.earliest_background_slot_at)&&a.earliest_background_slot_at>a.observed_at&&a.earliest_background_slot_at<=a.observed_at+86400001)
-      summary.push('Routine discovery next eligible '+new Date(a.earliest_background_slot_at).toLocaleString()+'. '+(a.rolling_day_limit-a.rolling_day_attempts)+' attempts remain reserved for requested work and source repairs; actual free-route checks still apply.');
-
-    if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
-    else if(shown.length)summary.push('Recent recorded work:');
-    for(const r of shown){
-      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
-      summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
-    }
-    summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
-    return summary.join('\n');
-  }
-  function groundedProjects(data,now){
-    if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
-    const rows=data.items.filter(p=>p&&groundedText(p.title));
-    if(!rows.length)return 'No projects are recorded in the private project library as of '+groundedStamp(data.observed_at)+'.';
-    const lines=[rows.length+' recorded project'+(rows.length===1?'':'s')+'.'];
-    for(const p of rows.slice(0,6)){
-      const done=groundedCount(p.milestones_done),total=groundedCount(p.milestones_total);
-      lines.push('• '+groundedText(p.title)+' — '+(groundedText(p.stage)||'stage unverified')+(done!==null&&total!==null&&done<=total?' · '+done+'/'+total+' milestones recorded complete':'')+'.');
-    }
-    if(rows.length>6)lines.push('Showing the first six returned projects.');
-    const deadlines=data.deadline_agenda;
-    if(groundedCount(deadlines?.total)!==null&&deadlines.total)lines.push(deadlines.total+' open milestone deadline'+(deadlines.total===1?'':'s')+' recorded.');
-    lines.push('Read from the private project library at '+groundedStamp(data.observed_at)+'.');
-    return lines.join('\n');
-  }
   // The normal-key chat catalog is the actual selectable-model surface.
   // It is already filtered against STOP, owner pauses and durable 429 holds.
   // Do not report "zero providers" from an idle admission snapshot when the
@@ -578,8 +524,10 @@
     const kinds=intent.kind==='overview'?['workforce','projects','providers']:[intent.kind];
     const results=await Promise.all(kinds.map(async kind=>{
       try{
-        if(kind==='workforce')return {text:groundedWork(await get('/api/hud/workforce/status'),intent,now)};
-        if(kind==='projects')return {text:groundedProjects(await get('/api/hud/projects'),now)};
+        if(kind==='workforce'||kind==='projects'){
+          const [data,tools]=await Promise.all([get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects'),loadTools()]);
+          return {text:kind==='workforce'?tools.groundedWork(data,intent,suppliedNow??Date.now()):tools.groundedProjects(data,suppliedNow??Date.now())};
+        }
         if(kind==='providers'){
           const [d,u,c,tools]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/chat/models').catch(()=>null),loadTools()]);
           return {text:tools.groundedProviders(d,u,suppliedNow??Date.now(),c,PROVIDERS)};
@@ -1716,6 +1664,7 @@
     const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
+      if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden&&(!ready||!currentHostedProof(lastHostedProof)))void load({background:true});
     };
     const syncVisualViewport=()=>{
       // On iOS the keyboard resizes the visual rather than the layout viewport.
@@ -1769,7 +1718,7 @@
     const toggle=open=>{
       if(panel.dataset.open===String(open))return;
       panel.dataset.open=String(open);
-      if(!open){panel.dataset.sideOpen='false';closeModelSheet();}
+      if(!open){loadEpoch++;panel.dataset.sideOpen='false';closeModelSheet();}
       fab.setAttribute('aria-expanded',String(open));
       if(open){
         if(!workspaceHost){priorOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
@@ -1778,9 +1727,9 @@
         clearInterval(autoRefresh);
         autoRefresh=setInterval(()=>{
           if(panel.dataset.open!=='true'||busy||document.hidden)return;
-          if(reviewHost&&!document.hasFocus())return; // an unattended tab is not demand
+          if(reviewHost&&!document.hasFocus()&&!window.matchMedia('(pointer:coarse)').matches&&!window.matchMedia('(max-width:880px)').matches)return; // visible mobile Safari can report false focus
           if(reviewHost&&ready&&(input.value.trim()||!modelSheet.hidden)){
-            if(document.hasFocus())void fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
+            void fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
             return;
           }
           if(!modelSheet.hidden||(!reviewHost&&input.value.trim()))return;
@@ -1799,7 +1748,10 @@
     };
 
     // Recheck immediately when the owner returns to the open workspace.
-    window.addEventListener('focus',()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();}});
+    const resumeVisibleChat=()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();}};
+    window.addEventListener('focus',resumeVisibleChat);
+    window.addEventListener('pageshow',resumeVisibleChat);
+    document.addEventListener('visibilitychange',resumeVisibleChat);
 
     async function refreshProviderInventory(){
       if(panel.dataset.open!=='true')return;
@@ -1950,7 +1902,7 @@
         providerList.textContent='';
       }
     }
-    let loadEpoch=0,readySource=null,activeCatalogLoad=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null,choosingModel=false;
+    let loadEpoch=0,readySource=null,activeCatalogTask=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null,choosingModel=false;
     // A recent exact registered route list is only a UI shortcut. The
     // existing enqueue endpoint still enforces STOP, admission and the
     // current route list, and the worker still authorizes exact inference.
@@ -1977,11 +1929,14 @@
       return listed;
     }
     async function load({background=false}={}){
-      // Cold Railway wake + proof refresh can exceed the previous 16s
-      // window. Don't let the 30s background refresh cancel an active check.
-      if(background&&activeCatalogLoad!==null)return;
+      const active=activeCatalogTask;
+      if(active&&active.epoch===loadEpoch&&active.source===sourceSelect.value)return background?undefined:active.promise;
+      const task={epoch:loadEpoch+1,source:sourceSelect.value,promise:null};activeCatalogTask=task;
+      task.promise=performCatalogLoad({background}).finally(()=>{if(activeCatalogTask===task)activeCatalogTask=null;});
+      return task.promise;
+    }
+    async function performCatalogLoad({background=false}={}){
       const epoch=++loadEpoch, requestedSource=sourceSelect.value;
-      activeCatalogLoad=epoch;
       const previousModel=select.value;
       const keepReady=background&&ready&&readySource===requestedSource&&!!previousModel;
       if(!keepReady){
@@ -2003,13 +1958,11 @@
           // exact registered catalog. Reuse only a current proof (or STOP);
           // otherwise poll the existing endpoint. Send still rechecks.
           let packet=null;try{packet=await connected.json();}catch{}
-          const age=Date.now()-packet?.last_seen_at;
-          if(packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&packet.mac_required===false&&
-            (packet.stopped===true||(packet.online===true&&Number.isSafeInteger(packet.last_seen_at)&&age>=-5000&&age<=45000&&Array.isArray(packet.models)&&packet.models.length))){
+          if(currentHostedProof(packet)||packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&packet.mac_required===false&&packet.stopped===true){
             info=packet;models=catalogRoutes(info,requestedSource);
           }
         }
-        const attempts=reviewHost&&omni?24:1;
+        const attempts=reviewHost&&omni?36:1;
         for(let attempt=0;attempt<attempts;attempt++){
           if(epoch!==loadEpoch||busy||(reviewHost&&panel.dataset.open!=='true'))return;
           if(!info){
@@ -2018,13 +1971,13 @@
             if(!r.ok)throw Error('catalog_unavailable');
             info=await r.json();models=catalogRoutes(info,requestedSource);
           }
-          if(!reviewHost||!omni||info.transport!=='hosted_omniroute'||info.mac_required!==false||info.stopped||info.online&&models.length)break;
+          if(!reviewHost||!omni||info.transport!=='hosted_omniroute'||info.mac_required!==false||info.stopped||currentHostedProof(info))break;
           if(attempt<attempts-1)info=null; // next poll must obtain a new registered observation
           if(attempt>=4&&!keepReady)stateLabel.textContent='Waking the hosted gateway and verifying routes…';
           if(attempt<attempts-1)await new Promise(done=>setTimeout(done,1800));
         }
         if(reviewHost&&omni&&info.stopped)throw Error('workforce_stopped');
-        if(reviewHost&&omni&&(info.transport!=='hosted_omniroute'||info.mac_required!==false))throw Error('hosted_chat_not_proven');
+        if(reviewHost&&omni&&!currentHostedProof(info))throw Error('hosted_chat_not_proven');
         let geminiUsage=null;
         if(requestedSource==='gemini')try{
           const usageResp=await fetch('/api/hud/gemini/usage',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -2041,7 +1994,7 @@
         }
         const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free');
         const explicitHosted=reviewHost&&omni;
-        if(explicitHosted)select.append(el('option',{value:'',textContent:'Choose a hosted model',disabled:true}));
+        if(explicitHosted)select.append(el('option',{value:'__rovor_unavailable__',textContent:'Previous model unavailable · use Smart',disabled:true}));
         if(explicitGemini)select.append(el('option',{value:'',textContent:'Choose a Gemini model',disabled:true}));
         // Native grouped selection remains fully keyboard and touch accessible.
         const groups=new Map();
@@ -2063,10 +2016,10 @@
         const preferred=sessions.find(s=>s.id===currentId)?.model;
         const saved=localStorage.getItem(KEY+'_model_'+requestedSource);
         const selectedIntent=explicitHosted?workspaceRouteIntent:null;
-        if(selectedIntent){select.value=models.includes(selectedIntent)?selectedIntent:'';if(select.value)workspaceRouteIntent=null;}
+        if(selectedIntent){select.value=models.includes(selectedIntent)?selectedIntent:'__rovor_unavailable__';if(models.includes(selectedIntent))workspaceRouteIntent=null;}
         else if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE)))select.value=currentModel;
         else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE)))select.value=preferred;
-        else if(explicitHosted)select.value=preferred?'':AUTO_ROUTE;
+        else if(explicitHosted)select.value=preferred&&exactRoute(preferred)&&preferred.includes('/')?'__rovor_unavailable__':AUTO_ROUTE;
         else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE)))select.value=saved;
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
@@ -2082,11 +2035,11 @@
         if(selectedIntent&&!models.includes(selectedIntent))stateLabel.textContent='Selected route is no longer available. Choose another model.';
         lastHostedProof=reviewHost&&omni&&currentHostedProof(info)?info:null;
         ready=true;readySource=requestedSource;send.disabled=false;modelBrowse.disabled=false;
-        if(selectedIntent&&select.value)select.onchange();else updatePlan();
+        if(selectedIntent&&models.includes(select.value))select.onchange();else updatePlan();
       }catch(error){
         if(epoch!==loadEpoch||busy)return;
         lastHostedProof=null;ready=false;readySource=null;send.disabled=true;
-        modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:'',textContent:reviewHost?'No hosted chat model verified':'No models available'}));
+        modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:reviewHost?'__rovor_unavailable__':'',textContent:reviewHost?'Hosted models reconnecting…':'No models available'}));
         modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
         stateLabel.textContent=sourceSelect.value==='omniroute'?
@@ -2094,7 +2047,7 @@
           sourceSelect.value==='gemini'?'Cloud Gemini unavailable · cloud key/free-tier configuration required.':
           sourceSelect.value==='groq'?'Groq cloud model may be connected, but chat is paused until owner-approved Free-plan admission. Check Groq details; Mac not needed.':
           'Cloudflare AI unavailable · no hosted model routes confirmed.';
-      }finally{if(activeCatalogLoad===epoch)activeCatalogLoad=null;}
+      }
     }
     function currentPlan(message=reviewHost?input.value:input.value.trim()){
       if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
@@ -2649,6 +2602,12 @@
       input.value='';save();drawSessions();redraw();
     }
     async function submitGroundedRead(text,intent){
+      if(['providers','overview'].includes(intent.kind)){
+        if(choosingModel)return;choosingModel=true;
+        const thread=currentId;
+        try{const pending=load();send.disabled=true;await pending;}finally{choosingModel=false;updatePlan();}
+        if(currentId!==thread||input.value!==text)return;
+      }
       setBusy(true);stop.hidden=true;
       stateLabel.textContent='Reading the private workspace…';
       try{

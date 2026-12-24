@@ -66,6 +66,8 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
    if(op==='cf-bootstrap')out=await prepareCloudflareBootstrap(f.env,body,now);
    else if(op==='cf-activate')out=await activateCloudflareBootstrap(f.env,body,now);
    else if(op==='policy'){out=await policyResponse(f.env,now);out.body.contact_recorded=true;}
+   else if(op==='chat-bridge')out=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
+   else if(op==='chat-claim')out=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='claim'){claims++;out=await claimHosted(f.env,body,now);}
    else if(op==='authorize')out=await authorizeHosted(f.env,body,now);
    else if(op==='result')out=await finishHosted(f.env,body,now);

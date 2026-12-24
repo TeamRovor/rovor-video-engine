@@ -45,7 +45,7 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
       const name=p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
       const n=live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
       const state=live?.stopped?'dispatch stopped':p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':
-        n>0?n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':n===null?'selectability unverified':'no verified selectable route';
+        n>0?n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':p.state==='awaiting_live_check'&&p.verified_policy_routes>0?'Free route configured; live connection check pending':p.state==='no_current_free_policy'?'No current verified free route':n===null?'selectability unverified':'no verified selectable route';
       lines.push('• '+name+': '+state+'.');
       if(live&&!live.stopped&&n>0){
         const exact=catalog.models.filter(id=>id.startsWith(p.provider+'/'));
@@ -54,6 +54,55 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     }
     lines.push((live?.stopped?'Read from the authenticated chat STOP state.':live?'Read from the authenticated live chat catalog at '+groundedStamp(live.at)+'.':'Read from private route admission at '+groundedStamp(data.observed_at)+'.')+' A selectable route is not proof of current quota or successful inference.');
     if(live&&!live.stopped)lines.push('Type Use followed by a provider or an exact listed model to select it. Use Smart restores automatic selection; neither command sends inference.');
+    return lines.join('\n');
+  }
+  export function groundedWork(data,intent,now){
+    const a=data?.admission;
+    if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||
+       a?.source!=='read_only_private_D1'||!groundedRecent(a.observed_at,now)||
+       !['queued_jobs','running_or_uncertain','pending_reviews','rolling_day_attempts','rolling_day_limit'].every(k=>groundedCount(a[k])!==null)||!Array.isArray(data.items))
+      throw Error('workforce_snapshot_unavailable');
+    const h=data.hosted_presence;
+    const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
+    const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
+    const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
+    const order=r=>r.state==='running'?0:r.state==='queued'?1:2;
+    const shown=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0)).slice(0,5);
+    const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
+      online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
+      'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
+      'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
+    if(data.enabled&&Number.isSafeInteger(a.source_requests_waiting)&&a.source_requests_waiting>0&&a.source_requests_waiting<=12&&
+       Number.isSafeInteger(a.oldest_source_request_at)&&a.oldest_source_request_at>0&&a.oldest_source_request_at<=a.observed_at)
+      summary.push(a.source_requests_waiting+' source edit request'+(a.source_requests_waiting===1?' is':'s are')+' saved and waiting for automatic pickup. No repeated instruction is needed.');
+
+    if(data.enabled&&online&&a.priority_reserve_active===true&&Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&
+       a.rolling_day_attempts>=a.background_attempt_limit&&a.rolling_day_attempts<a.rolling_day_limit&&a.priority_queued_jobs===0&&
+       !(a.source_requests_waiting>0)&&Number.isSafeInteger(a.earliest_background_slot_at)&&a.earliest_background_slot_at>a.observed_at&&a.earliest_background_slot_at<=a.observed_at+86400001)
+      summary.push('Routine discovery next eligible '+new Date(a.earliest_background_slot_at).toLocaleString()+'. '+(a.rolling_day_limit-a.rolling_day_attempts)+' attempts remain reserved for requested work and source repairs; actual free-route checks still apply.');
+
+    if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
+    else if(shown.length)summary.push('Recent recorded work:');
+    for(const r of shown){
+      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
+      summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
+    }
+    summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
+    return summary.join('\n');
+  }
+  export function groundedProjects(data,now){
+    if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
+    const rows=data.items.filter(p=>p&&groundedText(p.title));
+    if(!rows.length)return 'No projects are recorded in the private project library as of '+groundedStamp(data.observed_at)+'.';
+    const lines=[rows.length+' recorded project'+(rows.length===1?'':'s')+'.'];
+    for(const p of rows.slice(0,6)){
+      const done=groundedCount(p.milestones_done),total=groundedCount(p.milestones_total);
+      lines.push('• '+groundedText(p.title)+' — '+(groundedText(p.stage)||'stage unverified')+(done!==null&&total!==null&&done<=total?' · '+done+'/'+total+' milestones recorded complete':'')+'.');
+    }
+    if(rows.length>6)lines.push('Showing the first six returned projects.');
+    const deadlines=data.deadline_agenda;
+    if(groundedCount(deadlines?.total)!==null&&deadlines.total)lines.push(deadlines.total+' open milestone deadline'+(deadlines.total===1?'':'s')+' recorded.');
+    lines.push('Read from the private project library at '+groundedStamp(data.observed_at)+'.');
     return lines.join('\n');
   }
 export function groundedGithub(data,now=Date.now()){

@@ -1143,6 +1143,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       // This does not grant arbitrary reader/writer access to private records.
       if(['chat-bridge','chat-claim','chat-authorize','chat-result'].includes(op)){
         if(!await bootstrapMode(env.DB))return response(409,{error:'hosted_chat_unavailable'});
+        // An always-ready companion polls its private queue even when no
+        // browser is open. Empty polls need no policy/proof or cleanup writes;
+        // a real queued message still reaches the exact existing lease gate.
+        if(op==='chat-claim'&&!await env.DB.prepare("SELECT 1 pending FROM hud_hosted_chat_jobs WHERE state='queued' LIMIT 1").first())
+          return response(200,{job:null});
         const routes=op==='chat-result'?[]:await verifiedHostedChatRoutes(env,op==='chat-authorize'?[body?.proof]:body?.proofs,now);
         const result=op==='chat-bridge'?await publishHostedChat(env.DB,routes,now):
           op==='chat-claim'?await claimHostedChat(env.DB,routes,now):

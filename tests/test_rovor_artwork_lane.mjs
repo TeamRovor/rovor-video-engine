@@ -124,7 +124,7 @@ test('a due artwork slot keeps the already-running VPS billing proof refresh ali
  s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(stale);
  assert.equal((await s.run()).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,0);
  assert.equal(await artworkProofDemand(s.env,NOW),true);assert.equal(await artworkReadiness(s.env,NOW),'free_proof_stale');
- const demand=await policyResponse(s.env,NOW);assert.equal(demand.body.work_demand,'pending');assert.equal(demand.body.artwork_proof_demand,true);assert.equal(demand.body.chat_demand,false);
+ const demand=await policyResponse(s.env,NOW);assert.equal(demand.body.work_demand,'pending');assert.equal(demand.body.artwork_proof_demand,true);assert.equal(demand.body.chat_demand,true);
  assert.equal(s.calls.length,0,'demand is a read-only signal, not authorization or inference');
  s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW);
  assert.equal((await s.run()).state,'artwork_generated');assert.equal(await artworkProofDemand(s.env,NOW+1000),true,'pending independent review still wakes proof refresher');

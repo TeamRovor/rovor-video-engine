@@ -10,7 +10,7 @@ import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE,bazaarConfigured,bazaarPolicy,bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
-import {hostedChatDemand,hostedChatCatalog,hostedChatUsageSummary} from './hosted-chat-relay.mjs';
+import {hostedChatCatalog,hostedChatUsageSummary} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -225,7 +225,13 @@ export async function policyResponse(env,now=Date.now()){
  const paused=await pausedProviders(env.DB),routes=await effectivePolicies(env,now);
  const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all()).results||[]:[];
  const active=await bootstrapMode(env.DB),enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active,open=await gate(env.DB);
- const textWork=active&&enabled&&open?await hostedDemand(env.DB,now):null,chat=active&&enabled&&open?await hostedChatDemand(env.DB,now):false;
+ const textWork=active&&enabled&&open?await hostedDemand(env.DB,now):null;
+ // The VPS exists to keep exact free-route readiness available without an
+ // open browser. The old browser heartbeat expired after 100 seconds and
+ // let the companion clear its catalogue even while the service was healthy.
+ // Keep the existing read-only proof/catalog loop active whenever STOP is
+ // open; the existing actual queued-job lease is still required for inference.
+ const chat=active&&enabled&&open&&textWork!=='reconcile';
  // Existing VPS understands pending work. Artwork needs its live billing
  // proof even when there is no text claim; never override a reconciliation.
  const art=active&&enabled&&open&&textWork==='idle'&&await artworkProofDemand(env,now);
@@ -297,8 +303,15 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    PROVIDERS.has(r.provider)&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')&&
    [r.outputs,r.input_tokens,r.output_tokens].every(x=>n(x)&&x>0&&x<=1e9)&&n(r.last_output_at)&&r.last_output_at>=now-30*86400000&&r.last_output_at<=now)
    ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
+  // An observation after the last interactive lease expired demonstrates
+  // that the registered VPS refreshed independently, not a browser probe.
+  const presence=await env.DB.prepare('SELECT demand_until FROM hud_hosted_chat_presence WHERE id=1').first();
+  const interactive=!!await env.DB.prepare("SELECT 1 pending FROM hud_hosted_chat_jobs WHERE state IN ('queued','running') LIMIT 1").first();
+  const independent=open&&catalogAt!==null&&providers.some(r=>r.selectable_routes>0)&&!interactive&&
+   Number.isSafeInteger(presence?.demand_until)&&presence.demand_until<catalogAt;
   const chatUsage=browserChatUsage?await hostedChatUsageSummary(env.DB,now):null;
   return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false,
+   catalog_readiness:{service_maintained:true,independent_current:independent},
    ...(chatUsage?{chat_recorded_usage:chatUsage}:{}),
    ...(modelReceipts!==null?{model_receipts_30d:modelReceipts}:{})});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}

@@ -318,7 +318,7 @@ test('Smart adapts to the actual task and short follow-ups without invoking anot
  assert.equal(choose('Translate this sentence','Implement a new API endpoint').routes[0],routes[0]);
  assert.equal(choose('Continue','Use Gemini to write a creative campaign caption').routes.length,1,'prior provider mention is not a new explicit routing command');
  assert.equal(plan('Hello',['','__rovor_smart_route__','invalid route'],auto,{hosted:true}).routes.length,0);
- assert.match(src,/else if\(explicitHosted\)select\.value=preferred\?'':AUTO_ROUTE;/);
+ assert.match(src,/else if\(explicitHosted\)select\.value=preferred&&exactRoute\(preferred\)&&preferred\.includes\('\/'\)\?'__rovor_unavailable__':AUTO_ROUTE;/);
  assert.match(src,/filter\(o=>!o\.disabled\)\.map\(o=>o\.value\)/);
 });
 test('plain English workspace actions open real tools without forwarding the request to a model',()=>{
@@ -529,7 +529,7 @@ test('cold hosted route wake can exceed sixteen seconds and overlapping backgrou
  }
  assert.equal(s.send.disabled,true);
  assert.match(s.stateLabel.textContent,/Waking the hosted gateway/);
- s.requests[14].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model']})});
+ s.requests[14].resolve({ok:true,status:200,json:async()=>({source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:Date.now(),models:['groq/model']})});
  await pending;assert.equal(s.context.ready,true);assert.equal(s.stateLabel.textContent,'1 selectable model · free-route check on send');assert.match(s.context.modelSheetInfo.textContent,/not a live quota reading/);
 });
 
@@ -541,10 +541,10 @@ test('network route selection requires exact fresh availability and never falls 
   let changes=0;s.select.onchange=()=>{changes++;};
   const pending=s.context.load();s.requests[0].resolve({ok:true,status:200});
   await new Promise(resolve=>setImmediate(resolve));
-  s.requests[1].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:listed?['groq/selected','groq/other']:['groq/other']})});
+  s.requests[1].resolve({ok:true,status:200,json:async()=>({source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:Date.now(),models:listed?['groq/selected','groq/other']:['groq/other']})});
   await pending;
   assert.equal(s.context.ready,true);
-  assert.equal(s.select.value,listed?'groq/selected':'');
+  assert.equal(s.select.value,listed?'groq/selected':'__rovor_unavailable__');
   assert.equal(changes,listed?1:0);
   assert.equal(s.context.getIntent(),listed?null:'groq/selected');
   if(!listed)assert.match(s.stateLabel.textContent,/Selected route is no longer available/);
@@ -564,8 +564,8 @@ test('fresh registered readiness reply renders selectable models without a secon
 
 test('native Ask AI uses authoritative pending count, avoids unfocused wakeups and refreshes on return',()=>{
  assert.match(src,/const count=data\.admission\?\.pending_reviews/);
- assert.match(src,/if\(reviewHost&&!document\.hasFocus\(\)\)return/);
- assert.match(src,/window\.addEventListener\('focus',\(\)=>\{if\(reviewHost&&panel\.dataset\.open==='true'&&!busy&&!document\.hidden\)\{load\(\{background:true\}\)/);
+ assert.match(src,/!document\.hasFocus\(\)&&!window\.matchMedia\('\(pointer:coarse\)'\)\.matches/);
+ assert.match(src,/window\.addEventListener\('focus',resumeVisibleChat\)/);assert.match(src,/window\.addEventListener\('pageshow',resumeVisibleChat\)/);assert.match(src,/document\.addEventListener\('visibilitychange',resumeVisibleChat\)/);
  assert.match(src,/payload\.confirm_send='selected_hosted_provider_v1'/);
 });
 
@@ -715,22 +715,22 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.match(result.text,/Gemini: selectability unverified/);
  assert.equal(result.unavailable,false);
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
- const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now);
+ const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
  assert.match(reserve.text,/Routine discovery next eligible/);assert.match(reserve.text,/19 attempts remain reserved/);
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{source_requests_waiting:1,oldest_source_request_at:now-1000});
- const waiting=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now);
+ const waiting=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
  assert.match(waiting.text,/source edit request is saved and waiting for automatic pickup/);assert.doesNotMatch(waiting.text,/Routine discovery next eligible/);
  fixtures['/api/hud/workforce/status'].admission.source_requests_waiting=0;
  fixtures['/api/hud/workforce/status'].admission.oldest_source_request_at=null;
 
  fixtures['/api/hud/workforce/status'].admission.earliest_background_slot_at=now-1;
- assert.doesNotMatch((await api.readGroundedWorkspace({kind:'workforce'},fetcher,now)).text,/Routine discovery next eligible/);
+ assert.doesNotMatch((await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools)).text,/Routine discovery next eligible/);
  const files=await api.readGroundedWorkspace({kind:'files'},fetcher,now,async()=>privateReadTools);
  assert.equal(files.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
  assert(calls.every(([path,o])=>path.startsWith('/api/hud/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
  assert(!calls.some(([path])=>path.includes('/chat/submit')));
  fixtures['/api/hud/projects'].observed_at=now-600000;
- const stale=await api.readGroundedWorkspace({kind:'projects'},fetcher,now);
+ const stale=await api.readGroundedWorkspace({kind:'projects'},fetcher,now,async()=>privateReadTools);
  assert.equal(stale.unavailable,true);assert.match(stale.text,/could not verify/);assert.doesNotMatch(stale.text,/ROVOR Workspace/);
  const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
  assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
