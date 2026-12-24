@@ -703,3 +703,29 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-
 }
 @media(max-width:559px){.rw .rw-toolbar .rw-breadcrumb{display:none}}
 @media(max-width:370px){.rw .rw-toolbar .rw-home-mark{min-width:32px;width:32px}.rw .rw-home-mark .rw-mark{width:28px;height:23px}}
+
+/* Avoid a four-line usage label in the in-app browser and split views. */
+@media(max-width:1050px){
+ .rw .rw-toolbar .rw-breadcrumb{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+ .rw .rw-toolbar .rw-toolbar-status{white-space:nowrap;flex-shrink:0}
+ .rw .rw-toolbar .rw-toolbar-status>span{display:none}
+ .rw .rw-toolbar .rw-find,.rw .rw-toolbar .rw-app-finder,.rw .rw-toolbar .rw-ask{flex-shrink:0}
+}
+@media(max-width:750px){
+ .rw .rw-toolbar .rw-breadcrumb{display:none}
+ .rw .rw-toolbar{gap:6px;padding:6px 10px;flex-wrap:nowrap}
+ .rw .rw-toolbar .rw-toolbar-status{order:initial;flex:0 0 auto;margin-left:auto}
+ .rw .rw-toolbar .rw-app-finder{margin-left:0}
+ .rw .rw-toolbar .rw-find-shortcut{display:none}
+ .rw .rw-toolbar .rw-review-mini{padding-inline:5px}
+}
+@media(max-width:530px){
+ .rw .rw-toolbar .rw-find{font-size:0!important;gap:0;justify-content:center;width:44px;padding:0}
+ .rw .rw-toolbar .rw-app-finder{display:none}
+ .rw .rw-toolbar .rw-ask{padding-inline:8px}
+}
+@media(max-width:400px){
+ .rw .rw-toolbar{padding-inline:6px;gap:4px}
+ .rw .rw-toolbar .rw-ask{font-size:0!important;gap:0;justify-content:center;width:44px;padding:0}
+ .rw .rw-toolbar .rw-ask svg,.rw .rw-toolbar .rw-find svg{width:20px;height:20px}
+}
