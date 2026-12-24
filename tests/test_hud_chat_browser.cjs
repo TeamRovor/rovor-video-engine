@@ -2046,6 +2046,31 @@ async function main(){
   await waitFor(async()=>discoveryAudits===priorAudit+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("robots.txt: HTTP 200")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/#workspace=website")'),'search discovery uses its actual saved receipt and Web Studio link in chat');
   assert.equal(submits,priorWebChat);assert(await evaluate('return document.querySelector(".rw").dataset.rwView==="ai"'),'website checks do not force navigation');
 
+  // A full conversation history must never evict a draft-only thread or a
+  // completed/pending transcript. Returning to the same device restores the
+  // explicitly selected thread instead of silently showing the newest one.
+  const beforeCapacity=submits;
+  await cmd('Page.navigate',{url:origin+'/home-layout'});
+  await waitFor(()=>evaluate('return document.readyState==="complete"'),'isolated storage fixture');
+  const seeded=await evaluate(`const rows=Array.from({length:16},(_,i)=>({id:crypto.randomUUID(),title:'Saved chat '+i,source:'omniroute',model:null,history:i===15?[]:[{role:'user',content:'Saved conversation '+i}]}));
+    localStorage.setItem('rovor_chat_sessions_v2',JSON.stringify(rows));
+    localStorage.setItem('rovor_chat_sessions_v2_active',rows[3].id);
+    localStorage.setItem('rovor_chat_unsent_drafts_v1',JSON.stringify([[rows[15].id,'Unsent draft in last conversation']]));
+    return rows.map(s=>s.id)`);
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=ai'});
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log")?.textContent.includes("Saved conversation 3")'),'reload restores previously selected conversation');
+  await evaluate('document.querySelector("#rvc .rvc-new").click();return true');
+  assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("16 conversations saved")'));
+  assert.deepEqual(await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)'),seeded);
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.restoreConversation(JSON.stringify({source:"rovor_private_conversation_v1",title:"Saved archive",messages:[{role:"user",content:"Archive text"}]}))'),false);
+  assert.equal(await evaluate('return window.ROVOR_HUD_CHAT.stagePublicContext("A public source","website")'),false);
+  await evaluate('document.querySelectorAll("#rvc .rvc-sessions button")[15].click();return true');
+  assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Unsent draft in last conversation');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-new").click();return true');
+  const afterCapacity=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")).map(s=>s.id)');
+  assert.equal(afterCapacity.length,16);assert.deepEqual(afterCapacity.slice(1),seeded.slice(0,15));
+  assert.equal(submits,beforeCapacity,'opening and restoring saved chats never submits inference');
+
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
