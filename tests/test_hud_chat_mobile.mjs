@@ -268,6 +268,20 @@ test('native Smart is strictly one exact hosted route, does not mistake provider
  assert.equal(plan('Fix the code',routes,routes[2],{hosted:true}).routes[0],routes[2]);
  assert.match(plan('Fix the code',[],auto,{hosted:true}).error,/hosted model/);
 });
+test('Smart adapts to the actual task and short follow-ups without invoking another model',()=>{
+ const plan=taskPlanner(),auto='__rovor_smart_route__',routes=['groq/openai/gpt-oss-20b','cloudflare-ai/@cf/zai-org/glm-4.7-flash','openrouter/google/gemma-4-31b-it:free','openrouter/qwen-coder:free'];
+ const choose=(prompt,previousPrompt='')=>plan(prompt,routes,auto,{hosted:true,previousPrompt});
+ assert.equal(choose('Implement a new API endpoint').routes[0],routes[3]);
+ assert.equal(choose('Write a creative campaign caption about GitHub').routes[0],routes[2]);
+ assert.equal(choose('Quickly summarize this paragraph').routes[0],routes[0]);
+ assert.equal(choose('Diagnose the root cause and compare tradeoffs').category,'reason');
+ assert.equal(choose('Make it better','Implement a new API endpoint').routes[0],routes[3]);
+ assert.equal(choose('Translate this sentence','Implement a new API endpoint').routes[0],routes[0]);
+ assert.equal(choose('Continue','Use Gemini to write a creative campaign caption').routes.length,1,'prior provider mention is not a new explicit routing command');
+ assert.equal(plan('Hello',['','__rovor_smart_route__','invalid route'],auto,{hosted:true}).routes.length,0);
+ assert.match(src,/else if\(explicitHosted\)select\.value=preferred\?'':AUTO_ROUTE;/);
+ assert.match(src,/filter\(o=>!o\.disabled\)\.map\(o=>o\.value\)/);
+});
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
   assert.equal(plan('Ask Groq',[]).routes.length,0);
@@ -338,7 +352,7 @@ test('Ask ROVOR draft viewer can inspect but cannot see PASS/FAIL without a sign
 });
 
 test('model library pins are bounded, source-specific and not a route admission mechanism',()=>{
-  const part=src.slice(src.indexOf("  const AUTO_ROUTE="),src.indexOf('  // Lightweight selection heuristics'));
+  const part=src.slice(src.indexOf("  const AUTO_ROUTE="),src.indexOf('  // Task-fit preferences'));
   const {modelPinKey,normalizeModelPins,modelLibraryRows}=vm.runInNewContext(part+'\n({modelPinKey,normalizeModelPins,modelLibraryRows})');
   const id='openrouter/example:free',same='groq/test';
   const pins=normalizeModelPins([['omniroute',id],['cloudflare',same],['groq','__rovor_smart_route__'],[{},'bad'],['omniroute','x\nkey']]);
