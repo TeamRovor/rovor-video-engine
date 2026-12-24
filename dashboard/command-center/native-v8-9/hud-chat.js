@@ -1760,7 +1760,7 @@
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
-      if(open){receiptPass=0;load();refreshProviderInventory();void refreshReviewShortcut();resumePendingReplies();
+      if(open){load();refreshProviderInventory();void refreshReviewShortcut();receiptPass=0;resumePendingReplies();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
