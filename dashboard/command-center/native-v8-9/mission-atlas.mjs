@@ -443,7 +443,7 @@ export function employeeModelUsage(detail,rows,observedAt){
  return groups;
 }
 export function appendEmployeeUsage(doc,make,row,r,time,expanded){
- if(r.chatUsage)row.append(make(doc,'small','rw-provider-output',r.chatUsage.replies+' recorded $0 Ask AI '+(r.chatUsage.replies===1?'reply':'replies')+' · '+r.chatUsage.input_tokens.toLocaleString()+' input / '+r.chatUsage.output_tokens.toLocaleString()+' output tokens · Since '+time(r.chatUsage.first_at)+' · Not remaining quota'));
+ if(r.chatUsage)row.append(make(doc,'small','rw-provider-output rw-provider-chat-usage',r.chatUsage.replies+' recorded $0 Ask AI '+(r.chatUsage.replies===1?'reply':'replies')+' · '+r.chatUsage.input_tokens.toLocaleString()+' input / '+r.chatUsage.output_tokens.toLocaleString()+' output tokens · Since '+time(r.chatUsage.first_at)+' · Not remaining quota'));
  if(!r.outputCount)return;
  row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)+(r.receiptInput!==undefined?' · '+r.receiptInput.toLocaleString()+' input / '+r.receiptOutput.toLocaleString()+' output tokens':'')));
  if(!r.receiptModels?.length)return;
