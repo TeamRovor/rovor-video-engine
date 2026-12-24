@@ -383,8 +383,8 @@ async function main(){
       const id=submittedPayload.client_request_id||'051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
       const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
       submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,output});
-      // Simulate a connection disappearing after the server accepted this exact request.
-      if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){res.destroy();return;}
+      // Simulate an intermediary dropping the success acknowledgement after acceptance.
+      if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){return respond(res,{error:'transport_unconfirmed'},502);}
       return respond(res,{job_id:id},202);}
     if(route.startsWith('/api/hud/chat/status/')){
       const id=route.slice('/api/hud/chat/status/'.length),job=submittedJobs.get(id);
@@ -1710,7 +1710,7 @@ async function main(){
   const hotReadyRequests=readinessRequests;
   await evaluate('document.querySelector("#rvc form").requestSubmit();return true');
   await waitFor(()=>evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")||"[]")[0]?.history.some(x=>x.outcome==="pending"&&x.receipt)'),'durably remembered accepted hosted request');
-  await waitFor(()=>submits===4,'server accepted original receipt handle');
+  await waitFor(()=>submits>=4,'server accepted original receipt handle');
   assert.equal(submits,4);
   assert.equal(readinessRequests,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
   // Reload after acceptance with a deliberately lost acknowledgement. Only status GETs may recover it.

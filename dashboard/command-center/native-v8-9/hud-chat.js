@@ -1654,12 +1654,12 @@
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         }else if(result.state==='queued'||result.state==='running'){
-          updated={...item,content:result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. Check again for the exact result.'};
+          updated={...item,content:result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. The original result will appear automatically.'};
         }else throw Error('invalid_receipt');
       }catch(error){
         if(same()){
           const messages={receipt_session_unavailable:'This browser’s original private request session is unavailable. No new request was sent.',
-           receipt_unavailable:'The original receipt is no longer accessible in this session. No new request was sent.',
+           receipt_unavailable:'The server has not confirmed this original receipt. No new request was sent.',
            receipt_route_mismatch:'The receipt does not match the selected route. No response was accepted.',
            invalid_receipt:'The response could not be verified. No new request was sent.'};
           const next=messages[error.message]||'Could not check the existing receipt. No new request was sent.';if(item.content!==next){item.content=next;save();redraw(true);}
@@ -2421,7 +2421,7 @@
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
           chat_rate_limited:'The request limit has been reached.',
         };
-        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:('No confirmed model reply: '+(e.message||'unknown'))));
+        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'The connection was interrupted. Checking the original request automatically, without sending it again.':('No confirmed model reply: '+(e.message||'unknown'))));
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;
