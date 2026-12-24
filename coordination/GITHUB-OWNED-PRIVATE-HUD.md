@@ -2,7 +2,15 @@
 
 **Target:** TeamRovor/rovor-video-engine `main` is the authoritative HUD source. GitHub Actions deploys a private Cloudflare Worker with D1 telemetry. It does **not** require ChatGPT Sites, Codex, or Work credits to edit, review, test, or publish.
 
-## What exists, and what does not
+## Current production (December 2026)
+
+The existing [private Cloudflare HUD](https://rovor-hud-telemetry.rovordigital.workers.dev/) is deployed, uses Cloudflare Workers/D1, and has a single authorized VPS companion running hosted OmniRoute independently of the Mac. Read [WORK.md's production operator loop](../WORK.md#production-operator-loop--verify-one-source-then-implement) and the exact protected authenticated readback to establish current status. The former Railway worker is stopped; its retained original gateway is for rollback only. This public file is an architecture and release guide, **not** a live meter, account report or instruction to provision another host.
+
+The original private ChatGPT Site and old Mac snapshots are historical/separate reads, not the production controller. Never use their zero count, old retry hold or allowance counter to change VPS state or reconnect provider keys. Check the registered gateway's current read-only refresh records, actual admission/STOP and worker queue. If authenticated production evidence is unavailable, say unknown. Distinguish saved provider connections, selectable free routes, exact measured remaining allowance, ceiling-only limits and real completed $0 outputs. No paid fallback or duplicate worker.
+
+The initial deployment instructions below are retained as historical recovery context; they are not current installation steps.
+
+## Original migration context (historical)
 
 - The GitHub Pages HUD (`teamrovor.github.io/rovor-video-engine/native-v8-9/`) is a **public static preview**. It is NOT an appropriate location for private API keys, employee receipts, or provider-account data.
 - The old `rovor-private-hud.*.chatgpt.site` is a **different ChatGPT-hosted Site**. It is not updated by a GitHub merge. Keep it private and untouched until the GitHub-owned deployment is independently working.
@@ -18,7 +26,7 @@
 5. Set a GitHub environment `rovor-hud-production` with required owner/team reviewers if that GitHub tier supports them. Do not grant arbitrary agents access to production secrets, environment approval, direct main pushes, or manual deployments.
 6. Failed safety tests, missing credentials, wrong database ID, untrusted branches, or absent publisher config **fail closed**. No automatic retries of failed provider inference jobs.
 
-## One-time hosting configuration (owner only)
+## Original one-time hosting configuration (historical; owner only)
 
 **Cloudflare:** create/reuse a Cloudflare Workers account (verify the free plan and limits), enable its Workers subdomain or approved custom hostname, and create **a dedicated D1** database named `rovor-hud-telemetry`. Do **not** point this workflow at the existing ChatGPT Site's unknown D1. Do not create a public unprotected telemetry page.
 
@@ -34,7 +42,7 @@
 
 Do not paste API keys or tokens into GitHub code, commits, PRs, issues, Pages, workflow inputs, runtime logs, chat messages, or screenshots. Keep all nine OmniRoute provider keys in their existing private provider runtime. The release workflow does **not** provision or invoke paid AI model routes.
 
-## 24/7 telemetry, not fake meters
+## Former Mac reporting setup (historical; not required for VPS production)
 
 After the first successful hosted deployment, point the **existing** outbound Mac OmniRoute reporter at the new `ROVOR_HUD_DEPLOY_ORIGIN` and ensure its Keychain service `rovordigital.hud.writer` matches the new worker's writer secret. Use the existing `tools/hud_telemetry_publisher.mjs` and the documented `com.rovor.hud-reporting` LaunchAgent. First validate all three `1h`, `24h`, `7d` ingests and a second report after closing Terminal. This reporter is independent of the UI and cannot dispatch inference.
 
@@ -46,4 +54,4 @@ Cloud Worker and D1 remain remotely accessible when the Mac is off, but readings
 
 Google Gemini, Mistral, NVIDIA NIM, Cohere, SambaNova, Cloudflare Workers AI, Groq, OpenRouter and Hugging Face models can all participate **through the same GitHub contribution path** when the worker invoking each model has an authorized GitHub App/tool and its own least-privilege repo permissions. A provider API key by itself gives **no GitHub access**. Use GitHub issues/tasks to select work, branches for implementation, PRs for review, CI for checks, and main-only deployments. The models should not share an unrestricted production GitHub token or any private HUD login/provider secret.
 
-**Definition of done:** GitHub Action succeeds from main; it reports authenticated private-host readback; Mac reporter continuously delivers fresh snapshots; each of nine distinct configured connections appears with its actual measured request activity; quota rings show real provider limits when available; owner STOP/PASS/FAIL and private receipts are verified separately. The existing ChatGPT Site should not be abandoned or disabled until the replacement has passed those checks.
+**Production acceptance:** exact current deployed main, authenticated registered VPS readback with fresh usage and separate current free-route admission, account-specific measured limits only where actually available, persistent employee output receipts and protected source/deployment readback, with STOP and $0 preserved. A local Mac report, catalog, green CI run or legacy Site reading cannot establish those outcomes; the historical Site must not be modified just to reconcile a production-status discrepancy.
