@@ -42,8 +42,8 @@ test('owner login uses signed expiring HttpOnly cookie; viewer session has no ow
  const viewer=await login(s,R);assert(viewer.parts.some(x=>x.includes('Max-Age=0')));
  assert.equal((await (await handle(s.req('/api/hud/owner/session',{cookie:viewer.cookie}),s.env,now)).json()).owner_authenticated,false);
 });
-test('direct HUD start uses deployed commit, requires exact explicit consent and prior PASS, then STOP',async()=>{
- const s=setup(),owner=await login(s);
+test('normal HUD access key starts exact bounded work and STOP without separate owner sign-in',async()=>{
+ const s=setup(),owner=await login(s,R);
  const act=(body,extra={})=>handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie:owner.cookie,body,...extra}),s.env,now);
  const start={action:'start',confirm:'authorize_7_day_discovery'};
  assert.equal((await act(start)).status,409);
@@ -57,44 +57,31 @@ test('direct HUD start uses deployed commit, requires exact explicit consent and
  assert.equal(s.sql.prepare('SELECT enabled FROM hud_cloud_workforce_control').get().enabled,0);
  assert.equal(s.sql.prepare('SELECT active FROM hud_cloud_workforce_series').get().active,0);
 });
-test('reader/writer credentials cannot promote themselves to owner and configured owner review is separate',async()=>{
+test('normal browser gets only workforce operations, service bearers and credentials remain protected',async()=>{
  const s=setup(),viewer=await login(s,R);passed(s);
  const body={action:'start',confirm:'authorize_7_day_discovery'};
- assert.equal((await handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie:viewer.cookie,body}),s.env,now)).status,403);
+ assert.equal((await handle(s.req('/api/hud/owner/workforce',{method:'POST',token:R,body}),s.env,now)).status,403);
  assert.equal((await handle(s.req('/api/hud/owner/workforce',{method:'POST',token:W,body}),s.env,now)).status,401);
  const review={job_id:'gc-owner-pilot',verdict:'passed',output_sha256:DIGEST};
- assert.equal((await handle(s.req('/api/hud/workforce/review',{method:'POST',cookie:viewer.cookie,body:review}),s.env,now)).status,403);
+ assert.equal((await handle(s.req('/api/hud/workforce/review',{method:'POST',token:R,body:review}),s.env,now)).status,403);
  assert.equal((await handle(s.req('/api/hud/owner/github-patch',{method:'POST',cookie:viewer.cookie,body:{confirm:'authorize_draft_pr',job_id:'gc-owner-pilot',output_sha256:DIGEST}}),s.env,now)).status,403);
  assert.throws(()=>buildHudSecretPayload({ROVOR_HUD_READER_TOKEN:R,ROVOR_HUD_WRITER_TOKEN:W,ROVOR_HUD_OWNER_TOKEN:R}));
  assert.equal(buildHudSecretPayload({ROVOR_HUD_READER_TOKEN:R,ROVOR_HUD_WRITER_TOKEN:W,ROVOR_HUD_OWNER_TOKEN:O}).HUD_OWNER_TOKEN,O);
 });
-
-test('an absent or invalid owner key never grants PASS/FAIL to the private viewer',async()=>{
- const s=setup();
- passed(s);
- // Simulate a real completed, undecided draft; authorization must be checked
- // before the immutable owner review helper sees this request.
+test('normal HUD browser can review exact results without an owner key; no bearer or cross-site authority',async()=>{
+ const s=setup();passed(s);
  s.sql.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='not_recorded',reviewed_at=NULL WHERE id='gc-owner-pilot'").run();
  const review={job_id:'gc-owner-pilot',verdict:'passed',output_sha256:DIGEST};
- const decision=(cookie='',token=null)=>handle(s.req('/api/hud/workforce/review',{
-  method:'POST',cookie,token,body:review}),s.env,now);
- // Node SQLite produces null-prototype records; normalize before strict equality.
+ const decision=(cookie='',token=null,requestOrigin=origin)=>handle(s.req('/api/hud/workforce/review',{method:'POST',cookie,token,body:review,requestOrigin}),s.env,now);
  const state=()=>({...s.sql.prepare("SELECT human_review,reviewed_at FROM hud_cloud_workforce_jobs WHERE id='gc-owner-pilot'").get()});
- delete s.env.HUD_OWNER_TOKEN;
- const viewer=await login(s,R);
- assert.equal((await (await handle(s.req('/api/hud/owner/session',{cookie:viewer.cookie}),s.env,now)).json()).configured,false);
- assert.equal((await decision(viewer.cookie)).status,403,'viewer session is not an owner session');
- assert.equal((await decision('',R)).status,403,'reader bearer is not an owner key');
+ delete s.env.HUD_OWNER_TOKEN;const viewer=await login(s,R);
+ assert.equal((await (await handle(s.req('/api/hud/owner/session',{cookie:viewer.cookie}),s.env,now)).json()).owner_authenticated,false);
+ assert.equal((await decision('',R)).status,403);
+ assert.equal((await decision(viewer.cookie,null,'https://evil.test')).status,403);
  assert.deepEqual(state(),{human_review:'not_recorded',reviewed_at:null});
- s.env.HUD_OWNER_TOKEN=R; // A key mistakenly reused from viewer must also fail closed.
- assert.equal((await decision(viewer.cookie)).status,403);
- assert.deepEqual(state(),{human_review:'not_recorded',reviewed_at:null});
- s.env.HUD_OWNER_TOKEN=O;
- assert.equal((await decision(viewer.cookie)).status,403,'restoring owner key cannot upgrade an old viewer session');
- const owner=await login(s,O);
- assert.equal((await decision(owner.cookie)).status,200,'genuine signed owner session can still review');
+ assert.equal((await decision(viewer.cookie)).status,200);
  assert.deepEqual(state(),{human_review:'passed',reviewed_at:now});
- assert.equal((await decision(owner.cookie)).status,409,'owner decisions remain first-write-only');
+ assert.equal((await decision(viewer.cookie)).status,409,'review remains first-write-only');
 });
 
 test('owner can close an expired authorized hosted attempt as unknown without retry, PASS, or opening STOP',async()=>{
@@ -108,7 +95,7 @@ test('owner can close an expired authorized hosted attempt as unknown without re
   handle(s.req('/api/hud/owner/workforce',{method:'POST',cookie,body,...extra}),s.env,now);
  const status=async()=>await(await handle(s.req('/api/hud/workforce/status',{cookie:owner.cookie}),s.env,now)).json();
  assert.equal((await status()).items.find(x=>x.id===id).hosted_uncertain_closable,1);
- assert.equal((await request(viewer.cookie)).status,403);
+ assert.equal((await request('',undefined,{token:R})).status,403);
  assert.equal((await request(owner.cookie,{action:'close_uncertain',job_id:id})).status,400);
  assert.equal((await request(owner.cookie,undefined,{requestOrigin:'https://evil.test'})).status,403);
  s.sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1');
@@ -119,7 +106,7 @@ test('owner can close an expired authorized hosted attempt as unknown without re
  s.sql.prepare('UPDATE hud_hosted_workforce_claims SET expires_at=?,authorized_at=NULL WHERE job_id=?').run(expiry,id);
  assert.equal((await request()).status,409);
  s.sql.prepare('UPDATE hud_hosted_workforce_claims SET authorized_at=? WHERE job_id=?').run(old+1000,id);
- const response=await request();assert.equal(response.status,200);
+ const response=await request(viewer.cookie);assert.equal(response.status,200);
  assert.deepEqual(await response.json(),{job_id:id,state:'failed',inference_outcome:'unknown',closed_at:now,replayed:false,stop_preserved:true});
  const audit=s.sql.prepare('SELECT * FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id);
  assert.equal(audit.original_state,'uncertain');assert.equal(audit.original_error_code,'hosted_claim_expired');assert.equal(audit.original_finished_at,expiry);
@@ -169,11 +156,11 @@ test('owner cancels only a currently queued scoped job, preserves STOP and immut
  const before=await status(),byId=id=>before.items.find(x=>x.id===id);
  assert.equal(byId(source).owner_queue_cancel_ready,1);assert.equal(byId(canonical).owner_queue_cancel_ready,1);assert.equal(byId(discovery).owner_queue_cancel_ready,1);
  for(const id of [legacy,active,claimed])assert.equal(byId(id).owner_queue_cancel_ready,0);
- assert.equal((await act(source,viewer.cookie)).status,403);
+ assert.equal((await act(source,'',{token:R})).status,403);
  assert.equal((await act(source,owner.cookie,{requestOrigin:'https://evil.test'})).status,403);
  assert.equal((await act(source,owner.cookie,{body:{action:'cancel_queued',job_id:source}})).status,400);
  for(const id of [legacy,walter,active,claimed,'gc-missing'])assert.equal((await act(id)).status,409);
- const r=await act();assert.equal(r.status,200);assert.deepEqual(await r.json(),{job_id:source,state:'failed',error_code:'owner_cancelled_before_claim',cancelled_at:now,no_new_claim:true,replayed:false});
+ const r=await act(source,viewer.cookie);assert.equal(r.status,200);assert.deepEqual(await r.json(),{job_id:source,state:'failed',error_code:'owner_cancelled_before_claim',cancelled_at:now,no_new_claim:true,replayed:false});
  const check=await(await handle(s.req('/api/hud/workforce/draft/'+source,{cookie:owner.cookie}),s.env,now)).json();
  assert.equal(check.state,'failed');assert.equal(check.error_code,'owner_cancelled_before_claim');assert.equal(check.finished_at,now);assert.equal(check.owner_queue_cancel_ready,0);
  assert.equal(check.human_review,'not_recorded');assert.equal(check.output,null);

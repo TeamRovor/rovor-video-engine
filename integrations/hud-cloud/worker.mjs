@@ -1339,7 +1339,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     if(url.pathname==='/api/hud/owner/canonical-assignments'){
       if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')
         return response(404,{error:'native_owner_assignment_only'});
-      if(!await ownerSession(request,env,now))return response(403,{error:'owner_session_required'});
+      if(!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       let selected;
       if(request.method==='GET'){
         const keys=[...url.searchParams.keys()];
@@ -1369,7 +1369,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(request.method==='POST'&&['/api/hud/owner/workforce','/api/hud/owner/github-patch','/api/hud/owner/patch-source','/api/hud/owner/patch-task'].includes(url.pathname)){
       if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
-      if(!await ownerSession(request,env,now))return response(403,{error:'owner_session_required'});
+      if(!(url.pathname==='/api/hud/owner/workforce'?await chatBrowser(request,env):await ownerSession(request,env,now)))return response(403,{error:'browser_or_restricted_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_operation'});}
       if(!body||typeof body!=='object'||Array.isArray(body))return response(400,{error:'invalid_owner_operation'});
       if(url.pathname==='/api/hud/owner/patch-source'){
@@ -1576,11 +1576,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if (request.method === 'POST' && url.pathname === '/api/hud/workforce/review') {
       if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
-      // PASS/FAIL is always an owner-only write. An absent, malformed or
-      // mismatched owner secret MUST NOT silently authorize a viewer; keep
-      // ordinary reader access to status/drafts and writer-only STOP intact.
-      if(!await ownerSession(request,env,now))
-        return response(403,{error:'owner_session_required'});
+      // Existing signed-in HUD browsers may decide exact review receipts.
+      // Raw service/reader bearers and cross-origin requests remain excluded.
+      if(!await chatBrowser(request,env))
+        return response(403,{error:'browser_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_review'});}
       const result=await workforceReview(env.DB,body,now);
       if(result.status===200&&body.verdict==='passed'){

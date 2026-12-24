@@ -283,7 +283,7 @@ test('workforce live contact, start and emergency STOP are visible above review 
   const g=context.guide({...data,start_readiness:{...r,...change}},true,true,now);
   assert.equal(g.canStart,false);assert.match(g.note,expected);
  }
- assert.match(context.guide(data,false,true,now).note,/Verify owner access/);
+ assert.match(context.guide(data,false,true,now).note,/Refresh the existing signed-in HUD/);
  assert.match(context.guide({enabled:true,start_readiness:{...r,stopped:false,standing_inactive:false,review_slot_available:false}},true,true,now).note,/waiting for a review slot/);
  assert.match(context.guide({enabled:true,start_readiness:{...r,stopped:false}},true,true,now).note,/recurring work is not authorized/);
 });
