@@ -2490,16 +2490,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const live=make(doc,'p','rw-ledger-state',model?model.enabled?'Dispatch enabled · provider checks apply':'STOP active · no new claims':'Workforce status unavailable');
   live.dataset.state=model?model.enabled?'enabled':'stopped':'unknown';box.append(live);
   const values=make(doc,'div','rw-metrics');
-  const unknown=model?.unknownJobs?.length||0,known=Array.isArray(model?.unknownJobs);
-  const runningLabel=known?(unknown&&unknown===model.running?'Unknown outcome':unknown?'Active / unknown':'Running'):'In flight*';
-  for(const [key,label] of [['queued','Queued'],['running',runningLabel],['reviews','Review']]){
+  const unknown=model?.unknownJobs?.length||0;
+  for(const [key,label] of [['queued','Queued'],['running',unknown?(unknown===model.running?'Unknown outcome':'Active / unknown'):model?.unknownJobs?'Running':'In flight*'],['reviews','Review']]){
    const m=metric(doc,label);m.value.textContent=showCount(model?.[key]??null);values.append(m.root);
   }
   box.append(values);
-  if(unknown){
-   const note=make(doc,'p','rw-source',unknown+' unknown outcome'+(unknown===1?' blocks':'s block')+' new assignments. Resolve the recorded job without replay.');
-   note.setAttribute('role','status');box.append(note);
-  }
   if(model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+' · separate from provider quota.'));}
   if(model?.transport==='hosted_omniroute'){
    const contact=make(doc,'p','rw-contact',model.contact==='fresh'?'Hosted worker connected':
@@ -2508,7 +2503,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(model.contactAt!==null)box.append(make(doc,'p','rw-source','Private contact '+time(model.contactAt)+' · not proof of inference.'));
   }else if(model?.transport==='direct_gemini')box.append(make(doc,'p','rw-contact','Direct Cloudflare execution'));
   if(model?.recurring!==null&&model?.recurring!==undefined)box.append(make(doc,'p','rw-source',model.recurring?'Recurring work authorized':'Recurring work not authorized'));
-  box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+(known?'':' · *includes uncertain jobs.'):'No inferred job counts.'));
+  box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+(model.unknownJobs?'':' · *includes uncertain jobs.'):'No inferred job counts.'));
  }
  function updateLedger(ledger){
   const recheckAssignments=current==='work'&&assignmentPreviewReadinessKey(latestLedger)!==assignmentPreviewReadinessKey(ledger);
