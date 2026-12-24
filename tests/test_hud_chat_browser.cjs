@@ -63,7 +63,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -1324,6 +1324,15 @@ async function main(){
     await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export a").hidden&&document.querySelector(".rw-concept-export a").href.startsWith("blob:")'),'actual locally encoded PNG copy');
     assert(await evaluate('return (async()=>{const a=document.querySelector(".rw-concept-export a"),i=new Image();i.src=a.href;await i.decode();return i.naturalWidth===1080&&i.naturalHeight===1920&&a.download.endsWith(".png")})()'));
     assert.equal(conceptSubmits,beforeConcept+1,'exporting a saved original never triggers generation');assert.equal(submits,0);
+    if(width===390){
+      await evaluate('const b=document.querySelector("[aria-label=\'Add official ROVOR brand frame\']");b.checked=true;b.dispatchEvent(new Event("change"));return true');
+      assert(await evaluate('const c=document.querySelector(".rw-concept-export-preview"),ctx=c.getContext("2d"),p=ctx.getImageData(15,1900,1,1).data;return c.width===1080&&c.height===1920&&[...p].join(",")==="11,22,33,255"'));
+      assert(await evaluate('const c=document.querySelector(".rw-concept-export-preview"),p=c.getContext("2d").getImageData(30,1790,150,120).data;let white=0;for(let i=0;i<p.length;i+=4)if(p[i]>245&&p[i+1]>245&&p[i+2]>245)white++;return white>100'),'official vector mark actually painted in its own footer');
+      await evaluate('[...document.querySelectorAll(".rw-concept-export button")].find(b=>b.textContent==="Prepare PNG").click();return true');
+      await waitFor(()=>evaluate('return !document.querySelector(".rw-concept-export a").hidden&&document.querySelector(".rw-concept-export a").download.endsWith("-brand.png")'),'actual brand-framed PNG copy');
+      assert.equal(conceptSubmits,beforeConcept+1,'brand frame does not trigger generation');assert.equal(submits,0);
+    }
+
     await evaluate('document.querySelector(".rw-concept-export").open=false;return true');
     if(width===390){
       await evaluate('return (async()=>{const c=document.createElement("canvas");c.width=120;c.height=60;const ctx=c.getContext("2d");ctx.fillStyle="red";ctx.fillRect(0,0,120,60);const png=await new Promise(r=>c.toBlob(r,"image/png"));const dt=new DataTransfer();dt.items.add(new File([png],"photo.png",{type:"image/png"}));const el=document.querySelector(".rw-local-photo");el.open=true;const f=el.querySelector("input[type=file]");f.files=dt.files;f.dispatchEvent(new Event("change"));return true})()');

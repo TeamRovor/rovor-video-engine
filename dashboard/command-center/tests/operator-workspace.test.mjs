@@ -304,6 +304,23 @@ test('concept export fits the entire original into standard frames without cropp
  for(const [w,h,f] of [[0,512,'square'],[999,512,'square'],[512,512,'custom'],[512,512,'__proto__']])assert.equal(conceptExportGeometry(w,h,f),null);
 });
 
+test('optional official brand frame reserves a separate footer without cropping original pixels',async()=>{
+ const {ROVOR_MARK_BLOB,ROVOR_MARK_VIEWBOX,ROVOR_MARK_PATHS}=await import('../native-v8-9/creative-brand-frame.mjs');
+ const {readFileSync}=await import('node:fs'),{createHash}=await import('node:crypto');
+ const original=readFileSync(new URL('../rovor-mark.svg',import.meta.url));
+ const hash=createHash('sha1').update(Buffer.from('blob '+original.length+'\0')).update(original).digest('hex');
+ assert.equal(ROVOR_MARK_BLOB,hash);assert.deepEqual(ROVOR_MARK_VIEWBOX,[837,601]);
+ assert.deepEqual(ROVOR_MARK_PATHS,[...original.toString().matchAll(/<path d="([^"]+)"/g)].map(m=>m[1]));
+ for(const frame of ['square','portrait','landscape'])for(const [w,h] of [[512,512],[512,384],[384,512]]){
+  const g=conceptExportGeometry(w,h,frame,true),b=g.brand;
+  assert(g.y>=0&&g.x>=0&&g.y+g.drawHeight<=b.y&&g.x+g.drawWidth<=g.width);
+  assert(b.y+b.height===g.height);assert(b.mark.y>=b.y&&b.mark.y+b.mark.height<=g.height);
+  assert(b.mark.x>=0&&b.mark.x+b.mark.width<b.labelX&&b.labelX<g.width);
+  assert(Math.abs(g.drawWidth/g.drawHeight-w/h)<0.005,'uniform original scale');
+ }
+ assert.equal(conceptExportGeometry(512,512,'square').brand,undefined);
+});
+
 test('local WAV trimmer preserves exact PCM samples, boundaries and original bytes',()=>{
  const raw=new Uint8Array(52),v=new DataView(raw.buffer),text=(at,str)=>{for(let i=0;i<str.length;i++)raw[at+i]=str.charCodeAt(i);};
  text(0,'RIFF');v.setUint32(4,44,true);text(8,'WAVE');text(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);text(36,'data');v.setUint32(40,8,true);
