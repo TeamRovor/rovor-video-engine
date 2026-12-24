@@ -1,10 +1,11 @@
+import {policyResponse} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-import {ART_GENERATOR,ART_REVIEWER,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {ART_GENERATOR,ART_REVIEWER,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness} from '../integrations/hud-cloud/artwork-lane.mjs';
 import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
 import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
 import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
@@ -112,4 +113,30 @@ test('generation claims race atomically; no duplicate provider calls or expendit
  const s=setup();const res=await Promise.all([s.run(),s.run()]);
  assert.equal(res.filter(x=>x.state==='artwork_generated').length,1);assert.equal(s.calls.length,1,'at most one model call from duplicate cron');
  assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_artwork_runs').get().n,1);
+});
+
+test('a due artwork slot keeps the already-running VPS billing proof refresh alive even with no text jobs',async()=>{
+ const s=setup(),stale=NOW-90001;
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(stale);
+ assert.equal((await s.run()).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,0);
+ assert.equal(await artworkProofDemand(s.env,NOW),true);assert.equal(await artworkReadiness(s.env,NOW),'free_proof_stale');
+ const demand=await policyResponse(s.env,NOW);assert.equal(demand.body.work_demand,'pending');assert.equal(demand.body.artwork_proof_demand,true);assert.equal(demand.body.chat_demand,false);
+ assert.equal(s.calls.length,0,'demand is a read-only signal, not authorization or inference');
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW);
+ assert.equal((await s.run()).state,'artwork_generated');assert.equal(await artworkProofDemand(s.env,NOW+1000),true,'pending independent review still wakes proof refresher');
+ assert.equal((await s.run(NOW+1000)).state,'shortlisted');
+ assert.equal(await artworkProofDemand(s.env,NOW+2000),false,'generation and review are finished for this slot');assert.equal((await artworkIndex(s.DB,NOW+2000,s.env)).body.readiness,'ready_idle_or_capacity_limited');
+ assert.equal((await policyResponse(s.env,NOW+2000)).body.work_demand,'idle');assert.equal(s.calls.length,2);
+});
+test('artwork proof demand respects STOP, pause, enrollment, account and exhausted reservation',async()=>{
+ for(const state of ['stop','pause','mismatch','disabled','expired','binding']){
+  const s=setup();
+  if(state==='stop')s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  if(state==='pause')s.sqlite.prepare("INSERT INTO hud_hosted_provider_pauses VALUES('cloudflare-ai',?)").run(NOW);
+  if(state==='mismatch')s.env.ROVOR_ARTWORK_ACCOUNT_SHA256='f'.repeat(64);
+  if(state==='disabled')s.env.ROVOR_ARTWORK_ENABLED='0';
+  if(state==='expired')s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET expires_at=?').run(NOW-1);
+  if(state==='binding')s.sqlite.exec('DELETE FROM hud_hosted_cf_bootstrap_route');
+  assert.equal(await artworkProofDemand(s.env,NOW),false,state);assert.equal(s.calls.length,0);
+ }
 });

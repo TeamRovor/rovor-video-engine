@@ -1467,7 +1467,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(url.pathname==='/api/hud/tools/artwork'){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'private_artwork_read_only'});
-      const result=await artworkIndex(env.DB,now);return response(result.status,result.body);
+      const result=await artworkIndex(env.DB,now,env);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/tools/concept-images'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
