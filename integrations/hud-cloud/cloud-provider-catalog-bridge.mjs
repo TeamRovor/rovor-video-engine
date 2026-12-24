@@ -1,3 +1,4 @@
+import {readBoundGeminiLimits,publicBoundGeminiLimits} from './gemini-project-limits.mjs';
 import {directProviderCatalog,directCatalogSetupBlocker,directOpenRouterAccountCounter} from './direct-provider-catalog.mjs';
 // Read-only, Mac-independent bridge from the EXISTING owner-private Site.
 // Never sends prompts, calls chat completions, changes STOP, or grants free-tier
@@ -207,9 +208,14 @@ export async function refreshCatalogBridge(env,now=Date.now(),send=fetch){
    ...(provider==='openrouter'&&direct.status==='catalog_received'&&
       validOpenRouterRequests(direct.free_model_daily_requests)?
       {free_model_daily_requests:direct.free_model_daily_requests}:{})};
+ // Same scheduled direct provider rotation, not an extra scheduler. Only
+ // the exact verified VPS-bound Gemini project can yield effective limits.
+ const geminiLimits=provider==='gemini'&&direct.status==='catalog_received'&&await vpsController(db)?
+  await readBoundGeminiLimits(env,now,send).catch(()=>null):null;
  const modelsJSON=JSON.stringify({source:found.source,
   error_category:found.error_category,direct_setup_blocker:directSetupBlocker,
   models:found.models,
+  ...(geminiLimits?{gemini_project_limits:geminiLimits}:{}),
   ...(found.free_model_daily_requests?
    {free_model_daily_requests:found.free_model_daily_requests,
     quota_credential_tag:await quotaCredentialTag(observedCredential)}:{})});
@@ -232,7 +238,7 @@ export async function refreshCatalogBridge(env,now=Date.now(),send=fetch){
   model_count:found.models.length,worker_d1_verified:true,
   inference_online_verified:false,
   openrouter_free_requests_persisted:
-   provider==='openrouter'&&!!found.free_model_daily_requests};
+   provider==='openrouter'&&!!found.free_model_daily_requests,...(geminiLimits?{gemini_project_limit_state:geminiLimits.state}:{})};
 }
 export async function catalogBridgeStatus(env,now=Date.now()){
  if(!env?.DB||!validTime(now))throw Error('catalog_bridge_unavailable');
@@ -240,6 +246,10 @@ export async function catalogBridgeStatus(env,now=Date.now()){
   site_d1_verified,models_json FROM hud_site_catalog_rows`).all()).results||[];
  const known=new Map(rows.map(r=>[r.provider,r]));
  const hostedVps=await vpsController(env.DB);
+ let savedGeminiLimits=null;
+ if(hostedVps)try{const row=known.get('gemini'),record=JSON.parse(row?.models_json||'null');if(record?.source==='direct_provider')savedGeminiLimits=record.gemini_project_limits;}catch{}
+ const geminiLimits=hostedVps?await publicBoundGeminiLimits(env,savedGeminiLimits,now):null;
+
  const currentTag=known.has('openrouter')&&!directCatalogSetupBlocker(env,'openrouter')?
   await quotaCredentialTag(env.OPENROUTER_API_KEY):null;
  const providers=CATALOG_PROVIDERS.map(provider=>{
@@ -298,6 +308,7 @@ export async function catalogBridgeStatus(env,now=Date.now()){
  });
  return {source:'cloudflare_site_catalog_bridge',mac_required:false,
   openrouter_account_quota:await openRouterAccountQuotaStatus(env,now),
+  ...(geminiLimits?{gemini_project_limits:geminiLimits}:{}),
   provider_count:providers.length,site_d1_verified_count:providers.filter(x=>x.site_d1_verified&&x.freshness==='fresh').length,
   direct_catalog_received_count:providers.filter(x=>x.catalog_source==='direct_provider'&&
    x.freshness==='fresh'&&x.status==='catalog_received').length,

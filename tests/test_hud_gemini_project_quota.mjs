@@ -92,3 +92,62 @@ test('Cloudflare Google Monitoring never follows a redirect to another host',asy
  assert.notEqual(result.status,'sampled_project_quota');
  assert.deepEqual(result.models,[]);
 });
+
+import {createHash} from 'node:crypto';
+import {boundGeminiLimitRows,readBoundGeminiLimits,publicBoundGeminiLimits} from '../integrations/hud-cloud/gemini-project-limits.mjs';
+import {boundGeminiProjectLimits} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
+import {groundedCapacity} from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+const exactModel='gemini-3.5-flash-lite',fixtureNumber='1234567890';
+const digest=s=>createHash('sha256').update(s).digest('hex');
+const metricName=kind=>'generativelanguage.googleapis.com/generate_content_free_tier_'+kind;
+const limitDoc=(kind='requests',unit='1/min/{project}/{model}',buckets=[{dimensions:{model:exactModel},effectiveLimit:'15'}])=>({metric:metricName(kind),consumerQuotaLimits:[{metric:metricName(kind),unit,quotaBuckets:buckets}]});
+function boundFixture(){
+ const key='AIza'+'a'.repeat(35),row={connection_id:'fixture',marker:digest(key.slice(0,8)+'****'+key.slice(-4)),project_sha256:digest(project+'\n'+fixtureNumber),verified_at:NOW};
+ let enabled=1;
+ const env={...base,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'observer@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY----- fixture',
+  GEMINI_API_KEY:key,ROVOR_HOSTED_GEMINI_MODEL:exactModel,DB:{prepare:sql=>({first:async()=>sql.includes('workforce_control')?{enabled}:row})}};
+ const tokenProvider=async(e,send,now,scope)=>{assert.equal(scope,'https://www.googleapis.com/auth/cloud-platform.read-only');return 'test-token-at-least-twenty-characters';};
+ const calls=[],send=async(url,opts)=>{
+  const u=new URL(url);calls.push(u);assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');
+  if(u.hostname==='apikeys.googleapis.com'){assert.equal(u.pathname,'/v2/keys:lookupKey');assert.equal(u.searchParams.get('keyString'),key);return Response.json({parent:'projects/'+fixtureNumber+'/locations/global',name:'projects/'+fixtureNumber+'/locations/global/keys/fixture'});}
+  if(u.hostname==='cloudresourcemanager.googleapis.com'){assert.equal(u.pathname,'/v3/projects/'+fixtureNumber);return Response.json({name:'projects/'+fixtureNumber,projectId:project,state:'ACTIVE'});}
+  assert.equal(u.hostname,'serviceusage.googleapis.com');assert.equal(u.searchParams.get('view'),'FULL');assert(u.pathname.startsWith('/v1beta1/projects/'+fixtureNumber+'/services/generativelanguage.googleapis.com/consumerQuotaMetrics/'));
+  const kind=decodeURIComponent(u.pathname).endsWith('input_token_count')?'input_token_count':'requests';
+  return Response.json(kind==='requests'?limitDoc():limitDoc(kind,'1/d/{project}/{model}',[{dimensions:{model:'models/'+exactModel},effectiveLimit:'250000'}]));
+ };
+ return {env,row,send,calls,tokenProvider,stop:()=>{enabled=0;}};
+}
+test('only exact free model effective limit buckets are reported, without remaining allowance',()=>{
+ const docs=[limitDoc('requests','1/min/{project}/{model}',[
+  {dimensions:{model:exactModel},effectiveLimit:'15'},{dimensions:{},effectiveLimit:'9999'},
+  {dimensions:{model:'other-model'},effectiveLimit:'999'}, {dimensions:{model:exactModel},effectiveLimit:'-1'}
+ ]),limitDoc('input_token_count','1/d/{project}/{model}/{location}',[{dimensions:{model:exactModel,location:'global'},effectiveLimit:'250000'}])];
+ const rows=boundGeminiLimitRows(docs,exactModel);
+ assert.deepEqual(rows.map(q=>[q.unit,q.window,q.limit,q.location]),[['requests','minute',15,null],['input_tokens','day',250000,'global']]);
+ assert(rows.every(q=>!Object.hasOwn(q,'remaining')));
+ assert.deepEqual(boundGeminiLimitRows([docs[0],docs[0]],exactModel),[]);
+ assert.deepEqual(boundGeminiLimitRows([limitDoc('paid_requests')],exactModel),[]);
+ assert.deepEqual(boundGeminiLimitRows([limitDoc('requests','1/min/{project}/{model}/{region}',[{dimensions:{model:exactModel,region:42},effectiveLimit:'5'}])],exactModel),[]);
+});
+test('same verified Gemini project uses only read-only service metadata and public result strips binding IDs',async()=>{
+ const f=boundFixture(),r=await readBoundGeminiLimits(f.env,NOW,f.send,f.tokenProvider,()=>NOW);
+ assert.equal(r.state,'verified_limits');assert.equal(f.calls.length,4);assert.equal(r.limits.length,2);
+ const pub=await publicBoundGeminiLimits(f.env,r,NOW);
+ assert.deepEqual(Object.keys(pub),['source','state','observed_at','limits']);
+ assert(!JSON.stringify(pub).includes(f.row.marker));
+ const document={source:'cloudflare_site_catalog_bridge',mac_required:false,gemini_project_limits:pub};
+ assert.equal(boundGeminiProjectLimits(document,NOW).rows.length,2);
+ assert.equal(boundGeminiProjectLimits(document,NOW+3600001),null);
+ const duplicate=structuredClone(document);duplicate.gemini_project_limits.limits.push(duplicate.gemini_project_limits.limits[0]);assert.equal(boundGeminiProjectLimits(duplicate,NOW),null);
+ const chat=groundedCapacity({},document,{providers:['gemini']},NOW);
+ assert.match(chat.text,/Remaining allowance unknown: Gemini/);
+ assert.match(chat.text,/Gemini verified project ceilings \(not remaining allowance\)/);
+ assert.equal(chat.unavailable,true);
+ f.row.marker='b'.repeat(64);assert.equal((await publicBoundGeminiLimits(f.env,r,NOW)).state,'binding_unverified');
+});
+test('STOP, mismatched project and unverified binding cannot read or advertise effective ceilings',async()=>{
+ const f=boundFixture();f.stop();assert.equal((await readBoundGeminiLimits(f.env,NOW,f.send,f.tokenProvider,()=>NOW)).state,'stopped');assert.equal(f.calls.length,0);
+ const m=boundFixture();m.row.project_sha256='f'.repeat(64);assert.equal((await readBoundGeminiLimits(m.env,NOW,m.send,m.tokenProvider,()=>NOW)).state,'project_mismatch');assert.equal(m.calls.length,2);
+ const idle=boundFixture();idle.row.verified_at=NOW-86400000;assert.equal((await readBoundGeminiLimits(idle.env,NOW,idle.send,idle.tokenProvider,()=>NOW)).state,'verified_limits');assert.equal(idle.calls.length,4);
+ const invalid=boundFixture();invalid.row.verified_at=0;assert.equal((await readBoundGeminiLimits(invalid.env,NOW,invalid.send,invalid.tokenProvider,()=>NOW)).state,'binding_unverified');assert.equal(invalid.calls.length,0);
+});

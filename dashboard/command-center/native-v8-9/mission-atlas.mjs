@@ -191,6 +191,23 @@ function directCounterCandidates(document,now,maxAge){
  const validLegacy=legacy&&(!independent||!Number.isSafeInteger(account.checked_at)||legacy.observedAt>=account.checked_at||maxAge!==900000)?legacy:null;
  return [observed,validLegacy].filter(Boolean).sort((a,b)=>b.observedAt-a.observedAt);
 }
+// Google Service Usage reports effective project ceilings, never usage or
+// remaining requests. The server has bound them to the actual VPS model.
+export function boundGeminiProjectLimits(document,now=Date.now()){
+ const d=document?.gemini_project_limits;
+ if(document?.source!=='cloudflare_site_catalog_bridge'||document.mac_required!==false||d?.source!=='google_service_usage_bound_project_limits'||d.state!=='verified_limits'||
+  !Number.isSafeInteger(d.observed_at)||d.observed_at<=0||d.observed_at>now||now-d.observed_at>3600000||
+  !Array.isArray(d.limits)||!d.limits.length||d.limits.length>12)return null;
+ const seen=new Set(),rows=[];
+ for(const q of d.limits){
+  if(q?.model!=='gemini-3.5-flash-lite'||!['requests','input_tokens'].includes(q.unit)||!['minute','day'].includes(q.window)||
+   !Number.isSafeInteger(q.limit)||q.limit<0||q.limit>1e9||
+   !(q.location===null&&q.location_dimension===null||['location','region'].includes(q.location_dimension)&&typeof q.location==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(q.location)))return null;
+  const k=JSON.stringify([q.unit,q.window,q.location_dimension,q.location]);if(seen.has(k))return null;seen.add(k);
+  rows.push({model:q.model,unit:q.unit,window:q.window,location:q.location,limit:q.limit});
+ }
+ return {observedAt:d.observed_at,rows};
+}
 export function directOpenRouterAllowance(document,now=Date.now()){
  return directCounterCandidates(document,now,900000)[0]??null;
 }

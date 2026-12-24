@@ -165,6 +165,8 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     }
     const lines=known.length?['Verified account capacity (not a model eligibility guarantee):',...known]:['No current exact remaining account allowance is verified for this request.'];
     if(unknown.length)lines.push('Remaining allowance unknown: '+unknown.join(', ')+'. Unknown is not zero.');
+    const ceilings=providers.includes('gemini')?atlas.boundGeminiProjectLimits?.(direct,now):null;
+    if(ceilings)lines.push('Gemini verified project ceilings (not remaining allowance):',...ceilings.rows.map(q=>'• '+number(q.limit)+' '+q.unit.replace('_',' ')+' / '+q.window+(q.location?' · '+q.location:'')+'; read '+new Date(ceilings.observedAt).toLocaleString()+'.'));
     if(historical.length)lines.push('Last reported account readings (historical, not current capacity):',...historical);
     if(activity.length){
       lines.push('Saved OmniRoute activity (retained connection history, not remaining quota; '+new Date(model.observedAt).toLocaleString()+'):',...activity);
