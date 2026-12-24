@@ -1,4 +1,4 @@
-import {chooseHostedTaskRoute,verifiedReviewRouteEvidence} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -551,6 +551,9 @@ test('live Gemini setup metadata preserves strict provider admission across UI a
  assert.equal(gemini.setup.configuration,'model_not_enabled');
  assert(hostedAdmissionEvidence(actual,NOW));
  assert.equal(hostedAdmissionEvidence(actual,NOW).rows.find(p=>p.provider==='gemini').policy,0);
+ assert.equal(hostedAdmissionEvidence(actual,NOW).rows.find(p=>p.provider==='groq').dispatchCount24h,0);
+ const badCount=structuredClone(actual);badCount.providers[0].dispatch_count_24h=-1;
+ assert.equal(hostedAdmissionEvidence(badCount,NOW),null);
  const changed=structuredClone(actual);changed.providers.find(p=>p.provider==='gemini').setup.configuration='unknown-secret';
  assert.equal(hostedAdmissionEvidence(changed,NOW),null);
  const other=structuredClone(actual);other.providers.find(p=>p.provider==='groq').setup=gemini.setup;
@@ -637,11 +640,14 @@ test('workforce chooses fit among exact available free routes and prefers an ind
  const mike={id:'gc-patch-src-fixture',employee:'Mike',kind:'code_review'};
  assert.equal(chooseHostedTaskRoute(mike,[openrouter,gemini,groq,cf]),groq);
  assert.equal(chooseHostedTaskRoute(mike,[cf,groq,gemini,openrouter]),cf,'equally capable preserve rotation');
+ const dispatches=new Map([['groq',14],['cloudflare-ai',4],['gemini',6]]);
+ assert.equal(chooseHostedTaskRoute(mike,[groq,gemini,openrouter,cf],null,null,null,dispatches),cf,'equal capability prefers less used provider, never the less capable unused one');
+ assert.equal(chooseHostedTaskRoute(mike,[groq,gemini,openrouter],null,null,null,dispatches),groq,'capability outranks usage');
  const walter={id:'wr-gc-patch-src-fixture',employee:'Walter',kind:'code_review'};
  assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq'),cf);
  assert.equal(chooseHostedTaskRoute(walter,[groq], 'groq'),groq,'only admitted route may still independently review');
  const proven=new Set([groq.route,gemini.route]),recentInvalid=new Set([gemini.route]);
- assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq',proven),gemini,'demonstrated canonical review over equal static fit');
+ assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq',proven,null,dispatches),gemini,'demonstrated canonical review over equal static fit even when another provider has lower load');
  assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq',proven,recentInvalid),cf,'distinct review avoids recently invalid receipt if independent alternative exists');
  assert.equal(chooseHostedTaskRoute(walter,[groq,gemini], 'groq',proven,recentInvalid),gemini,'recent failure never overrides provider independence or removes only independent route');
  assert.equal(chooseHostedTaskRoute(mike,[cf,groq,gemini],null,proven,recentInvalid),cf,'review affinity does not change other work');
@@ -677,4 +683,21 @@ test('review route preference uses genuine canonical zero-cost receipt or recent
  assert.deepEqual([...evidence.proven].sort(),[gemini,rule.route].sort(),'actual canonical acceptance and escalation count equally');
  assert.deepEqual([...evidence.recentInvalid],[gemini],'unknown and old failures are not definite recent invalid receipts');
  assert.equal(f.posts.length,0,'historical affinity never sends inference');
+});
+
+test('workforce balancing reads each authorized attempt once, never unclaimed or future work',async()=>{
+ const f=setup(),db=f.sqlite;
+ const insert=db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Hank','research','Test','Public',?,'v2',?,'failed')");
+ for(const id of ['one','two','three','old','future','pending'])insert.run(id,id,'a'.repeat(40),NOW-2*86400000);
+ const lease=db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)');
+ const reject=db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,?)');
+ lease.run('one','a'.repeat(64),NOW,rule.route,rule.provider,rule.actual_model,rule.connection_id,NOW-1000);
+ reject.run('one',rule.route,rule.provider,rule.connection_id,NOW-900,NOW,0);
+ lease.run('two','b'.repeat(64),NOW,rule2.route,rule2.provider,rule2.actual_model,rule2.connection_id,NOW-1000);
+ reject.run('two',rule.route,rule.provider,rule.connection_id,NOW-900,NOW,1);
+ db.prepare('INSERT INTO hud_hosted_retry_history VALUES(?,?,?,?,?,?,?,?,?,?,?)').run('three','c'.repeat(64),rule.route,rule.provider,rule.connection_id,rule.actual_model,NOW-5000,NOW-3000,NOW-4000,NOW-1000,NOW);
+ for(const [id,at] of [['old',NOW-86400001],['future',NOW+1],['pending',null]])lease.run(id,'d'.repeat(64),NOW,rule.route,rule.provider,rule.actual_model,rule.connection_id,at);
+ const counts=await hostedProviderDispatches(f.DB,NOW);
+ assert.deepEqual([...counts].sort(),[['cloudflare-ai',1],['groq',3]]);
+ assert.equal(await hostedProviderDispatches({prepare(){throw Error('unavailable');}},NOW),null);
 });

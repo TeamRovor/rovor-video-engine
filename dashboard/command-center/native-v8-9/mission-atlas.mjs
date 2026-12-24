@@ -444,6 +444,7 @@ export function employeeModelUsage(detail,rows,observedAt){
 }
 export function appendEmployeeUsage(doc,make,row,r,time,expanded){
  if(r.chatUsage)row.append(make(doc,'small','rw-provider-output rw-provider-chat-usage',r.chatUsage.replies+' recorded $0 Ask AI '+(r.chatUsage.replies===1?'reply':'replies')+' · '+r.chatUsage.input_tokens.toLocaleString()+' input / '+r.chatUsage.output_tokens.toLocaleString()+' output tokens · Since '+time(r.chatUsage.first_at)+' · Not remaining quota'));
+ if(Number.isSafeInteger(r.dispatchCount24h))row.append(make(doc,'small','rw-provider-output',r.dispatchCount24h+' authorized workforce '+(r.dispatchCount24h===1?'attempt':'attempts')+' in 24h · Not account quota'));
  if(!r.outputCount)return;
  row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)+(r.receiptInput!==undefined?' · '+r.receiptInput.toLocaleString()+' input / '+r.receiptOutput.toLocaleString()+' output tokens':'')));
  if(!r.receiptModels?.length)return;
@@ -493,7 +494,9 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   if(setupPresent&&(r.provider!=='gemini'||!validGeminiSetup(r.setup,doc.observed_at)))return null;
   const priorCheck=Object.hasOwn(r||{},'last_free_check_at')?r.last_free_check_at:null;
   if(Object.hasOwn(r||{},'last_free_check_at')&&(!['gemini','openrouter','cloudflare-ai'].includes(r.provider)||!Number.isSafeInteger(priorCheck)||priorCheck<1||priorCheck>doc.observed_at))return null;
-  const keys=Object.keys(r||{}).filter(k=>k!=='setup'&&k!=='last_free_check_at').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
+  const dispatchCount=r?.dispatch_count_24h;
+  if(Object.hasOwn(r||{},'dispatch_count_24h')&&(!validCount(dispatchCount)||dispatchCount>1000))return null;
+  const keys=Object.keys(r||{}).filter(k=>k!=='setup'&&k!=='last_free_check_at'&&k!=='dispatch_count_24h').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
   if(![...ADMISSION_PROVIDERS,'bazaarlink'].includes(r?.provider)||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
    (at===null?q!==null:!validCount(q)||q>n-h||(pausedAt!==null&&q!==0))||
    (pausedAt!==null&&(!Number.isSafeInteger(pausedAt)||pausedAt<1||pausedAt>doc.observed_at))||
@@ -503,7 +506,7 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   const expected=!doc.stop_open?'stopped':pausedAt!==null?'owner_paused':n===0?'no_current_free_policy':h===n?'cooldown':
    q>0?'selectable':at===null?'awaiting_live_check':'not_advertised';
   if(r.state!==expected)return null;
-  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at,pausedAt,...(priorCheck!==null?{lastFreeCheckAt:priorCheck}:{}),...(receiptTokens&&r.tokens_input_30d!==null?{receiptInput:r.tokens_input_30d,receiptOutput:r.tokens_output_30d}:{})});
+  seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at,pausedAt,...(dispatchCount!==undefined?{dispatchCount24h:dispatchCount}:{}),...(priorCheck!==null?{lastFreeCheckAt:priorCheck}:{}),...(receiptTokens&&r.tokens_input_30d!==null?{receiptInput:r.tokens_input_30d,receiptOutput:r.tokens_output_30d}:{})});
  }
  if(!ADMISSION_PROVIDERS.every(p=>seen.has(p)))return null;
  const readiness=doc.catalog_readiness;
