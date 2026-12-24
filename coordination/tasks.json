@@ -7838,10 +7838,19 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-24T05:10:19.850Z",
-      "next_update": "After focused atlas regression checks and review PR",
-      "next_action": "Improve direct model inspection, copy exact IDs and show stale route selection feedback; retain existing admission gates. No model calls or job replay.",
-      "acceptance": "Provider model drill-down opens on direct selection; exact ID copy reports success only after clipboard acknowledgement, failure provides a manual path; an expired route never dispatches and explains refresh. Focused tests and existing protected CI."
+      "updated_at": "2026-12-24T05:13:21.972Z",
+      "next_update": "When exact-head protected HUD CI finishes for PR #747",
+      "next_action": "PR #747 source implemented and locally verified (15/15 focused tests). Review hosted Chromium/security CI and merge/deploy through protected release only after passing; verify signed-in model directory on phone/desktop. No employee outcome or ledger mutation.",
+      "acceptance": "Provider model drill-down opens on direct selection; exact ID copy reports success only after clipboard acknowledgement, failure provides a manual path; an expired route never dispatches and explains refresh. Focused tests and existing protected CI.",
+      "evidence": [
+        {
+          "commit": "e518ff1e8d034b0d0a5b7aabefd9fce44613c003",
+          "platform": "macOS Node 24.22.0",
+          "check": "node --check mission-atlas.mjs; node --test dashboard/command-center/tests/mission-atlas.test.mjs",
+          "result": "PASS 15/15 including four DOM-handler regressions; broader protected CI queued; production not deployed",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/747"
+        }
+      ]
     }
   ]
 }
