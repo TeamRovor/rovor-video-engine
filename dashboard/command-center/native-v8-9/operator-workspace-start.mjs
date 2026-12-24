@@ -1,9 +1,6 @@
-/** Upgrade only the existing authenticated private home; same origin, same
- *  login, same native chat, drawer and review/STOP. Hidden classic DOM remains
- *  the fallback for a module load failure, or explicit ?layout=classic. */
+/** The authenticated home has one host and no legacy dashboard fallback. */
 import {mountOperatorWorkspace,SOURCE_REVIEW_FILES} from './operator-workspace.mjs';
 const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev';
-const classic=()=>new URL(location.href).searchParams.get('layout')==='classic';
 async function read(path,signal){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
  if(!r.ok)throw Error('private read unavailable');return r.json();
@@ -21,11 +18,9 @@ async function readExactText(path,digest,signal,maxBytes,mime='text/plain'){
  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
 function start(){
- if(location.hostname!==PRIVATE||!['/','/index.html'].includes(location.pathname)||classic())return;
- const previous=document.getElementById('hud'),chat=document.getElementById('rvc-fab'),native=window.ROVOR_NATIVE;
- if(!previous||!chat||!native?.open||document.getElementById('rovor-workspace-host'))return;
- const host=document.createElement('div');host.id='rovor-workspace-host';
- previous.before(host);
+ if(location.hostname!==PRIVATE||!['/','/index.html'].includes(location.pathname))return;
+ const host=document.getElementById('rovor-workspace-host'),chat=document.getElementById('rvc-fab'),native=window.ROVOR_NATIVE;
+ if(!host||!chat||!native?.open||host.firstElementChild)return;
  let lastAsk=null,controller;
  const panel=document.getElementById('rvc');
  const restoreFocus=panel?new MutationObserver(()=>{
@@ -191,12 +186,12 @@ function start(){
    openNative:view=>native.open(view,document.activeElement)
   });
   if(panel)restoreFocus?.observe(panel,{attributes:true,attributeFilter:['data-open']});
-  // Preserve the original controls and drawer, but prevent hidden duplicate
-  // cloud polling, tab stops and decorative motion.
-  previous.hidden=true;previous.inert=true;document.body.classList.add('rw-active','motion-off');
+  host.hidden=false;document.body.classList.add('rw-active','motion-off');
   window.ROVOR_OPERATOR_WORKSPACE=controller;
+  if(controller.getView()==='ai')winLatest();
+  function winLatest(){requestAnimationFrame(()=>{const log=panel?.querySelector('#rvc-log');if(log)log.scrollTop=log.scrollHeight;});}
  }catch{
-  restoreFocus?.disconnect();controller?.destroy();host.remove();previous.hidden=false;previous.inert=false;
+  restoreFocus?.disconnect();controller?.destroy();host.hidden=true;host.replaceChildren();
   document.body.classList.remove('rw-active');
  }
 }

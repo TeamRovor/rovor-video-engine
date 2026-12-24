@@ -486,7 +486,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const doc=host.ownerDocument,win=doc.defaultView;
  const root=make(doc,'div','rw');root.dataset.rwView='overview';
  const sidebar=make(doc,'aside','rw-sidebar'),brand=make(doc,'div','rw-brand');
- brand.append(make(doc,'span','rw-mark','R'),make(doc,'div','rw-brand-text','ROVOR DIGITAL'));brand.lastChild.append(make(doc,'small','','Business operating system'));
+ brand.append(make(doc,'span','rw-mark'),make(doc,'div','rw-brand-text','ROVOR DIGITAL'));brand.lastChild.append(make(doc,'small','','Business operating system'));
  const nav=make(doc,'nav','rw-nav');nav.setAttribute('aria-label','Workspace navigation');
  const navButtons=new Map(),views=new Map();
  const dockKey='rovor.workspace.dock.v1';let dockPins=workspaceDockPreference(null);
@@ -503,12 +503,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  sidebarFoot.append(make(doc,'i','rw-dot'),make(doc,'span','','Private cloud workspace'));
  sidebar.append(brand,nav,sidebarFoot);
  const main=make(doc,'main','rw-main');main.id='rw-main';
- const toolbar=make(doc,'header','rw-toolbar'),breadcrumb=make(doc,'div','rw-breadcrumb','ROVOR / '),place=make(doc,'strong','','Overview');breadcrumb.append(place);
+ const toolbar=make(doc,'header','rw-toolbar'),breadcrumb=make(doc,'div','rw-breadcrumb'),place=make(doc,'strong','','Overview');breadcrumb.append(place);
  const ask=button(doc,'Ask ROVOR',()=>mountChat?navigate('ai'):openAsk(),'rw-ask');ask.prepend(icon(doc,'M12 2 14.5 9.5 22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z'));
  const statusWrap=make(doc,'div','rw-toolbar-status'),status=make(doc,'span','','Usage reports loading');status.setAttribute('role','status');
  const reviewBadge=linked(doc,'Review / STOP','/workforce-review.html','rw-review-mini');statusWrap.append(status,reviewBadge);
  const appFinder=button(doc,'Apps',()=>navigate('system'),'rw-app-finder');appFinder.prepend(icon(doc,'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'));
- const findButton=button(doc,'Find',()=>openSearch(),'rw-find');findButton.setAttribute('aria-label','Find in ROVOR');findButton.prepend(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'));findButton.append(make(doc,'kbd','rw-find-shortcut','⌘K'));toolbar.append(breadcrumb,statusWrap,appFinder,findButton,ask);main.append(toolbar);
+ const findButton=button(doc,'Find',()=>openSearch(),'rw-find');findButton.setAttribute('aria-label','Find in ROVOR');findButton.prepend(icon(doc,'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14m5 12 6 6'));findButton.append(make(doc,'kbd','rw-find-shortcut','⌘K'));const homeMark=button(doc,'',()=>navigate('overview'),'rw-home-mark');homeMark.setAttribute('aria-label','ROVOR Digital home');homeMark.append(make(doc,'span','rw-mark'));toolbar.append(homeMark,breadcrumb,statusWrap,appFinder,findButton,ask);main.append(toolbar);
  const content=make(doc,'div','rw-content');
  const titles={overview:['Command Center',''],
   ai:['Ask ROVOR',''],
@@ -617,6 +617,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const attention=group(doc,'WORKFORCE / NEXT ACTION','Checking workforce');attention.classList.add('rw-attention');
  const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
  const overviewReview=followInWorkspace(linked(doc,'Open review desk →','/workforce-review.html','rw-button rw-primary'),followPriority);
+ const globe=make(doc,'div','rw-orbit');globe.setAttribute('aria-hidden','true');globe.append(make(doc,'div','rw-earth'));attention.append(globe);
  const actionPanel=make(doc,'div','rw-priority'),head=make(doc,'div','rw-priority-copy');
  const statusPill=make(doc,'span','rw-priority-status','Checking status');statusPill.setAttribute('role','status');
  head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Prepare repository task →','/workforce-review.html#first-pr','rw-button rw-alternative'));
@@ -2060,7 +2061,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
  }
 
- systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')),button(doc,'Legacy display settings →',()=>openNative('settings')),linked(doc,'Switch to classic layout','/?layout=classic'));
+ systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')));
  system.append(launch,modeStrip,management,devSection);showSystem('management');
  const assignDialog=make(doc,'dialog','rw-assign-dialog');assignDialog.setAttribute('aria-label','Assign a task');
  const assignHead=make(doc,'div','rw-assign-head'),assignTitle=make(doc,'h2','','Assign a task'),assignClose=button(doc,'Close',()=>closeAssignment(),'rw-button');

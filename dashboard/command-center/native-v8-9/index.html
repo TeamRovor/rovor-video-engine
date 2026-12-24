@@ -2011,7 +2011,10 @@ body{background:radial-gradient(ellipse at 50% 22%,#0d2837 0,#061019 28%,#03070c
 .rd-actions a.rd-secondary:not([hidden]){display:inline-flex;align-items:center;justify-content:center;text-decoration:none;min-height:44px}
 </style>
 <style>
-html.private-workspace{background:#18181b}
+html.private-workspace,html.private-workspace body{background:#040c18!important}
+.private-workspace #workspace-start::before{content:"";margin:auto;width:58px;height:46px;background:var(--rd-logo) center/contain no-repeat}
+.private-workspace #rovor-workspace-host[hidden]{display:none!important}
+.private-workspace body:not(.rw-active) #workspace-start{background:#040c18!important}
 .private-workspace #hud,.private-workspace #rvc-fab,.private-workspace body:not(.rw-active)>:not(#workspace-start):not(#rovor-workspace-host):not(script):not(style){display:none!important}
 #workspace-start{display:none}
 .private-workspace body:not(.rw-active) #workspace-start{display:grid;place-content:center;text-align:center;gap:16px;position:fixed;inset:0;background:#18181b;color:#fafafa;font:600 18px -apple-system,system-ui;letter-spacing:-.03em;z-index:2147483000}
@@ -2655,7 +2658,7 @@ document.querySelectorAll('.preview-scroll').forEach(node=>{
 });
 window.addEventListener('resize',()=>requestAnimationFrame(updateAllPreviewCues),{passive:true});
 
-document.body.classList.toggle('motion-off',document.hidden||!state.motion);$('motionButton').textContent=state.motion?'Orbit moving':'Orbit paused';window.ROVOR_NATIVE={refresh,state,open};if(document.documentElement.classList.contains('private-workspace')){document.body.classList.add('motion-off');$('hud').hidden=true;$('hud').inert=true;}else render();refresh();setInterval(()=>{if(Date.now()-state.updated>300000)refresh()},300000);
+document.body.classList.toggle('motion-off',document.hidden||!state.motion);window.ROVOR_NATIVE={refresh,state,open};if(document.documentElement.classList.contains('private-workspace')){document.body.classList.add('motion-off');}else{$('motionButton').textContent=state.motion?'Orbit moving':'Orbit paused';render();}refresh();setInterval(()=>{if(Date.now()-state.updated>300000)refresh()},300000);
 })();
 
 /* Loaded only by the authenticated local HUD bridge, never the public Pages HUD. */
@@ -2758,6 +2761,7 @@ window.ROVOR_START_OMNIROUTE=()=>{
 
 /* Connect the published HUD to a narrowly authorized private Mac snapshot bridge. */
 (()=>{
+ if(document.documentElement.classList.contains('private-workspace'))return;
  const KEY='rovor-private-hud-link-v1';
  let saved=null;try{saved=JSON.parse(sessionStorage.getItem(KEY));}catch{}
  const trusted=url=>url.protocol==='https:'&&/^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname)&&!url.username&&!url.password&&!url.port;

@@ -7709,6 +7709,14 @@
         "updated_at": "2026-12-24T00:03:08.959Z",
         "acceptance": "No classic flash, useful local work and status actions, no silent submission",
         "next_update": "After private browser CI and deployment"
+      },
+      "single_shell_claim": {
+        "participant": "Amar / Codex",
+        "branch": "fix/one-private-hud-20261223",
+        "scope": "Private shell response, classic retirement, stored logo, visual surfaces, startup tests",
+        "updated_at": "2026-12-24T00:25:11.366Z",
+        "acceptance": "Private HTML excludes classic dashboard, stable mark on phone and desktop, drawers work",
+        "next_update": "After release and live load"
       }
     },
     {
