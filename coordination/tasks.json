@@ -6812,7 +6812,7 @@
     },
     {
       "id": "hud-hosted-worker-employee-dispatch-20261222",
-      "title": "Connect the permanent Railway daemon to the existing private employee ledger",
+      "title": "Connect the permanent cloud VPS daemon to the existing private employee ledger",
       "priority": 1,
       "status": "active",
       "owner": "ROVOR / Dot hosted worker integration 20261222",
@@ -6855,9 +6855,9 @@
       "depends_on": [
         "hud-hosted-exact-model-usage-20261222"
       ],
-      "updated_at": "2026-12-24T04:01:36Z",
-      "next_update": "After verified useful employee delivery, new provider admission, exact recovery confirmation, or deployed functional product progress.",
-      "next_action": "Prior authenticated production readback showed four selectable exact hosted free-policy routes including the authorized Gemini status binding; after worker replacement, startup reported three, so the next fresh admission read must reconcile current eligibility. No new Gemini inference receipt yet. Continue useful approved employee assignments, not route catalogs or test jobs. Owner Ask AI now has one Smart composer, full long prompts, qualified exact model choice, terminal-rate-limit recovery with visible explicit retry, real workspace actions, direct scoped review of bounded verified HUD suggestions, and named employee commands that open the reviewed role filter while preserving the full original draft. Existing Railway, Cloudflare D1 and canonical queue remain the sole runtime; no Mac dependency, paid inference, unapproved source or scope expansion. Advance the remaining 31-feature roadmap rather than treating these features as end-goal completion. Current exact employee admission is blocked by one expired unresolved Mike job, with no verified output or receipt. An explicit owner approval was requested for STOP, exact closure without replay or false success, and restart the existing bounded seven-day plan. Do not bypass the closure guard or auto-replay. Continue independent useful work. Native model status and refresh now share one compact responsive toolbar; unmeasured quota remains out of successful chat status. Native workforce distinguishes exact unknown outcomes from active running work and links the existing exact recovery desk; no automated closure or STOP override. Exact worker lease authorization and bounded result-window fixes now run in the existing single hosted worker, with verified startup and runtime receipt. The outstanding unknown output is still not a completed assignment and remains subject to the existing owner recovery gate. Preserve the active service and durable data during any future hosting transition; new hosting is not confirmed and no migration has been performed.",
+      "updated_at": "2026-12-24T05:14:00Z",
+      "next_update": "After first VPS-hosted real employee receipt, provider admission or useful functional product progress.",
+      "next_action": "Prior authenticated production readback showed four selectable exact hosted free-policy routes including the authorized Gemini status binding; after worker replacement, startup reported three, so the next fresh admission read must reconcile current eligibility. No new Gemini inference receipt yet. Continue useful approved employee assignments, not route catalogs or test jobs. Owner Ask AI now has one Smart composer, full long prompts, qualified exact model choice, terminal-rate-limit recovery with visible explicit retry, real workspace actions, direct scoped review of bounded verified HUD suggestions, and named employee commands that open the reviewed role filter while preserving the full original draft. The owner-approved VPS, Cloudflare D1 and canonical queue now form the sole runtime; no Mac dependency, paid inference, unapproved source or scope expansion. Advance the remaining 31-feature roadmap rather than treating these features as end-goal completion. Owner explicitly approved the exact expired Mike attempt closure; D1 confirmed closure without replay, PASS, output or usage claim. START was restored with the seven-day bounded plan and a reviewed canonical Hank usability assignment was durably queued. No new employee completion is claimed until the immutable positive-token $0 receipt is read. Continue independent useful work. Native model status and refresh now share one compact responsive toolbar; unmeasured quota remains out of successful chat status. Native workforce distinguishes exact unknown outcomes from active running work and links the existing exact recovery desk; no automated closure or STOP override. Exact worker lease authorization and bounded result-window fixes now run in the existing single hosted worker, with verified startup and runtime receipt. The old attempt remains in history as unknown, not a completed assignment. The existing encrypted OmniRoute volume and nine saved connections have been migrated and authenticated on the private VPS; the old Railway workforce deployment is stopped, original gateway/volume retained for rollback. The private HTTPS owner door rejects anonymous access and public inference; the exact registry pin changed through the protected one-row cutover. New single VPS daemon has verified contact, three exact eligible routes, restricted key and nine actual provider/model-detail readings. Finish first real assignment independently of the Mac and check all remaining provider/model/OS requirements. No duplicate scheduler or paid/unknown inference.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -7750,6 +7750,15 @@
             742
           ],
           "proof": "Protected 51496476131 succeeded. Exact D1 active row reconciliation distinguishes unknown outcomes from real running work; native priority links directly to exact existing recovery record instead of filtering active jobs where problem rows are absent. STOP and existing owner closure requirement retained; no replay, no fabricated result."
+        },
+        "vps_cutover_20261224": {
+          "portable_origin_pr": 745,
+          "portable_origin_merge": "0addb9a271c8ff5f6d2f8f1b843d7ce25cd4c261",
+          "protected_deploy_run": 51513837675,
+          "protected_cutover_pr": 746,
+          "cutover_merge": "293d67b5e39e955000cef7df209896e1311d7a53",
+          "protected_cutover_run": 51514939637,
+          "note": "Actual VPS gateway healthy, nine configured and enabled, private HTTPS anonymous/inference denial, exact D1 singleton origin switch, one worker running with restricted key and three eligible exact routes; old worker stopped, original gateway retained. D1 closed expired unknown attempt without replay or PASS, restored START and queued one reviewed Hank task; employee output not yet verified."
         },
         "hosted_lease_result_window_20261224": {
           "release_prs": [
