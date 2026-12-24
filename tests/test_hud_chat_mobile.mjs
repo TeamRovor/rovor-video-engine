@@ -368,10 +368,10 @@ test('Smart adapts to the actual task and short follow-ups without invoking anot
 test('plain English workspace actions open real tools without forwarding the request to a model',()=>{
  const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
  const decide=vm.runInNewContext(src.slice(start,end)+'\nworkspaceIntent');
- for(const [request,action] of [['Show me my projects','projects'],['Please open my files','files'],['What are my employees working on?','report'],['Could you redesign my ROVOR HUD for mobile?','edit'],['Open my workforce','workforce'],['View my website','website'],['Show me my providers','network'],['Edit GitHub to improve the chat composer','github-edit'],['Could you fix my repository navigation','github-edit']]){
+ for(const [request,action] of [['Open saved chats','saved-chats'],['Could you view my saved conversations?','saved-chats'],['Show me my projects','projects'],['Please open my files','files'],['What are my employees working on?','report'],['Could you redesign my ROVOR HUD for mobile?','edit'],['Open my workforce','workforce'],['View my website','website'],['Show me my providers','network'],['Edit GitHub to improve the chat composer','github-edit'],['Could you fix my repository navigation','github-edit']]){
   assert.equal(decide(request)?.[0],action,request);
  }
- for(const request of ['Explain how to open my files in JavaScript','Write a story about my projects','Compare Gemini and Groq','Do not edit my HUD'])assert.equal(decide(request),null,request);
+ for(const request of ['Explain how to open my files in JavaScript','Write a story about saved chats','Can you explain saved chat archives?','Write a story about my projects','Compare Gemini and Groq','Do not edit my HUD'])assert.equal(decide(request),null,request);
  for(const [request,role] of [['Assign Mike to review the HUD','Mike'],['Please assign a task to Hank','Hank'],['Give Gus a job','Gus'],['Have Walter audit the changes','Walter'],['Ask Jane to research the issue','Jane'],['Tell Saul to write a plan','Saul']]){
   const action=decide(request);assert.equal(action?.[0],'work',request);assert.equal(action?.[2],role,request);
  }

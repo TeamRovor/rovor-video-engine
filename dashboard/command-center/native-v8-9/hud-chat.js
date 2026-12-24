@@ -198,6 +198,7 @@
   function workspaceIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
       .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    if(/^(?:open|show(?: me)?|view) (?:my |the |our )?saved (?:chats|conversations|chat archives)$/.test(q))return ['saved-chats','Open saved chats'];
     const roleNames='(walter|gus|mike|jesse|gale|jane|saul|hank)';
     const roleCommand=[
       new RegExp('^assign (?:a (?:task|job) to |work to )?(?:employee )?'+roleNames+'(?:$| )'),
@@ -939,6 +940,8 @@
     exportChat.setAttribute('aria-label','Export current conversation');
     const saveConversation=el('button',{type:'button',className:'rvc-export rvc-save-conversation',textContent:'Save chat to Files',title:'Prepare a resumable private conversation archive',hidden:true});
     saveConversation.setAttribute('aria-label','Save current conversation to private Files');
+    const savedChats=el('button',{type:'button',className:'rvc-export rvc-saved-chats',textContent:'Open saved chats',hidden:true});
+    savedChats.onclick=()=>{if(!busy&&workspaceHost)window.ROVOR_OPERATOR_WORKSPACE?.chatAction('saved-chats');};
     const clear=el('button',{type:'button',textContent:'Clear',title:'Clear this conversation'});
     const mobileMenu=el('button',{type:'button',className:'rvc-mobile-menu',textContent:'☰',title:'Open conversations'});
     mobileMenu.setAttribute('aria-label','Open conversations');
@@ -1077,7 +1080,7 @@
     const panel=el('section',{id:'rvc'},
       el('aside',{className:'rvc-sidebar'},el('div',{className:'rvc-brand'},'R O V O R',
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
-        exportChat,saveConversation,el('small',{},'History is stored on this device. Save to Files to resume on another device. Imported text is not a verified model receipt.')),
+        exportChat,saveConversation,savedChats,el('small',{},'History is stored on this device. Save to Files to resume on another device. Imported text is not a verified model receipt.')),
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
@@ -2834,7 +2837,7 @@
     window.ROVOR_HUD_CHAT.mountWorkspace=(slot,route=null,preparePrivateText=null,prepareIdea=null)=>{
       if(!slot?.isConnected||slot.ownerDocument!==document)return false;
       if(reviewHost&&!busy&&typeof route==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(route))workspaceRouteIntent=route;
-      workspaceDraft=typeof preparePrivateText==='function'?preparePrivateText:null;workspaceIdea=typeof prepareIdea==='function'?prepareIdea:null;saveConversation.hidden=!reviewHost||!workspaceDraft;
+      workspaceDraft=typeof preparePrivateText==='function'?preparePrivateText:null;workspaceIdea=typeof prepareIdea==='function'?prepareIdea:null;saveConversation.hidden=!reviewHost||!workspaceDraft;savedChats.hidden=!reviewHost;
       if(workspaceHost===slot){if(!busy)redraw(true);return true;}
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
@@ -2875,7 +2878,7 @@
       !panel.querySelector('dialog[open]')&&!panel.querySelector('#rvc-edit-brief')?.value?.trim();
     window.ROVOR_HUD_CHAT.unmountWorkspace=()=>{
       if(!workspaceHost)return;
-      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
+      workspaceRouteIntent=null;toggle(false);workspaceHost=null;workspaceDraft=null;workspaceIdea=null;saveConversation.hidden=savedChats.hidden=true;if(!busy)redraw(true);delete panel.dataset.workspace;close.hidden=false;
       const footer=panel.querySelector('footer');
       footer.insertBefore(teamRow,routingNote);footer.insertBefore(repoRow,routingNote);
       footer.insertBefore(workforceDetails,advanced);footer.insertBefore(ideaInbox,advanced);

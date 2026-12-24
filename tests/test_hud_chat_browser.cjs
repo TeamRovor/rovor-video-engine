@@ -65,7 +65,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/engineering-mission.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -1868,6 +1868,17 @@ async function main(){
   const after=await evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"))');
   assert(!beforeIDs.includes(after[0].id));assert(beforeIDs.every(id=>after.some(s=>s.id===id)));
   assert(after[0].history.some(m=>m.outcome==="archived"));assert(after[0].history.every(m=>!m.receipt&&!m.hosted_receipt));assert.equal(submits,4,'restoring private archive cannot submit inference or recover prior receipt');
+  // Open the existing private archive list directly from the conversation
+  // sidebar or a normal sentence. Selection verifies the exact bytes before
+  // restoring; the same archive still remains in Files, with no model call.
+  await evaluate('document.querySelector("#rvc .rvc-saved-chats").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&[...document.querySelectorAll(".rw-owner-documents button")].some(b=>b.textContent==="Resume saved chat")'),'direct private saved chats list');
+  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Open saved chats";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&[...document.querySelectorAll(".rw-owner-documents button")].some(b=>b.textContent==="Resume saved chat")'),'natural saved chats command opens verified private file list');
+  await evaluate('[...document.querySelectorAll(".rw-owner-documents button")].find(b=>b.textContent==="Resume saved chat").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc-log").textContent.includes("RESTORED TEXT")&&document.querySelector("#rvc-log").textContent.includes("Native explicit test prompt")'),'direct archive selection verifies and restores actual saved text');
+  assert.equal(submits,4);assert.equal(fixtureOwnerDocs.size,1);
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("files");return true');
   await waitFor(()=>evaluate('return !!document.querySelector("[data-owner-document]")'),'original archive still saved');
   await evaluate('document.querySelector("[data-owner-document] [data-remove-document]").click();document.querySelector("[data-owner-document] [data-remove-document]").click();return true');
