@@ -3,7 +3,7 @@
  *  actions and validated authenticated readbacks are injected by the host. */
 import {providerCards,providerLabels,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {runWebsitePathTool,mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
-import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
+import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,workforceAutonomyText,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {drawOfficialMark,conceptExportGeometry} from './creative-brand-frame.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
@@ -13,7 +13,7 @@ import {buildAssignmentDialog,canonicalAssignmentEvidence,assignmentReadinessMes
 import {buildPublicWebsitePrompt,summarizePublicWebTool} from './chat-web-tool-summary.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
-export {workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl};
+export {workforceEvidence,runtimeEvidence,workforceNext,workforceAutonomyText,confirmedWorkforceControl};
 // The same signed-in browser route catalog as Ask ROVOR. A model can be
 // selected, not presumed to have remaining quota or a successful inference.
 export {hostedAdmissionEvidence,hostedRouteEvidence};
@@ -2600,7 +2600,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
-  autonomousState.textContent=!ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0||ledger.queued>0?next.detail:ledger.sourceWaiting>0?'Saved source requests are waiting for automatic pickup.':ledger.typedWaiting>0?'Saved written assignments are waiting for automatic pickup.':ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is currently recorded in flight.':'Recurring work is authorized; current worker contact is not confirmed.';
+  autonomousState.textContent=workforceAutonomyText(ledger,next);
   overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
   statusPill.textContent=ledger?(ledger.enabled?'Dispatch enabled':'STOP active'):'Status unavailable';
   statusPill.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';

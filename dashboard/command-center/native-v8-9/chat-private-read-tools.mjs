@@ -269,3 +269,33 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  lines.push('Read from the private file index at '+new Date(data.observed_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'.');
  return {text:lines.join('\n'),links};
 }
+
+
+// The private typed-task inbox can outlive browser presence. Observe its
+// receipt using only same-origin GETs and link the actual canonical job.
+export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=fetch){
+ if(!/^[a-f0-9]{64}$/.test(id||''))return;
+ let attempts=0,jobLink=null;
+ const read=async()=>{
+  if(!container.isConnected&&attempts>0)return;
+  if(attempts>0&&!isVisible()){setTimeout(read,60000);return;}
+  attempts++;
+  try{
+   const response=await fetcher('/api/hud/chat/work-request/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)throw Error('work_status_unavailable');
+   const r=await response.json();
+   if(r.source!=='private_typed_work_request'||r.request_id!==id||!['waiting','queued','blocked','expired'].includes(r.state)||
+      !['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee))throw Error('work_status_unverified');
+   if(r.state==='waiting'){statusLine.textContent='Saved for '+r.employee+' · automatically awaiting worker capacity';}
+   else if(r.state==='blocked'||r.state==='expired'){statusLine.textContent=r.state==='blocked'?'The unstarted assignment was blocked.':'The approved work window ended before pickup.';return;}
+   else{
+    if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||!['queued','running','uncertain','needs_review','succeeded','failed'].includes(r.job_state))throw Error('work_status_unverified');
+    statusLine.textContent=r.employee+' · '+({queued:'assigned, waiting for worker',running:'working',uncertain:'execution outcome unconfirmed',needs_review:'written result saved',succeeded:'completed',failed:'assignment ended without confirmed result'})[r.job_state];
+    if(!jobLink){jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='Open assignment and result';container.append(jobLink);}
+    jobLink.href='/workforce-review.html#job-'+r.job_id;
+    if(['needs_review','succeeded','failed','uncertain'].includes(r.job_state))return;
+   }
+  }catch{statusLine.textContent='Saved assignment · current status unavailable';}
+  if(container.isConnected)setTimeout(read,attempts<6?15000:60000);
+ };void read();
+}

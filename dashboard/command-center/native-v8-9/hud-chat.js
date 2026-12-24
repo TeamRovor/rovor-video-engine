@@ -1451,29 +1451,7 @@
         n.classList.add('rvc-work-message');
         if(/^[a-f0-9]{64}$/.test(meta.typed_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved assignment · checking cloud queue…'});n.append(statusLine);
-          let attempts=0,jobLink=null;
-          const read=async()=>{
-            if(!n.isConnected&&attempts>0)return;
-            if(attempts>0&&(panel.dataset.open!=='true'||document.hidden)){setTimeout(read,60000);return;}
-            attempts++;
-            try{
-              const response=await fetch('/api/hud/chat/work-request/'+meta.typed_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-              if(!response.ok)throw Error('work_status_unavailable');
-              const r=await response.json();
-              if(r.source!=='private_typed_work_request'||r.request_id!==meta.typed_request||!['waiting','queued','blocked','expired'].includes(r.state)||
-                 !['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee))throw Error('work_status_unverified');
-              if(r.state==='waiting'){statusLine.textContent='Saved for '+r.employee+' · automatically awaiting worker capacity';}
-              else if(r.state==='blocked'||r.state==='expired'){statusLine.textContent=r.state==='blocked'?'STOP cancelled the unstarted assignment.':'The approved work window ended before pickup.';return;}
-              else{
-                if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||!['queued','running','uncertain','needs_review','succeeded','failed'].includes(r.job_state))throw Error('work_status_unverified');
-                statusLine.textContent=r.employee+' · '+({queued:'assigned, waiting for worker',running:'working',uncertain:'execution outcome unconfirmed',needs_review:'written result saved',succeeded:'completed',failed:'assignment ended without confirmed result'})[r.job_state];
-                if(!jobLink){jobLink=el('a',{className:'rvc-copy',textContent:'Open assignment and result'});n.append(jobLink);}
-                jobLink.href='/workforce-review.html#job-'+r.job_id;
-                if(['needs_review','succeeded','failed','uncertain'].includes(r.job_state))return;
-              }
-            }catch{statusLine.textContent='Saved assignment · current status unavailable';}
-            if(n.isConnected)setTimeout(read,attempts<6?15000:60000);
-          };void read();
+          void import('/chat-private-read-tools.mjs').then(tools=>tools.watchTypedWorkReceipt(meta.typed_request,n,statusLine,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{statusLine.textContent='Saved assignment · current status unavailable';});
         }else if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved request · checking cloud queue…'});n.append(statusLine);
           let attempts=0,jobLink=null,prLink=null;
