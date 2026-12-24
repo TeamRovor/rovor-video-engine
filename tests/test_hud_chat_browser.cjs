@@ -595,6 +595,11 @@ async function main(){
       await runAction('last report');
       await waitFor(()=>evaluate('return !!document.querySelector(".rw-local-report[open] .rw-ledger")'),'actual queue report inside AI');
       await evaluate('document.querySelector(".rw-local-report").close();return true');
+      await runAction('Show me my projects');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'natural-language opens actual projects');
+      assert.equal(submits,0,'workspace navigation does not send an inference');
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-ai-mount #rvc")?.dataset.open==="true"'),'return to same Ask AI');
       await runAction('work');
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'work opens a reviewed assignment');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
@@ -628,6 +633,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'__rovor_smart_route__');
     await evaluate('const input=document.querySelector("#rvc textarea");input.value="Use OpenRouter to review the HUD";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
     assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("openrouter/example:free")'));
+    assert.equal(await evaluate('return document.querySelector("#rvc-model").selectedOptions[0].textContent'),'Smart · example','actual Smart choice visible in single model selector');
     assert.equal(submits,0,'explicit Smart route selection only chooses a model, never sends inference');
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
     await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("openrouter/example:free"));route.click();return true');
