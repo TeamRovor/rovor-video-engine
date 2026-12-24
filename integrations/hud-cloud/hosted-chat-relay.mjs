@@ -14,6 +14,34 @@ const ret=(status,body)=>({status,body});
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
 const leaseToken=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
 const sql=(db,q,...args)=>db.prepare(q).bind(...args);
+// Operational counts survive ordinary chat receipt expiry without retaining
+// private messages or request/session/job identifiers. Best-effort only: the
+// real queue/lease result is authoritative even if this diagnostic write fails.
+const CHAT_TRANSITIONS=new Set(['submit_session_missing','submit_invalid','submit_consent_rejected',
+ 'submit_route_unavailable','submit_stopped','submit_busy','submit_accepted','submit_unconfirmed',
+ 'claim_accepted','claim_unconfirmed','authorize_accepted','authorize_denied','result_complete','result_failed','result_unconfirmed']);
+export async function recordHostedChatTransition(db,now,stage){
+ if(!CHAT_TRANSITIONS.has(stage)||!Number.isSafeInteger(now)||now<0)return;
+ const minute=Math.floor(now/60000);
+ try{await db.batch([
+  sql(db,'DELETE FROM hud_hosted_chat_transitions WHERE minute<?',minute-1439),
+  sql(db,`INSERT INTO hud_hosted_chat_transitions(minute,stage,count) VALUES(?,?,1)
+   ON CONFLICT(minute,stage) DO UPDATE SET count=MIN(count+1,1000000)`,minute,stage)
+ ]);}catch{} // No diagnostic failure may change a queue or inference receipt.
+}
+export async function pruneHostedChatTransitions(db,now){
+ if(!Number.isSafeInteger(now)||now<0)return;
+ try{await sql(db,'DELETE FROM hud_hosted_chat_transitions WHERE minute<?',Math.floor(now/60000)-1439).run();}catch{}
+}
+export function hostedChatIntakeStage(result){
+ if(result?.status===202&&result.body?.state==='queued'&&ID.test(result.body?.job_id||''))return 'submit_accepted';
+ const code=result?.body?.error;
+ return ({
+  chat_session_required:'submit_session_missing',invalid_chat:'submit_invalid',credential_in_prompt:'submit_invalid',
+  hosted_chat_consent_required:'submit_consent_rejected',model_not_available:'submit_route_unavailable',
+  omniroute_offline:'submit_route_unavailable',workforce_stopped:'submit_stopped',chat_busy:'submit_busy'
+ })[code]||'submit_unconfirmed';
+}
 const gate=async db=>(await sql(db,'SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;
 const distinct=x=>[...new Set(x)];
 const pausedModels=async(db,models)=>{
@@ -111,7 +139,10 @@ export async function claimHostedChat(db,routes,now){
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
   RETURNING id,model,request_body`,now,hash,expires,p.provider,p.actual_model,p.connection_id,j.id,now-TTL,p.provider,p.connection_id,now,p.connection_id,now).first();
  if(!row)return ret(200,{job:null});
- let request;try{request=JSON.parse(row.request_body);}catch{return ret(503,{error:'chat_claim_unconfirmed'});}
+ let request;try{request=JSON.parse(row.request_body);}catch{
+  await recordHostedChatTransition(db,now,'claim_unconfirmed');return ret(503,{error:'chat_claim_unconfirmed'});
+ }
+ await recordHostedChatTransition(db,now,'claim_accepted');
  return ret(200,{job:{id:row.id,model:row.model,request,lease_token:token,route:p,expires_at:expires}});
 }
 async function lease(db,b,now){
@@ -120,11 +151,13 @@ async function lease(db,b,now){
 }
 export async function authorizeHostedChat(db,b,routes,now){
  const j=await lease(db,b,now);
- if(!j||j.authorized_at!==null)return ret(409,{authorized:false,error:'chat_lease_expired'});
+ if(!j||j.authorized_at!==null){
+  await recordHostedChatTransition(db,now,'authorize_denied');return ret(409,{authorized:false,error:'chat_lease_expired'});
+ }
  const p=Array.isArray(routes)&&routes.find(r=>validRoute(r)&&r.route===j.model&&r.connection_id===j.connection_id);
  if(!p||!await gate(db)){
   await sql(db,"UPDATE hud_hosted_chat_jobs SET state='failed',error='model_not_available',request_body=NULL,finished_at=? WHERE id=? AND lease_digest=? AND authorized_at IS NULL AND state='running'",now,j.id,j.lease_digest).run();
-  return ret(200,{authorized:false});
+  await recordHostedChatTransition(db,now,'authorize_denied');return ret(200,{authorized:false});
  }
  // The initial claim can spend time collecting exact account proof. Only
  // the one successful authorization resets its result deadline. No renewal
@@ -136,17 +169,21 @@ export async function authorizeHostedChat(db,b,routes,now){
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
   ${geminiAuthorizeSql}`,
   now,now+LEASE,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now)).run();
- return ret(200,{authorized:r.meta?.changes===1});
+ const authorized=r.meta?.changes===1;
+ await recordHostedChatTransition(db,now,authorized?'authorize_accepted':'authorize_denied');
+ return ret(200,{authorized});
 }
 export async function finishHostedChat(db,b,now){
  const j=await lease(db,b,now);
- if(!j||!Number.isSafeInteger(j.authorized_at))return ret(409,{error:'chat_lease_expired'});
+ if(!j||!Number.isSafeInteger(j.authorized_at)){
+  await recordHostedChatTransition(db,now,'result_unconfirmed');return ret(409,{error:'chat_lease_expired'});
+ }
  let statements=[];
  if(b.state==='complete'){
   if(b.requested_model!==j.model||b.provider!==j.provider||b.actual_model!==j.actual_model||
      !Number.isSafeInteger(b.tokens_input)||b.tokens_input<1||!Number.isSafeInteger(b.tokens_output)||b.tokens_output<1||
      b.cost_usd!==0||!RECEIPT.test(b.request_id||'')||typeof b.output!=='string'||!b.output.trim()||b.output.length>12000)
-    return ret(400,{error:'invalid_exact_receipt'});
+    {await recordHostedChatTransition(db,now,'result_unconfirmed');return ret(400,{error:'invalid_exact_receipt'});}
   statements.push(sql(db,`UPDATE hud_hosted_chat_jobs SET state='complete',output=?,output_sha256=?,tokens_input=?,tokens_output=?,cost_usd=0,request_id=?,finished_at=?,request_body=NULL
    WHERE id=? AND lease_digest=? AND authorized_at=? AND lease_expires_at>? AND state='running'`,b.output,await digest(b.output),b.tokens_input,b.tokens_output,b.request_id,now,j.id,j.lease_digest,j.authorized_at,now));
  }else{
@@ -158,7 +195,9 @@ export async function finishHostedChat(db,b,now){
     SELECT ?,?,?,? WHERE changes()=1 ON CONFLICT(connection_id) DO UPDATE SET cooldown_until=MAX(cooldown_until,excluded.cooldown_until)`,j.connection_id,j.model,j.provider,until));
   }
  }
- const result=await db.batch(statements);return result[0]?.meta?.changes===1?ret(200,{accepted:true}):ret(409,{error:'chat_lease_changed'});
+ const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1;
+ await recordHostedChatTransition(db,now,accepted?(b.state==='complete'?'result_complete':'result_failed'):'result_unconfirmed');
+ return accepted?ret(200,{accepted:true}):ret(409,{error:'chat_lease_changed'});
 }
 export async function statusHostedChat(db,id,now,session){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
