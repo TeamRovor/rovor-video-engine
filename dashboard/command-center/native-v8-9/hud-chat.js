@@ -40,6 +40,24 @@
     return parseConversationArchive(text)?text:null;
   }
   const conversationContext=m=>m.role==='user'||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
+  // Native hosted requests keep complete message boundaries. The composer
+  // never cuts the current prompt or silently clips a previous message.
+  // Keep room below Cloudflare's existing 32 KiB request limit.
+  const HOSTED_MESSAGE_CHARS=20000,HOSTED_BODY_TARGET=28500;
+  function packHostedConversation(previous,current,model){
+    if(typeof current!=='string'||!current.trim())return {messages:[],omitted:0};
+    if(current.length>HOSTED_MESSAGE_CHARS)return {error:'Message exceeds 20,000 characters. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
+    const latest={role:'user',content:current},messages=[latest],bytes=items=>new TextEncoder().encode(JSON.stringify({model,context:false,messages:items,confirm_send:'selected_hosted_provider_v1'})).length;
+    if(bytes(messages)>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
+    const eligible=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
+    let total=current.length;
+    for(let i=eligible.length-1;i>=0&&messages.length<30;i--){
+      const m=eligible[i],candidate={role:m.role,content:m.content};
+      if(m.content.length>HOSTED_MESSAGE_CHARS||total+m.content.length>40000||bytes([candidate,...messages])>HOSTED_BODY_TARGET)break;
+      messages.unshift(candidate);total+=m.content.length;
+    }
+    return {messages,omitted:eligible.length-(messages.length-1)};
+  }
   // Group only by explicit route prefixes. A :free name or configured key
   // alone does not prove a live free entitlement or successful inference.
   function routeGroup(id){
@@ -746,6 +764,9 @@
 `}));
     const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Edit HUD',title:'Send an actual bounded visual change to the cloud workforce',hidden:!reviewHost});
     const form=el('form',{},input,reviewHost?editHud:queueIdea,send,stop);
+    const promptNotice=el('small',{className:'rvc-prompt-notice',hidden:true});
+    promptNotice.setAttribute('role','status');promptNotice.setAttribute('aria-live','polite');
+    document.head.append(el('style',{textContent:'#rvc .rvc-prompt-notice{display:block;color:#a9cde7;font:12px/1.35 system-ui;overflow-wrap:anywhere;padding:4px 3px}#rvc .rvc-prompt-notice[data-error=true]{color:#ffc4bd}#rvc .rvc-prompt-notice[hidden]{display:none!important}'}));
     const advanced=el('details',{className:'rvc-workspace-options',hidden:true},el('summary',{textContent:'Advanced options & saved ideas'}));
     if(reviewHost)advanced.append(queueIdea);
     const panel=el('section',{id:'rvc'},
@@ -755,7 +776,7 @@
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
-        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares the typed conversation with the selected model through Railway. No files or HUD data are attached. Save idea stays private.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),form)));
+        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares the typed conversation with the selected model through Railway. No files or HUD data are attached. Save idea stays private.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     panel.setAttribute('aria-label','ROVOR chat');
     panel.dataset.open='false';
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
@@ -867,7 +888,7 @@
       }
       closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{if(dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
       refreshEdit.onclick=resultCheck;
-      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'';if(!resumeBrief)brief.value=input.value.slice(0,500);area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
+      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'',oversizedBrief=!resumeBrief&&input.value.length>500;if(!resumeBrief&&!oversizedBrief)brief.value=input.value;area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
         try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
           area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));const groups=new Map();for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string'){
             const [prefix,...rest]=option.label.split(' · '),label=rest.length?rest.join(' · '):prefix,group=rest.length?prefix:'Mobile layout';
@@ -877,7 +898,7 @@
           if(resumeArea&&Array.from(area.options).some(option=>option.value===resumeArea))area.value=resumeArea;
           const suggested=!resumeBrief?suggestEditArea(brief.value,Array.from(area.options).filter(option=>!option.disabled).map(option=>option.value)):null;
           if(suggested)area.value=suggested;
-          area.disabled=false;state.textContent=resumeBrief?'Your unsent change is restored. Review the current source before starting.':suggested?'Suggested '+area.selectedOptions[0].textContent+' from your request. Review the exact source before starting.':'Choose the affected area and describe the improvement.';
+          area.disabled=false;state.textContent=resumeBrief?'Your unsent change is restored. Review the current source before starting.':oversizedBrief?'Your full request stays in the composer. Describe one change under 500 characters here before reviewing.':suggested?'Suggested '+area.selectedOptions[0].textContent+' from your request. Review the exact source before starting.':'Choose the affected area and describe the improvement.';
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
         if(dialog.open){void readEditHistory();const openEpoch=historyEpoch;if(editJob)await resultCheck();if(dialog.open&&historyEpoch===openEpoch)editTimer=setInterval(resultCheck,10000);}
       };
@@ -1514,11 +1535,17 @@
           'Cloudflare AI unavailable · no hosted model routes confirmed.';
       }finally{if(activeCatalogLoad===epoch)activeCatalogLoad=null;}
     }
-    function currentPlan(message=input.value.trim()){
+    function currentPlan(message=reviewHost?input.value:input.value.trim()){
       if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
-      return planRoutes(message,Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt:[...history].reverse().find(m=>m.role==='user')?.content||''});
+      const plan=planRoutes(message,Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt:[...history].reverse().find(m=>m.role==='user')?.content||''});
+      if(reviewHost&&message.trim()&&!plan.error&&plan.routes.length===1){
+        const packed=packHostedConversation(history,message,plan.routes[0]);
+        if(packed.error)return {...plan,routes:[],error:packed.error,promptError:true};
+        return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted};
+      }
+      return plan;
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
@@ -1538,6 +1565,8 @@
           auto.title=route||'Automatically choose a current free-eligible model';
         }
       }
+      const notice=reviewHost&&!action?(plan.promptError?plan.error:plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':''):'';
+      promptNotice.hidden=!notice;promptNotice.textContent=notice;promptNotice.dataset.error=String(!!plan.promptError&&!action);
       routingNote.dataset.error=String(!!plan.error);
       routingNote.textContent=plan.error
         ?plan.error
@@ -1699,7 +1728,7 @@
       let reply='',sourceCommit=null,hostedReceipt=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
-        const payload={model:target,context:false,messages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
+        const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
         if(attachedSource && platform!=='omniroute'){
           // Explicit opt-in: the browser alone attaches a deployment-pinned
@@ -2040,7 +2069,7 @@
     };
     repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
     teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
-    form.onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text||busy)return;
+    form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy)return;
       const intent=localIntent(text);
       if(intent){
         if(intent[0]==='edit'){editHud.click();return;}
