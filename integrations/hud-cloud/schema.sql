@@ -775,6 +775,14 @@ CREATE TABLE IF NOT EXISTS hud_artwork_review_attempts (
  PRIMARY KEY(concept_id,attempt_no)
 );
 CREATE INDEX IF NOT EXISTS hud_artwork_review_attempt_day ON hud_artwork_review_attempts(started_at);
+-- Exact engine bound to the immutable review attempt at claim time.
+CREATE TABLE IF NOT EXISTS hud_artwork_review_engines (
+ concept_id TEXT NOT NULL,attempt_no INTEGER NOT NULL,
+ review_model TEXT NOT NULL CHECK(review_model IN ('@cf/moondream/moondream3.1-9B-A2B','@cf/google/gemma-4-26b-a4b-it')),
+ PRIMARY KEY(concept_id,attempt_no),
+ FOREIGN KEY(concept_id,attempt_no) REFERENCES hud_artwork_review_attempts(concept_id,attempt_no)
+);
+
 
 -- A rejected reviewed concept may guide the next generation via a fixed
 -- remediation category. Never feed free-form model/image instructions back.

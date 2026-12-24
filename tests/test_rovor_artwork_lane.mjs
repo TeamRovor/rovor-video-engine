@@ -5,13 +5,14 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-import {ART_GENERATOR,ART_REVIEWER,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory} from '../integrations/hud-cloud/artwork-lane.mjs';
 import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
 import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
 import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
 import {conceptPage,artworkStatus,workspaceSearchIssue} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const NOW=Date.parse('2026-12-24T07:55:00Z'),account='a'.repeat(64),sha=b=>createHash('sha256').update(b).digest('hex');
 const review=JSON.stringify({verdict:'shortlist',score:86,reason:'Clean composition and professional lighting.',recommended_use:'Website hero'});
+const gemmaReview=(content=review)=>({model:ART_REVIEWER_ALT,choices:[{finish_reason:'stop',message:{content}}],usage:{prompt_tokens:1000,completion_tokens:48}});
 function png(w,h){
  const chunk=(tag,data)=>{
   const payload=Buffer.concat([Buffer.from(tag),data]);let crc=0xffffffff;
@@ -42,6 +43,7 @@ function setup(){
    last=png(+f.get('width'),+f.get('height'));
    return {image:last.toString('base64')};
   }
+  if(model===ART_REVIEWER_ALT){assert.equal(sha(Buffer.from(input.messages[0].content[1].image_url.url.split(',')[1],'base64')),sha(last));assert.equal(input.store,false);assert.equal(input.max_completion_tokens,256);return gemmaReview();}
   assert.equal(model,ART_REVIEWER);
   assert.match(input.image,/^data:image\/png;base64,/);
   assert.equal(sha(Buffer.from(input.image.split(',')[1],'base64')),sha(last));
@@ -156,8 +158,9 @@ test('periodic artwork observation records honest gate and actual generation sta
 test('vision formatting recovery preserves original image and raw private evidence, and reserves both reviews',async()=>{
  const s=setup(),generate=s.env.AI.run;let reviews=0;
  s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return generate(model,input);
-  assert.equal(model,ART_REVIEWER);s.calls.push(model);reviews++;
-  return reviews===1?{answer:'The artwork is visually neat, but this is not a valid score.'}:{answer:'SCORE: 86\nREASON: Balanced graphite composition and intact mark.\nUSE: Website hero'};};
+  s.calls.push(model);reviews++;
+  if(reviews===1){assert.equal(model,ART_REVIEWER);return {answer:'The artwork is visually neat, but this is not a valid score.'};}
+  assert.equal(model,ART_REVIEWER_ALT);const saved=s.sqlite.prepare('SELECT content,sha256 FROM hud_concept_images').get();assert.equal(sha(Buffer.from(input.messages[0].content[1].image_url.url.split(',')[1],'base64')),saved.sha256);assert.equal(input.store,false);return gemmaReview();};
  const created=await s.run();assert.equal(created.state,'artwork_generated');
  const failed=await s.run(NOW+1000);assert.equal(failed.state,'unconfirmed');assert.equal(failed.attempt,1);
  const first=s.sqlite.prepare('SELECT * FROM hud_artwork_review_attempts WHERE concept_id=? AND attempt_no=1').get(created.concept_id);
@@ -168,6 +171,9 @@ test('vision formatting recovery preserves original image and raw private eviden
  assert.equal(reviews,2);assert.equal((await s.run(NOW+63000)).state,'idle_or_safety_limited');
  const after=await artworkIndex(s.DB,NOW+63000,s.env);assert.equal(after.body.artwork_count,1);assert.equal(after.body.shortlisted_count,1);assert.equal(after.body.reserved_neuron_estimate_today,370);assert.equal(after.body.review_attempt_count,2);assert.equal(after.body.review_format_failures,1);
  const rows=s.sqlite.prepare('SELECT state,response_text FROM hud_artwork_review_attempts ORDER BY attempt_no').all();assert.equal(rows[0].response_text,first.response_text);assert.equal(rows[1].state,'shortlisted');assert(!Object.hasOwn(after.body.items[0],'response_text'));
+ assert.equal(after.body.items[0].review_model,ART_REVIEWER_ALT);
+ assert.deepEqual(s.sqlite.prepare('SELECT review_model FROM hud_artwork_review_engines ORDER BY attempt_no').all().map(x=>x.review_model),[ART_REVIEWER,ART_REVIEWER_ALT]);
+ const gallery=await conceptIndex(s.DB,new URLSearchParams(),NOW+63000);assert.equal(conceptPage(gallery.body,NOW+63000),gallery.body);assert.equal(gallery.body.items[0].artwork.review_model,ART_REVIEWER_ALT);
 });
 test('an older definitive format failure is eligible once, but an unknown vision call is never retried',async()=>{
  const s=setup(),generated=await s.run();
@@ -207,4 +213,9 @@ test('exact labelled vision scores survive harmless Markdown, semicolons and mis
  assert.equal(parseArtworkReview('SCORE: 90\nREASON: Nicely composed.'),null,'no invented positive use');
  assert.equal(parseArtworkReview('SCORE: 92\nREASON: Nice picture. SCORE: 40\nUSE: Hero'),null,'conflicting repeated fields rejected');
  assert.equal(parseArtworkReview('Looks good, maybe 80 percent.'),null,'no inferred score from vague prose');
+});
+
+test('alternate rejects wrong model and does not replay an exhausted review',async()=>{
+ const s=setup(),base=s.env.AI.run;s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);s.calls.push(model);return model===ART_REVIEWER?{answer:'format failure'}:{...gemmaReview(),model:'wrong-model'};};
+ await s.run();assert.equal((await s.run(NOW+1000)).state,'unconfirmed');assert.equal((await s.run(NOW+62000)).state,'unconfirmed');assert.equal((await s.run(NOW+63000)).state,'idle_or_safety_limited');assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT]);
 });

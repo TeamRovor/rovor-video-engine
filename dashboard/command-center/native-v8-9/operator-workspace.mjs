@@ -408,13 +408,13 @@ export function conceptExportGeometry(width,height,frame){
  return {width:outWidth,height:outHeight,drawWidth,drawHeight,x:Math.floor((outWidth-drawWidth)/2),y:Math.floor((outHeight-drawHeight)/2)};
 }
 
-const ART_GENERATOR='@cf/black-forest-labs/flux-2-klein-4b',ART_REVIEWER='@cf/moondream/moondream3.1-9B-A2B';
+const ART_GENERATOR='@cf/black-forest-labs/flux-2-klein-4b',ART_REVIEWER='@cf/moondream/moondream3.1-9B-A2B',ART_REVIEWER_ALT='@cf/google/gemma-4-26b-a4b-it';
 const ART_STATES={pending:'Vision review pending',running:'Vision review running',shortlisted:'AI shortlisted',rejected:'AI rejected',unconfirmed:'Review unconfirmed'};
 const ART_HASH=/^[a-f0-9]{64}$/;
 const ART_FEEDBACK={logo_fidelity:'More faithful logo geometry',unwanted_text:'Remove stray lettering',composition:'Cleaner composition',contrast:'Improved contrast',sharpness:'Sharper visual detail'};
 const artText=(s,min,max)=>typeof s==='string'&&s.length>=min&&s.length<=max&&s===s.trim()&&!/[\x00-\x1f\x7f]/.test(s);
 export function validArtworkProvenance(a){
- if(!a||a.feedback_category!==undefined&&!Object.hasOwn(ART_FEEDBACK,a.feedback_category)||a.generator!==ART_GENERATOR||a.review_model!==ART_REVIEWER||!['image/png','image/jpeg'].includes(a.mime)||
+ if(!a||a.feedback_category!==undefined&&!Object.hasOwn(ART_FEEDBACK,a.feedback_category)||a.generator!==ART_GENERATOR||![ART_REVIEWER,ART_REVIEWER_ALT].includes(a.review_model)||!['image/png','image/jpeg'].includes(a.mime)||
     !/^[a-f0-9]{40}$/.test(a.source_blob||'')||!ART_HASH.test(a.reference_sha256||'')||!Object.hasOwn(ART_STATES,a.review_state))return false;
  const reviewed=['shortlisted','rejected'].includes(a.review_state);
  if(!reviewed)return a.score===null&&a.recommendation===null&&a.review_sha256===null&&(a.reason===null||artText(a.reason,1,240));
@@ -1937,7 +1937,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   conceptInfo.textContent=item.width+' × '+item.height+' · '+item.bytes.toLocaleString()+' bytes · '+(art?'Cloudflare Workers AI · FLUX.2 Klein 4B · exact ROVOR reference':(item.cache==='MISS'?'Provider recorded fresh generation':'Retrieved from provider cache')+' · watermark retained');
   conceptReview.hidden=!art;conceptReview.replaceChildren();
   if(art){
-   conceptReview.append(make(doc,'strong','',artworkStatus(a)),make(doc,'p','rw-muted','Independent visual inspection · Moondream 3.1. Concept only; no publication or logo approval.'));
+   conceptReview.append(make(doc,'strong','',artworkStatus(a)),make(doc,'p','rw-muted','Independent visual inspection · '+(a.review_model===ART_REVIEWER_ALT?'Gemma 4':'Moondream 3.1')+'. Concept only; no publication or logo approval.'));
    if(a.feedback_category)conceptReview.append(make(doc,'p','rw-source','Refined from prior rejected concept: '+ART_FEEDBACK[a.feedback_category]));
    if(a.score!==null){conceptReview.append(make(doc,'p','rw-source',a.reason),make(doc,'p','rw-source','Suggested use: '+a.recommendation));}
    else if(a.review_state==='unconfirmed')conceptReview.append(make(doc,'p','rw-muted','No reliable review decision was returned. The original is retained.'));
