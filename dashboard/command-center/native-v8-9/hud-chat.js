@@ -123,11 +123,33 @@
     });
   }
 
-  // Lightweight selection heuristics, NOT measured rankings or quota claims.
-  // Choices are confined to current advertised free-eligible routes.
-  function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false} = {}) {
+  // Task-fit preferences are intentionally not benchmark scores. The prompt
+  // and a short follow-up's prior user intent stay on-device; a classifier
+  // never makes an extra provider request just to select the actual model.
+  function taskIntent(prompt, previous=''){
+    const text=String(prompt||'').toLowerCase();
+    const followup=text.length<=125&&/^(?:\s*)(?:yes\b|no\b|continue\b|go ahead\b|do it\b|try again\b|make (?:it|that|this)\b|what about\b|now (?:do|make|fix|change|rewrite)\b|keep going\b|more\b|shorter\b|longer\b|better\b)/.test(text);
+    const intent=followup?text+'\n'+String(previous||'').slice(0,4000).toLowerCase():text;
+    const rules=[
+      ['code',/\b(?:debug|refactor|implement|programming|typescript|javascript|python|sql|stack trace|compiler|unit tests?|api endpoint|pull request|source code|codebase|repository|github|coding|code|bug|script|css|html|deploy)\b/g],
+      ['reason',/\b(?:root cause|tradeoffs?|reason(?:ing)?|analy[sz]e|diagnose|investigate|audit|research|strategy|architecture|complex|compare|evaluate|review|plan|why)\b/g],
+      ['creative',/\b(?:creative|design|redesign|prototype|ux|ui|caption|campaign|copywriting|story|brand|visual|logo|layout|aesthetic|write|rewrite|draft|brainstorm)\b/g],
+      ['speed',/\b(?:summari[sz]e|translate|quick(?:ly)?|brief(?:ly)?|short|simple|extract|convert|format|list)\b/g]
+    ];
+    const scores=Object.fromEntries(rules.map(([category,re])=>[category,Math.min(4,(intent.match(re)||[]).length)]));
+    // Opening action words override incidental subject references. E.g. a
+    // caption about GitHub is writing; implementing a redesign is coding.
+    if(/^\s*(?:please\s+)?(?:write|rewrite|draft|brainstorm|design|redesign|create (?:a |an )?(?:caption|story|campaign|logo|layout))\b/.test(text))scores.creative+=4;
+    if(/^\s*(?:please\s+)?(?:debug|implement|refactor|fix (?:the |my )?(?:code|bug|script)|write (?:a |some )?(?:code|script|function|program))\b/.test(text))scores.code+=5;
+    if(/^\s*(?:please\s+)?(?:summari[sz]e|translate|extract|convert|format|list)\b/.test(text))scores.speed+=5;
+    if(/^\s*(?:please\s+)?(?:analy[sz]e|compare|diagnose|audit|investigate|evaluate)\b/.test(text))scores.reason+=4;
+    const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
+    return ranked[0][1]>0?ranked[0][0]:'general';
+  }
+  // Only currently advertised free-eligible routes can be selected.
+  function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
     const routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
-      id=>typeof id==='string'&&id!==AUTO_ROUTE&&id.length<201))].slice(0,100);
+      id=>exactRoute(id)&&id!==AUTO_ROUTE))].slice(0,100);
     if(!routes.length)return {routes:[],reason:'No eligible OmniRoute routes reported',error:hosted?'No currently selectable hosted model. Check live routes.':'No currently advertised routes. Check the Mac bridge.'};
     const text=String(prompt||'').toLowerCase();
     if(selection&&selection!==AUTO_ROUTE){
@@ -162,20 +184,22 @@
       if(['hf','huggingface'].includes(prefix))return 'huggingface';
       return prefix;
     };
-    const category= /\b(?:code|coding|test|bug|fix|github|repo|repository|debug|script|refactor|typescript|python|javascript)\b/i.test(text)?'code'
-      :/\b(?:analy[sz]e|reason|research|strategy|architecture|complex|plan|compare|review)\b/i.test(text)?'reason'
-      :/\b(?:fast|quick|simple|short|summari[sz]e)\b/i.test(text)?'speed'
-      :/\b(?:design|creative|caption|campaign|copy|art|story|brand)\b/i.test(text)?'creative':'general';
+    const category=taskIntent(text,previousPrompt);
     const score=id=>{
       const value=id.toLowerCase(),provider=providerOf(id);
       let points=0;
-      if(category==='code')points+=/code|coder|devstral|qwen|deepseek/i.test(value)?7:0;
-      if(category==='reason')points+=/reason|nemotron|gemini|mistral|deepseek|120b/i.test(value)?6:0;
-      if(category==='speed')points+=/fast|flash|lite|small|mini|groq/i.test(value)?5:0;
-      if(category==='creative')points+=/gemini|mistral|creative|flash/i.test(value)?4:0;
-      if(value.startsWith('rovor-'))points+=2; // Explicitly approved combos, not proof of actual upstream.
-      if(value.endsWith(':free'))points+=1;
-      if(provider==='groq'&&category==='speed')points+=2;
+      const specialist=/\b(?:code|coder|devstral|qwen[^/]*coder)\b/.test(value);
+      const reasoning=/reason|deepseek[^/]*r1|gpt-oss|glm-4\.7|120b/.test(value);
+      const language=/gemma|gemini|mistral|llama|qwen|command|glm/.test(value);
+      const compact=/fast|flash|lite|small|mini|20b|[1-8]b\b/.test(value);
+      // Prefer the actual model family/capability, not the name of the
+      // gateway. A free suffix is admission metadata, not task quality.
+      if(category==='code')points+=(specialist?12:0)+(reasoning?7:0)+(/qwen|deepseek/.test(value)?2:0);
+      if(category==='reason')points+=(reasoning?10:0)+(/120b|70b/.test(value)?3:0)+(/gemini|nemotron/.test(value)?3:0);
+      if(category==='speed')points+=(compact?8:0)+(provider==='groq'?4:0);
+      if(category==='creative')points+=(language?7:0)+(/gemma|gemini|mistral/.test(value)?4:0)+(specialist?-4:0);
+      if(category==='general')points+=(reasoning?4:0)+(language?4:0)+(compact?1:0);
+      if(!hosted&&value.startsWith('rovor-'))points+=2;
       const evidence=localEvidence(id);
       if(evidence){
         // Modest reliability tiebreaker only after >=3 real completion receipts.
@@ -211,7 +235,7 @@
     return {routes:chosen,mode:'smart',category,
       reason:named.length?'Named provider preference · heuristic route choice'
         :chosen.length===2?'Optional two-model review · independent requests with separate receipts'
-        :hosted?'Smart route hint · '+category+' · one selected model; checked again on Send':'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
+        :hosted?'Automatic · '+({code:'coding',reason:'reasoning & analysis',creative:'writing & design',speed:'quick task',general:'general assistance'}[category])+' · checked on Send':'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
   }
   window.ROVOR_ROUTE_PLANNER={plan:planRoutes};
   // Keep only completion/failure receipts on this device, never prompt text
@@ -656,7 +680,7 @@
 #rvc .rvc-team-row[hidden]{display:none!important}
 @media(max-width:760px){#rvc .rvc-team-row small{flex-basis:100%;font-size:10px}}
 `}));
-    const routingNote=el('div',{className:'rvc-routing-note',textContent:reviewHost?'Choose an exact hosted model or Smart. One route is shown before Send.':'Choose a model, or use Smart routing to select from Mac-advertised routes.'});
+    const routingNote=el('div',{className:'rvc-routing-note',textContent:reviewHost?'Automatic model selection. Type a request to see the chosen model.':'Choose a model, or use Smart routing to select from Mac-advertised routes.'});
     routingNote.setAttribute('role','status');
     document.head.append(el('style',{textContent:`
 #rvc .rvc-routing-note{background:#061b30;border:1px solid #204968;border-radius:9px;padding:8px 11px;color:#a9cde7;font:500 11px/1.5 system-ui;overflow-wrap:anywhere}
@@ -861,7 +885,7 @@
           groups.set(group,container);modelRows.append(container);
         }
         const isSelected=option.value===select.value;
-        const button=el('button',{type:'button',className:'rvc-model-option',textContent:option.value===AUTO_ROUTE?'Smart · choose one eligible model':option.value});
+        const button=el('button',{type:'button',className:'rvc-model-option',textContent:option.value===AUTO_ROUTE?'Smart · automatic by task':option.value});
         button.setAttribute('aria-current',String(isSelected));
         button.append(el('small',{textContent:isSelected?'Selected route':'Select this available route'}));
         // The native catalog option already carries verified-reply/cooldown/usage evidence.
@@ -1372,7 +1396,7 @@
         select.textContent='';
         if(omni){
           const smart=el('optgroup',{label:'ROVOR task routing'});
-          smart.append(el('option',{value:AUTO_ROUTE,textContent:reviewHost?'Smart · choose one eligible model':'✦ Smart routing · by task'}));
+          smart.append(el('option',{value:AUTO_ROUTE,textContent:reviewHost?'Smart · automatic by task':'✦ Smart routing · by task'}));
           select.append(smart);
         }
         const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free');
@@ -1402,8 +1426,8 @@
         if(selectedIntent){select.value=models.includes(selectedIntent)?selectedIntent:'';if(select.value)workspaceRouteIntent=null;}
         else if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE)))select.value=currentModel;
         else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE)))select.value=preferred;
+        else if(explicitHosted)select.value=preferred?'':AUTO_ROUTE;
         else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE)))select.value=saved;
-        else if(explicitHosted)select.value='';
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
@@ -1436,7 +1460,7 @@
       if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
-      return planRoutes(message,Array.from(select.options).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost});
+      return planRoutes(message,Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt:[...history].reverse().find(m=>m.role==='user')?.content||''});
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
@@ -1456,7 +1480,7 @@
       routingNote.textContent=plan.error
         ?plan.error
         :plan.routes.length
-          ?(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason
+          ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason)
           :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.';
       if(!busy)send.disabled=!action&&(!ready||!!plan.error||!plan.routes.length);
       return plan;
