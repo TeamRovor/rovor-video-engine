@@ -146,6 +146,27 @@
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
     return ranked[0][1]>0?ranked[0][0]:'general';
   }
+  // Exact, conversational workspace actions are executed locally, not sent to
+  // a provider. These intents only open existing tools; mutations still use
+  // their own reviewed, explicit confirmation flow.
+  function workspaceIntent(text){
+    const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
+      .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    if(/^(?:\/?work|assign (?:a )?(?:task|job)|start work|make yourself useful|give (?:my |the )?employees (?:a )?(?:task|job|work))$/.test(q))return ['work','Assign task'];
+    if(/^(?:(?:last|latest|workforce|show|show me the latest) )?(?:\/?report|status|workforce status)$/.test(q)||
+      /^(?:what (?:are|is) (?:my |the )?(?:employees|workforce) (?:doing|working on)|how is (?:my |the )?workforce doing|show(?: me)? (?:my |the )?employee (?:status|progress))$/.test(q))return ['report','View report'];
+    if(/^(?:or |open )?(?:github|repo|repository|https:\/\/github\.com\/teamrovor\/rovor-video-engine\/?)$/.test(q))return ['github','Open GitHub tools'];
+    if(/^(?:show(?: me)? |manage |open |view )?(?:my |the )?(?:providers|models|usage|quotas?)$/.test(q))return ['network','View providers'];
+    if(/^(?:make changes to|edit|fix|change|redesign|update) (?:the |my )?(?:rovor )?hud(?:$| |:)/.test(q))return ['edit','Review edit'];
+    const nav=/^(?:open|show(?: me)?|view|manage) (?:my |the |our )?(?:rovor )?(projects?|files?|documents?|website|creative studio|creative tools|workforce|employees|activity|results|deliverables)$/.exec(q)?.[1];
+    if(!nav)return null;
+    if(/^project/.test(nav))return ['projects','Open projects'];
+    if(/^(?:file|document|deliverable)/.test(nav))return ['files','Open files'];
+    if(nav==='website')return ['website','Open website tools'];
+    if(nav.startsWith('creative'))return ['creative','Open creative studio'];
+    if(nav==='workforce'||nav==='employees')return ['workforce','Open workforce'];
+    return ['activity','Open activity'];
+  }
   // Only currently advertised free-eligible routes can be selected.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
     const routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
@@ -1464,18 +1485,22 @@
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
-      const q=text.trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ');
-      if(/^(?:\/?work|assign (?:a )?(?:task|job)|start work|make yourself useful)$/.test(q))return ['work','Assign task'];
-      if(/^(?:(?:last|latest|workforce|show|show me the latest) )?(?:\/?report|status|workforce status)$/.test(q))return ['report','View report'];
-      if(/^(?:or |open )?(?:github|repo|repository|https:\/\/github\.com\/teamrovor\/rovor-video-engine\/?)$/.test(q))return ['github','Open GitHub tools'];
-      if(/^(?:show |manage |open )?(?:providers|models|usage|quotas?)$/.test(q))return ['network','View providers'];
-      if(/^(?:can you |please )?(?:make changes to|edit|fix|change|redesign|update) (?:the |my )?(?:rovor )?hud(?:$| |:)/.test(q))return ['edit','Review edit'];
-      return null;
+      return workspaceIntent(text);
     }
     function updatePlan(){
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const plan=currentPlan();
+      // Keep the actual Smart choice visible in the single existing model
+      // selector, even when the advanced Tools details are collapsed.
+      if(reviewHost){
+        const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
+        if(auto){
+          const route=!action&&input.value.trim()&&!plan.error&&select.value===AUTO_ROUTE&&plan.routes.length===1?plan.routes[0]:null;
+          auto.textContent=route?'Smart · '+route.split('/').at(-1).replace(/:free$/,''):'Smart · automatic by task';
+          auto.title=route||'Automatically choose a current free-eligible model';
+        }
+      }
       routingNote.dataset.error=String(!!plan.error);
       routingNote.textContent=plan.error
         ?plan.error
