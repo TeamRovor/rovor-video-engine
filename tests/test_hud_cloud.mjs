@@ -690,7 +690,7 @@ test('large public HTML is inspected as an explicitly bounded prefix, never as a
  assert.equal(truncated.viewport_tag,null);assert.equal(truncated.canonical_tag,null);
 });
 
-test('website tool requires owner or existing gated worker access; persists and reuses a private actual readback',async()=>{
+test('website tool accepts ordinary browser or existing gated worker access; persists and reuses a private actual readback',async()=>{
  const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example';
  const readPath='/api/hud/tools/website',runPath='/api/hud/workforce/tools/website-inspect',ownerPath='/api/hud/owner/website-inspect';
  let calls=0;const send=async()=>{calls++;return new Response('<title>ROVOR</title>',{headers:{'Content-Type':'text/html'}});};
@@ -707,9 +707,15 @@ test('website tool requires owner or existing gated worker access; persists and 
  const reused=await (await run({},NOW+100)).json();assert.equal(reused.reused,true);assert.equal(reused.receipt.id,read.receipt.id);assert.equal(calls,1);
  await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();assert.equal((await run({},NOW+1000000)).status,409);
  assert.equal((await handle(request(ownerPath,{method:'POST',body:{}}),env,NOW,send)).status,403);
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:READER})}),env,NOW);
  const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
- const owner=await handle(new Request(origin+ownerPath,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:'{}'}),env,NOW+1000000,send);
+ assert.equal(login.status,204);assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
+ const browserRun=(headers)=>handle(new Request(origin+ownerPath,{method:'POST',headers,body:'{}'}),env,NOW+1000000,send);
+ assert.equal((await browserRun({Origin:'https://evil.example',Cookie:cookie})).status,403);
+ assert.equal((await browserRun({Origin:origin,Cookie:cookie,'Sec-Fetch-Site':'cross-site'})).status,403);
+ assert.equal((await browserRun({Origin:origin,Cookie:cookie,Authorization:'Bearer '+READER})).status,403);
+ assert.equal(calls,1,'blocked browser requests do not fetch the website');
+ const owner=await browserRun({Origin:origin,Cookie:cookie,'Sec-Fetch-Site':'same-origin'});
  assert.equal(owner.status,200);assert.equal((await owner.json()).receipt.actor,'owner');assert.equal(calls,2);
  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS count FROM hud_website_tool_receipts').first()).count,2);
 });
@@ -730,14 +736,15 @@ test('search discovery reads only two fixed files without following entries or r
  const html=await inspectSearchDiscovery(async()=>new Response('<html>',{headers:{'Content-Type':'text/html'}}),NOW);assert(html.files.every(x=>x.state==='unexpected_content_type'));
  const oversize=await inspectSearchDiscovery(async(url)=>new Response('x'.repeat(65537),{headers:{'Content-Type':url.endsWith('robots.txt')?'text/plain':'application/xml'}}),NOW);assert(oversize.files.every(x=>x.state==='size_limit'));
 });
-test('search audit owner only; exact D1 result, capped duplicate, no arbitrary input',async()=>{
+test('search audit ordinary browser only; exact D1 result, capped duplicate, no arbitrary input',async()=>{
  const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example',readPath='/api/hud/tools/search-discovery',runPath='/api/hud/owner/search-discovery-audit';
  let calls=0;const send=async(url)=>{calls++;return new Response(url.endsWith('robots.txt')?'User-agent: *\nDisallow: /':'<urlset><url><loc>https://www.rovordigital.com/</loc></url></urlset>',{headers:{'Content-Type':url.endsWith('robots.txt')?'text/plain':'application/xml'}});};
  assert.equal((await handle(request(readPath,{token:null}),env,NOW)).status,401);
  assert.equal((await handle(request(runPath,{method:'POST',body:{}}),env,NOW,send)).status,403);
  assert.equal((await handle(request(runPath,{token:WRITER,method:'POST',body:{}}),env,NOW,send)).status,401);
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:READER})}),env,NOW);
  const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ assert.equal(login.status,204);assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const owner=(body,at=NOW)=>handle(new Request(origin+runPath,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:JSON.stringify(body)}),env,at,send);
  assert.equal((await owner({url:'https://evil.example/'})).status,400);assert.equal(calls,0);
  const res=await owner({});assert.equal(res.status,200);const report=await res.json();assert.equal(calls,2);assert.equal(report.receipt.result.files[0].root_disallow_directive,true);
@@ -823,14 +830,15 @@ test('public homepage navigation inventory is same-domain, bounded, private-path
  assert.equal(capped.navigation.paths.length,12);assert.equal(capped.navigation.more,true);
 });
 
-test('owner checks only an observed company path, HEAD only, no redirect follow or repeated request, exact private receipt',async()=>{
+test('ordinary browser checks only an observed company path, HEAD only, no redirect follow or repeated request, exact private receipt',async()=>{
  const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example',homePath='/api/hud/owner/website-inspect',linkPath='/api/hud/owner/website-link-check',readPath='/api/hud/tools/website-link';
  const calls=[],paths=['/services','/about','/portfolio','/contact','/faq'];
  const send=async(url,opts)=>{calls.push([url,opts.method]);assert.equal(opts.redirect,'manual');assert.equal(opts.credentials,'omit');assert(!new Headers(opts.headers).has('Authorization'));
   if(opts.method==='GET'){assert.equal(url,'https://rovordigital.com/');return new Response('<html><body>'+paths.map(p=>'<a href="'+p+'">page</a>').join('')+'</body></html>',{headers:{'content-type':'text/html'}});}
   assert.equal(opts.method,'HEAD');assert(paths.some(p=>url==='https://rovordigital.com'+p));return url.endsWith('/services')?new Response(null,{status:302,headers:{Location:'https://outside.example/secret'}}):new Response(null,{status:200});};
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:READER})}),env,NOW);
  const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ assert.equal(login.status,204);assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const owner=(path,b,at=NOW)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:JSON.stringify(b)}),env,at,send);
  assert.equal((await handle(request(linkPath,{method:'POST',body:{path:'/services'}}),env,NOW,send)).status,403);
  assert.equal((await owner(linkPath,{path:'/services'})).status,409);assert.equal(calls.length,0);
@@ -848,7 +856,7 @@ test('owner checks only an observed company path, HEAD only, no redirect follow 
  assert.equal((await handle(request(readPath,{token:null}),env,NOW)).status,401);
 });
 
-test('owner HTML inspection is limited to one fresh observed public page, shares HEAD budget, preserves home receipt',async()=>{
+test('ordinary browser HTML inspection is limited to one fresh observed public page, shares HEAD budget, preserves home receipt',async()=>{
  const env={...environment(),HUD_OWNER_TOKEN:'o'.repeat(48)},origin='https://hud.example',home='/api/hud/owner/website-inspect',link='/api/hud/owner/website-link-check',calls=[];
  const send=async(url,opts)=>{
   calls.push([url,opts.method]);assert.equal(opts.redirect,'manual');assert.equal(opts.credentials,'omit');assert(!new Headers(opts.headers).has('Authorization'));
@@ -859,8 +867,9 @@ test('owner HTML inspection is limited to one fresh observed public page, shares
   if(url==='https://rovordigital.com/other')return new Response(null,{status:404});
   throw Error('unexpected navigation');
  };
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:env.HUD_OWNER_TOKEN})}),env,NOW);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin},body:JSON.stringify({token:READER})}),env,NOW);
  const cookie=login.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ assert.equal(login.status,204);assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const owner=(path,b,at=NOW)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:origin,Cookie:cookie},body:JSON.stringify(b)}),env,at,send);
  assert.equal((await owner(link,{path:'/services',mode:'html'})).status,409);
  assert.equal((await handle(request(link,{method:'POST',body:{path:'/services',mode:'html'}}),env,NOW,send)).status,403);

@@ -179,19 +179,19 @@ function start(){
    readWebsiteLink:signal=>read('/api/hud/tools/website-link',signal),
    checkWebsiteLink:async(path,signal,mode='head')=>{
     const r=await fetch('/api/hud/owner/website-link-check',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(mode==='html'?{path,mode}:{path}),cache:'no-store',signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'website_link_unavailable');return value;
    },
    inspectWebsite:async signal=>{
     const r=await fetch('/api/hud/owner/website-inspect',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     if(!r.ok)throw Error('website_tool_unavailable');
     return r.json();
    },
    readDiscovery:signal=>read('/api/hud/tools/search-discovery',signal),
    auditDiscovery:async signal=>{
     const r=await fetch('/api/hud/owner/search-discovery-audit',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',cache:'no-store',signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     if(!r.ok)throw Error('audit_unavailable');return r.json();
    },
    readDeployedSource:(path,signal)=>{
