@@ -35,6 +35,37 @@ export async function pruneHostedChatTransitions(db,now){
  if(!Number.isSafeInteger(now)||now<0)return;
  try{await sql(db,'DELETE FROM hud_hosted_chat_transitions WHERE minute<?',Math.floor(now/60000)-1439).run();}catch{}
 }
+const DAY=86400000;
+const USAGE_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']);
+const positive=n=>Number.isSafeInteger(n)&&n>0;
+// Only an accepted exact, positive-token $0 completion can reach this
+// private aggregate. A statistics failure cannot change the chat result.
+// The conditional lease transition is the once-only counting gate.
+async function recordHostedChatUsage(db,now,b){
+ if(!Number.isSafeInteger(now)||now<1||!USAGE_PROVIDERS.has(b.provider)||!positive(b.tokens_input)||!positive(b.tokens_output)||b.cost_usd!==0)return;
+ try{
+  await sql(db,`INSERT INTO hud_hosted_chat_daily_usage(day,provider,replies,input_tokens,output_tokens,first_at,last_at)
+   VALUES(?,?,1,?,?,?,?) ON CONFLICT(day,provider) DO UPDATE SET
+   replies=replies+1,input_tokens=input_tokens+excluded.input_tokens,output_tokens=output_tokens+excluded.output_tokens,
+   first_at=MIN(first_at,excluded.first_at),last_at=MAX(last_at,excluded.last_at)`,
+   Math.floor(now/DAY),b.provider,b.tokens_input,b.tokens_output,now,now).run();
+ }catch{} // Report recorded totals only; earlier replies are not backfilled.
+}
+export async function pruneHostedChatUsage(db,now){
+ if(!Number.isSafeInteger(now)||now<1)return;
+ try{await sql(db,'DELETE FROM hud_hosted_chat_daily_usage WHERE day<?',Math.floor(now/DAY)-29).run();}catch{}
+}
+export async function hostedChatUsageSummary(db,now){
+ if(!Number.isSafeInteger(now)||now<1)return null;
+ const day=Math.floor(now/DAY),from=(day-29)*DAY;
+ try{
+  const rows=(await sql(db,`SELECT provider,SUM(replies) replies,SUM(input_tokens) input_tokens,SUM(output_tokens) output_tokens,
+   MIN(first_at) first_at,MAX(last_at) last_at FROM hud_hosted_chat_daily_usage WHERE day BETWEEN ? AND ? GROUP BY provider`,day-29,day).all()).results||[];
+  if(rows.length>USAGE_PROVIDERS.size||rows.some(r=>!USAGE_PROVIDERS.has(r.provider)||![r.replies,r.input_tokens,r.output_tokens,r.first_at,r.last_at].every(positive)||
+    r.input_tokens<r.replies||r.output_tokens<r.replies||r.first_at<from||r.first_at>r.last_at||r.last_at>now))return null;
+  return {source:'private_hosted_chat_recorded_usage',observed_at:now,window_start:from,rows:rows.map(({provider,replies,input_tokens,output_tokens,first_at,last_at})=>({provider,replies,input_tokens,output_tokens,first_at,last_at}))};
+ }catch{return null;}
+}
 export function hostedChatIntakeStage(result){
  if(result?.status===202&&result.body?.state==='queued'&&ID.test(result.body?.job_id||''))return 'submit_accepted';
  const code=result?.body?.error;
@@ -206,6 +237,7 @@ export async function finishHostedChat(db,b,now){
   }
  }
  const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1&&(b.provider!=='bazaarlink'||b.state!=='complete'||result[1]?.meta?.changes===1);
+ if(accepted&&b.state==='complete')await recordHostedChatUsage(db,now,b);
  await recordHostedChatTransition(db,now,accepted?(b.state==='complete'?'result_complete':'result_failed'):'result_unconfirmed');
  return accepted?ret(200,{accepted:true}):ret(409,{error:'chat_lease_changed'});
 }

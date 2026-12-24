@@ -154,7 +154,7 @@ async function main(){
         if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown',output_count_30d:1,last_output_at:at-1000,owner_paused_at:null,tokens_input_30d:30,tokens_output_30d:12};
         return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null,...(provider==='gemini'?{last_free_check_at:at-120000}:{})};
       });
-      return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers,model_receipts_30d:[{provider:'groq',model:'openai/gpt-oss-20b',outputs:1,input_tokens:30,output_tokens:12,last_output_at:at-1000}]});
+      return respond(res,{source:'private_hosted_route_admission',mac_required:false,observed_at:at,stop_open:true,catalog_observed_at:at-1000,providers,chat_recorded_usage:{source:'private_hosted_chat_recorded_usage',observed_at:at,window_start:(Math.floor(at/86400000)-29)*86400000,rows:[{provider:'groq',replies:2,input_tokens:90,output_tokens:120,first_at:at-1000,last_at:at}]},model_receipts_30d:[{provider:'groq',model:'openai/gpt-oss-20b',outputs:1,input_tokens:30,output_tokens:12,last_output_at:at-1000}]});
     }
     if(route==='/api/hud/owner/omniroute-usage'){
       assert.equal(req.method,'POST');assert.equal(req.headers.accept,'application/json');usageRefreshes++;usageRefreshAt=Date.now();
@@ -682,7 +682,7 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Latest saved GitHub main-branch checkpoint")&&document.querySelector("#rvc-log").textContent.includes("hud-chat.js")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/commit/"+"b".repeat(40))'),'natural GitHub checkpoint and exact commit link');
       assert.equal(submits,0,'GitHub status does not send a model call');assert.equal(typedWorkSubmissions,0,'GitHub status does not assign a task');
       await runAction('How many Groq requests are left?');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/usage?view=cloud")'),'natural exact provider allowance and usage link');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")&&document.querySelector("#rvc-log").textContent.includes("2 replies, 90 input / 120 output tokens at $0")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/usage?view=cloud")'),'natural exact provider allowance and usage link');
       await runAction('And OpenRouter?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("38 / 50 left; 12 used")&&document.querySelector("#rvc-log").textContent.includes("Separate direct account")'),'direct account is explicitly separate from hosted model access');
       assert.equal(submits,0,'capacity questions use authenticated reads only');assert.equal(typedWorkSubmissions,0);
@@ -923,15 +923,16 @@ async function main(){
       const choose=label=>evaluate('const b=[...document.querySelectorAll(".rw-filters button")].find(x=>x.textContent==='+JSON.stringify(label)+');b.click();return b.getAttribute("aria-pressed")==="true"');
       assert(await choose('Selectable'));
       assert.equal(await evaluate('return document.querySelectorAll(".rw-connection-admission .rw-tool-row").length'),2);
-      assert(await choose('With outputs'));
+      assert(await choose('Employee outputs'));
       assert(await evaluate('return document.querySelector(".rw-connection-admission .rw-tool-row strong").textContent==="Groq"'));
       assert(await choose('All'));
       assert(await evaluate('document.querySelector("[aria-label=\'View models for Groq\']").click();return document.querySelector(".rw-connection-directory").open&&document.querySelector(".ma-inspector-title").textContent.includes("Groq")'));
       assert.equal(submits,0,'browsing provider cards never sends a prompt');
       assert.equal(await evaluate('return document.querySelectorAll(".rw-connection-admission .rw-tool-row").length'),9);
       assert(await evaluate('return [...document.querySelectorAll(".rw-connection-admission [data-provider-state=cooldown]")].some(x=>x.textContent.includes("Groq")&&x.textContent.includes("cooldown until"))'));
-      assert(await evaluate('return document.querySelector(".rw-connection-admission [data-provider-state=cooldown] .rw-provider-output").textContent.includes("1 verified $0 employee output in 30d")'));
-      assert(await evaluate('return document.querySelector(".rw-connection-admission [data-provider-state=cooldown] .rw-provider-output").textContent.includes("30 input / 12 output tokens")'));
+      assert(await evaluate('return document.querySelector(".rw-connection-admission [data-provider-state=cooldown] .rw-provider-output:not(.rw-provider-chat-usage)").textContent.includes("1 verified $0 employee output in 30d")'));
+      assert(await evaluate('return document.querySelector(".rw-connection-admission [data-provider-state=cooldown] .rw-provider-output:not(.rw-provider-chat-usage)").textContent.includes("30 input / 12 output tokens")'));
+      assert(await evaluate('return document.querySelector(".rw-provider-chat-usage").textContent.includes("2 recorded $0 Ask AI replies")'));
       assert(await evaluate('return document.querySelectorAll(".rw-employee-model-usage").length===1 && !document.querySelector(".rw-employee-model-usage").open'));
       await evaluate('document.querySelector(".rw-employee-model-usage summary").click();return true');
       assert(await evaluate('return document.querySelector(".rw-employee-model-usage").open && document.querySelector(".rw-employee-model-usage").textContent.includes("openai/gpt-oss-20b")'));

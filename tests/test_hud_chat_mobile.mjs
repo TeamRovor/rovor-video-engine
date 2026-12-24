@@ -747,7 +747,8 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
   {provider:'cloudflare-ai',calls:3,ok:2,tokens:600,limits:[{key:'neurons',used:100,total:10000,left:9900,currency:null,reset}]},
  ]};
  const direct={source:'cloudflare_site_catalog_bridge',mac_required:false,providers:['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>provider==='openrouter'?{provider,catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,free_model_daily_requests:{source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:12,limit:50,remaining:38,observed_at:now-1000,resets_at:reset}}:{provider})};
- const calls=[],fixtures={'/api/hud/omniroute/hosted-usage?view=summary':report,'/api/hud/provider-catalogs':direct};
+ const chat={source:'private_hosted_chat_recorded_usage',observed_at:now,window_start:(Math.floor(now/86400000)-29)*86400000,rows:[{provider:'groq',replies:2,input_tokens:90,output_tokens:120,first_at:now-500,last_at:now}]};
+ const calls=[],fixtures={'/api/hud/omniroute/hosted-usage?view=summary':report,'/api/hud/provider-catalogs':direct,'/api/hud/omniroute/route-admission':{chat_recorded_usage:chat}};
  const f=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>fixtures[path]};};
  const result=await api.readGroundedWorkspace({kind:'capacity',providers:null},f,now,async()=>privateReadTools);
  assert.match(result.text,/Groq · Requests \/ day: 35 \/ 50 left; 15 used/);
@@ -755,7 +756,10 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
  assert.match(result.text,/Unknown is not zero/);assert.doesNotMatch(result.text,/9,900/);
  assert.match(result.text,/12 logged calls, 2,300 logged tokens/);
  assert.equal(result.unavailable,false);assert.equal(result.links[0].href,'/usage?view=cloud');
- assert.equal(calls.length,2);assert(calls.every(([,o])=>o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ assert.equal(calls.length,3);assert(calls.every(([,o])=>o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ assert.match(result.text,/Recorded Ask AI replies/);assert.match(result.text,/Groq: 2 replies, 90 input \/ 120 output tokens at \$0/);
+ assert.equal(quotaAtlas.recordedChatUsage({...chat,rows:[{...chat.rows[0],request_id:'private'}]},now),null);
+ assert.equal(quotaAtlas.recordedChatUsage({...chat,observed_at:now-120001},now),null);
  const only=privateReadTools.groundedCapacity(report,direct,{providers:['cloudflare']},now,quotaAtlas);
  assert.equal(only.unavailable,true);assert.match(only.text,/Remaining allowance unknown: Cloudflare/);assert.doesNotMatch(only.text,/Groq ·/);
  const stale=privateReadTools.groundedCapacity({...report,observed_at:now-900001},null,{providers:['groq']},now,quotaAtlas);
@@ -900,7 +904,7 @@ test('explicit provider usage refresh performs one existing normal-key refresh a
  const fetcher=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>fixtures[path]};};
  const result=await privateReadTools.runUsageRefresh(api.naturalUsageRefresh('Refresh Groq quota'),fetcher,()=>now,async()=>quotaAtlas);
  assert.equal(result.refreshConfirmed,true);assert.match(result.text,/Hosted provider readings updated/);assert.match(result.text,/3 \/ 4 left/);
- assert.equal(calls.length,3);assert.equal(calls[0][1].method,'POST');assert.equal(calls[0][1].headers.Accept,'application/json');assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].body,undefined);
+ assert.equal(calls.length,4);assert.equal(calls[0][1].method,'POST');assert.equal(calls[0][1].headers.Accept,'application/json');assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].body,undefined);
  assert(calls.slice(1).every(([,o])=>o.method==='GET'&&!o.body));assert(!calls.some(([path])=>path.includes('/chat/submit')));
  fixtures['/api/hud/owner/omniroute-usage']={...receipt,state:'reused'};assert.match((await privateReadTools.runUsageRefresh({},fetcher,()=>now,async()=>quotaAtlas)).text,/Recent hosted reading reused/);
  fixtures['/api/hud/omniroute/hosted-usage?view=summary']={...report,observed_at:now-1000};

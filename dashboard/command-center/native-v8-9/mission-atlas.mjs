@@ -443,6 +443,7 @@ export function employeeModelUsage(detail,rows,observedAt){
  return groups;
 }
 export function appendEmployeeUsage(doc,make,row,r,time,expanded){
+ if(r.chatUsage)row.append(make(doc,'small','rw-provider-output rw-provider-chat-usage',r.chatUsage.replies+' recorded $0 Ask AI '+(r.chatUsage.replies===1?'reply':'replies')+' · '+r.chatUsage.input_tokens.toLocaleString()+' input / '+r.chatUsage.output_tokens.toLocaleString()+' output tokens · Since '+time(r.chatUsage.first_at)+' · Not remaining quota'));
  if(!r.outputCount)return;
  row.append(make(doc,'small','rw-provider-output',r.outputCount+' verified $0 employee '+(r.outputCount===1?'output':'outputs')+' in 30d · Last '+time(r.lastOutputAt)+(r.receiptInput!==undefined?' · '+r.receiptInput.toLocaleString()+' input / '+r.receiptOutput.toLocaleString()+' output tokens':'')));
  if(!r.receiptModels?.length)return;
@@ -463,8 +464,24 @@ function validGeminiSetup(s,observedAt){
  return s&&Object.keys(s).sort().join(',')==='configuration,last_binding_checked_at,last_binding_state'&&GEMINI_CONFIG_STATES.has(s.configuration)&&
   (s.last_binding_state===null?s.last_binding_checked_at===null:GEMINI_BINDING_STATES.has(s.last_binding_state)&&Number.isSafeInteger(s.last_binding_checked_at)&&s.last_binding_checked_at>0&&s.last_binding_checked_at<=observedAt);
 }
+// Only provider-level metering, never conversation history. Older chat
+// receipts expire and are not reconstructed; presence denotes recorded use.
+export function recordedChatUsage(data,now=Date.now()){
+ const day=86400000,validProviders=[...ADMISSION_PROVIDERS,'bazaarlink'];
+ if(data?.source!=='private_hosted_chat_recorded_usage'||Object.keys(data).sort().join(',')!=='observed_at,rows,source,window_start'||
+   !Number.isSafeInteger(data.observed_at)||data.observed_at>now+5000||now-data.observed_at>120000||
+   data.window_start!==(Math.floor(data.observed_at/day)-29)*day||!Array.isArray(data.rows)||data.rows.length>validProviders.length)return null;
+ const rows=new Map();
+ for(const r of data.rows){
+  if(!r||Object.keys(r).sort().join(',')!=='first_at,input_tokens,last_at,output_tokens,provider,replies'||!validProviders.includes(r.provider)||rows.has(r.provider)||
+    ![r.replies,r.input_tokens,r.output_tokens,r.first_at,r.last_at].every(x=>Number.isSafeInteger(x)&&x>0)||
+    r.input_tokens<r.replies||r.output_tokens<r.replies||r.first_at<data.window_start||r.first_at>r.last_at||r.last_at>data.observed_at)return null;
+  rows.set(r.provider,r);
+ }
+ return rows;
+}
 export function hostedAdmissionEvidence(doc,now=Date.now()){
- if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>k!=='model_receipts_30d').sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
+ if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','chat_recorded_usage'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
   !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
   !Array.isArray(doc.providers)||![ADMISSION_PROVIDERS.length,ADMISSION_PROVIDERS.length+1].includes(doc.providers.length))return null;
  const at=doc.catalog_observed_at;
@@ -492,6 +509,7 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
  // A live catalog cannot remain advertised after the underlying proof expires.
  if(at!==null&&now-at>45000)return null;
  const usage=employeeModelUsage(doc.model_receipts_30d,rows,doc.observed_at);if(usage)for(const r of rows)r.receiptModels=usage.get(r.provider);
+ const chat=recordedChatUsage(doc.chat_recorded_usage,now);if(chat)for(const r of rows)r.chatUsage=chat.get(r.provider);
  return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open};
 }
 

@@ -803,6 +803,18 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_transitions (
  count INTEGER NOT NULL CHECK(count BETWEEN 1 AND 1000000),
  PRIMARY KEY(minute,stage)
 );
+-- Bounded metadata-only metering of exact accepted chat replies. No prompt,
+-- output, session, job, request, connection, user or credential identifier.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_daily_usage (
+ day INTEGER NOT NULL CHECK(day>=0),
+ provider TEXT NOT NULL CHECK(provider IN ('gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink')),
+ replies INTEGER NOT NULL CHECK(replies>0),
+ input_tokens INTEGER NOT NULL CHECK(input_tokens>0),
+ output_tokens INTEGER NOT NULL CHECK(output_tokens>0),
+ first_at INTEGER NOT NULL,
+ last_at INTEGER NOT NULL CHECK(last_at>=first_at),
+ PRIMARY KEY(day,provider)
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_jobs (
  id TEXT PRIMARY KEY,
  state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed')),

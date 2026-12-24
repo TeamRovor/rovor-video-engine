@@ -717,12 +717,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   admissionCtl?.abort();admissionCtl=null;win.clearTimeout(admissionTimer);admissionTimer=null;admissionRows.replaceChildren();admissionSummary.textContent='Provider availability';admissionMeta.textContent='';admissionView=null;providerPauseArmed=null;providerPauseStatus.hidden=true;
  }
  const providerNames=providerLabels;
- const fleetTotals=make(doc,'div','rw-fleet'),fleetStats=['Enabled','Selectable now','With limits','$0 outputs · 30d'].map(label=>metric(doc,label));
+ const fleetTotals=make(doc,'div','rw-fleet'),fleetStats=['Enabled','Selectable now','With limits','Employee outputs · 30d'].map(label=>metric(doc,label));
  fleetTotals.append(...fleetStats.map(s=>s.root));connectionHub.insertBefore(fleetTotals,connectionMeta);
  admissionDetails.open=true;
  const fleetFilters=make(doc,'div','rw-filters');
  let fleetFilter='All';
- const choices=['All','Selectable','With outputs','Paused'];
+ const choices=['All','Selectable','Employee outputs','Paused'];
  const filterButtons=choices.map(name=>button(doc,name,()=>{
   fleetFilter=name;providerPauseArmed=null;providerPauseStatus.hidden=true;paintAdmission(admissionView);
  },'rw-button'));
@@ -739,7 +739,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const labels={unknown:'Route check unavailable',stopped:'Paused by STOP',owner_paused:'Paused by you',no_current_free_policy:'No current verified $0 route',cooldown:'Temporarily on cooldown',
    selectable:'Selectable hosted route',awaiting_live_check:'Waiting for a fresh gateway check',not_advertised:'Approved route not currently advertised'};
   for(const r of cards.rows){
-   if(fleetFilter==='Selectable'&&r.state!=='selectable'||fleetFilter==='With outputs'&&!r.outputCount||fleetFilter==='Paused'&&r.pausedAt===null&&r.state!=='stopped')continue;
+   if(fleetFilter==='Selectable'&&r.state!=='selectable'||fleetFilter==='Employee outputs'&&!r.outputCount||fleetFilter==='Paused'&&r.pausedAt===null&&r.state!=='stopped')continue;
    const row=make(doc,'div','rw-tool-row'),detail=(r.state==='no_current_free_policy'&&r.lastFreeCheckAt?'Previous free check · fresh proof required':labels[r.state])+(r.pausedAt!==null&&r.state==='stopped'?' · Individually paused':'')+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
     (r.retry!==null?' · cooldown until '+time(r.retry):'');
    row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'div','rw-saved-state',r.connection),make(doc,'span','',detail));

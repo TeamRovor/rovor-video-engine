@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT,recordHostedChatTransition,pruneHostedChatTransitions} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
+import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT,recordHostedChatTransition,pruneHostedChatTransitions,pruneHostedChatUsage,hostedChatUsageSummary} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {prepareBootstrap,activateBootstrap,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {verifiedHostedChatRoutes,policyResponse,claimHosted,authorizeHosted,finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {control,intake} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -515,6 +515,8 @@ test('real private intake and exact lease transitions retain only bounded aggreg
  const result={...auth,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:9,tokens_output:7,cost_usd:0,request_id:'private-fixture-receipt',output:'Private fixture output'};
  assert.equal((await finishHostedChat(f.DB,{...result,cost_usd:1},NOW)).status,400);
  assert.equal((await finishHostedChat(f.DB,result,NOW)).body.accepted,true);
+ const metered=await hostedChatUsageSummary(f.DB,NOW);
+ assert.deepEqual(metered.rows,[{provider:'openrouter',replies:1,input_tokens:9,output_tokens:7,first_at:NOW,last_at:NOW}]);
  assert.deepEqual(counts(),{authorize_accepted:1,claim_accepted:1,result_complete:1,result_unconfirmed:1,submit_accepted:1,submit_consent_rejected:1,submit_route_unavailable:1,submit_session_missing:1});
  const safe=f.sqlite.prepare('SELECT * FROM hud_hosted_chat_transitions').all();
  for(const row of safe)assert.deepEqual(Object.keys(row).sort(),['count','minute','stage']);
@@ -523,9 +525,22 @@ test('real private intake and exact lease transitions retain only bounded aggreg
  // Actual job retention is independent. Counts remain for troubleshooting, then age out.
  const expired=await browserReq(f,'status/'+job_id,'GET',{Cookie:cookie},{},NOW+600001);assert.equal(expired.status,404);
  assert.equal(counts().result_complete,1);
+ assert.deepEqual((await hostedChatUsageSummary(f.DB,NOW+600001)).rows,metered.rows);
+ const path=origin+'/api/hud/omniroute/route-admission';
+ const browserDoc=await (await handle(new Request(path,{headers:{Cookie:cookie}}),f.env,NOW+600001)).json();
+ assert.deepEqual(browserDoc.chat_recorded_usage.rows,metered.rows);
+ const bearerDoc=await (await handle(new Request(path,{headers:{Authorization:'Bearer '+reader}}),f.env,NOW+600001)).json();
+ assert(!Object.hasOwn(bearerDoc,'chat_recorded_usage'));
+ assert(!JSON.stringify(browserDoc.chat_recorded_usage).includes(result.request_id));
+ assert(!JSON.stringify(browserDoc.chat_recorded_usage).includes(result.output));
+ assert.deepEqual(Object.keys(f.sqlite.prepare('SELECT * FROM hud_hosted_chat_daily_usage').get()).sort(),
+ ['day','first_at','input_tokens','last_at','output_tokens','provider','replies']);
+ assert.equal((await finishHostedChat(f.DB,result,NOW)).status,409);
+ assert.deepEqual((await hostedChatUsageSummary(f.DB,NOW+600001)).rows,metered.rows);
  const later=NOW+86400000;await pruneHostedChatTransitions(f.DB,later);assert.deepEqual(counts(),{});await recordHostedChatTransition(f.DB,later,'submit_session_missing');
  assert.deepEqual(counts(),{submit_session_missing:1});
  await recordHostedChatTransition(f.DB,later,'untrusted payload');assert.deepEqual(counts(),{submit_session_missing:1});
+ await pruneHostedChatUsage(f.DB,NOW+30*86400000);assert.deepEqual((await hostedChatUsageSummary(f.DB,NOW+30*86400000)).rows,[]);
 });
 test('diagnostic write failure does not prevent the real authenticated job from being queued',async()=>{
  const f=await enrolled(),cookie=await connectBrowser(f,await loginCookie(f));
@@ -660,4 +675,18 @@ test('native hosted intake accepts complete long prompts without legacy parser c
  assert.throws(()=>parseChatRequest(JSON.stringify({model:BOOTSTRAP_ROUTE,messages:[{role:'user',content}]}),[BOOTSTRAP_ROUTE]),/message_invalid/);
  const tooLong=await enqueueHostedChat(f.DB,{...prompt,messages:[{role:'user',content:'x'.repeat(20001)}]},NOW,session);
  assert.equal(tooLong.status,400);
+});
+
+test('a metadata-only metering failure never invalidates a successful private reply',async()=>{
+ const f=await enrolled();await publishHostedChat(f.DB,[route],NOW);
+ const submitted=await enqueueHostedChat(f.DB,prompt,NOW,session);
+ const j=(await claimHostedChat(f.DB,[route],NOW)).body.job;
+ assert.equal(j.id,submitted.body.job_id);
+ const auth={job_id:j.id,lease_token:j.lease_token};
+ assert.equal((await authorizeHostedChat(f.DB,auth,[route],NOW)).body.authorized,true);
+ f.sqlite.exec('DROP TABLE hud_hosted_chat_daily_usage');
+ const receipt={...auth,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:1,tokens_output:2,cost_usd:0,request_id:'meter-unavailable',output:'Still available'};
+ assert.equal((await finishHostedChat(f.DB,receipt,NOW)).body.accepted,true);
+ assert.equal((await statusHostedChat(f.DB,j.id,NOW,session)).body.output,receipt.output);
+ assert.equal(await hostedChatUsageSummary(f.DB,NOW),null);
 });

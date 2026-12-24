@@ -10,7 +10,7 @@ import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE,bazaarConfigured,bazaarPolicy,bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
-import {hostedChatDemand,hostedChatCatalog} from './hosted-chat-relay.mjs';
+import {hostedChatDemand,hostedChatCatalog,hostedChatUsageSummary} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const MODEL=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -237,7 +237,7 @@ export async function policyResponse(env,now=Date.now()){
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key
 // marker, raw policy or account credential; no model/API/refresh request.
-export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelUsage=false){
+export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelUsage=false,browserChatUsage=false){
  try{
   if(!await bootstrapMode(env.DB))return value(404,{error:'hosted_admission_unavailable'});
   const open=await gate(env.DB),routes=await effectivePolicies(env,now),paused=await pausedProviders(env.DB),catalog=await hostedChatCatalog(env.DB,now);
@@ -297,7 +297,9 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    PROVIDERS.has(r.provider)&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')&&
    [r.outputs,r.input_tokens,r.output_tokens].every(x=>n(x)&&x>0&&x<=1e9)&&n(r.last_output_at)&&r.last_output_at>=now-30*86400000&&r.last_output_at<=now)
    ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
+  const chatUsage=browserChatUsage?await hostedChatUsageSummary(env.DB,now):null;
   return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false,
+   ...(chatUsage?{chat_recorded_usage:chatUsage}:{}),
    ...(modelReceipts!==null?{model_receipts_30d:modelReceipts}:{})});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}
 }
