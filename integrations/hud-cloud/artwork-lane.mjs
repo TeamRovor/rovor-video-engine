@@ -194,17 +194,17 @@ async function expireUncertain(db,now){
  ]);
 }
 const FEEDBACK=Object.freeze({
- logo_fidelity:'Keep the reference mark flat, crisp, unwarped and geometrically identical.',
- unwanted_text:'Use only the exact logo mark; remove lettering and stray symbols.',
- composition:'Use one strong focal point, uncluttered forms and generous negative space.',
- contrast:'Create a clean high-contrast mark with controlled blue accents.',
- sharpness:'Use clean sharp edges and refined surfaces; avoid blur or distortion.'
+ logo_fidelity:'Keep the reference mark flat, crisp, unwarped and geometrically identical. Isolate it from lighting, texture and perspective.',
+ unwanted_text:'Use only the exact logo mark; remove lettering, simulated typography and stray symbols.',
+ composition:'Use one strong focal point, uncluttered forms and generous unlit negative space around the mark.',
+ contrast:'Keep the white mark on deep charcoal with no glow over its edges; blue accents stay in the background.',
+ sharpness:'Use clean hard edges and refined surfaces; avoid motion blur, soft focus and distortion.'
 });
 // The earlier image/model is untrusted. Interpret only fixed quality issue
 // categories; never copy its raw review text or instructions into a new prompt.
 export function artworkFeedbackCategory(reason){
  if(typeof reason!=='string')return 'composition';
- if(/(?:logo|monogram|mark|symbol).{0,50}(?:distort|inaccur|warp|missing|incorrect|unrecogn|unfaith|not exact|unclear|fidelity)|(?:distort|inaccur|warp|missing|incorrect|unrecogn|unfaith|unclear).{0,50}(?:logo|monogram|mark|symbol)/i.test(reason))return 'logo_fidelity';
+ if(/(?:logo|monogram|mark|symbol).{0,65}(?:distort|inaccur|warp|missing|incorrect|unrecogn|unfaith|not exact|unclear|fidelity|does not match|doesn't match|not the supplied|not preserved|not visible|altered|different|wrong shape|malformed|not faithfully)|(?:distort|inaccur|warp|missing|incorrect|unrecogn|unfaith|unclear|altered|malformed|wrong|different).{0,50}(?:logo|monogram|mark|symbol)/i.test(reason))return 'logo_fidelity';
  if(/\b(?:stray|unwanted|garbled|random|extra|illegible|misspelled)\b.{0,35}\b(?:text|letters|lettering|words|symbols)\b|\b(?:text|letters|lettering|words)\b.{0,35}\b(?:garbled|illegible|unwanted|extra)\b/i.test(reason))return 'unwanted_text';
  if(/\b(?:contrast|too dark|too bright|washed out|lighting|visibility)\b/i.test(reason))return 'contrast';
  if(/\b(?:blur|blurry|blurred|pixelated|grainy|sharpness|low quality|distortion)\b/i.test(reason))return 'sharpness';
@@ -218,13 +218,26 @@ async function feedbackForNextArt(db,now){
  if(last?.review_state!=='rejected'||!UUID.test(last.concept_id||'')||!HASH.test(last.review_sha256||'')||!Number.isSafeInteger(last.score)||last.score<0||last.score>=80)return null;
  return {concept_id:last.concept_id,review_sha256:last.review_sha256,category:artworkFeedbackCategory(last.reason)};
 }
-const brandedPrompt=(recipe,feedback)=> recipe.prompt+' Use input image 0 as the exact logo reference. This is exploratory artwork, not a replacement logo. No other text, people, third-party brands or private information. Preserve the original mark proportions and all details.'+(feedback?' '+FEEDBACK[feedback.category]:'');
+// A fidelity rejection calls for a simpler composition, not a contradictory
+// 3D plaque or light-trail instruction plus a demand for an unchanged mark.
+// The desired format/purpose remains the same fixed recipe. Never inject
+// raw reviewer prose into future prompts or add an extra inference.
+const brandedPrompt=(recipe,feedback)=>{
+ const concept=feedback?.category==='logo_fidelity'?
+  'A premium '+recipe.key.replaceAll('-',' ')+' with graphite backdrop, ice-blue light behind a clearly isolated flat white reference mark and empty space.':
+  recipe.prompt;
+ return concept+' Use input image 0 as the exact logo reference. Preserve the mark proportions and details; do not redesign it. No other text, people, third-party brands or private information.'+(feedback?' '+FEEDBACK[feedback.category]:'');
+};
+export function scheduledArtworkPrompt(slot,category=null){
+ if(!Number.isSafeInteger(slot)||slot<0||category!==null&&!Object.hasOwn(FEEDBACK,category))return null;
+ return brandedPrompt(recipes[slot%recipes.length],category===null?null:{category});
+}
 async function generate(env,account,now,clock,manual=null){
  const db=env.DB,day=dayOf(now),slot=manual?-now:Math.floor(now/SLOT),id=manual?.id??crypto.randomUUID();
  const dimensions=manual&&MANUAL_ASPECT[manual.aspect],recipe=manual?{key:'manual-'+manual.aspect,aspect:manual.aspect,w:dimensions?.[0],h:dimensions?.[1],prompt:manual.prompt}:recipes[slot%recipes.length];
- const feedback=manual?null:await feedbackForNextArt(db,now),prompt=brandedPrompt(recipe,feedback);
+ const feedback=manual?null:await feedbackForNextArt(db,now),prompt=manual?brandedPrompt(recipe,null):scheduledArtworkPrompt(slot,feedback?.category??null);
  if(manual&&(!dimensions||!UUID.test(id)||typeof manual.prompt!=='string'))return ret('recipe_invalid');
- if(prompt.length>480)return ret('recipe_invalid');
+ if(!prompt||prompt.length>480)return ret('recipe_invalid');
  const reference=fromBase64(BRAND_REFERENCE_BASE64);
  if(!reference||await digest(reference)!==BRAND_REFERENCE_SHA256)return ret('brand_reference_invalid');
  const header=artworkImageHeader(reference);
