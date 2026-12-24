@@ -1,0 +1,81 @@
+name: Verify private VPS owner launch
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  owner-launch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: rovor-hud-production
+    concurrency:
+      group: rovor-hud-private-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Verify existing owner login and one-use HTTPS management ticket without inference
+        shell: bash
+        env:
+          OWNER: ${{ secrets.ROVOR_HUD_OWNER_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import os, json, re, urllib.request, urllib.error
+          HUD='https://rovor-hud-telemetry.rovordigital.workers.dev'
+          DOOR='https://omni.rovordigital.com'
+          ENTRY=HUD+'/api/hud/owner/omniroute'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def request(url,method='GET',headers=None,data=None):
+              if not (url.startswith(HUD+'/') or url.startswith(DOOR+'/')):
+                  raise SystemExit('unapproved destination')
+              req=urllib.request.Request(url,method=method,headers=headers or {},data=data)
+              try:
+                  with opener.open(req,timeout=35) as response:
+                      return response.status,response.headers,response.read(2*1024*1024)
+              except urllib.error.HTTPError as e:
+                  return e.code,e.headers,e.read(2*1024*1024)
+          def require(step,actual,expected):
+              print(step,actual,flush=True)
+              if actual!=expected: raise SystemExit('owner launch verification failed at '+step)
+          def cookies(headers):
+              return {v.split('=',1)[0]:v.split(';',1)[0] for v in headers.get_all('Set-Cookie',[]) if '=' in v}
+          token=os.environ['OWNER']
+          if len(token)<32: raise SystemExit('owner credential unavailable')
+          status,h,_=request(HUD+'/login','POST',{'Origin':HUD,'Content-Type':'application/json'},json.dumps({'token':token}).encode())
+          require('existing_owner_login_http',status,204)
+          c=cookies(h)
+          if not all(k in c for k in ('rovor_hud_reader','rovor_hud_owner')): raise SystemExit('owner cookie unavailable')
+          hudcookie='; '.join(c[k] for k in ('rovor_hud_reader','rovor_hud_owner'))
+          status,h,body=request(ENTRY,headers={'Cookie':hudcookie})
+          require('owner_entry_get_http',status,200)
+          status,h,body=request(ENTRY,'POST',{'Cookie':hudcookie,'Origin':HUD,'Content-Type':'application/x-www-form-urlencoded'},b'')
+          require('owner_entry_post_http',status,200)
+          html=body.decode('utf-8')
+          if 'action="'+DOOR+'/enter"' not in html: raise SystemExit('wrong ticket destination')
+          match=re.search(r'name="ticket" value="([a-f0-9]{64})"',html)
+          if not match: raise SystemExit('exact ticket unavailable')
+          ticket=('ticket='+match.group(1)).encode()
+          status,h,_=request(DOOR+'/enter','POST',{'Origin':HUD,'Content-Type':'application/x-www-form-urlencoded'},ticket)
+          require('private_vps_enter_http',status,303)
+          if h.get('Location')!='/dashboard/providers': raise SystemExit('unexpected dashboard redirect')
+          c=cookies(h)
+          if '__Host-rovor_console' not in c or 'auth_token' not in c: raise SystemExit('owner or native session cookie unavailable')
+          vpscookie='; '.join(c[k] for k in ('__Host-rovor_console','auth_token'))
+          try:
+              status,h,body=request(DOOR+'/api/providers',headers={'Cookie':vpscookie,'Accept':'application/json'})
+              require('native_provider_read_http',status,200)
+              connections=json.loads(body).get('connections')
+              if not isinstance(connections,list): raise SystemExit('invalid provider inventory')
+              expected={'openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'}
+              configured={r.get('provider') for r in connections}
+              enabled={r.get('provider') for r in connections if r.get('isActive') is True}
+              print('provider_inventory_verified',configured==expected,'all_nine_enabled',enabled==expected,flush=True)
+              if configured!=expected or enabled!=expected: raise SystemExit('provider inventory diverged')
+              status,_,_=request(DOOR+'/v1/models',headers={'Cookie':vpscookie})
+              require('owner_session_inference_denied_http',status,403)
+          finally:
+              # Invalidate only this throwaway owner session. No provider data or credentials changed.
+              status,_,_=request(DOOR+'/api/auth/logout','POST',{'Cookie':vpscookie,'Origin':DOOR,'Content-Type':'application/json'},b'{}')
+              print('temporary_owner_logout_http',status,flush=True)
+          PY
