@@ -918,6 +918,7 @@
 #rvc .rvc-edit-dialog a{display:block;color:#a7dafa;min-height:36px;padding:8px 0}
 #rvc .rvc-work-message:before{content:'ROVOR · WORKFORCE'}
 #rvc .rvc-welcome-shortcuts{margin:26px auto 0;text-align:left;color:#a3b4c5}
+#rvc .rvc-welcome-shortcuts:not([open]) .rvc-quick-actions{display:none!important}
 #rvc .rvc-welcome-shortcuts summary{cursor:pointer;text-align:center;font-size:13px;padding:10px}
 #rvc .rvc-edit-history{margin-top:16px;border-top:1px solid #456778;padding-top:12px}
 #rvc .rvc-edit-history summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650;color:#dcebf3}
