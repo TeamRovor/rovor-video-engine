@@ -450,7 +450,7 @@ const JOB_CODE='dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
 // Resolve a specific UI behavior to an already approved public source block.
 // Ambiguous generic requests fail closed rather than sending unrelated code.
 const DIRECT_HUD_TARGETS=[
- {id:'provider_usage',pattern:/\b(?:provider(?:s| usage)? quotas?|provider usage|quota (?:levels?|meters?|display|readings?)|provider allowance|model usage levels?)\b/i,path:WORKSPACE_CODE,start:' function updateUsage(report){',end:"  readAISub.textContent=measured.length?'Current account readings':'No exact hosted reading';"},
+ {id:'provider_usage',pattern:/\b(?:provider(?:s| usage)? quotas?|provider usage|quota (?:levels?|meters?|display|readings?)|provider allowance|model usage levels?)\b/i,path:WORKSPACE_CODE,start:'  const signature=JSON.stringify(measured);',end:"  allowanceMeta.textContent=measured.length?'Verified account readings only; availability for a particular model remains separate.':'No current exact hosted allowance reported. Cloud refreshes automatically when dispatch is enabled.';"},
  {id:'chat_history',pattern:/\b(?:chat history (?:not saving|doesn.t save|won.t save|saving|persistence)|conversation history (?:not saving|saving|persistence))\b/i,path:CHAT_CODE,start:'  const save=()=>{try{',end:'  }catch{historyPersistenceFailed=true;}};'},
  {id:'chat_actions',pattern:/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing)\b/i,path:CHAT_CODE,start:'    function localIntent(text){',end:'    }'},
  {id:'chat_welcome',pattern:/\b(?:chat welcome|welcome heading|ask ai welcome)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_welcome.anchor},
@@ -472,7 +472,7 @@ const DIRECT_HUD_TARGETS=[
 // the trusted Worker. No model receives the repository or a whole source file.
 // A lexical match pins one relevant bounded excerpt, then the normal exact
 // source/review protocol independently verifies that excerpt again.
-const DIRECT_WORDS=new Set('please fix edit change update modify redesign improve adjust repair make remove prevent build add implement show display create support enable let allow better working work broken need want should can could would just hud rovor github repository repo page screen panel section app website current real actual existing directly automatically useful more less it this that the an a my our your for from into with about and or to of is are be have has its on in at by how what when where why'.split(' '));
+const DIRECT_WORDS=new Set('please fix edit change update modify redesign improve adjust repair make remove prevent build add implement show display create support enable let allow better working work broken missing load freezing freeze wont doesnt need want should can could would just hud rovor github repository repo page screen panel section app website current real actual existing directly automatically useful more less it this that the an a my our your for from into with about and or to of is are be have has its on in at by how what when where why'.split(' '));
 const DIRECT_ALIASES=[
  ['provider','model','network','route','connection'],['quota','usage','allowance','limit','remaining','meter'],
  ['employee','workforce','worker','job','assignment','task'],['artwork','image','concept','gallery','creative'],
@@ -572,7 +572,7 @@ function directVisualArea(text){
 export function directHudRepairTarget(text,{visual=true}={}){
  if(typeof text!=='string'||!safeText(text,500)||looksSensitive(text))return null;
  if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(text))return null;
- if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor|please use|told me to use|asks me to use|keeps asking|cannot|can.t|won.t|should not have to|shouldn.t have to)\b/i.test(text))return null;
+ if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor|please use|told me to use|asks me to use|keeps asking|cannot|can.t|won.t|should not have to|shouldn.t have to)\b/i.test(text))return null;
  const area=visual?directVisualArea(text):null;
  if(area&&!/\b(?:keyboard|typing|viewport|scroll(?:ing)?|owner login|restricted actions|edit selector)\b/i.test(text))
   return {id:'visual_'+area,area,path:areaPath(area),anchor:HUD_EDIT_AREAS[area].anchor};
@@ -580,8 +580,15 @@ export function directHudRepairTarget(text,{visual=true}={}){
  const found=DIRECT_HUD_TARGETS.filter(x=>x.pattern.test(text));
  if(found.some(x=>x.id==='chat_actions'))return found.find(x=>x.id==='chat_actions');
  if(found.some(x=>x.id==='keyboard')&&found.every(x=>['keyboard','composer','scroll'].includes(x.id)))return found.find(x=>x.id==='keyboard');
- if(found.length===1)return found[0];
- if(found.length===0&&(/\b(?:hud|github|repo(?:sitory)?|workspace|dashboard|interface|screen|page|button|controls?|menu|layout|sidebar|preview|filters?|provider|quota|usage|model|chat|activity list|task list|job list|employee list|workforce progress)\b/i.test(text)||/\b(?:fix|repair|broken|not working|missing)\b/i.test(text)&&/\b(?:employee|workforce|gallery|artwork|file|document|storage|navigation|search|project)\b/i.test(text))&&directSearchTerms(text).length)return {id:'search'};
+ if(found.length===1){
+  const target=found[0];
+  // A missing control or filter is not a keyboard-handler or sidebar-CSS
+  // problem by default. Pin the actual public source evidence instead.
+  if(target.id==='composer'&&/\bsend button\b/i.test(text)&&/\b(?:missing|disappears?|won.t (?:work|load)|doesn.t load)\b/i.test(text)||
+     target.id==='navigation'&&/\bfilters?\b/i.test(text))return {id:'search'};
+  return target;
+ }
+ if(found.length===0&&(/\b(?:hud|github|repo(?:sitory)?|workspace|dashboard|interface|screen|page|button|controls?|menu|layout|sidebar|preview|filters?|provider|quota|usage|model|chat|activity list|task list|job list|employee list|workforce progress)\b/i.test(text)||/\b(?:fix|repair|broken|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing)\b/i.test(text)&&/\b(?:employee|workforce|gallery|artwork|file|document|storage|navigation|search|project)\b/i.test(text))&&directSearchTerms(text).length)return {id:'search'};
  return null;
 }
 function validDirectRequestSeries(series,now){

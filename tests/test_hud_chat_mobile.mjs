@@ -770,6 +770,8 @@ test('natural source repair and local follow-up recognize complaints but not ord
  assert.equal(c.repair('Build a project plan'),null);
  assert.equal(c.repair('Add a document to my project'),null);
  assert.equal(c.repair('Improve the HUD provider usage quota displays')[0],'work-source');
+ for(const q of ['Why is the send button missing?','The gallery image preview won’t load','The interface keeps freezing','The sidebar filter is missing','Fix the button layout'])assert.equal(c.repair(q.replace('’',"'"))[0],'work-source',q);
+ for(const q of ['How does the button work?','What is the page layout?','Do not change the sidebar filter'])assert.equal(c.repair(q),null,q);
 });
 
 test('ordinary exact provider and workforce commands use verified existing controls, not a model or selector',async()=>{
