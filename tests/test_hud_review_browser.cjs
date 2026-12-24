@@ -40,7 +40,7 @@ const records=[
   error_code:'discovery_no_longer_actionable',started_at:null,created_at:now-45,finished_at:now,
   actual_model:null,output_sha256:null}
 ];
-const writes=[];const closures=[];const sourceReads=[];const sourcePath='dashboard/command-center/native-v8-9/hud-mobile.css';const sourceLines=Array.from({length:25},(_,i)=>'.example-'+(i+1)+' { color: white; }');let corrupt=false,ownerMode=false,projectMode=false;const projectId='abcde123-1234-4123-8123-123456789abc',projectQueues=[];
+const writes=[];const closures=[];const sourceReads=[];const sourcePath='dashboard/command-center/native-v8-9/hud-mobile.css';const sourceLines=Array.from({length:25},(_,i)=>'.example-'+(i+1)+' { color: white; }');let corrupt=false,ownerMode=false,projectMode=false,readerPatchMode=false;const readerPatchQueues=[];const projectId='abcde123-1234-4123-8123-123456789abc',projectQueues=[];
 const canonicalJob={job_id:'gc-'+'e'.repeat(48),task_id:'fixture-owner-task',revision:'v2',employee:'Hank',kind:'plan',
  title:'Review public FAQ information',prompt:'Review the public FAQ and recommend one testable improvement.',source_commit:'a'.repeat(40)};
 canonicalJob.packet_sha256=hash(JSON.stringify([canonicalJob.job_id,canonicalJob.task_id,canonicalJob.employee,canonicalJob.kind,canonicalJob.title,canonicalJob.prompt,canonicalJob.source_commit]));
@@ -60,7 +60,7 @@ async function main(){
    assert(!raw.includes(canonicalJob.prompt));
    return respond(res,{id:canonicalJob.job_id,queued:true,execution_started:false,owner_review_required:true},201);
   }
-  if(route==='/api/hud/workforce/github-patch')return respond(res,ownerMode?{source:'rovor_independent_github_patch',configured:true,readiness:'write_scope_verified_at_deployment',allowed_paths:[sourcePath],items:[]}: {configured:false});
+  if(route==='/api/hud/workforce/github-patch')return respond(res,(ownerMode||readerPatchMode)?{source:'rovor_independent_github_patch',configured:true,readiness:'write_scope_verified_at_deployment',allowed_paths:[sourcePath,'architecture/PRIVATE.md'],browser_allowed_paths:[sourcePath],items:[]}: {configured:false});
   if(route==='/api/hud/workforce/native-discovery')return respond(res,{source:'rovor_native_github_discovery',configured:true,enabled:true,mac_required:false,chatgpt_required:false,github_actions_required:false,last_check:null});
   if(route.startsWith('/api/hud/workforce/evidence/')){
    const r=records.find(x=>x.id===route.split('/').at(-1));
@@ -82,7 +82,12 @@ async function main(){
    assert.deepEqual(body.project,{id:projectId,revision:2});assert.equal(body.brief,'Improve public contrast');assert(!raw.includes('PRIVATE objective'));
    return respond(res,{state:'queued',job_id:'gc-patch-src-fixture',snippet_sha256:body.snippet_sha256,provider_called:false,github_written:false,project_link:body.project},202);
   }
-  if(route==='/api/hud/owner/patch-source'&&req.method==='POST'&&ownerMode){
+  if(route==='/api/hud/owner/patch-task'&&req.method==='POST'&&readerPatchMode){
+   let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);readerPatchQueues.push(body);
+   assert.equal(body.path,sourcePath);assert.equal(body.brief,'Edit GitHub to improve the public contrast');assert(!body.project);
+   return respond(res,{state:'queued',job_id:'gc-patch-src-reader-fixture',snippet_sha256:body.snippet_sha256,provider_called:false,github_written:false},202);
+  }
+  if(route==='/api/hud/owner/patch-source'&&req.method==='POST'&&(ownerMode||readerPatchMode)){
    let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);sourceReads.push(body);
    assert.equal(body.path,sourcePath);const end=Math.min(body.end_line,sourceLines.length),snippet=sourceLines.slice(body.start_line-1,end).join('\n');
    return respond(res,{path:sourcePath,start_line:body.start_line,end_line:end,total_lines:sourceLines.length,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet,snippet_sha256:hash(snippet),provider_called:false,job_created:false,github_written:false});
@@ -260,7 +265,20 @@ async function main(){
  await waitFor(()=>evaluate('return document.querySelector("#patch-project-context").textContent.includes("Project changed")'),'stale project refused');
  assert(await evaluate('return document.querySelector("#patch-task-button").disabled'));assert.equal(projectQueues.length,1);
  assert.equal(canonicalReads,0,'owner candidate read is explicit, not automatic');
- ownerMode=false;projectMode=false;
+ ownerMode=false;projectMode=false;readerPatchMode=true;
+ await evaluate("sessionStorage.setItem('rovor_github_edit_draft','Edit GitHub to improve the public contrast');return true");
+ await cmd('Page.navigate',{url:origin+'/workforce-review.html#patch-preparation'});
+ await waitFor(()=>evaluate('return !document.querySelector("#patch-preparation").hidden && !document.querySelector("#patch-preview-button").disabled'),'normal signed-in source editor');
+ assert.equal(await evaluate('return document.querySelector("#patch-path").options.length'),1);
+ assert.equal(await evaluate('return document.querySelector("#patch-brief").value'),'Edit GitHub to improve the public contrast');
+ assert.equal(readerPatchQueues.length,0);
+ await evaluate('document.querySelector("#patch-preview-button").click();return true');
+ await waitFor(()=>evaluate('return !document.querySelector("#patch-preview-text").hidden'),'normal key exact source preview');
+ assert(await evaluate('return document.querySelector("#patch-task-button").disabled'));
+ await evaluate('const c=document.querySelector("#patch-consent");c.checked=true;c.dispatchEvent(new Event("change"));document.querySelector("#patch-task-button").click();return true');
+ await waitFor(()=>evaluate('return document.querySelector("#patch-preparation-status").textContent.includes("queued")'),'normal key source task receipt');
+ assert.equal(readerPatchQueues.length,1);
+ readerPatchMode=false;
  await cmd('Page.navigate',{url:origin+'/workforce-review.html#canonical-assignment'});
  await waitFor(()=>evaluate('return !document.querySelector("#canonical-load").disabled'),'existing-key task picker available without owner activation');
  assert.equal(canonicalQueues.length,0);

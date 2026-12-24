@@ -209,6 +209,7 @@
     if(/^(?:\/?work|assign (?:a )?(?:task|job)|start work|make yourself useful|give (?:my |the )?employees (?:a )?(?:task|job|work))$/.test(q))return ['work','Assign task'];
     if(/^(?:(?:last|latest|workforce|show|show me the latest) )?(?:\/?report|status|workforce status)$/.test(q)||
       /^(?:what (?:are|is) (?:my |the )?(?:employees|workforce) (?:doing|working on)|how is (?:my |the )?workforce doing|show(?: me)? (?:my |the )?employee (?:status|progress))$/.test(q))return ['report','View report'];
+    if(/^(?:edit|change|fix|update|improve|refactor|make changes to|modify) (?:the |my |our )?(?:github|repo(?:sitory)?|(?:rovor )?source code)(?:$| |:)/.test(q))return ['github-edit','Review GitHub edit'];
     if(/^(?:or |open )?(?:github|repo|repository|https:\/\/github\.com\/teamrovor\/rovor-video-engine\/?)$/.test(q))return ['github','Open GitHub tools'];
     if(/^(?:show(?: me)? |manage |open |view )?(?:my |the )?(?:providers|models|usage|quotas?)$/.test(q))return ['network','View providers'];
     if(/^(?:make changes to|edit|fix|change|redesign|update) (?:the |my )?(?:rovor )?hud(?:$| |:)/.test(q))return ['edit','Review edit'];
@@ -1185,7 +1186,8 @@
           ['work','Assign a task','Put an employee to work'],
           ['report','Workforce report','See actual progress and results'],
           ['projects','Open projects','Continue existing work'],
-          ['edit','Edit HUD','Review a specific improvement']
+          ['edit','Edit HUD','Review a visual improvement'],
+          ['github-edit','Edit GitHub','Prepare a reviewed source change']
         ]){
           const action=el('button',{type:'button',className:'rvc-quick-action'},
             el('strong',{},title),el('small',{},detail));
@@ -1195,6 +1197,7 @@
             // Use the same existing owner tools as the typed commands. Opening
             // a tool never submits inference, queues a job, or discards a draft.
             if(key==='edit')editHud.click();
+            else if(key==='github-edit')openGithubEdit(input.value);
             else window.ROVOR_OPERATOR_WORKSPACE.chatAction(key);
           };
           actions.append(action);
@@ -2170,10 +2173,15 @@
     };
     repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
     teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
+    function openGithubEdit(text){
+      if(text.length>500){promptNotice.hidden=false;promptNotice.dataset.error='true';promptNotice.textContent='Keep the full draft here. Shorten the source-change objective to 500 characters before opening GitHub edits.';return false;}
+      return window.ROVOR_OPERATOR_WORKSPACE.chatAction('github-edit',text);
+    }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy)return;
       const intent=localIntent(text);
       if(intent){
         if(intent[0]==='edit'){editHud.click();return;}
+        if(intent[0]==='github-edit'){openGithubEdit(text);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
         return;
       }

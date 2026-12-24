@@ -17,7 +17,7 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory} from './github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce}
@@ -1369,9 +1369,14 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(request.method==='POST'&&['/api/hud/owner/workforce','/api/hud/owner/github-patch','/api/hud/owner/patch-source','/api/hud/owner/patch-task'].includes(url.pathname)){
       if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
-      if(!(url.pathname==='/api/hud/owner/workforce'?await chatBrowser(request,env):await ownerSession(request,env,now)))return response(403,{error:'browser_or_restricted_session_required'});
+      const browser=await chatBrowser(request,env),sourceAction=['/api/hud/owner/patch-source','/api/hud/owner/patch-task'].includes(url.pathname),draftAction=url.pathname==='/api/hud/owner/github-patch';
+      // Normal signed-in HUD browsers may prepare only the explicitly
+      // approved HUD source files, never arbitrary repository or project data.
+      const owner=await ownerSession(request,env,now);
+      if(!(url.pathname==='/api/hud/owner/workforce'?browser:owner||((sourceAction||draftAction)&&browser)))return response(403,{error:'browser_or_restricted_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_operation'});}
       if(!body||typeof body!=='object'||Array.isArray(body))return response(400,{error:'invalid_owner_operation'});
+      if(sourceAction&&!owner&&(!browserPatchPath(env,body.path)||Object.hasOwn(body,'project')))return response(403,{error:'reviewed_browser_source_scope_required'});
       if(url.pathname==='/api/hud/owner/patch-source'){
         const preview=await previewGithubPatchSource(env,body,now,fetcher);
         return response(preview.status,preview.body);
@@ -1383,8 +1388,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(url.pathname==='/api/hud/owner/github-patch'){
         if(Object.keys(body).sort().join(',')!=='confirm,job_id,output_sha256'||body.confirm!=='authorize_draft_pr')
           return response(400,{error:'explicit_patch_authorization_required'});
-        const queued=await queueGithubPatch(env,{job_id:body.job_id,output_sha256:body.output_sha256},now);
-        return response(queued.status,queued.body);
+        const queued=owner?await queueGithubPatch(env,{job_id:body.job_id,output_sha256:body.output_sha256},now):
+          await queueOwnerPassedHostedPatch(env,body.job_id,body.output_sha256,now,{browserOnly:true});
+        return queued?response(queued.status,queued.body):response(403,{error:'reviewed_browser_source_scope_required'});
       }
       if(body.action==='cancel_queued'){
         if(Object.keys(body).sort().join(',')!=='action,confirm,job_id'||body.confirm!=='cancel_one_queued_assignment')
