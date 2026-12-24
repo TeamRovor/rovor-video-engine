@@ -139,11 +139,16 @@ export function safeChatCssChange(change){
 // itself after independent review. This is deliberately narrower than draft
 // admission: bounded, non-executable numeric typography and spacing only.
 export function nativeVisualReleaseChange(c){
- if(c?.path!==NATIVE||!safeChatCssChange(c))return false;
- const area=Object.values(HUD_EDIT_AREAS).find(a=>a.path===NATIVE&&c.after.startsWith(a.anchor));
- if(!area)return false;
- const a=c.before.slice(area.anchor.length,-1).split(';'),b=c.after.slice(area.anchor.length,-1).split(';');
- const changed=b.find((line,index)=>line!==a[index]),m=/^([a-z-]+):\s*([^!]+?)(?:\s*!important)?$/.exec(changed?.trim()||'');
+ if(!cssPath(c?.path)||!safeChatCssChange(c))return false;
+ let a,b;
+ if(c.path===NATIVE){
+  const area=Object.values(HUD_EDIT_AREAS).find(a=>a.path===NATIVE&&c.after.startsWith(a.anchor));
+  if(!area)return false;
+  a=c.before.slice(area.anchor.length,-1).split(';');b=c.after.slice(area.anchor.length,-1).split(';');
+ }else{
+  a=c.before.split('\n');b=c.after.split('\n');
+ }
+ const changed=b.find((line,index)=>line!==a[index]),m=/^([a-z-]+):\s*([^!;]+?)(?:\s*!important)?;?$/.exec(changed?.trim()||'');
  if(!m)return false;
  const [_,property,value]=m,number=/^([1-9][0-9]?)px$/.exec(value.trim()),n=number?Number(number[1]):null;
  if(property==='font-size')return n!==null&&n>=12&&n<=24;
@@ -931,7 +936,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}
   try{await maintainHudChatReview(env,now,send);await maintainHudChatDraft(env,now);}catch{console.warn('hud_chat_draft_maintenance_failed');}
-  try{if(pathPolicy(env).includes(NATIVE)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
+  try{if(pathPolicy(env).some(cssPath)||pathPolicy(env).includes(CHAT_CODE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
  }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until reconciled. Keep one generic draft per day, three exact
@@ -1468,6 +1473,28 @@ async function acceptedCuratedCss(env,job){
  }
  return true;
 }
+// Direct code publication is intentionally narrower than draft admission.
+// Only exact, bounded numeric changes to known local scroll/keyboard layout
+// expressions are eligible. New calls, condition operators, labels, account,
+// policy, STOP, navigation and arbitrary code never enter this release class.
+export function directPresentationReleaseChange(c,packet){
+ if(c?.path!==CHAT_CODE||!safeDirectHudCodeDraft(c)||typeof packet?.source_excerpt!=='string'||packet.source_excerpt.split(c.before).length!==2)return false;
+ const before=c.before.split('\n'),after=c.after.split('\n');
+ const changed=before.flatMap((line,i)=>line===after[i]?[]:[i]);
+ if(changed.length!==1)return false;
+ const a=before[changed[0]],b=after[changed[0]];
+ // These exact expressions are independent local browser measurements.
+ const rules=[
+  {context:'function bindLatestControl(log,button){',objective:/\b(?:scroll|jump to latest|jump button)\b/i,match:/^(\s*(?:const update=\(\)=>\{)?button\.hidden=log\.scrollHeight-log\.clientHeight-log\.scrollTop<=)([0-9]{1,3})(;(?:\};)?\s*)$/,min:24,max:160},
+  {context:'const syncVisualViewport=()=>{',objective:/\b(?:keyboard|viewport|typing|input focus)\b/i,match:/^(\s*document\.activeElement===input&&vv\.scale===1&&window\.innerHeight-vv\.height>)([0-9]{1,3})(\);\s*)$/,min:60,max:200},
+  {context:'const syncVisualViewport=()=>{',objective:/\b(?:keyboard|viewport|typing|input focus)\b/i,match:/^(\s*panel\.style\.setProperty\('--rvc-vv-height',Math\.max\()([0-9]{1,3})(,vv\.height\)\+'px'\);\s*)$/,min:96,max:240}
+ ];
+ return rules.some(r=>{
+  if(!packet.source_excerpt.includes(r.context)||typeof packet.objective!=='string'||!r.objective.test(packet.objective))return false;
+  const x=r.match.exec(a),y=r.match.exec(b);
+  return !!x&&!!y&&x[1]===y[1]&&x[3]===y[3]&&x[2]!==y[2]&&Number(y[2])>=r.min&&Number(y[2])<=r.max;
+ });
+}
 // Reuse the exact same source lease, STOP, current standing window,
 // immutable inference receipts, Walter review and draft-only GitHub writer.
 // One source read scans locally; only an eligible exact rule enters a prompt.
@@ -1579,13 +1606,14 @@ function exactNativePr(pr,row){
   pr.changed_files===1&&pr.commits===1&&pr.head?.sha===row.commit_sha&&pr.head?.ref===row.branch&&pr.head?.repo?.full_name===REPO&&
   pr.base?.ref==='main'&&pr.base?.repo?.full_name===REPO&&SHA.test(pr.base?.sha||'');
 }
-// The existing worker may publish only an exact deterministic native style
-// or pre-reviewed functional repair, after independent review and protected CI.
+// Publish only exact deterministic native or explicitly scoped mobile style,
+// a known functional repair, or a narrow local presentation threshold, after
+// independent review and protected CI.
 // It cannot execute arbitrary model code, touch other files, widen GitHub
 // permissions, bypass branch rules or deploy without the protected workflow.
 export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  const db=env.DB;
- if(!ready(env)||!pathPolicy(env).some(p=>p===NATIVE||FUNCTIONAL_HUD_REPAIRS.some(x=>x.path===p))||!await gate(db)||!await bootstrapMode(db))return {state:'disabled_or_stopped'};
+ if(!ready(env)||!pathPolicy(env).some(p=>cssPath(p)||FUNCTIONAL_HUD_REPAIRS.some(x=>x.path===p))||!await gate(db)||!await bootstrapMode(db))return {state:'disabled_or_stopped'};
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  if(series?.active!==1||!SHA.test(series.source_commit||'')||!Number.isSafeInteger(series.approved_at)||series.approved_at>now||!Number.isSafeInteger(series.expires_at)||series.expires_at<=now)
   return {state:'standing_inactive'};
@@ -1603,28 +1631,35 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  // Any lost release claim blocks new automatic mutations. Read-only
  // deployment observation above may continue, but no blind retry.
  if(await db.prepare("SELECT job_id FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 1").first())return {state:'release_reconciliation_required'};
- const candidates=await db.prepare(`SELECT p.*,j.prompt,j.created_at,s.start_line,s.end_line,a.area AS chat_area,a.authorized_at AS chat_authorized
+ const candidates=await db.prepare(`SELECT p.*,j.prompt,j.created_at,s.start_line,s.end_line,a.area AS chat_area,a.authorized_at AS chat_authorized,d.id AS direct_request_id
   FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
   JOIN hud_github_patch_task_sources s ON s.job_id=j.id
   LEFT JOIN hud_github_patch_chat_edits a ON a.job_id=p.job_id
-  WHERE p.state='opened' AND ((p.path=? AND (instr(j.prompt,'"autonomous_native":true')>0 OR (a.cancelled_at IS NULL AND a.authorized_at>=? AND a.job_id IS NOT NULL))) OR (p.path=? AND instr(j.prompt,'"autonomous_functional":true')>0))
+  LEFT JOIN hud_direct_source_requests d ON d.job_id=p.job_id AND p.path=?
+  WHERE p.state='opened' AND ((p.path=? AND instr(j.prompt,'"autonomous_native":true')>0)
+    OR (p.path IN (?,?) AND a.cancelled_at IS NULL AND a.authorized_at>=? AND a.job_id IS NOT NULL)
+    OR (p.path=? AND instr(j.prompt,'"autonomous_functional":true')>0)
+    OR (d.id IS NOT NULL AND d.state='queued' AND d.series_approved_at=? AND d.expires_at>?))
   AND j.created_at>=? AND p.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
-  ORDER BY p.authorized_at LIMIT 12`).bind(NATIVE,series.approved_at,CHAT_CODE,series.approved_at,now).all();
+  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.job_id=p.job_id AND (q.state<>'queued' OR q.series_approved_at<>? OR q.expires_at<=?))
+  ORDER BY p.authorized_at LIMIT 12`).bind(CHAT_CODE,NATIVE,NATIVE,MOBILE,series.approved_at,CHAT_CODE,series.approved_at,now,series.approved_at,now,series.approved_at,now).all();
  let row=null;
  for(const candidate of candidates.results||[]){
   if(!SHA.test(candidate.commit_sha||'')||!Number.isSafeInteger(candidate.pr_number)||candidate.pr_number<1)continue;
-  if(!candidate.chat_area){row=candidate;break;}
+  if(!candidate.chat_area&&!candidate.direct_request_id){row=candidate;break;}
   try{const job=await reviewedJob(db,candidate.job_id,candidate.output_sha256,env,now),proposal=parsePatch(job.output,job.source_commit,env);
-   if(nativeVisualReleaseChange(proposal.change)){row=candidate;break;}}catch{}
+   const packet=JSON.parse(candidate.prompt.slice(candidate.prompt.indexOf('\n')+1));
+   if(candidate.direct_request_id?directPresentationReleaseChange(proposal.change,packet)&&await acceptedDirectCodeDraft(env,job,now):nativeVisualReleaseChange(proposal.change)){row=candidate;break;}}catch{}
  }
  if(!row)return {state:'no_eligible_draft'};
- const requestActive=()=>row.chat_area?db.prepare("SELECT job_id FROM hud_github_patch_chat_edits WHERE job_id=? AND area=? AND authorized_at=? AND cancelled_at IS NULL").bind(row.job_id,row.chat_area,row.chat_authorized).first():Promise.resolve(true);
+ const requestActive=()=>row.direct_request_id?db.prepare("SELECT id FROM hud_direct_source_requests WHERE id=? AND job_id=? AND state='queued' AND series_approved_at=? AND expires_at>?").bind(row.direct_request_id,row.job_id,series.approved_at,Math.max(now,Date.now())).first():
+  row.chat_area?db.prepare("SELECT a.job_id FROM hud_github_patch_chat_edits a WHERE a.job_id=? AND a.area=? AND a.authorized_at=? AND a.cancelled_at IS NULL AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.job_id=a.job_id AND (q.state<>'queued' OR q.series_approved_at<>? OR q.expires_at<=?))").bind(row.job_id,row.chat_area,row.chat_authorized,series.approved_at,Math.max(now,Date.now())).first():Promise.resolve(true);
  let claimed=false,wrote=false,mergeSha=null;
  try{
   const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now);
-  if(job.human_review!=='not_recorded'||!await acceptedCuratedCss(env,job)&&!await acceptedFunctionalStandingDraft(env,job))return {state:'exact_review_required'};
+  if(job.human_review!=='not_recorded'||!(row.direct_request_id?await acceptedDirectCodeDraft(env,job,now):await acceptedCuratedCss(env,job)||await acceptedFunctionalStandingDraft(env,job)))return {state:'exact_review_required'};
   const p=parsePatch(job.output,job.source_commit,env),c=p.change,packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));
-  if(packet.base_commit!==job.source_commit||!(row.chat_area?nativeVisualReleaseChange(c):matchesNativeStanding(packet,c)||matchesFunctionalStanding(packet,c))||!await requestActive()||row.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))return {state:'exact_native_scope_required'};
+  if(packet.base_commit!==job.source_commit||!(row.direct_request_id?directPresentationReleaseChange(c,packet):row.chat_area?nativeVisualReleaseChange(c):matchesNativeStanding(packet,c)||matchesFunctionalStanding(packet,c))||!await requestActive()||row.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))return {state:'exact_native_scope_required'};
   await verifyApprovedSourceScope(db,job.id,p);
   const read=client(await mintGithubReadToken(env,now,send),send);
   const pr=await read('/pulls/'+row.pr_number);
@@ -1645,7 +1680,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   // replacement of the current public main file. The PR file list must be
   // exactly one modified file, never an executable or alternate path.
   const source=await readScopedSource(env,row.path,row.start_line,row.end_line,now,send,{includeContent:true});
-  if(source.blob_sha!==c.blob_sha||source.snippet!==c.before||!await nativeBaseAncestor(read,pr.base.sha,source.base_commit))return {state:'source_changed'};
+  if(source.blob_sha!==c.blob_sha||(row.direct_request_id?source.snippet!==packet.source_excerpt||source.snippet.split(c.before).length!==2:source.snippet!==c.before)||!await nativeBaseAncestor(read,pr.base.sha,source.base_commit))return {state:'source_changed'};
   const baseStillCompatible=p=>p.base.sha===pr.base.sha||p.base.sha===source.base_commit;
   const files=await read('/pulls/'+row.pr_number+'/files?per_page=2');
   if(!Array.isArray(files)||files.length!==1||files[0].filename!==row.path||files[0].status!=='modified'||files[0].previous_filename||!SHA.test(files[0].sha||''))return {state:'pr_file_scope_invalid'};

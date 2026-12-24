@@ -892,6 +892,11 @@ test('trusted native visual publication allows only bounded typography/spacing f
  assert(nativeVisualReleaseChange({path,before,after:before.replace('padding:8px','padding:12px')}));
  for(const after of [before.replace('12px','1px'),before.replace('12px','100px'),before.replace('#abc','#000'),before.replace('8px','0px'),before.replace('8px','999px'),before.replace('12px','16px').replace('#abc','#000'),before.replace('8px','url(https://example.com)')])assert(!nativeVisualReleaseChange({path,before,after}),after);
  assert(!nativeVisualReleaseChange({path:path.replace('.css','.mjs'),before,after:before.replace('12px','16px')}));
+ const mobile='dashboard/command-center/native-v8-9/hud-mobile.css',mobileBefore='#screen .drawer header{\n font-size:11px!important;\n padding:8px;\n}';
+ assert(nativeVisualReleaseChange({path:mobile,before:mobileBefore,after:mobileBefore.replace('11px','14px')}));
+ assert(nativeVisualReleaseChange({path:mobile,before:mobileBefore,after:mobileBefore.replace('8px','12px')}));
+ for(const after of [mobileBefore.replace('11px','1px'),mobileBefore.replace('11px','16px').replace('8px','12px'),mobileBefore.replace('8px','0px'),mobileBefore.replace('font-size','display'),mobileBefore.replace('11px!important','14px')])assert(!nativeVisualReleaseChange({path:mobile,before:mobileBefore,after}));
+
 });
 
 test('trusted native publisher promotes only exact reviewed CSS after protected CI and records actual merge and deploy',async()=>{
@@ -1357,6 +1362,70 @@ test('explicit local-code change gets a real draft after independent receipts wi
  green=true;assert.equal(await observeDirectCodeReleases(s.env,wall+4,observe),1);
  receipt=(await directHudRequestStatus(s.env,picked.body.request_id,'a'.repeat(64))).body;assert.equal(receipt.deployment_verified,true);assert.deepEqual(writes,[]);
  assert.equal(await observeDirectCodeReleases(s.env,wall+5,observe),0);
+});
+
+for(const mobile of [false,true])test((mobile?'explicit safe mobile visual':'explicit safe local presentation')+' edit self-releases only after independent review and exact protected CI',async()=>{
+ const {directPresentationReleaseChange,queueDirectHudRepair,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path=mobile?'dashboard/command-center/native-v8-9/hud-mobile.css':'dashboard/command-center/native-v8-9/hud-chat.js';
+ const before=mobile?'#screen .drawer header{\n font-size:11px!important;\n padding:8px;\n}':'button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;',after=mobile?before.replace('11px','14px'):before.replace('80','120');
+ const source=mobile?'/* fixture */\n'+before+'\n':'function unrelated(){}\n  function bindLatestControl(log,button){\n    const update=()=>{'+before+'};\n  }\n',expected=source.replace(before,after),objective=mobile?'Make the HUD mobile header text more readable.':'Improve the scroll jump button threshold';
+ const packet={source_excerpt:source,objective};
+ if(mobile)assert(nativeVisualReleaseChange({path,before,after}));
+ else{
+  assert(directPresentationReleaseChange({path,before,after},packet));
+  for(const changed of [before.replace('80','10000'),before.replace('<=','>'),before.replace('80','120').replace('hidden','disabled'),before.replace('80','fetch("https://x")')])assert(!directPresentationReleaseChange({path,before,after:changed},packet));
+  assert(!directPresentationReleaseChange({path,before,after},{...packet,objective:'Change access permissions'}));
+  assert(!directPresentationReleaseChange({path,before,after},{...packet,source_excerpt:before}));
+ }
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);const wall=Math.max(NOW,Date.now()),session='a'.repeat(64);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),wall,wall,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,wall-1000,wall+3600000);
+ const fixture=upstream(s,[],{source,sourcePath:path,expectedSource:expected});
+ const picked=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:objective},session,wall,fixture);
+ assert.equal(picked.status,202,JSON.stringify(picked.body));const id=picked.body.job_id;
+ const output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),hash=digest(output),verdict=mobile?'ACCEPT\nOnly the existing header font size changes.':'ACCEPT\nThe local scroll threshold changes without new calls.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ await (await prepareWalterReview(s.env,id,output,hash,wall)).run();
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'mike');usage.run('wr-'+id,whash,wall,'walter');
+ assert.equal((await githubPatchTick(s.env,wall,fixture)).state,'opened');
+ const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
+ let draftFlag=true,green=false,merged=false,tampered=false;const calls=[],finalSha='9'.repeat(40),finalTree='8'.repeat(40),headBlob='7'.repeat(40),protectedId=398705089;
+ const doc=v=>Response.json(v);
+ const send=async(url,init)=>{
+  calls.push({url,method:init.method});
+  if(url.endsWith('/access_tokens'))return fixture(url,init);
+  if(url==='https://api.github.com/graphql'){assert(green&&!tampered);assert(draftFlag);draftFlag=false;return doc({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_fixture123',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});}
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/pulls/99')return doc({node_id:'PR_fixture123',number:99,state:'open',merged:false,draft:draftFlag,mergeable:true,changed_files:1,commits:1,head:{sha:commit,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}});
+  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return doc({total_count:3,workflow_runs:[protectedId,393717671,393727147].map((workflow_id,i)=>({id:1001+i,workflow_id,head_sha:commit,head_branch:row.branch,event:'pull_request',status:green?'completed':'in_progress',conclusion:green?'success':null}))});
+  if(route==='/actions/runs?event=push&head_sha='+finalSha+'&per_page=25')return doc({total_count:1,workflow_runs:[{id:1002,workflow_id:protectedId,head_sha:finalSha,head_branch:'main',event:'push',status:'completed',conclusion:'success'}]});
+  if(route==='/pulls/99/files?per_page=2')return doc([{filename:path,status:'modified',sha:headBlob}]);
+  if(route==='/git/ref/heads/main')return doc({object:{sha:merged?finalSha:base}});
+  if(route==='/git/commits/'+base)return doc({sha:base,tree:{sha:tree}});
+  if(route==='/git/commits/'+commit)return doc({sha:commit,tree:{sha:newTree},parents:[{sha:base}]});
+  if(route==='/git/commits/'+finalSha)return doc({sha:finalSha,tree:{sha:finalTree}});
+  if(route==='/git/trees/'+tree+'?recursive=1')return doc({sha:tree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:blob}]});
+  if(route==='/git/trees/'+newTree+'?recursive=1'||route==='/git/trees/'+finalTree+'?recursive=1')return doc({sha:route.includes(finalTree)?finalTree:newTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:headBlob}]});
+  if(route==='/git/blobs/'+blob||route==='/git/blobs/'+headBlob){const data=route.endsWith(blob)?source:tampered?expected+'/* injected */':expected;return doc({sha:route.endsWith(blob)?blob:headBlob,encoding:'base64',size:Buffer.byteLength(data),content:Buffer.from(data).toString('base64')});}
+  if(route==='/pulls/99/merge'){assert.equal(init.method,'PUT');assert.deepEqual(JSON.parse(init.body),{sha:commit,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#99)'});assert(!draftFlag);merged=true;return doc({merged:true,sha:finalSha});}
+  throw Error('unexpected release route '+route);
+ };
+ assert.equal((await releaseNativeHudDraft(s.env,wall+1,send)).state,'exact_ci_not_green');
+ assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
+ db.prepare("UPDATE hud_direct_source_requests SET state='blocked' WHERE id=?").run(picked.body.request_id);
+ assert.equal((await releaseNativeHudDraft(s.env,wall+2,send)).state,'no_eligible_draft');
+ db.prepare("UPDATE hud_direct_source_requests SET state='queued' WHERE id=?").run(picked.body.request_id);
+ green=true;tampered=true;assert.equal((await releaseNativeHudDraft(s.env,wall+3,send)).state,'pr_blob_mismatch');
+ assert(!calls.some(x=>x.url.endsWith('/merge')||x.url.endsWith('/graphql')));
+ tampered=false;
+ const published=await releaseNativeHudDraft(s.env,wall+4,send);assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.equal(published.merge_sha,finalSha);
+ assert.equal((await directHudRequestStatus(s.env,picked.body.request_id,session)).body.deployment_verified,false);
+ assert.equal((await releaseNativeHudDraft(s.env,wall+5,send)).state,'no_eligible_draft');
+ assert.equal((await directHudRequestStatus(s.env,picked.body.request_id,session)).body.deployment_verified,true);
+ assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+ assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,1);
+ assert.equal(calls.filter(x=>x.url.endsWith('/graphql')).length,1);
 });
 
 test('trusted functional scanner advances to direct-control refresh while preserving exact local action behavior',async()=>{
