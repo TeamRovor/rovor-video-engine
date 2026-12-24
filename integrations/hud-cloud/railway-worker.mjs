@@ -30,7 +30,13 @@ const count=x=>Number.isSafeInteger(x)&&x>=0;
 const secret=s=>typeof s==='string'&&s.length>=32&&s.length<=2048&&/^[!-~]+$/.test(s);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const failure=error=>({state:'failed',error});
-const SYSTEM='You are Ask ROVOR, a conversational model without tools or background authority. Never claim to execute external actions, change GitHub, or know unavailable telemetry.';
+// Public product behavior only. No account data, secrets, private files,
+// telemetry or new model tools are attached to this instruction.
+const SYSTEM=[
+ 'You are Ask ROVOR, the conversational intelligence inside the owner’s ROVOR workspace. Be practical, direct and specific. Answer the requested task with a usable deliverable, not a generic promise or a request to restate what is already in the conversation.',
+ 'The workspace has real local navigation and reviewed workflows for projects, files, website and creative tools, provider management, workforce reports, task assignments and scoped HUD editing. Only the interface executes those actions. You have no direct system, repository, network, credential or background authority in this model request. Never claim an action was executed, a live status is known, or a file was read unless provided in the conversation.',
+ 'If the owner wants a real workspace action, point to the exact applicable natural-language command: “show me my projects”, “open my files”, “view my website”, “what are my employees working on?”, “assign a task”, or “edit my HUD: [specific improvement]”. The interface opens the real tool or review flow; it does not automatically publish or change permissions. If the owner wants a plan or code, provide it now. Never ask them to paste API keys, passwords or secrets.'
+].join('\n');
 export function readConfig(env) {
  const u=new URL(env.PRIVATE_HUD_ORIGIN||HUD);
  if(u.origin!==HUD||u.pathname!=='/'||u.search||u.hash||u.username||u.password)throw Error('invalid_hud_origin');
@@ -65,7 +71,11 @@ export function validatedRequest(job){
  if(!Array.isArray(q.messages)||!q.messages.length||q.messages.length>30||q.messages.at(-1)?.role!=='user')return null;
  let chars=0;const messages=[];
  for(const m of q.messages){if(!['user','assistant'].includes(m?.role)||typeof m.content!=='string'||!m.content.trim()||m.content.length>6000)return null;chars+=m.content.length;if(chars>40000)return null;messages.push({role:m.role,content:m.content});}
- return {model:job.model,messages:[{role:'system',content:SYSTEM},...messages],stream:false,max_tokens:1024};
+ // Give explicitly substantial written tasks more room without an extra
+ // model call. Keep a bounded limit and all existing account/receipt checks.
+ const last=messages.at(-1).content;
+ const detailed=last.length>=1600||/\b(?:step[- ]by[- ]step|comprehensive|thorough|detailed|complete code|full implementation|audit|in depth)\b/i.test(last);
+ return {model:job.model,messages:[{role:'system',content:SYSTEM},...messages],stream:false,max_tokens:detailed?2048:1024};
 }
 // Pinned OmniRoute v3.8.55 documents that this exact Workers AI model
 // rejects reasoning_effort='none' but accepts 'low'; the default reasons
@@ -105,6 +115,18 @@ export function completionReceipt(doc,headers,route){
  const text=doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
+}
+// Fixed, sanitized diagnostics for native Gemini's pre-cloud proof gate.
+// No key fragment, connection ID, account or raw provider error is emitted.
+export function geminiCandidateIssue(c,connectionId=null){
+ const p=c?.providerSpecificData||{},empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0)||(typeof v==='object'&&Object.keys(v).length===0);
+ if(!CONNECTION.test(c?.id||'')||(connectionId!==null&&connectionId!==c.id))return 'connection_identity_mismatch';
+ if(c.authType!=='apikey')return 'native_api_key_auth_unconfirmed';
+ if(typeof p!=='object'||Array.isArray(p))return 'provider_configuration_invalid';
+ if(!geminiKeyMarkerShape(c.apiKey))return 'masked_key_format_unconfirmed';
+ if(c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
+    [c.baseUrl,c.proxyUrl,c.customHeaders,c.extraApiKeys,p.baseUrl,p.proxyUrl,p.customHeaders,p.extraApiKeys].some(x=>!empty(x)))return 'connection_overrides_present';
+ return null;
 }
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
  let cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
@@ -159,33 +181,37 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   }catch{return null;}
  }
  async function nativeGeminiCandidate(connectionId=null){
+  const blocked=reason=>{log({event:'gemini_candidate_blocked',reason});return null;};
   const rows=(await management('/api/providers')).connections;
-  if(!Array.isArray(rows))return null;
+  if(!Array.isArray(rows))return blocked('inventory_unavailable');
   const matches=rows.filter(c=>c?.provider==='gemini'&&c.isActive===true);
-  if(matches.length!==1)return null;
-  const c=matches[0],p=c.providerSpecificData||{},empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0)||(typeof v==='object'&&Object.keys(v).length===0);
-  if(!CONNECTION.test(c.id||'')||(connectionId!==null&&connectionId!==c.id)||c.authType!=='apikey'||typeof p!=='object'||Array.isArray(p)||
-     !geminiKeyMarkerShape(c.apiKey)||c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
-     [c.baseUrl,c.proxyUrl,c.customHeaders,c.extraApiKeys,p.baseUrl,p.proxyUrl,p.customHeaders,p.extraApiKeys].some(x=>!empty(x)))return null;
+  if(matches.length!==1)return blocked('active_connection_count_mismatch');
+  const c=matches[0],issue=geminiCandidateIssue(c,connectionId);
+  if(issue)return blocked(issue);
   const proxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(c.id));
-  if(proxy?.level!=='direct'||proxy.proxy!==null||proxy.levelId!==null)return null;
+  if(proxy?.level!=='direct'||proxy.proxy!==null||proxy.levelId!==null)return blocked('direct_proxy_unconfirmed');
   return {connection_id:c.id,connection_key_marker_sha256:await sha(c.apiKey)};
  }
  async function freshGemini(connectionId=null){
   if(!config.bootstrap)return null;
+  let stage='connection_read';
+  const blocked=reason=>{log({event:'gemini_candidate_blocked',reason});return null;};
   try{
    const first=await nativeGeminiCandidate(connectionId);
    if(!first)return null;
+   stage='catalog_read';
    const models=(await management('/api/models/catalog?configuredOnly=1&prefix=canonical'))?.catalog?.gemini?.models;
-   if(!Array.isArray(models)||models.filter(m=>m?.id===GEMINI_ROUTE&&m.type==='chat').length!==1)return null;
+   if(!Array.isArray(models)||models.filter(m=>m?.id===GEMINI_ROUTE&&m.type==='chat').length!==1)return blocked('exact_chat_model_unlisted');
+   stage='cloud_binding';
    const result=await rpc(PRIVATE+'bootstrap',{route:GEMINI_ROUTE,...first,catalog_listed:true}),r=result?.route;
    if(r?.route!==GEMINI_ROUTE||r.provider!=='gemini'||r.actual_model!==GEMINI_MODEL||r.connection_id!==first.connection_id||
       r.connection_key_marker_sha256!==first.connection_key_marker_sha256||!TOKEN.test(r.project_sha256||'')||
-      r.evidence!==GEMINI_EVIDENCE||!count(r.verified_at)||r.verified_at>clock()+5000||clock()-r.verified_at>60000)return null;
+      r.evidence!==GEMINI_EVIDENCE||!count(r.verified_at)||r.verified_at>clock()+5000||clock()-r.verified_at>60000)return blocked('cloud_binding_not_confirmed');
+   stage='connection_reread';
    const final=await nativeGeminiCandidate(first.connection_id);
-   if(!final||final.connection_key_marker_sha256!==first.connection_key_marker_sha256)return null;
+   if(!final||final.connection_key_marker_sha256!==first.connection_key_marker_sha256)return blocked('connection_changed');
    return r;
-  }catch{return null;}
+  }catch{return blocked(stage+'_unavailable');}
  }
  let nextGeminiBind=0;
  async function bindGemini(){
