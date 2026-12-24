@@ -89,3 +89,68 @@ test('optional provider guidance uses fixed official sources and never asserts a
  assert.match(providerPublicGuidance('huggingface').text,/no included credits/);
  assert.equal(providerPublicGuidance('__proto__'),null);
 });
+
+ 
+// Small DOM harness exercises the component's actual button handlers and
+// selection state without network, provider credentials, or a browser clipboard.
+import {mountAtlas} from '../native-v8-9/mission-atlas.mjs';
+function atlasFixture(clipboard){
+ const doc={defaultView:{navigator:{clipboard}},activeElement:null};
+ class Node{
+  constructor(tag){this.tagName=tag;this.ownerDocument=doc;this.children=[];this.dataset={};this.style={setProperty(){}};this.attributes={};this.events={};this.textContent='';this.value='';}
+  append(...nodes){for(const n of nodes){n.parentElement=this;this.children.push(n);}}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+  setAttribute(k,v){this.attributes[k]=String(v);}
+  addEventListener(k,f){this.events[k]=f;}
+  querySelector(s){return this.all(n=>s[0]==='.'&&n.className?.split(' ').includes(s.slice(1)))[0]||null;}
+  all(predicate){return this.children.flatMap(n=>[...(predicate(n)?[n]:[]),...n.all(predicate)]);}
+  focus(){doc.activeElement=this;}
+  scrollIntoView(){}
+  async click(){return (this.onclick||this.events.click)?.();}
+ }
+ doc.createElement=tag=>new Node(tag);doc.createElementNS=(_,tag)=>new Node(tag);
+ const root=doc.createElement('main'),inspector=doc.createElement('aside');
+ let clock=now;const used=[];
+ const atlas=mountAtlas(root,{inspector,hostedOnly:true,now:()=>clock,onUseModel:model=>used.push(model)});
+ const report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now,
+  providers:[{provider:'groq',calls:2,ok:1,tokens:9,limits:[]}],
+  model_details:[{provider:'groq',at:now,usage:{coverage:'complete',models:[{id:'actual/Exact-ID',calls:2,ok:1,input_tokens:4,output_tokens:5}]},
+    catalog:{reported:1,complete:true,models:[{id:'groq/actual/Exact-ID',free_tag:true}]}}]};
+ atlas.update(report);
+ return {doc,root,inspector,atlas,used,report,advance:ms=>clock+=ms};
+}
+test('direct View models selection opens model results and focuses its summary without opening the keyboard',()=>{
+ const f=atlasFixture();f.atlas.select('groq');
+ const list=f.inspector.querySelector('.ma-model-list'),details=f.inspector.querySelector('.ma-model-details');
+ assert.equal(details.open,true);
+ assert.equal(f.doc.activeElement,details.children[0]);
+ assert.equal(list.children[0].children[0].textContent,'actual/Exact-ID');
+ // A passive identical report retains visible rows and focus.
+ const first=list.children[0];f.atlas.update(f.report);assert.equal(list.children[0],first);
+});
+test('Copy ID sends the exact logged or catalog ID and only confirms after clipboard resolves',async()=>{
+ let pending,received=[];const f=atlasFixture({writeText:id=>{received.push(id);return new Promise(resolve=>pending=resolve);}});
+ f.atlas.select('groq');const list=f.inspector.querySelector('.ma-model-list');
+ let b=list.children[0].children[2],op=b.click();
+ assert.deepEqual(received,['actual/Exact-ID']);assert.equal(b.textContent,'Copy ID');assert.equal(b.disabled,true);
+ pending();await op;assert.equal(b.textContent,'Copied');assert.equal(b.disabled,false);
+ f.atlas.openModels('','catalog');b=list.children[0].children[2];op=b.click();
+ assert.equal(received[1],'groq/actual/Exact-ID');pending();await op;assert.equal(b.textContent,'Copied');
+});
+test('clipboard rejection or missing API leaves an accessible manual copy path',async()=>{
+ for(const clipboard of [undefined,{writeText:async()=>{throw Error('denied');}}]){
+  const f=atlasFixture(clipboard);f.atlas.select('groq');
+  const row=f.inspector.querySelector('.ma-model-list').children[0],b=row.children[2];
+  await b.click();assert.equal(b.textContent,'Copy ID');assert.equal(b.disabled,false);
+  assert.match(row.children[3].textContent,/Select and copy the model ID above/);
+  assert.equal(row.children[3].attributes.role,'status');assert.equal(row.children[0].style.userSelect,'text');
+ }
+});
+test('an expired live model click explains the next step and never invokes onUseModel',async()=>{
+ const f=atlasFixture();f.atlas.select('groq');f.atlas.setLiveRoutes({state:'selectable',models:['groq/exact'],observedAt:now});
+ const b=f.inspector.all(n=>n.attributes['aria-label']==='Open groq/exact in Ask AI')[0];
+ await b.click();assert.deepEqual(f.used,['groq/exact']);
+ f.advance(45001);await b.click();assert.deepEqual(f.used,['groq/exact']);
+ const notice=f.inspector.all(n=>n.textContent.includes('This live check expired'))[0];
+ assert(notice);assert.equal(notice.hidden,false);assert.equal(notice.attributes.role,'status');
+});
