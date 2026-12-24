@@ -65,7 +65,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-draft-store.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -634,8 +634,16 @@ async function main(){
 
     }
 
-    await evaluate('const edit=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Edit HUD");edit.click();return true');
-    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc textarea").value==="Edit the HUD: "&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens ordinary conversational composer '+width);
+    const existingEditDraft=await evaluate('return document.querySelector("#rvc textarea").value');
+    const openOverviewEdit=()=>evaluate('const edit=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Edit HUD");edit.click();return true');
+    await openOverviewEdit();
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'Overview Edit HUD opens ordinary conversational composer '+width);
+    if(existingEditDraft.trim()){
+      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),existingEditDraft,'a restored unsent draft is not overwritten by the edit shortcut');
+      await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("[data-nav=overview]").click();return true');
+      await openOverviewEdit();
+    }
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai" && document.querySelector("#rvc textarea").value==="Edit the HUD: "&&!document.querySelector("#rvc .rvc-edit-dialog")?.open'),'empty composer receives the scoped edit instruction '+width);
     assert.equal(editQueues,0,'opening chat from Overview never queues work');
     assert.equal(submits,0,'opening chat from Overview never invokes inference');
     await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("[data-nav=overview]").click();return true');
@@ -1795,6 +1803,9 @@ async function main(){
   assert.equal(submits,4);
   assert.equal(submittedJobs.get(submittedPayload.client_request_id).readyAtSubmit,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
   await waitFor(()=>evaluate('return document.querySelector("#rvc form button:last-child").hidden'),'original network attempt settled before sleep');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="My unsent draft before browser sleep";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+  await waitFor(()=>evaluate('return (localStorage.getItem("rovor_chat_unsent_drafts_v1")||"").includes("My unsent draft before browser sleep")'),'unsent native draft saved locally before reload');
+
   // Emulate an overnight browser sleep after the lost acknowledgement.
   // The fixture server retains the original receipt; browser must still check it.
   assert(await evaluate('const s=JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"));const item=s[0].history.find(x=>x.outcome==="pending"&&x.resume_reply);if(item){item.submittedAt=Date.now()-8*3600000;item.recordedAt=item.submittedAt;localStorage.setItem("rovor_chat_sessions_v2",JSON.stringify(s));}return !!item;'),'pending mailbox survives simulated overnight sleep');
@@ -1804,6 +1815,9 @@ async function main(){
   // Reopening automatically reads the original receipt; no manual button or second Send.
   await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'),'native recovered exact hosted receipt',200);
   assert.equal(submits,4,'recovery must not submit a second model request');
+  assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'My unsent draft before browser sleep','restoring the original reply also preserves the unsent draft from this browser');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+
   await waitFor(()=>submittedJobs.get(submittedPayload.client_request_id)?.acknowledged===true,'browser acknowledges only its saved verified reply');
   assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
@@ -1884,9 +1898,14 @@ async function main(){
   await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
 
   const beforeRetry=submits,retryPrompt='Write a useful creative brief';
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Draft in my previous conversation";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+
   terminalRateLimit=true;providerPauseAt=null;hostedCatalogVerified=true;routeCatalogStale=false;
   await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new exact retry conversation');
+  assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'','new conversation does not inherit another conversation’s unsent draft');
+  assert(await evaluate('return (localStorage.getItem("rovor_chat_unsent_drafts_v1")||"").includes("Draft in my previous conversation")'),'switching to a new conversation preserves the previous local draft');
+
   await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(retryPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return !!document.querySelector("#rvc .rvc-retry")&&!document.querySelector("#rvc .rvc-retry").disabled'),'terminal rate limit receives explicit alternative action',400);

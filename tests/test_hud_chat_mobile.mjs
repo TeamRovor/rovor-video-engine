@@ -6,6 +6,7 @@ import {createHash,webcrypto} from 'node:crypto';
 import {workforceEvidence,workforceNext} from '../dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
 import * as quotaAtlas from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import * as privateReadTools from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+import {createChatDraftStore,LOCAL_DRAFT_KEY} from '../dashboard/command-center/native-v8-9/chat-draft-store.mjs';
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
@@ -32,6 +33,23 @@ test('unchanged exact public GitHub head reuses the validated coordination pair;
  await read('main');await read('main');assert.equal(calls.length,10,'symbolic fallback is always read, never reused as exact');
  assert.equal(await read(ids.b),next);assert.equal(calls.length,10);
  await read(ids.c);assert.equal(calls.length,12);assert(calls.slice(-2).every(u=>u.includes('/'+ids.c+'/coordination/')));
+});
+test('unsent drafts are device-local, per-conversation, debounced, and never persist credential-like or oversized text',()=>{
+ const values=new Map(),pending=new Map();let seq=0,writes=0;
+ const storage={getItem:key=>values.get(key)||null,setItem:(key,value)=>{values.set(key,value);writes++;}};
+ const timers={setTimer:fn=>{pending.set(++seq,fn);return seq;},clearTimer:id=>pending.delete(id)};
+ const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+ const store=createChatDraftStore(storage,timers);
+ store.stage(a,'First',[a,b]);store.stage(a,'First complete',[a,b]);assert.equal(writes,0);assert.equal(pending.size,1);
+ store.flush();assert.equal(writes,1);assert.equal(pending.size,0);
+ store.stage(b,'Second',[a,b]);store.flush();const again=createChatDraftStore(storage,timers);
+ assert.equal(again.get(a),'First complete');assert.equal(again.get(b),'Second');
+ again.stage(a,'API key: sk-abcdefghijklmnopqrstuvwxyz',[a,b]);again.flush();
+ assert.match(again.notice(),/Credential-like/);assert.equal(again.get(a),'API key: sk-abcdefghijklmnopqrstuvwxyz');assert.equal(createChatDraftStore(storage,timers).get(a),'');assert.doesNotMatch(values.get(LOCAL_DRAFT_KEY),/sk-abcdefghijklmnopqrstuvwxyz/);
+ again.stage(b,'x'.repeat(20001),[a,b]);again.flush();assert.match(again.notice(),/too large/);assert.equal(again.get(b).length,20001);assert.equal(createChatDraftStore(storage,timers).get(b),'');
+ again.stage(a,'Retained',[a,b]);again.flush();again.stage(b,'',[b]);again.flush();assert.equal(createChatDraftStore(storage,timers).get(a),'');
+ const denied=createChatDraftStore({getItem:()=>null,setItem:()=>{throw Error('storage unavailable');}},timers);
+ denied.stage(a,'Still in composer',[a]);assert.equal(denied.flush(),false);assert.match(denied.notice(),/not saving/);assert.equal(denied.get(a),'Still in composer');
 });
 function latestControl(){
   const events={},observers=[],buttonEvents={};
