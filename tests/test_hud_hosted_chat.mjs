@@ -381,6 +381,7 @@ test('native provider admission summary is read-only, exact-policy scoped and ne
  assert.equal(doc.providers.length,9);const by=id=>doc.providers.find(x=>x.provider===id);
  assert.equal(by('openrouter').state,'awaiting_live_check');assert.equal(by('openrouter').selectable_routes,null);
  assert.equal(by('mistral').state,'no_current_free_policy');assert.equal(by('mistral').verified_policy_routes,0);
+ assert.deepEqual(by('gemini').setup,{configuration:'model_not_enabled',last_binding_state:null,last_binding_checked_at:null});assert(!Object.hasOwn(by('groq'),'setup'));
  assert(!JSON.stringify(doc).includes(conn)&&!JSON.stringify(doc).includes(marker));
  await publishHostedChat(f.DB,[route],NOW);
  doc=await(await req(null,login)).json();assert.equal(by('openrouter').state,'selectable');assert.equal(by('openrouter').selectable_routes,1);
