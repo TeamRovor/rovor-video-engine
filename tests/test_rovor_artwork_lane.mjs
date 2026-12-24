@@ -8,6 +8,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
 import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkReviewDiagnosis,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory,scheduledArtworkPrompt,queueManualArtwork,manualArtworkStatus} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {ART_REVIEWER_DECISION,decisionArtworkInput,parseDecisionArtworkReview} from '../integrations/hud-cloud/artwork-decision-review.mjs';
 import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
 import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
 import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
@@ -33,7 +34,7 @@ function setup(){
  sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
  sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('b'.repeat(40),NOW-1000,NOW+7*86400000);
  sqlite.prepare('INSERT INTO hud_hosted_cf_bootstrap_route(id,connection_id,marker,account_sha256,verified_at,activated_at,key_id) VALUES(1,?,?,?,?,?,?)').run('bound','c'.repeat(64),account,NOW,NOW,'restricted');
- const calls=[],env={DB,ROVOR_ARTWORK_ENABLED:'1',ROVOR_ARTWORK_ACCOUNT_SHA256:account};
+ const calls=[],env={DB,ROVOR_ARTWORK_ENABLED:'1',ROVOR_ARTWORK_DECISION_REVIEW:'0',ROVOR_ARTWORK_ACCOUNT_SHA256:account};
  let last=null;
  env.AI={run:async(model,input)=>{
   calls.push(model);
@@ -409,4 +410,54 @@ test('interactive queued artwork uses a newly refreshed same-account proof witho
  const stopped=setup(),next={...body,id:crypto.randomUUID()};stopped.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-90001);
  const cancelled=await queueManualArtwork(stopped.env,next,NOW,()=>NOW,async()=>{await control(stopped.DB,false,null,NOW+1);});
  assert.equal(cancelled.body.state,'cancelled');assert.equal(stopped.calls.length,0);
+});
+
+
+const decisionFixture=(logo=.95)=>{
+ const questions=decisionArtworkInput('candidate','reference').questions;
+ const answers={};
+ for(const [key,q] of Object.entries(questions)){
+  if(q.type==='noul')answers[key]={type:'noul',noul:key==='logo_fidelity'?logo:.94};
+  else if(q.type==='score')answers[key]={type:'score',score:3.93,legend:Object.fromEntries(q.criteria.map((x,i)=>[String(i),x])),probabilities:{'0':0,'1':0,'2':0,'3':.07,'4':.93},confidence:.9};
+  else answers[key]={type:'choice',choice:'website_hero',probabilities:{website_hero:.8,social_poster:.1,motion_reference:.05,service_card:.03,none:.02},confidence:.8};
+ }
+ return {model:'clef-2',answers,usage:{input_tokens:1200,output_tokens:0}};
+};
+test('typed decision reviewer compares candidate and actual pinned mark; preserves separate receipt, same $0 Free gate, same cap',async()=>{
+ const s=setup();delete s.env.ROVOR_ARTWORK_DECISION_REVIEW;const original=s.env.AI.run;
+ s.env.AI.run=async(model,input)=>{
+  if(model!==ART_REVIEWER_DECISION)return original(model,input);
+  s.calls.push(model);const saved=s.sqlite.prepare('SELECT sha256 FROM hud_concept_images').get();
+  assert.equal(input.model,'clef-2');assert.equal(input.images.length,2);
+  assert.equal(sha(Buffer.from(input.images[0].split(',')[1],'base64')),saved.sha256);
+  assert.equal(sha(Buffer.from(input.images[1].split(',')[1],'base64')),BRAND_REFERENCE_SHA256);
+  assert.equal(Object.keys(input.questions).length,7);return decisionFixture();
+ };
+ const art=await s.run();assert.equal(art.state,'artwork_generated');
+ assert.equal(s.sqlite.prepare('SELECT review_model FROM hud_artwork_runs').get().review_model,ART_REVIEWER_DECISION);
+ assert.equal((await s.run(NOW+1000)).state,'shortlisted');
+ assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER_DECISION]);
+ const row=s.sqlite.prepare('SELECT * FROM hud_artwork_runs').get();
+ assert.equal(row.score,94);assert.match(row.reason,/Clef 2 visual rubric/);assert.equal(row.recommendation,'Website hero or header image');
+ const engine=s.sqlite.prepare('SELECT review_model FROM hud_artwork_review_engine_read').get();assert.equal(engine.review_model,ART_REVIEWER_DECISION);
+ // Even an older rollback cannot mislabel a decision attempt as Moondream.
+ s.sqlite.prepare('INSERT OR IGNORE INTO hud_artwork_review_engines(concept_id,attempt_no,review_model) VALUES(?,1,?)').run(art.concept_id,ART_REVIEWER);
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_artwork_review_engines').get().n,0);
+ const listing=await artworkIndex(s.DB,NOW+2000,s.env);assert.equal(listing.body.reserved_neuron_estimate_today,250);
+ const gallery=await conceptIndex(s.DB,new URLSearchParams(),NOW+2000);assert.equal(conceptPage(gallery.body,NOW+2000),gallery.body);
+ assert.equal(artworkStatus(gallery.body.items[0].artwork),'AI shortlisted · 94/100');
+ assert.equal((await s.run(NOW+2000)).state,'idle_or_safety_limited');assert.equal(s.calls.length,2);
+});
+test('typed review fails closed for identity, malformed rubric, or unsafe logo and preserves actionable feedback',()=>{
+ const rejection=parseDecisionArtworkReview(decisionFixture(.43));assert.equal(rejection.verdict,'reject');assert.equal(rejection.score,43);assert.equal(artworkFeedbackCategory(rejection.reason),'logo_fidelity');
+ const invalid=decisionFixture();invalid.answers.overall.score=4;assert.equal(parseDecisionArtworkReview(invalid),null);
+ const wrong=decisionFixture();wrong.model='other';assert.equal(parseDecisionArtworkReview(wrong),null);
+ const unverified=decisionFixture();unverified.usage.input_tokens=0;assert.equal(parseDecisionArtworkReview(unverified),null);
+ const uncertain=decisionFixture();uncertain.answers.use.choice='none';uncertain.answers.use.probabilities={website_hero:.1,social_poster:.05,motion_reference:.05,service_card:.1,none:.7};
+ const held=parseDecisionArtworkReview(uncertain);assert.equal(held.verdict,'reject');assert.equal(held.recommended_use,'none');
+});
+test('typed artwork reviewer never calls inference when existing Free entitlement or STOP is not current',async()=>{
+ const s=setup();delete s.env.ROVOR_ARTWORK_DECISION_REVIEW;
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-100000);
+ assert.equal((await s.run()).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,0);
 });
