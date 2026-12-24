@@ -522,7 +522,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   activity:['Activity','Read the source-verified changes and recorded workforce outputs.'],
   system:['System','Manage business integrations and inspect developer resources separately.']};
  const hero=make(doc,'header','rw-heading'),h1=make(doc,'h1','','Command Center'),sub=make(doc,'p','rw-muted',titles.overview[1]);
- hero.append(make(doc,'p','rw-kicker','ROVOR / OWNER WORKSPACE'),h1,sub);content.append(hero);
+ hero.append(make(doc,'p','rw-kicker','ROVOR DIGITAL'),h1,sub);content.append(hero);
  let lastGroup='';
  for(const [id,label,path,category] of navItems){
   if(category!==lastGroup){nav.append(make(doc,'p','rw-nav-group',category));lastGroup=category;}
@@ -533,6 +533,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  main.append(content);root.append(sidebar,main);host.replaceChildren(root);paintDock();
  let controlsOwner=false,ownerSessionKnown=false,ownerAccessConfigured=false,controlBusy=false,controlArmed=false,controlNote='',controlConfirmed=null,controlEpoch=0,controlCtl=null;
  const controlSurfaces=[];
+ const accessState=make(doc,'span','rw-source','Checking access…');
+ const customize=button(doc,'Edit HUD',()=>{navigate('system');appearance.open=true;appearance.scrollIntoView({block:'start'});appearanceSummary.focus({preventScroll:true});});
+ const accessRow=make(doc,'div','rw-actions');
+ accessRow.append(accessState,customize);views.get('overview').append(accessRow);
+ function ownerLink(view){
+  const link=linked(doc,'Sign in as owner','/login#workspace='+view,'rw-button rw-primary');
+  link.target='_blank';link.rel='noopener noreferrer';link.title='Opens sign-in in a new tab. Return here after signing in.';
+  return link;
+ }
+ const homeLogin=ownerLink('overview');homeLogin.hidden=true;accessRow.append(homeLogin);
  // Keep common owner actions inside the workspace. The original links remain
  // usable through modified clicks or when the native result reader is unavailable.
  function followInWorkspace(link,action){
@@ -567,6 +577,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    ['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>latestLedger.readiness[k]===true);
  }
  function paintControls(){
+  accessState.textContent=controlsOwner?'Owner':!ownerSessionKnown?'Access unverified':ownerAccessConfigured?'Viewer · Chat available':'Viewer · Owner sign-in unavailable';
+  homeLogin.hidden=controlsOwner||!ownerSessionKnown||!ownerAccessConfigured;
+  if(controlsOwner&&assignDialog.open&&!assignRecovery.hidden&&!assignBusy)void loadAssignments();
   ownerAccessLink.hidden=!ownerSessionKnown||!ownerAccessConfigured||controlsOwner;
   const canStart=canStartWorkforce();
   if(!canStart&&controlArmed){controlArmed=false;controlNote='';}
@@ -676,7 +689,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions'),usageRefreshStatus=make(doc,'p','rw-source');usageRefreshStatus.setAttribute('role','status');usageRefreshStatus.hidden=true;
  const refreshProviderButton=button(doc,'Refresh provider readings',()=>void refreshProviderReadings(),'rw-button');
- const ownerAccessLink=linked(doc,'Use existing owner access','/login#workspace=network','rw-button');ownerAccessLink.hidden=true;
+ const ownerAccessLink=ownerLink('network');ownerAccessLink.textContent='Use existing owner access';ownerAccessLink.hidden=true;
  hubActions.append(linked(doc,'Manage connections','/api/hud/owner/omniroute','rw-button rw-primary'),button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk()),
   typeof refreshHostedUsage==='function'?refreshProviderButton:linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions,usageRefreshStatus,ownerAccessLink);
  let usageRefreshCtl=null,usageEpoch=0;
@@ -1764,7 +1777,32 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const resetDock=button(doc,'Reset defaults',()=>{dockSelects.forEach((x,i)=>x.value=dockDefaults[i]);saveDock.click();});
  const dockActions=make(doc,'div','rw-actions');dockActions.append(saveDock,resetDock);
  dockSettings.append(dockSummary,make(doc,'p','rw-muted','Pin three tools you use most. Home and More stay available. This changes navigation only.'),dockFields,dockActions,dockStatus);
- launch.append(dockSettings);
+ const appearance=make(doc,'details','rw-dock-settings'),appearanceSummary=make(doc,'summary','','Edit HUD');
+ const appearanceStatus=make(doc,'p','rw-source','Changes apply to this browser.');appearanceStatus.setAttribute('role','status');
+ const appearanceChoices=make(doc,'div','rw-actions'),layoutKey='rovor.hud.layout.v1';
+ const options=[
+  ['quiet','Reduce motion and blur'],
+  ['globe','Hide Earth artwork'],
+  ['stats','Hide overview metrics']
+ ];
+ function syncLayout(){
+  for(const [id] of options)root.dataset[id]=String(layout[id]===true);
+  for(const b of appearanceChoices.querySelectorAll('button'))b.setAttribute('aria-pressed',String(layout[b.dataset.setting]===true));
+ }
+ let layout={};
+ try{const saved=JSON.parse(win.localStorage.getItem(layoutKey));for(const [id] of options)layout[id]=saved?.[id]===true;}catch{}
+ function saveLayout(){
+  syncLayout();
+  try{win.localStorage.setItem(layoutKey,JSON.stringify(layout));appearanceStatus.textContent='Saved in this browser.';}
+  catch{appearanceStatus.textContent='Applied for this session only. Browser storage is unavailable.';}
+ }
+ for(const [id,label] of options){
+  const toggle=button(doc,label,()=>{layout[id]=!layout[id];saveLayout();});
+  toggle.dataset.setting=id;appearanceChoices.append(toggle);
+ }
+ syncLayout();
+ appearance.append(appearanceSummary,appearanceChoices,appearanceStatus,button(doc,'Reset appearance',()=>{layout={};saveLayout();}),button(doc,'View Home',()=>navigate('overview')));
+ launch.prepend(appearance);launch.append(dockSettings);
  const creative=views.get('creative');
  const concept=group(doc,'CONCEPT STUDIO','Generate a visual concept','Free Pollinations Classic / SANA · no API key, account or paid fallback. Draft imagery only; includes the provider watermark.');
  const conceptLayout=make(doc,'div','rw-concept-layout'),conceptForm=make(doc,'form','rw-concept-form'),conceptPreview=make(doc,'div','rw-concept-preview');
@@ -2084,7 +2122,20 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const assignReview=linked(doc,'Open workforce results','/workforce-review.html','rw-button');assignReview.hidden=true;
  assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit,assignAddBatch);
  const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
- assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignBatch,assignReload,assignReview);root.append(assignDialog);
+ const assignRecovery=make(doc,'div','rw-actions');assignRecovery.hidden=true;
+ const assignLogin=ownerLink('work');
+ assignRecovery.append(assignLogin,
+  button(doc,'Ask a model',()=>{closeAssignment();if(mountChat)navigate('ai');else openAsk();}),
+  button(doc,'Choose model',()=>{closeAssignment();navigate('network');}),
+  button(doc,'Edit HUD',()=>{closeAssignment();customize.click();}));
+ function recoverOwnerAccess(){
+  assignIntro.hidden=true;assignRecovery.hidden=false;
+  assignLogin.hidden=ownerSessionKnown&&!ownerAccessConfigured;
+  assignStatus.textContent=assignLogin.hidden?'Owner sign-in is unavailable on this deployment. Chat and local HUD settings are still available.':
+   'You have viewer access. To queue employee tasks, use your owner key in the new tab, then return here. Owner access lasts 24 hours. Chat and HUD settings don’t require it.';
+  assignReload.textContent='Check access again';
+ }
+ assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignRecovery,assignList,assignDetail,assignBatch,assignReload,assignReview);root.append(assignDialog);
  let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='',assignProject=null,assignPreferred=null;const reviewedBatch=new Map();
  function assignmentControls(){
   const projectValid=!assignProject||projectCurrent?.id===assignProject.id&&projectCurrent?.revision===assignProject.revision&&projectCurrent.stage!=='closed'&&!projectDirty&&!knowledgeDirty;
@@ -2118,6 +2169,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(assignBusy||!assignDialog.open)return;
   assignCtrl?.abort();assignCtrl=new AbortController();const ctl=assignCtrl,timer=win.setTimeout(()=>ctl.abort(),12000);
   assignBusy=true;assignModel=null;reviewedBatch.clear();assignBatchConsent.checked=false;paintReviewedBatch();assignList.replaceChildren();selectAssignment(null);assignReview.hidden=true;assignmentControls();
+  assignIntro.hidden=false;assignRecovery.hidden=true;assignReload.textContent='Reload tasks';
   assignStatus.textContent='Reading current reviewed public assignments…';
   try{
    const value=await readCanonicalAssignments(ctl.signal,assignRole);
@@ -2139,7 +2191,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(selected)selectAssignment(selected);
     else assignStatus.textContent='That task changed or is no longer available. Review the current choices; no approval was carried over.';
    }
-  }catch(err){if(!destroyed&&assignDialog.open&&assignCtrl===ctl)assignStatus.textContent=err?.message==='owner_access_required'?'Existing owner access is required to queue canonical tasks.':'Tasks could not be verified. None were queued.';}
+  }catch(err){
+   if(!destroyed&&assignDialog.open&&assignCtrl===ctl){
+    if(['owner_access_required','owner_session_required'].includes(err?.message)){
+     controlsOwner=false;paintControls();recoverOwnerAccess();
+    }else assignStatus.textContent='Tasks could not be verified. None were queued.';
+   }
+  }
   finally{win.clearTimeout(timer);if(assignCtrl===ctl){assignCtrl=null;assignBusy=false;assignmentControls();}}
  }
  async function recoverAssignmentReceipt(selected,project,submittedAt,originalCtrl){
@@ -2226,7 +2284,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   assignProjectNote.hidden=!assignProject;assignProjectNote.textContent=assignProject?'Project: '+assignProject.title+' · The link stays private; no project notes or context are sent to the model.':'';
   assignConsentText.textContent=assignProject?'I reviewed this exact public task. Queue it and link it to this saved project.':'I reviewed this exact public task. Queue it through the free hosted workforce.';
   assignSubmit.textContent=assignProject?'Queue and link task':'Queue task';
-  assignReturn=doc.activeElement;assignDialog.showModal();void loadAssignments();
+  assignReturn=doc.activeElement;assignDialog.showModal();
+  if(ownerSessionKnown&&!controlsOwner){
+   assignReload.disabled=false;assignClose.disabled=false;assignList.replaceChildren();assignReview.hidden=true;recoverOwnerAccess();void refresh();
+  }else void loadAssignments();
  }
  function closeAssignment(){
   if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;reviewedBatch.clear();assignBatchConsent.checked=false;paintReviewedBatch();selectAssignment(null);
