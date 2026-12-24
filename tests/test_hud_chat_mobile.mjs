@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {createHash,webcrypto} from 'node:crypto';
 import {workforceEvidence,workforceNext} from '../dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
 import * as quotaAtlas from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
+import * as privateReadTools from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
@@ -716,27 +717,27 @@ test('private workspace reads use only existing same-origin read routes, truthfu
 });
 test('natural GitHub status reads one authenticated saved checkpoint and safely separates history from live deployment',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
- const api=vm.runInNewContext(src.slice(start,end)+'\n({groundedGithub,readGroundedWorkspace})',{AbortSignal});
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace})',{AbortSignal});
  const now=Date.now(),head='a'.repeat(40),previous='b'.repeat(40),calls=[];
  const snap={source:'rovor_private_repo_catchup',state:'ready',checked_at:now,observed_at:now-1000,snapshot_freshness:'fresh',private_reader_required:true,mac_required:false,model_called:false,repository_written:false,
    snapshot:{head_sha:head,recent_commit_shas:[head,previous],scanned_commit_count:2,changed_paths:['dashboard/apple.css','integrations/hud-cloud/worker.mjs'],changed_paths_truncated:false,failed_run_ids:[7],recent_success_run_ids:[8],open_issue_numbers:[],open_pr_numbers:[12]}};
  const fetcher=async(path,options)=>{calls.push([path,options]);return {ok:true,json:async()=>snap};};
- const result=await api.readGroundedWorkspace({kind:'github'},fetcher,now);
+ const result=await api.readGroundedWorkspace({kind:'github'},fetcher,now,async()=>privateReadTools);
  assert.equal(result.unavailable,false);
  assert.match(result.text,/Latest saved GitHub main-branch checkpoint/);
  assert.match(result.text,/dashboard\/apple.css/);assert.match(result.text,/not an unresolved-failure count/);assert.match(result.text,/do not by themselves prove a live HUD deployment/);
  assert.equal(result.links[0].href,'https://github.com/TeamRovor/rovor-video-engine/commit/'+head);
  assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/hud/workforce/repo-catchup');assert.equal(calls[0][1].method,'GET');assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].body,undefined);
- const stale=api.groundedGithub({...snap,state:'read_unavailable',observed_at:now-3*3600000,snapshot_freshness:'stale'},now);
+ const stale=privateReadTools.groundedGithub({...snap,state:'read_unavailable',observed_at:now-3*3600000,snapshot_freshness:'stale'},now);
  assert.equal(stale.unavailable,true);assert.match(stale.text,/current repository state is not verified/);assert.doesNotMatch(stale.text,/Latest saved/);
- assert.throws(()=>api.groundedGithub({...snap,snapshot:{...snap.snapshot,head_sha:'javascript:alert(1)'}},now),/github_snapshot_unavailable/);
- assert.throws(()=>api.groundedGithub({...snap,model_called:true},now),/github_snapshot_unavailable/);
- assert.throws(()=>api.groundedGithub({...snap,snapshot:{...snap.snapshot,changed_paths:['bad\npath']}},now),/github_snapshot_unavailable/);
- const denied=await api.readGroundedWorkspace({kind:'github'},async()=>({ok:false}),now);assert.equal(denied.unavailable,true);assert.equal(denied.links.length,0);
+ assert.throws(()=>privateReadTools.groundedGithub({...snap,snapshot:{...snap.snapshot,head_sha:'javascript:alert(1)'}},now),/github_snapshot_unavailable/);
+ assert.throws(()=>privateReadTools.groundedGithub({...snap,model_called:true},now),/github_snapshot_unavailable/);
+ assert.throws(()=>privateReadTools.groundedGithub({...snap,snapshot:{...snap.snapshot,changed_paths:['bad\npath']}},now),/github_snapshot_unavailable/);
+ const denied=await api.readGroundedWorkspace({kind:'github'},async()=>({ok:false}),now,async()=>privateReadTools);assert.equal(denied.unavailable,true);assert.equal(denied.links.length,0);
 });
 test('conversational remaining allowance reuses canonical hosted and direct validators with no inference or invented zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
- const api=vm.runInNewContext(src.slice(start,end)+'\n({groundedCapacity,readGroundedWorkspace})',{AbortSignal});
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace})',{AbortSignal});
  const now=Date.parse('2026-12-24T15:00:00Z'),reset=(Math.floor(now/86400000)+1)*86400000;
  const report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now-1000,providers:[
   {provider:'groq',calls:12,ok:10,tokens:2300,limits:[{key:'requests_per_day',used:15,total:50,left:35,currency:null,reset:null}]},
@@ -745,27 +746,27 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
  const direct={source:'cloudflare_site_catalog_bridge',mac_required:false,providers:['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>provider==='openrouter'?{provider,catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,free_model_daily_requests:{source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:12,limit:50,remaining:38,observed_at:now-1000,resets_at:reset}}:{provider})};
  const calls=[],fixtures={'/api/hud/omniroute/hosted-usage?view=summary':report,'/api/hud/provider-catalogs':direct};
  const f=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>fixtures[path]};};
- const result=await api.readGroundedWorkspace({kind:'capacity',providers:null},f,now,async()=>quotaAtlas);
+ const result=await api.readGroundedWorkspace({kind:'capacity',providers:null},f,now,async()=>privateReadTools);
  assert.match(result.text,/Groq · Requests \/ day: 35 \/ 50 left; 15 used/);
  assert.match(result.text,/OpenRouter · Free requests \/ day \(direct account\): 38 \/ 50 left/);
  assert.match(result.text,/Unknown is not zero/);assert.doesNotMatch(result.text,/9,900/);
  assert.match(result.text,/12 logged calls, 2,300 logged tokens/);
  assert.equal(result.unavailable,false);assert.equal(result.links[0].href,'/usage?view=cloud');
  assert.equal(calls.length,2);assert(calls.every(([,o])=>o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
- const only=api.groundedCapacity(report,direct,{providers:['cloudflare']},now,quotaAtlas);
+ const only=privateReadTools.groundedCapacity(report,direct,{providers:['cloudflare']},now,quotaAtlas);
  assert.equal(only.unavailable,true);assert.match(only.text,/Remaining allowance unknown: Cloudflare/);assert.doesNotMatch(only.text,/Groq ·/);
- const stale=api.groundedCapacity({...report,observed_at:now-900001},null,{providers:['groq']},now,quotaAtlas);
+ const stale=privateReadTools.groundedCapacity({...report,observed_at:now-900001},null,{providers:['groq']},now,quotaAtlas);
  assert.equal(stale.unavailable,true);assert.doesNotMatch(stale.text,/35 \/ 50 left/);
- const inconsistent=api.groundedCapacity({...report,providers:[{...report.providers[0],limits:[{...report.providers[0].limits[0],left:34}]}]},null,{providers:['groq']},now,quotaAtlas);
+ const inconsistent=privateReadTools.groundedCapacity({...report,providers:[{...report.providers[0],limits:[{...report.providers[0].limits[0],left:34}]}]},null,{providers:['groq']},now,quotaAtlas);
  assert.equal(inconsistent.unavailable,true);
- const expired=api.groundedCapacity(null,{...direct,providers:direct.providers.map(p=>p.provider==='openrouter'?{...p,free_model_daily_requests:{...p.free_model_daily_requests,resets_at:now-1}}:p)},{providers:['openrouter']},now,quotaAtlas);
+ const expired=privateReadTools.groundedCapacity(null,{...direct,providers:direct.providers.map(p=>p.provider==='openrouter'?{...p,free_model_daily_requests:{...p.free_model_daily_requests,resets_at:now-1}}:p)},{providers:['openrouter']},now,quotaAtlas);
  assert.equal(expired.unavailable,true);assert.doesNotMatch(expired.text,/38 \/ 50 left/);
  // Reading can complete after the request starts. A freshly saved account
  // timestamp returned during the GET must not be rejected as future data.
  const refreshed=await api.readGroundedWorkspace({kind:'capacity',providers:['groq']},async(path)=>{
   await new Promise(resolve=>setTimeout(resolve,10));
   return {ok:true,json:async()=>path.includes('hosted-usage')?{...report,observed_at:Date.now()}:null};
- },null,async()=>quotaAtlas);
+ },null,async()=>privateReadTools);
  assert.equal(refreshed.unavailable,false);assert.match(refreshed.text,/35 \/ 50 left/);
 
 });
@@ -857,7 +858,7 @@ test('consecutive natural repair follow-ups retain the last substantive instruct
 });
 test('explicit provider usage refresh performs one existing normal-key refresh and verifies the new saved observation',async()=>{
  const start=src.indexOf('  function capacityProviderIds('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
- const api=vm.runInNewContext(src.slice(start,end)+'\n({naturalUsageRefresh,runUsageRefresh})',{AbortSignal});
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({naturalUsageRefresh})',{AbortSignal});
  for(const q of ['Refresh provider usage','Can you refresh Groq quota?','Update my usage readings','Recheck OpenRouter allowance','refresh all quotas'])assert.equal(api.naturalUsageRefresh(q)?.kind,'capacity',q);
  assert.deepEqual(Array.from(api.naturalUsageRefresh('Refresh Google Gemini usage').providers),['gemini']);
  for(const q of ['What is my Groq quota?','Refresh providers','Do not refresh provider usage','Update provider allowance text size','What if I refresh usage?','Refresh usage?'])assert.equal(api.naturalUsageRefresh(q),null,q);
@@ -865,14 +866,14 @@ test('explicit provider usage refresh performs one existing normal-key refresh a
  report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now,providers:[{provider:'groq',calls:3,ok:2,tokens:20,limits:[{key:'requests_per_day',used:1,total:4,left:3,reset:null,currency:null}]}]};
  const fixtures={'/api/hud/owner/omniroute-usage':receipt,'/api/hud/omniroute/hosted-usage?view=summary':report,'/api/hud/provider-catalogs':null};
  const fetcher=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>fixtures[path]};};
- const result=await api.runUsageRefresh(api.naturalUsageRefresh('Refresh Groq quota'),fetcher,()=>now,async()=>quotaAtlas);
+ const result=await privateReadTools.runUsageRefresh(api.naturalUsageRefresh('Refresh Groq quota'),fetcher,()=>now,async()=>quotaAtlas);
  assert.equal(result.refreshConfirmed,true);assert.match(result.text,/Hosted provider readings updated/);assert.match(result.text,/3 \/ 4 left/);
  assert.equal(calls.length,3);assert.equal(calls[0][1].method,'POST');assert.equal(calls[0][1].headers.Accept,'application/json');assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].body,undefined);
  assert(calls.slice(1).every(([,o])=>o.method==='GET'&&!o.body));assert(!calls.some(([path])=>path.includes('/chat/submit')));
- fixtures['/api/hud/owner/omniroute-usage']={...receipt,state:'reused'};assert.match((await api.runUsageRefresh({},fetcher,()=>now,async()=>quotaAtlas)).text,/Recent hosted reading reused/);
+ fixtures['/api/hud/owner/omniroute-usage']={...receipt,state:'reused'};assert.match((await privateReadTools.runUsageRefresh({},fetcher,()=>now,async()=>quotaAtlas)).text,/Recent hosted reading reused/);
  fixtures['/api/hud/omniroute/hosted-usage?view=summary']={...report,observed_at:now-1000};
- const stale=await api.runUsageRefresh({},fetcher,()=>now,async()=>quotaAtlas);assert.equal(stale.refreshConfirmed,undefined);assert.match(stale.text,/did not retry/);
- let attempts=0;const denied=await api.runUsageRefresh({},async()=>{attempts++;return {ok:false};},()=>now,async()=>quotaAtlas);
+ const stale=await privateReadTools.runUsageRefresh({},fetcher,()=>now,async()=>quotaAtlas);assert.equal(stale.refreshConfirmed,undefined);assert.match(stale.text,/did not retry/);
+ let attempts=0;const denied=await privateReadTools.runUsageRefresh({},async()=>{attempts++;return {ok:false};},()=>now,async()=>quotaAtlas);
  assert.equal(attempts,1);assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/updated/);
 });
 test('ordinary exact provider and workforce commands use verified existing controls, not a model or selector',async()=>{

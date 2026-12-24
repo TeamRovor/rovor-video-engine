@@ -448,29 +448,6 @@
     if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
     return {kind:'capacity',providers:capacityProviderIds(q)};
   }
-  async function runUsageRefresh(intent,fetcher=fetch,clock=Date.now,loadAtlas=()=>import('/mission-atlas.mjs')){
-    const links=[{label:'Provider usage and limits',href:'/usage?view=cloud'}];
-    const unconfirmed=()=>({text:'A fresh hosted usage reading could not be independently confirmed. Saved readings remain available. No inference was requested, and I did not retry the refresh.',unavailable:true,links});
-    try{
-      // Exact existing normal-key browser endpoint. No model, raw key,
-      // alternate provider or configuration change, and never auto-retry.
-      const response=await fetcher('/api/hud/owner/omniroute-usage',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(65000)});
-      if(!response.ok)return unconfirmed();
-      const receipt=await response.json(),at=clock();
-      if(receipt?.source!=='hosted_omniroute_owner_refresh'||!['refreshed','reused'].includes(receipt.state)||receipt.model_call_started!==false||
-         !Number.isSafeInteger(receipt.observed_at)||receipt.observed_at<=0||Math.abs(at-receipt.observed_at)>120000)return unconfirmed();
-      const get=async path=>{
-        const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-        if(!r.ok)throw Error('usage_read_unconfirmed');return r.json();
-      };
-      const [usage,direct,atlas]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary'),get('/api/hud/provider-catalogs').catch(()=>null),loadAtlas()]);
-      const now=clock(),model=atlas.deriveHostedAtlas(usage,now);
-      if(usage?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(usage.observed_at)||usage.observed_at<receipt.observed_at||
-         usage.observed_at>now+60000||model.observedAt!==usage.observed_at)return unconfirmed();
-      const result=groundedCapacity(usage,direct,intent,now,atlas);
-      return {...result,text:(receipt.state==='reused'&&usage.observed_at===receipt.observed_at?'Recent hosted reading reused':'Hosted provider readings updated')+' · '+new Date(usage.observed_at).toLocaleString()+'. No inference.\n\n'+result.text,refreshConfirmed:true};
-    }catch{return unconfirmed();}
-  }
   // Live workspace questions stay within the authenticated HUD. Never attach
   // these private reads or their results to provider context or model history.
   function groundedIntent(text,previous=null){
@@ -625,54 +602,7 @@
       (data.next?'\nMore records are available in Files.':'')+'\nRead from the private file index at '+groundedStamp(data.observed_at)+'.',
       links:shown.map(f=>({label:groundedText(f.title),href:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}))};
   }
-  function groundedGithub(data,now){
-    const snap=data?.snapshot,sha=/^[a-f0-9]{40}$/,ids=v=>Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(v).size===v.length;
-    if(data?.source!=='rovor_private_repo_catchup'||data.private_reader_required!==true||data.mac_required!==false||data.model_called!==false||data.repository_written!==false||
-       !['ready','read_unavailable'].includes(data.state)||!groundedTime(data.observed_at,now)||!groundedTime(data.checked_at,now)||data.checked_at<data.observed_at||
-       !sha.test(snap?.head_sha||'')||!Array.isArray(snap.recent_commit_shas)||snap.recent_commit_shas.length<1||snap.recent_commit_shas.length>4||
-       snap.recent_commit_shas[0]!==snap.head_sha||!snap.recent_commit_shas.every(v=>sha.test(v))||new Set(snap.recent_commit_shas).size!==snap.recent_commit_shas.length||
-       snap.scanned_commit_count!==snap.recent_commit_shas.length||!Array.isArray(snap.changed_paths)||snap.changed_paths.length>24||
-       !snap.changed_paths.every(p=>typeof p==='string'&&p.length>0&&p.length<=200&&!/[\u0000-\u001f\u007f]/.test(p))||typeof snap.changed_paths_truncated!=='boolean'||
-       !ids(snap.failed_run_ids)||!ids(snap.recent_success_run_ids)||!ids(snap.open_issue_numbers)||!ids(snap.open_pr_numbers))
-      throw Error('github_snapshot_unavailable');
-    const fresh=data.state==='ready'&&groundedRecent(data.observed_at,now,7200000)&&data.snapshot_freshness==='fresh';
-    const lines=[fresh?'Latest saved GitHub main-branch checkpoint.':'Last successful GitHub checkpoint (current repository state is not verified).',
-      'Main: '+snap.head_sha.slice(0,12)+' · '+snap.scanned_commit_count+' recent commits inspected.',
-      'Recent changed files:'+(!snap.changed_paths.length?' none returned.':'')];
-    for(const path of snap.changed_paths.slice(0,7))lines.push('• '+path);
-    if(snap.changed_paths_truncated||snap.changed_paths.length>7)lines.push('Additional paths are not shown; open the commit for the full diff.');
-    lines.push('Recent sampled GitHub runs: '+snap.recent_success_run_ids.length+' successful and '+snap.failed_run_ids.length+' failed. Failed runs may have been superseded; this is not an unresolved-failure count.',
-      'Open issues: '+snap.open_issue_numbers.length+' sampled; open pull requests: '+snap.open_pr_numbers.length+' sampled.',
-      'Last successful read: '+new Date(data.observed_at).toLocaleString()+'. GitHub commits do not by themselves prove a live HUD deployment.');
-    return {text:lines.join('\n'),unavailable:!fresh,links:snap.recent_commit_shas.map((id,i)=>({label:(i===0?'Open main commit ':'Open commit ')+id.slice(0,12),href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+id}))};
-  }
-  function groundedCapacity(usage,direct,intent,now,atlas){
-    // Reuse the exact same source, consistency, age, reset and estimate
-    // exclusion validators as the Connection Center. No separate quota math.
-    const model=atlas.deriveHostedAtlas(usage,now),limits=atlas.measuredHostedLimits(model,now);
-    const open=atlas.directOpenRouterAllowance(direct,now);
-    const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);
-    const known=[],unknown=[],activity=[];
-    const number=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
-    for(const id of providers){
-      const name=atlas.PROVIDERS.find(p=>p.id===id)?.label||(id==='bazaarlink'?'BazaarLink':null);
-      if(!name)continue;
-      const readings=limits.filter(q=>q.provider===id);
-      if(id==='openrouter'&&open&&!readings.some(q=>q.label==='Requests / day'))readings.push({...open,provider:id,name,label:'Free requests / day (direct account)',currency:null,direct:true});
-      if(!readings.length)unknown.push(name);
-      for(const q of readings)known.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' left; '+number(q.used)+' used. '+(q.reset===null?'Reset not reported.':'Reset '+new Date(q.reset).toLocaleString()+'.')+' Read '+new Date(q.observedAt).toLocaleString()+'.'+(q.direct?' Separate direct account, not verified hosted access.':q.currency?' Account budget, not free inference entitlement.':''));
-      const row=model.rows.find(r=>r.id===id);
-      if(row&&Number.isSafeInteger(row.attempts)&&Number.isSafeInteger(row.tokens))activity.push('• '+name+': '+number(row.attempts)+' logged calls, '+number(row.tokens)+' logged tokens.');
-    }
-    const lines=known.length?['Verified account capacity (not a model eligibility guarantee):',...known]:['No current exact remaining account allowance is verified for this request.'];
-    if(unknown.length)lines.push('Remaining allowance unknown: '+unknown.join(', ')+'. Unknown is not zero.');
-    if(activity.length){
-      lines.push('Saved OmniRoute activity (retained connection history, not remaining quota; '+new Date(model.observedAt).toLocaleString()+'):',...activity);
-    }
-    lines.push('Limits have different units and cannot be added into one free-credit total. Cloudflare neuron estimates are not exact account allowance.');
-    return {text:lines.join('\n'),unavailable:known.length===0,links:[{label:'Provider usage and limits',href:'/usage?view=cloud'}]};
-  }
-  async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadAtlas=()=>import('/mission-atlas.mjs')){
+  async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs')){
     const suppliedNow=now;now=now??Date.now();
     const get=async path=>{
       const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -689,13 +619,13 @@
           return {text:groundedProviders(d,u,now,c)};
         }
         if(kind==='capacity'){
-          const [u,d,atlas]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadAtlas()]);
+          const [u,d,tools]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadTools()]);
           // A saved reading may have been refreshed while these GETs ran.
           // Validate against completion time, not the earlier request start.
-          return groundedCapacity(u,d,intent,suppliedNow??Date.now(),atlas);
+          return tools.groundedCapacity(u,d,intent,suppliedNow??Date.now());
         }
         if(kind==='files')return groundedFiles(await get('/api/hud/workforce/artifacts'),now);
-        if(kind==='github')return groundedGithub(await get('/api/hud/workforce/repo-catchup'),now);
+        if(kind==='github'){const [data,tools]=await Promise.all([get('/api/hud/workforce/repo-catchup'),loadTools()]);return tools.groundedGithub(data,now);}
       }catch{}
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
@@ -2775,7 +2705,9 @@
     async function submitUsageRefresh(text,intent){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Refreshing the hosted usage reading… No model call.';
       try{
-        const result=await runUsageRefresh(intent),thread=sessions.find(s=>s.id===currentId);
+        let result;try{const tools=await import('/chat-private-read-tools.mjs');result=await tools.runUsageRefresh(intent);}
+        catch{result={text:'Usage controls could not load. No refresh was sent.',unavailable:true,links:[]};}
+        const thread=sessions.find(s=>s.id===currentId);
         if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
         history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:'capacity',local_unavailable:!result.refreshConfirmed,local_links:result.links,recordedAt:Date.now()});
         input.value='';save();drawSessions();redraw();
