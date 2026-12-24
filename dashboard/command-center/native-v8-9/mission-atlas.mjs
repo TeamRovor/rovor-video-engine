@@ -226,6 +226,32 @@ export function boundGeminiProjectLimits(document,now=Date.now()){
  }
  return {observedAt:d.observed_at,rows};
 }
+// A denied quota API is not an inference block. A paired Monitoring
+// interval is actual project telemetry but NOT the live remaining window.
+export function boundGeminiProjectSampleInfo(document,now=Date.now()){
+ const d=document?.gemini_project_limits,m=d?.monitoring;
+ if(document?.source!=='cloudflare_site_catalog_bridge'||document.mac_required!==false||d?.source!=='google_service_usage_bound_project_limits'||
+  d.state==='verified_limits'||!Number.isSafeInteger(d.observed_at)||d.observed_at<=0||d.observed_at>now||now-d.observed_at>3600000)return null;
+ const stages={metadata_token:'read-only token',key_lookup:'key identity lookup',project_identity:'project identity',service_usage:'Service Usage quota API',postcheck:'binding check'};
+ const stage=Object.hasOwn(stages,d.stage)?stages[d.stage]:null;
+ if(!stage&&d.state!=='permission_denied')return null;
+ const status=d.state==='permission_denied'?'Google denied '+(stage||'the quota metadata read')+'.':d.state==='no_exact_limits'?'No exact project ceilings were returned.':'Google quota metadata is unconfirmed.';
+ const observed=[];
+ if(m?.source==='google_cloud_monitoring_free_tier_project_metrics'&&m.state==='sampled_project_quota'&&Array.isArray(m.rows)&&m.rows.length<=12){
+  const seen=new Set();
+  for(const r of m.rows){
+   if(r?.model!=='gemini-3.5-flash-lite'||!['requests','input_tokens'].includes(r.unit)||!Number.isSafeInteger(r.limit)||r.limit<1||r.limit>1e9||
+    !Number.isSafeInteger(r.sampled_usage)||r.sampled_usage<0||r.sampled_usage>r.limit||r.source!==m.source||r.scope!=='google_project_sample'||r.reset_at!==null||
+    ![r.sample_started_at,r.sample_ended_at,r.limit_observed_at].every(t=>Number.isSafeInteger(t)&&t>0&&t<=now+10000)||
+    r.sample_started_at>=r.sample_ended_at||r.sample_ended_at-r.sample_started_at>3600000||now-r.sample_ended_at>900000||now-r.limit_observed_at>900000||
+    typeof r.limit_name!=='string'||!/^[A-Za-z0-9._:/-]{1,150}$/.test(r.limit_name)||typeof r.location!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(r.location))continue;
+   const key=JSON.stringify([r.unit,r.limit_name,r.location]);if(seen.has(key))return {status,rows:[],monitoringState:'invalid_samples'};seen.add(key);
+   observed.push({unit:r.unit,limit:r.limit,usage:r.sampled_usage,endedAt:r.sample_ended_at,location:r.location});
+  }
+ }
+ const known=['permission_denied','authentication_failed','not_configured','no_paired_current_samples','oversized_response','metric_page_incomplete','invalid_metric_response','unavailable'];
+ return {status,rows:observed,monitoringState:observed.length?'sampled_project_quota':known.includes(m?.state)?m.state:m?.state==='sampled_project_quota'?'no_paired_current_samples':null};
+}
 export function directOpenRouterAllowance(document,now=Date.now()){
  return directCounterCandidates(document,now,900000)[0]??null;
 }

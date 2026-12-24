@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,validArtworkProvenance,searchDiscoveryEvidence} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
-import {hostedAdmissionEvidence,deriveHostedAtlas,measuredHostedLimits,boundGeminiProjectLimits} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
+import {hostedAdmissionEvidence,deriveHostedAtlas,measuredHostedLimits,boundGeminiProjectLimits,boundGeminiProjectSampleInfo} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {websiteLinkEvidence,websitePageEvidence} from '../dashboard/command-center/native-v8-9/studio-web-links.mjs';
 import {artworkFeedbackCategory,ARTWORK_ENVELOPE_CODES} from '../integrations/hud-cloud/artwork-lane.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
@@ -54,7 +54,8 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
     (!absent&&(atlas.source!==usage.source||Object.hasOwn(usage,'connection_inventory')&&!atlas.connectionInventory)))
    throw Error('private_hosted_usage_evidence_invalid');
  if(catalog?.source!=='cloudflare_site_catalog_bridge'||catalog.mac_required!==false)throw Error('private_provider_catalog_evidence_invalid');
- const gemini=boundGeminiProjectLimits(catalog,now),geminiState=catalog.gemini_project_limits?.state;
+ const gemini=boundGeminiProjectLimits(catalog,now),geminiState=catalog.gemini_project_limits?.state,geminiSample=boundGeminiProjectSampleInfo(catalog,now);
+ const geminiStage=['binding','metadata_token','key_lookup','project_identity','service_usage','postcheck'].includes(catalog.gemini_project_limits?.stage)?catalog.gemini_project_limits.stage:null;
  const safeGeminiState=['verified_limits','no_exact_limits','binding_unverified','permission_denied','metadata_unavailable','project_mismatch','response_unavailable','stopped','not_checked'].includes(geminiState)?geminiState:null;
  const refresh=usage.refresh??null;
  if(refresh!==null&&(refresh.source!=='registered_vps_usage_refresh_lease'||
@@ -118,7 +119,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    enabled_providers:atlas.connectionInventory?.enabled??null,unknown_enabled_providers:atlas.connectionInventory?.enabledUnknown??null,
    saved_allowance_count:atlas.source?atlas.rows.reduce((sum,p)=>sum+p.limits.length,0):null,
    current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null,refresh:refresh?{state:refresh.state,last_attempt_at:refresh.last_attempt_at,next_eligible_at:refresh.next_eligible_at}:null},
-  gemini_project_limits:{state:gemini?'verified_limits':safeGeminiState==='verified_limits'?'response_unavailable':safeGeminiState,observed_at:gemini?.observedAt??null,exact_ceiling_count:gemini?.rows.length??0},
+  gemini_project_limits:{state:gemini?'verified_limits':safeGeminiState==='verified_limits'?'response_unavailable':safeGeminiState,observed_at:gemini?.observedAt??null,exact_ceiling_count:gemini?.rows.length??0,...(geminiStage?{stage:geminiStage}:{}),...(geminiSample?{monitoring_state:geminiSample.monitoringState,monitoring_sample_count:geminiSample.rows.length}:{})},
   functional_writer_window:functionalState?{state:functionalState,ready:fw.ready}:null,functional_repair:functionalRepair,
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_public_release_prs:releases,native_readability_repairs:native,
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
