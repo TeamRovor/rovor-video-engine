@@ -1423,7 +1423,7 @@
       if(e.shiftKey&&document.activeElement===controls[0]){e.preventDefault();controls.at(-1).focus();}
       else if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
     });
-    const messageNodes=new WeakMap();
+    let messageNodes=new WeakMap();
     const add=(cls,text,meta=null,target=log)=>{
       const n=el('div',{className:'rvc-msg '+cls});
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
@@ -1588,7 +1588,7 @@
         el('p',{},reviewHost?'Ask anything. Smart chooses an available model for the task; you can change it whenever you want.':'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
     };
     const redraw=(preserveScroll=false)=>{
-      const paint=()=>{log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
+      const paint=()=>{messageNodes=new WeakMap();log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
       if(preserveScroll)paintChatLog(log,paint);else{paint();log.scrollTop=log.scrollHeight;}
     };
     // Preserve existing message nodes and their receipt watchers.
