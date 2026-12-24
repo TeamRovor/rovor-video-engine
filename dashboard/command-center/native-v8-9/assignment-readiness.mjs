@@ -89,3 +89,42 @@ export function mountAssignmentPreview({doc,win,make,button,group,read,digest,op
  }
  clear();return {root,load,clear};
 }
+
+export function buildAssignmentDialog({doc,make,button,linked,root,closeAssignment,submitAssignment,addReviewedTask,submitAssignmentBatch,loadAssignments,ownerLink,mountChat,navigate,openAsk,customize,loginUnavailable}){
+ const assignDialog=make(doc,'dialog','rw-assign-dialog');assignDialog.setAttribute('aria-label','Assign a task');
+ const assignHead=make(doc,'div','rw-assign-head'),assignTitle=make(doc,'h2','','Assign a task'),assignClose=button(doc,'Close',()=>closeAssignment(),'rw-button');
+ assignHead.append(assignTitle,assignClose);
+ const assignIntro=make(doc,'p','rw-muted','Choose a reviewed public task, inspect its instructions, then queue it for the hosted workforce.');
+ const assignProjectNote=make(doc,'p','rw-source');assignProjectNote.hidden=true;
+ const assignStatus=make(doc,'p','rw-source');assignStatus.setAttribute('role','status');
+ const assignList=make(doc,'div','rw-assign-list'),assignDetail=make(doc,'section','rw-assign-detail');assignDetail.hidden=true;
+ const assignName=make(doc,'h3','',''),assignMeta=make(doc,'p','rw-source'),assignPrompt=make(doc,'pre','rw-source-excerpt');
+ const assignConsent=make(doc,'input','');assignConsent.type='checkbox';const assignLabel=make(doc,'label','rw-assign-consent');
+ const assignConsentText=make(doc,'span','','I reviewed this exact public task. Queue it through the free hosted workforce.');
+ assignLabel.append(assignConsent,assignConsentText);
+ const assignSubmit=button(doc,'Queue task',()=>void submitAssignment(),'rw-button rw-primary');
+ const assignAddBatch=button(doc,'Add reviewed task to batch',()=>addReviewedTask(),'rw-button');assignAddBatch.hidden=true;
+ const assignBatch=make(doc,'section','rw-assign-batch'),assignBatchTitle=make(doc,'h3','','Reviewed batch'),assignBatchRows=make(doc,'div','rw-assign-batch-rows');
+ const assignBatchConsent=make(doc,'input','');assignBatchConsent.type='checkbox';
+ const assignBatchConsentLabel=make(doc,'label','rw-assign-consent');assignBatchConsentLabel.append(assignBatchConsent,make(doc,'span','','I reviewed all selected public tasks and approve this exact batch for free hosted execution.'));
+ const assignBatchSubmit=button(doc,'Queue reviewed batch',()=>void submitAssignmentBatch(),'rw-button rw-primary');
+ assignBatch.append(assignBatchTitle,assignBatchRows,assignBatchConsentLabel,assignBatchSubmit);assignBatch.hidden=true;
+ const assignReview=linked(doc,'Open workforce results','/workforce-review.html','rw-button');assignReview.hidden=true;
+ assignDetail.append(assignName,assignMeta,assignPrompt,assignLabel,assignSubmit,assignAddBatch);
+ const assignReload=button(doc,'Reload tasks',()=>void loadAssignments(),'rw-button');
+ const assignRecovery=make(doc,'div','rw-actions');assignRecovery.hidden=true;
+ const assignLogin=ownerLink('work');
+ assignRecovery.append(assignLogin,
+  button(doc,'Ask a model',()=>{closeAssignment();if(mountChat)navigate('ai');else openAsk();}),
+  button(doc,'Choose model',()=>{closeAssignment();navigate('network');}),
+  button(doc,'Customize HUD',()=>{closeAssignment();customize.click();}));
+ function recoverOwnerAccess(){
+  assignIntro.hidden=true;assignRecovery.hidden=false;
+  assignLogin.hidden=loginUnavailable();
+  assignStatus.textContent=assignLogin.hidden?'Owner sign-in is unavailable on this deployment. Chat and local HUD settings are still available.':
+   'You have viewer access. To queue employee tasks, use your owner key in the new tab, then return here. Owner access lasts 24 hours. Chat and HUD settings don’t require it.';
+  assignReload.textContent='Check access again';
+ }
+ assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignRecovery,assignList,assignDetail,assignBatch,assignReload,assignReview);root.append(assignDialog);
+ return {assignDialog,assignTitle,assignClose,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignName,assignMeta,assignPrompt,assignConsent,assignConsentText,assignSubmit,assignAddBatch,assignBatch,assignBatchTitle,assignBatchRows,assignBatchConsent,assignBatchSubmit,assignReview,assignReload,assignRecovery,recoverOwnerAccess};
+}
