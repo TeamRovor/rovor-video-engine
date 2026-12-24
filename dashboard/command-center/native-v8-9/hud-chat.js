@@ -1955,17 +1955,13 @@
       try{
         const omni=requestedSource==='omniroute';
         const catalogPath=omni?'/api/hud/chat/models':requestedSource==='gemini'?'/api/hud/gemini/models':'/api/chat/models';
-        // Native signed-in browser presence is an expiring read-only demand hint,
-        // never a model request. It wakes the existing Railway worker only
-        // while the conversation workspace is actually open.
+        // Presence warms the existing hosted route proof without inference.
         let info=null,models=[];
         if(reviewHost&&omni){
           const connected=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
           if(connected.status===401||connected.status===403)throw Error('signed_in_browser_required');
           if(!connected.ok)throw Error('catalog_unavailable');
-          // The authenticated readiness response already contains the same
-          // exact registered catalog. Reuse only a current proof (or STOP);
-          // otherwise poll the existing endpoint. Send still rechecks.
+          // Reuse current exact readiness or STOP. Send still rechecks.
           let packet=null;try{packet=await connected.json();}catch{}
           if(currentHostedProof(packet)||packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&packet.mac_required===false&&packet.stopped===true){
             info=packet;models=catalogRoutes(info,requestedSource);
@@ -1995,17 +1991,18 @@
         if(epoch!==loadEpoch||busy)return; // Never overwrite a provider switch or an active request.
         if(((omni||requestedSource==='gemini')&&info.online!==true)||!Array.isArray(models)||!models.length)throw Error('catalog_unavailable');
         const currentModel=select.value;
+        const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free'),explicitHosted=reviewHost&&omni;
+        const displayed=[...select.options].filter(o=>!o.disabled&&o.value!==AUTO_ROUTE).map(o=>o.value);
+        const unchanged=explicitHosted&&keepReady&&displayed.length===models.length&&new Set(displayed).size===models.length&&new Set(models).size===models.length&&models.every(id=>displayed.includes(id));
+        if(!unchanged){
         select.textContent='';
         if(omni){
           const smart=el('optgroup',{label:'ROVOR task routing'});
           smart.append(el('option',{value:AUTO_ROUTE,textContent:reviewHost?'Smart · automatic by task':'✦ Smart routing · by task'}));
           select.append(smart);
         }
-        const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free');
-        const explicitHosted=reviewHost&&omni;
         if(explicitHosted)select.append(el('option',{value:'__rovor_unavailable__',textContent:'Previous model unavailable · use Smart',disabled:true}));
         if(explicitGemini)select.append(el('option',{value:'',textContent:'Choose a Gemini model',disabled:true}));
-        // Native grouped selection remains fully keyboard and touch accessible.
         const groups=new Map();
         for(const id of models){
           if(typeof id!=='string')continue;
@@ -2020,6 +2017,7 @@
           const label=requestedSource==='gemini'&&measured?
             display+state+' · '+measured.completed+' replies today':display+state;
           groups.get(group).append(el('option',{value:id,textContent:label}));
+        }
         }
         if(!select.options.length)throw Error('catalog_unavailable');
         const preferred=sessions.find(s=>s.id===currentId)?.model;
