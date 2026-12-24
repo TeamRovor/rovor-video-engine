@@ -721,12 +721,17 @@ test('safe message formatting uses text nodes only and jump control occupies its
 
 test('natural source repair and local follow-up recognize complaints but not ordinary explanatory questions',()=>{
  const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
- const c={};vm.runInNewContext(src.slice(start,end)+'\nthis.repair=naturalSourceIntent;',c);
+ const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.repair=naturalSourceIntent;',c);
  assert.equal(c.repair('Fix the iPhone keyboard covering the composer')[0],'work-source');
  assert.equal(c.repair('The chat keyboard is broken')[0],'work-source');
  assert.equal(c.repair('fix it','The chat keyboard is broken')[2],'The chat keyboard is broken');
  assert.equal(c.repair('Fix it then','It just said please use the HUD edit selector')[0],'work-source');
  assert.equal(c.repair('It just said please use the HUD edit selector')[0],'work-source');
+ const refusal="It just told me again it can't edit it again.";
+ assert.equal(c.repair(refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair('Fix it then',refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair("It said it can't edit PDFs"),null);
+ assert.equal(c.repair("Don't fix the HUD. It said it can't edit it."),null);
  assert.equal(c.repair('fix it','Tell me a story'),null);
  assert.equal(c.repair('How does the keyboard work?'),null);
  assert.equal(c.repair('Do not fix the keyboard'),null);
@@ -802,4 +807,13 @@ test('broad natural work commands use autonomous scanning, not a category select
  const c={};vm.runInNewContext(src.slice(start,end)+'\nthis.evolve=naturalEvolutionIntent;',c);
  for(const prompt of ['Keep working.','Work','Make useful changes','Work make useful changes','Work hard and innovative','Keep working. We are super behind','Make shit happen','Can you improve the HUD?','Can you edit the HUD?','Fix the HUD','Make the HUD better','Keep making useful changes','Keep improving and evolving the HUD and GitHub','Keep looking for ways to evolve and improve this.'])assert.equal(c.evolve(prompt),true,prompt);
  for(const prompt of ['Fix the keyboard covering the composer','Do not improve the HUD','Stop workforce','What improvements are possible?','Improve HUD provider usage levels','Generate artwork'])assert.equal(c.evolve(prompt),false,prompt);
+});
+
+test('explicit website actions route only the company homepage or fixed search discovery tools, not arbitrary sites or general questions',()=>{
+ const source=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
+ const start=source.indexOf('  function naturalWebsiteToolIntent('),end=source.indexOf('  function naturalEvolutionIntent(',start);
+ const c={};vm.runInNewContext(source.slice(start,end)+'\nthis.web=naturalWebsiteToolIntent;',c);
+ for(const q of ['Inspect my website','Can you check our ROVOR website?','Audit the homepage','Check rovordigital.com','Inspect https://rovordigital.com/'])assert.equal(c.web(q)?.kind,'website',q);
+ for(const q of ['Audit search discovery','Check robots.txt and sitemap.xml','Please inspect our sitemap and robots'])assert.equal(c.web(q)?.kind,'search-discovery',q);
+ for(const q of ['Check https://example.com','Fix my website','Open my website','How do I inspect my website?','Do not audit search discovery','Compare website hosting'])assert.equal(c.web(q),null,q);
 });

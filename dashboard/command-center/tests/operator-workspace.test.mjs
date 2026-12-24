@@ -9,7 +9,7 @@ import {websiteLinkEvidence,websitePageEvidence,websiteMaintenanceLabel,toolRepo
 import {videoFrameGeometry} from '../native-v8-9/studio-video.mjs';
 import {createHash} from 'node:crypto';
 import {parsePcmWav,trimPcmWav,inspectMp3Frames,decodedPcmWav} from '../native-v8-9/studio-audio.mjs';
-import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt} from '../native-v8-9/operator-workspace.mjs';
+import {conceptExportGeometry,recoveredCanonicalAssignments,canonicalAssignmentEvidence,confirmedWorkforceControl,workforceRoles,roleWorkSummary,publicMissionPrompt,hostedAdmissionEvidence,workspaceDockPreference,workspaceViewFromHash,publicWebsitePrompt,publicWebToolSummary} from '../native-v8-9/operator-workspace.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workforceEvidence,workforceNext,engineeringEvidence,workspaceCapabilities,workforceTimeline,runtimeEvidence,hostedRouteEvidence,verifiedHostedWorkforceReceipt} from '../native-v8-9/operator-workspace.mjs';
@@ -579,4 +579,16 @@ test('nonconforming functional output is retained but never shown as applied or 
  assert.equal(workforceTimeline(timelineDoc([{...exact,functional_rejected_at:now-1200}]),now).rows[0].label,'Needs your decision');
  const proof=savedResultProof(exact,{...t.rows[0],digest:exact.output_sha256},now);
  assert.equal(proof.source,null);assert.match(proof.rejected,/single fresh corrective assignment/);
+});
+
+test('direct public Web Studio summary uses only exact saved homepage/discovery facts and distinguishes reuse and errors',()=>{
+ const at=now-1000,report={source:'rovor_website_receipts',in_progress:false,reused:true,receipt:{id:'public-fixture',started_at:at-5,finished_at:at+5,result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:at,state:'inspected_prefix',http_status:200,title:'RAW HOSTILE PAGE TITLE',description_tag:false,viewport_tag:true,canonical_tag:null,sample_bytes:512,sample_sha256:'a'.repeat(64),static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'}}}};
+ const result=publicWebToolSummary('website',report,now);assert(result&&!result.unavailable);
+ assert.match(result.text,/Reused the saved check/);assert.match(result.text,/HTTP 200 · bounded HTML sample/);assert.match(result.text,/Description: not observed/);assert.match(result.text,/page language is not declared/);assert.doesNotMatch(result.text,/RAW HOSTILE|SHA-256|full-site crawl completed/);
+ const {receipt}=report;const bad={...report,receipt:{...receipt,result:{...receipt.result,final_url:'https://outside.example/'}}};assert.equal(publicWebToolSummary('website',bad,now),null);
+ const error={...report,receipt:{...receipt,result:{...receipt.result,state:'http_error',http_status:503}}};assert.match(publicWebToolSummary('website',error,now).text,/HTTP 503 · HTTP error/);
+ const busy=publicWebToolSummary('website',{source:report.source,in_progress:true,receipt:null},now);assert(busy.unavailable);assert.match(busy.text,/already running/);
+ const search={source:'rovor_search_discovery_receipts',in_progress:false,receipt:{id:'audit',started_at:at-5,finished_at:at+5,result:{source:'rovor_public_search_discovery',observed_at:at,files:[{kind:'robots',url:'https://www.rovordigital.com/robots.txt',state:'observed_robots',http_status:200,bytes:20,sha256:'a'.repeat(64),wildcard_agent:true,root_disallow_directive:false,declares_site_sitemap:true,sitemap_directives:1},{kind:'sitemap',url:'https://www.rovordigital.com/sitemap.xml',state:'observed_sitemap',http_status:200,bytes:100,sha256:'b'.repeat(64),document_type:'urlset',location_elements:4,homepage_listed:true}]}}};
+ const audited=publicWebToolSummary('search-discovery',search,now);assert.match(audited.text,/robots.txt: HTTP 200/);assert.match(audited.text,/4 locations; homepage listed/);assert.match(audited.text,/not Google indexing/);
+ assert.equal(publicWebToolSummary('search-discovery',{...search,receipt:{...search.receipt,finished_at:now+6000}},now),null);
 });

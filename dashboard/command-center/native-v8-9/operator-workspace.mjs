@@ -9,6 +9,7 @@ import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions,ideaProjectFields} from './project-revisions.mjs';
 import {buildAssignmentDialog,canonicalAssignmentEvidence,assignmentReadinessMessage,matchingAssignmentPreview} from './assignment-readiness.mjs';
+import {buildPublicWebsitePrompt,summarizePublicWebTool} from './chat-web-tool-summary.mjs';
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export {workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl};
@@ -101,41 +102,11 @@ export const SOURCE_REVIEW_FILES=Object.freeze([
  ['integrations/hud-cloud/worker.mjs','Cloudflare control plane'],
  ['coordination/TASK-INTAKE.md','Engineering intake rules']
 ]);
-// A model sees only predefined observations from the public home page or
-// two public discovery files. Exclude page title/text, arbitrary URLs,
-// receipt/actor identifiers, private reports and all user data.
 export function publicWebsitePrompt(kind,value,now=Date.now()){
- const parts=['ROVOR Digital — publicly observable website evidence, not a deployment or indexing claim.'];
- if(kind==='website'){
-  const r=value?.source==='rovor_website_receipts'?value.receipt?.result:null;
-  const partial=r?.state==='inspected_prefix';
-  if(!r||r.source!=='rovor_public_website_tool'||r.tool!=='website.inspect_home'||!['inspected','inspected_prefix'].includes(r.state)||
-     !['https://rovordigital.com/','https://www.rovordigital.com/'].includes(r.final_url)||!Number.isSafeInteger(r.observed_at)||r.observed_at<=0||r.observed_at>now+5000||
-     !Number.isInteger(r.http_status)||r.http_status<200||r.http_status>=300)return null;
-  const digest=partial?r.sample_sha256:r.sha256,bytes=partial?r.sample_bytes:r.bytes;
-  if(!/^[a-f0-9]{64}$/.test(digest||'')||!Number.isSafeInteger(bytes)||bytes<1||bytes>1048576)return null;
-  parts.push('Public URL: '+r.final_url,'Observed: '+new Date(r.observed_at).toISOString(),'HTTP '+r.http_status+(partial?' · sampled HTML prefix':' · retrieved HTML'),
-   'Observed bytes: '+bytes+' · SHA-256 '+digest);
-  for(const [key,label] of [['description_tag','Description metadata'],['viewport_tag','Viewport metadata'],['canonical_tag','Canonical metadata']])if(typeof r[key]==='boolean')parts.push(label+': '+(r[key]?'observed':'not observed'));
-  const a=r.static_accessibility;
-  if(a&&['declared','missing','empty','ambiguous','unobserved'].includes(a.language)&&['restriction_declared','no_restriction_observed','missing','ambiguous','unobserved'].includes(a.viewport_zoom)){
-   parts.push('Static HTML language: '+a.language,'Static viewport zoom: '+a.viewport_zoom);
-  }
-  parts.push('Do not infer visual accessibility, link validity, SEO rank or whole-page contents from a limited/static observation.');
- }else if(kind==='search-discovery'){
-  const report=searchDiscoveryEvidence(value,now);
-  if(!report?.receipt||report.receipt.observedAt<=0)return null;
-  parts.push('Observed: '+new Date(report.receipt.observedAt).toISOString());
-  for(const x of report.receipt.files){
-   parts.push(x.url+' · '+(x.http_status===null?'no HTTP response':'HTTP '+x.http_status)+' · '+x.state);
-   if(x.sha256)parts.push('Observed bytes: '+x.bytes+' · SHA-256 '+x.sha256);
-   if(x.state==='observed_robots')parts.push('Wildcard agent: '+x.wildcard_agent+' · root disallow observed: '+x.root_disallow_directive+' · site sitemap declaration: '+x.declares_site_sitemap);
-   if(x.state==='observed_sitemap')parts.push('Document: '+x.document_type+' · locations: '+x.location_elements+' · homepage listed: '+(x.homepage_listed===null?'not checked':x.homepage_listed));
-  }
-  parts.push('No indexing submission, crawling, full robots policy evaluation, or child sitemap inspection was performed.');
- }else return null;
- parts.push('Help me prioritize one concrete public website improvement from these exact observations. If evidence is incomplete, state what source or rendered check is needed. Do not claim any edit, external access, or publication occurred.');
- return parts.join('\n');
+ return buildPublicWebsitePrompt(kind,value,now,searchDiscoveryEvidence);
+}
+export function publicWebToolSummary(kind,value,now=Date.now()){
+ return summarizePublicWebTool(kind,value,now,{publicWebsitePrompt,searchDiscoveryEvidence});
 }
 export function sourceComparison(deployed,current,path,sha){
  const valid=/^[a-f0-9]{40}$/;
@@ -2695,7 +2666,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment:openTaskComposer,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
- return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
+ async function runPublicWebsiteTool(kind){
+  if(destroyed||current!=='ai'||!['website','search-discovery'].includes(kind))throw Error('website_tool_unavailable');
+  const tool=kind==='website'?inspectWebsite:auditDiscovery;if(typeof tool!=='function')throw Error('website_tool_unavailable');
+  const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),22000);
+  try{const result=publicWebToolSummary(kind,await tool(ctl.signal),now());if(!result)throw Error('website_read_unconfirmed');return result;}
+  finally{win.clearTimeout(timer);}
+ }
+ return {navigate,chatAction,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
    destroyed=true;closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

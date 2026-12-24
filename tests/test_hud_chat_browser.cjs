@@ -63,7 +63,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -129,7 +129,7 @@ async function main(){
       return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
-      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
+      websiteInspections++;const at=Date.now();websiteReceipt={id:'fixture-website',actor:'owner',started_at:at,finished_at:at,result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:at,state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,maintenance:{state:'waiting',next_eligible_at:Date.now()+12*3600000},reused:false,comparison:{source:'private_saved_website_comparison',previous_observed_at:websiteReceipt.result.observed_at-3600000,previous_http_status:200,content:'changed_prefix'}});
     }
     if(route==='/api/hud/owner/omniroute-provider'){
@@ -1775,6 +1775,19 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(complaint)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")'),'busy source lane saves request and automatically links the eventual job');
   assert.equal(typedWorkPayload.text,complaint);assert.equal(submits,beforeRepair,'selector complaint never reaches model chat');
+  const refusal="It just told me again it can't edit it again.",beforeRefusal=typedWorkSubmissions;
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(refusal)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>typedWorkSubmissions===beforeRefusal+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("This exact change is already deployed")'),'an ordinary edit-refusal report goes directly to the real source action');
+  assert.equal(typedWorkPayload.text,'Fix chat editing access: '+refusal);
+  assert.equal(submits,beforeRepair);
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'refusal request receipt returned');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Fix it then";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>typedWorkSubmissions===beforeRefusal+2,'follow-up preserves the exact latest refusal objective');
+  assert.equal(typedWorkPayload.text,'Fix chat editing access: '+refusal);
+  assert.equal(submits,beforeRepair);
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'follow-up receipt returned');
+
+
   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
   conceptEnabled=true;const beforeImage=conceptSubmits,beforeImageChat=submits;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Generate a landscape poster for ROVOR with blue graphite glass.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
@@ -1791,6 +1804,14 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes('+JSON.stringify(result)+')'),'typed existing-key provider control and readback');
   }
   assert.equal(providerPauseWrites,beforeControl+2);assert.equal(submits,beforeControlChat);assert.equal(providerPauseAt,null);
+  const priorWeb=websiteInspections,priorAudit=discoveryAudits,priorWebChat=submits;
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Inspect my website";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>websiteInspections===priorWeb+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("ROVOR homepage: HTTP 200")&&document.querySelector("#rvc-log").textContent.includes("page language is not declared")'),'Ask ROVOR runs the existing real homepage tool in chat');
+  assert.equal(submits,priorWebChat);
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Audit search discovery";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>discoveryAudits===priorAudit+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("robots.txt: HTTP 200")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/#workspace=website")'),'search discovery uses its actual saved receipt and Web Studio link in chat');
+  assert.equal(submits,priorWebChat);assert(await evaluate('return document.querySelector(".rw").dataset.rwView==="ai"'),'website checks do not force navigation');
+
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
