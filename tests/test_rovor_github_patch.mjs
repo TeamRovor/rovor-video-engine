@@ -1270,7 +1270,7 @@ test('natural source discovery selects a bounded relevant current public excerpt
 });
 
 test('explicit local-code change gets a real draft after independent receipts without human approval, unsafe code never qualifies',async()=>{
- const {safeDirectHudCodeDraft,queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {safeDirectHudCodeDraft,queueDirectHudRepair,directHudRequestStatus,observeDirectCodeReleases}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const path='dashboard/command-center/native-v8-9/hud-chat.js',before='button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;',after=before.replace('80','120');
  assert(safeDirectHudCodeDraft({path,before,after}));
  for(const change of [before.replace('80','fetch("https://bad")'),before.replace('80','999999'),before.replace('hidden','disabled'),before.replace('log.scrollTop','document.cookie'),before+'eval("x");'])assert(!safeDirectHudCodeDraft({path,before,after:change}));
@@ -1291,6 +1291,26 @@ test('explicit local-code change gets a real draft after independent receipts wi
  const result=await githubPatchTick(s.env,wall,send);assert.equal(result.state,'opened',JSON.stringify(result));
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+ let receipt=(await directHudRequestStatus(s.env,picked.body.request_id,'a'.repeat(64))).body;
+ assert.equal(receipt.github_written,false);assert.equal(receipt.draft_exists,true);assert.equal(receipt.pr_number,99);assert.equal(receipt.deployment_verified,false);
+ const duplicate=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Improve the scroll jump button threshold'},'a'.repeat(64),wall+1,send);
+ assert.equal(duplicate.status,200);assert.equal(duplicate.body.github_written,false);assert.equal(duplicate.body.draft_exists,true);assert.equal(duplicate.body.job_id,id);
+ const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id),merge='9'.repeat(40);
+ let wrong=true,green=false;const writes=[];
+ const observe=async(url,init)=>{
+  if(url.endsWith('/access_tokens'))return send(url,init);
+  if(init.method!=='GET')writes.push(url);
+  if(url.endsWith('/pulls/99'))return Response.json({number:99,state:'closed',merged:true,draft:false,head:{sha:wrong?'8'.repeat(40):row.commit_sha,ref:row.branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:1,commits:1,merge_commit_sha:merge});
+  if(url.includes('/actions/runs?event=push&head_sha='+merge))return Response.json({total_count:1,workflow_runs:[{id:1002,workflow_id:398705089,head_sha:merge,head_branch:'main',event:'push',status:green?'completed':'in_progress',conclusion:green?'success':null}]});
+  throw Error('unexpected read');
+ };
+ assert.equal(await observeDirectCodeReleases(s.env,wall+2,observe),0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_direct_release_observations').get().n,0);
+ wrong=false;assert.equal(await observeDirectCodeReleases(s.env,wall+3,observe),1);
+ receipt=(await directHudRequestStatus(s.env,picked.body.request_id,'a'.repeat(64))).body;assert.equal(receipt.main_applied,true);assert.equal(receipt.deployment_verified,false);
+ green=true;assert.equal(await observeDirectCodeReleases(s.env,wall+4,observe),1);
+ receipt=(await directHudRequestStatus(s.env,picked.body.request_id,'a'.repeat(64))).body;assert.equal(receipt.deployment_verified,true);assert.deepEqual(writes,[]);
+ assert.equal(await observeDirectCodeReleases(s.env,wall+5,observe),0);
 });
 
 test('trusted functional scanner advances to direct-control refresh while preserving exact local action behavior',async()=>{

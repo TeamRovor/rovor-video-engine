@@ -773,3 +773,26 @@ test('new live HUD release refreshes after a safe return, never during an unsent
  doc.activeElement={tagName:'BODY'};callbacks.visibilitychange();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1);assert.equal(JSON.parse(stored.get('rovor-hud-release-reload')).target,'b'.repeat(40));
  stop();
 });
+
+test('explicit natural artwork uses Cloudflare action rather than ordinary chat or a source-edit selector',()=>{
+ const start=src.indexOf('  function naturalArtworkIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
+ const context={};vm.runInNewContext(src.slice(start,end)+'\nthis.art=naturalArtworkIntent;this.receipt=artworkRequestReceipt;',context);
+ for(const [text,aspect] of [['Generate a landscape poster for ROVOR in blue glass','landscape'],['Create a ROVOR artwork with graphite lighting','square'],['Could you draw a portrait image of a neon ROVOR monogram','portrait']]){
+  const result=context.art(text);assert(result,text);assert.equal(result.aspect,aspect);assert(result.prompt.length>=8);
+ }
+ for(const text of ['Can I generate images?','What image model do we have?','Fix the gallery image preview','Generate an image generator for the HUD','Do not generate a photo of the UI','Generate a video of a logo'])assert.equal(context.art(text),null,text);
+ const id='051bf69b-cc2d-4453-825e-8d10f16556b4',image={source:'private_d1_cloudflare_artwork_request',id,state:'saved',item:{id,state:'saved',sha256:'a'.repeat(64),bytes:100,width:448,height:448,artwork:{generator:'@cf/black-forest-labs/flux-2-klein-4b',source_blob:'b'.repeat(40),reference_sha256:'c'.repeat(64),mime:'image/png'}}};
+ assert.equal(context.receipt(image,id).href,'/api/hud/tools/concept-image/'+id+'/'+image.item.sha256);
+ for(const bad of [{...image,id:'other'},{...image,item:{...image.item,sha256:'invalid'}},{...image,item:{...image.item,artwork:{...image.item.artwork,generator:'paid-pseudo'}}}])assert.equal(context.receipt(bad,id),null);
+ assert.equal(context.receipt({...image,state:'waiting',item:null},id).state,'waiting');
+ assert.match(src,/\/api\/hud\/tools\/artwork-request/);assert.match(src,/recordWorkExchange\(text,receipt.state==='saved'/);
+});
+
+test('live workforce fix keeps local commands usable while cold model selection remains gated',async()=>{
+ const s=catalogHarness();s.context.reviewHost=true;s.sourceSelect.value='omniroute';
+ s.context.input.value='Pause Groq';s.context.localIntent=text=>text==='Pause Groq'?['hud-control']:null;
+ const pending=s.context.load();assert.equal(s.send.disabled,false);assert.equal(s.context.ready,false);assert.equal(s.modelBrowse.disabled,true);
+ s.requests[0].reject(Error('unavailable'));await pending;
+ const normal=catalogHarness();normal.context.reviewHost=true;normal.sourceSelect.value='omniroute';normal.context.input.value='Write a script';normal.context.localIntent=()=>null;
+ const request=normal.context.load();assert.equal(normal.send.disabled,true);assert.equal(normal.context.ready,false);normal.requests[0].reject(Error('unavailable'));await request;
+});
