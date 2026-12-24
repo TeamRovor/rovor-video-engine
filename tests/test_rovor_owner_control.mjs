@@ -198,6 +198,7 @@ test('one-use access link restores a currently signed-in browser without another
  assert.equal((await send(viewer.cookie,token,{'Sec-Fetch-Site':'cross-site'})).status,403);
  assert.equal((await send(viewer.cookie,token,{Authorization:'Bearer '+R})).status,403);
  assert.equal((await send(viewer.cookie,'b'.repeat(64))).status,410);
+ assert.equal((await send(viewer.cookie,[token])).status,400);
  assert.equal((await send(viewer.cookie,token,{},now+900000)).status,410);
  assert.equal(s.sql.prepare('SELECT consumed_at FROM hud_owner_access_links').get().consumed_at,null);
  const [a,b]=await Promise.all([send(),send()]);
