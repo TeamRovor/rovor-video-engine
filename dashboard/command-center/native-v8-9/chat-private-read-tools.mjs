@@ -168,6 +168,9 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     const refresh=atlas.hostedRefreshSummary?.(usage,now);if(refresh)lines.push(refresh);
     const ceilings=providers.includes('gemini')?atlas.boundGeminiProjectLimits?.(direct,now):null;
     if(ceilings)lines.push('Gemini verified project ceilings (not remaining allowance):',...ceilings.rows.map(q=>'• '+number(q.limit)+' '+q.unit.replace('_',' ')+' / '+q.window+(q.location?' · '+q.location:'')+'; read '+new Date(ceilings.observedAt).toLocaleString()+'.'));
+    const samples=providers.includes('gemini')?atlas.boundGeminiProjectSampleInfo?.(direct,now):null;
+    if(samples){lines.push('Gemini quota metadata: '+samples.status);if(samples.rows.length)lines.push('Actual project Monitoring samples (not current remaining allowance):',...samples.rows.map(r=>'• '+number(r.usage)+' '+r.unit.replace('_',' ')+' sampled; reported limit gauge '+number(r.limit)+'; ended '+new Date(r.endedAt).toLocaleString()+'.'));else if(samples.monitoringState)lines.push('No verified project Monitoring sample.');}
+
     if(historical.length)lines.push('Last reported account readings (historical, not current capacity):',...historical);
     if(activity.length){
       lines.push('Saved OmniRoute activity (retained connection history, not remaining quota; '+new Date(model.observedAt).toLocaleString()+'):',...activity);
