@@ -778,6 +778,17 @@
     const promptNotice=el('small',{className:'rvc-prompt-notice',hidden:true});
     promptNotice.setAttribute('role','status');promptNotice.setAttribute('aria-live','polite');
     document.head.append(el('style',{textContent:'#rvc .rvc-prompt-notice{display:block;color:#a9cde7;font:12px/1.35 system-ui;overflow-wrap:anywhere;padding:4px 3px}#rvc .rvc-prompt-notice[data-error=true]{color:#ffc4bd}#rvc .rvc-prompt-notice[hidden]{display:none!important}'}));
+    document.head.append(el('style',{textContent:`
+#rvc .rvc-action-welcome{width:min(100%,520px);padding:4px 0 10px}
+#rvc .rvc-action-welcome h2{font-size:clamp(24px,3vw,34px);line-height:1.14}
+#rvc .rvc-action-welcome p{margin:0 0 18px;font-size:13px;line-height:1.45}
+#rvc .rvc-quick-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;width:100%}
+#rvc button.rvc-quick-action{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0;min-height:64px;padding:11px 13px;text-align:left;background:rgba(115,170,215,.075);border:1px solid rgba(133,190,232,.24);border-radius:13px;color:#effaff;gap:4px;white-space:normal}
+#rvc button.rvc-quick-action strong{font:650 13px/1.25 system-ui;letter-spacing:-.01em;overflow-wrap:anywhere}
+#rvc button.rvc-quick-action small{font:400 11px/1.35 system-ui;color:#a9c7df;overflow-wrap:anywhere}
+@media(hover:hover){#rvc button.rvc-quick-action:hover{background:rgba(115,170,215,.17);border-color:rgba(133,190,232,.55)}}
+@media(max-width:420px){#rvc .rvc-action-welcome p{margin-bottom:12px}#rvc .rvc-quick-actions{gap:7px}#rvc button.rvc-quick-action{min-height:66px;padding:9px 10px}}
+`}));
     const advanced=el('details',{className:'rvc-workspace-options',hidden:true},el('summary',{textContent:'Advanced options & saved ideas'}));
     if(reviewHost)advanced.append(queueIdea);
     const panel=el('section',{id:'rvc'},
@@ -1110,6 +1121,32 @@
         sessionsList.append(b);});
     };
     const welcome=()=>{
+      if(reviewHost&&workspaceHost&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function'){
+        const actions=el('div',{className:'rvc-quick-actions'});
+        actions.setAttribute('aria-label','ROVOR workspace actions');
+        for(const [key,title,detail] of [
+          ['work','Assign a task','Put an employee to work'],
+          ['report','Workforce report','See actual progress and results'],
+          ['projects','Open projects','Continue existing work'],
+          ['edit','Edit HUD','Review a specific improvement']
+        ]){
+          const action=el('button',{type:'button',className:'rvc-quick-action'},
+            el('strong',{},title),el('small',{},detail));
+          action.dataset.action=key;
+          action.onclick=()=>{
+            if(busy)return;
+            // Use the same existing owner tools as the typed commands. Opening
+            // a tool never submits inference, queues a job, or discards a draft.
+            if(key==='edit')editHud.click();
+            else window.ROVOR_OPERATOR_WORKSPACE.chatAction(key);
+          };
+          actions.append(action);
+        }
+        log.append(el('div',{className:'rvc-welcome rvc-action-welcome'},
+          el('h2',{},'What do you want to do?'),
+          el('p',{},'Ask anything, or go straight to your work.'),actions));
+        return;
+      }
       const chips=el('div',{className:'rvc-chips'});
       PROMPTS.forEach(q=>chips.append(el('button',{type:'button',textContent:q,onclick:()=>{
         // A suggestion is a draft, never an implicit model execution.
