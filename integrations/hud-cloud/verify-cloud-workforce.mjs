@@ -41,6 +41,10 @@ export function reviewFormat(raw){
  return walterReviewFormat(raw);
 }
 
+function preservedReviewFormat(job){
+ const format=job?.walter_response_format;
+ return ['noncanonical','explicit_escalation','escalation_format_invalid','accept_format_invalid','exact_accept','accept_normalizable'].includes(format)?format:reviewFormat(job?.walter_reason);
+}
 async function inspectScopedArtifact(job,request,projection){
  try{
   const resource='/api/hud/workforce/artifact/'+job.id+'/'+job.output_sha256;
@@ -221,7 +225,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
    artifactVerified=true;
   }
  }
- let admissionVerified=null,policyProviders=null,selectableProviders=null,cooldownProviders=null,outputProviders=null,outputCount=null,ownerPausedProviders=null;
+ let admissionVerified=null,policyProviders=null,selectableProviders=null,cooldownProviders=null,outputProviders=null,outputCount=null,ownerPausedProviders=null,providerRouteStates=null,geminiSetup=null;
  if(verifyAdmission){
   const resource='/api/hud/omniroute/route-admission';
   const denied=await request(resource,false);if(denied.status!==401)throw Error('anonymous_hosted_admission_exposed');
@@ -235,6 +239,13 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   cooldownProviders=model.rows.filter(r=>r.held>0).length;
   outputProviders=model.rows.filter(r=>r.outputCount>0).length;outputCount=model.rows.reduce((n,r)=>n+r.outputCount,0);
   ownerPausedProviders=model.rows.filter(r=>r.pausedAt!==null).length;
+  providerRouteStates=model.rows.map(r=>({provider:r.provider,state:r.state,policy:r.policy,held:r.held,output_count_30d:r.outputCount}));
+  const g=data.providers.find(x=>x.provider==='gemini')?.setup;
+  const config=['model_not_enabled','inference_key_format_unconfirmed','monitor_project_unconfigured','monitor_identity_unconfirmed','monitor_credential_unconfigured','configured'];
+  const stages=['connection_identity_mismatch','metadata_token_unavailable','free_status_token_unavailable','key_lookup_unavailable','key_lookup_mismatch','free_status_unavailable','project_identity_unavailable','project_identity_mismatch','project_not_unbilled','catalog_unavailable','model_not_listed','proof_unconfirmed','verified'];
+  if(g&&config.includes(g.configuration))geminiSetup={configuration:g.configuration,
+   last_binding_state:stages.includes(g.last_binding_state)?g.last_binding_state:null,
+   last_binding_checked_at:Number.isSafeInteger(g.last_binding_checked_at)&&g.last_binding_checked_at>0&&g.last_binding_checked_at<=data.observed_at?g.last_binding_checked_at:null};
  }
  let projectLibraryVerified=false,projectCount=null;
  if(verifyProjects){
@@ -364,7 +375,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const footnoteWalter=footnoteJob&&['walter_accepted','walter_escalated'].includes(footnoteJob.walter_verdict)?footnoteJob.walter_verdict:null;
 
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
-  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,hosted_route_admission_verified:admissionVerified,hosted_policy_provider_count:policyProviders,hosted_selectable_provider_count:selectableProviders,hosted_cooldown_provider_count:cooldownProviders,hosted_output_provider_count_30d:outputProviders,hosted_output_count_30d:outputCount,hosted_owner_paused_provider_count:ownerPausedProviders,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,manual_artwork_normal_key_verified:manualArtBrowserVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
+  writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,hosted_route_admission_verified:admissionVerified,hosted_policy_provider_count:policyProviders,hosted_selectable_provider_count:selectableProviders,hosted_cooldown_provider_count:cooldownProviders,hosted_output_provider_count_30d:outputProviders,hosted_output_count_30d:outputCount,hosted_owner_paused_provider_count:ownerPausedProviders,hosted_provider_route_states:providerRouteStates,gemini_current_setup:geminiSetup,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,manual_artwork_normal_key_verified:manualArtBrowserVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
   known_functional_source_repairs:await Promise.all(data.items.filter(x=>/^gc-patch-src-[a-f0-9]{40}$/.test(x.id||'')&&
     ['Keep real HUD controls available during model discovery','Refresh provider availability after a real conversational control'].includes(x.title)).map(async x=>({
       objective:x.title,state:['queued','running','uncertain','needs_review','failed','succeeded'].includes(x.state)?x.state:'unverified',provider:typeof x.provider==='string'&&/^[a-z-]+$/.test(x.provider)?x.provider:null,
@@ -375,8 +386,8 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
   scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,scoped_mobile_header_independently_repaired:headerIndependentlyRepaired,
-  scoped_mobile_drawer_task_state:drawerState,scoped_mobile_drawer_receipt_verified:drawerReceipt,scoped_mobile_drawer_public_patch:drawerPatch,scoped_mobile_drawer_walter_verdict:drawerWalter,scoped_mobile_drawer_review_format:reviewFormat(drawerJob?.walter_reason),
-  scoped_mobile_footnote_task_state:footnoteState,scoped_mobile_footnote_receipt_verified:footnoteReceipt,scoped_mobile_footnote_public_patch:footnotePatch,scoped_mobile_footnote_walter_verdict:footnoteWalter,scoped_mobile_footnote_review_format:reviewFormat(footnoteJob?.walter_reason),
+  scoped_mobile_drawer_task_state:drawerState,scoped_mobile_drawer_receipt_verified:drawerReceipt,scoped_mobile_drawer_public_patch:drawerPatch,scoped_mobile_drawer_walter_verdict:drawerWalter,scoped_mobile_drawer_review_format:preservedReviewFormat(drawerJob),
+  scoped_mobile_footnote_task_state:footnoteState,scoped_mobile_footnote_receipt_verified:footnoteReceipt,scoped_mobile_footnote_public_patch:footnotePatch,scoped_mobile_footnote_walter_verdict:footnoteWalter,scoped_mobile_footnote_review_format:preservedReviewFormat(footnoteJob),
   model:data.configured_model,
   enabled:data.enabled,recorded_jobs:data.items.length,
   execution_transport:transport,hosted_contact_fresh:contactFresh,
@@ -392,7 +403,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   exact_job_token_receipts:exact,
   native_inference_receipts_matched:new Set(nativeMatches.map(t=>t.job_id)).size,
   admission_snapshot:{source:admission.source,observed_at:new Date(admission.observed_at).toISOString(),
-    items_truncated:data.items.length===50,queued_jobs_observed:admission.queued_jobs,
+    items_truncated:data.status_items_truncated===true||data.items.length===50,queued_jobs_observed:admission.queued_jobs,
     running_or_uncertain_observed:admission.running_or_uncertain,
     pending_reviews_observed:admission.pending_reviews,
     rolling_day_attempts_observed:admission.rolling_day_attempts,
