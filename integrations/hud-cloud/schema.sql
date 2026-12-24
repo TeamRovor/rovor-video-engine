@@ -315,6 +315,15 @@ CREATE TABLE IF NOT EXISTS hud_functional_repair_rejections (
  corrective_job_id TEXT UNIQUE REFERENCES hud_cloud_workforce_jobs(id)
 );
 
+-- Definitive standing visual source failures free the one scoped source
+-- lane without changing the original worker or independent reviewer receipt.
+CREATE TABLE IF NOT EXISTS hud_native_source_attempt_outcomes (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ reason TEXT NOT NULL CHECK(reason IN ('proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated')),
+ observed_at INTEGER NOT NULL
+);
+
 -- Exact owner-classified source excerpt for the independent patch task.
 -- This is private; only the owner-approved public-safe excerpt is sent
 -- to the pinned free model. It cannot expand to other files or lines.

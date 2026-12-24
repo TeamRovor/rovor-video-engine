@@ -897,6 +897,33 @@ test('autonomous scanner finds actual tiny provider allowance and model/file met
  assert.match(row.prompt,/Make provider allowance readings easier to read/);
  assert.match(row.prompt,/"autonomous_native":true/);
 });
+for(const failedReview of [false,true])test('standing visual lane continues after '+(failedReview?'definitive invalid independent review':'a definitively invalid model proposal')+' without fabricated approval',async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',before='.rw .rw-app-status{font-size:12px;color:#abc}',nextLine='.rw .ma-row-allowance{grid-column:1/-1;color:#b8cbd4;font-size:11px}',source=before+'\n'+nextLine+'\n';
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const send=upstream(s,[],{source,sourcePath:nativePath});
+ const first=await maintainNativeDraft(s.env,NOW,send);assert.equal(first.status,202);const id=first.body.job_id;
+ const after=failedReview?before.replace('12px','13px'):before.replace('12px','1px');
+ const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(output,hash,NOW+1,id);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)").run(id,hash,NOW+1,'standing-native-mike');
+ if(failedReview){
+  await (await prepareWalterReview(s.env,id,output,hash,NOW+1)).run();
+  assert.equal(await maintainNativeDraft(s.env,NOW+2,send),undefined,'queued independent review retains source lane');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_native_source_attempt_outcomes').get().n,0);
+  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt',finished_at=? WHERE id=?").run(NOW+3,'wr-'+id);
+ }else assert.equal(await prepareWalterReview(s.env,id,output,hash,NOW+1),null);
+ const next=await maintainNativeDraft(s.env,NOW+4,send);assert.equal(next.status,202,JSON.stringify(next.body));assert.notEqual(next.body.job_id,id);
+ const resolution=db.prepare('SELECT * FROM hud_native_source_attempt_outcomes WHERE job_id=?').get(id);
+ assert.equal(resolution.output_sha256,hash);assert.equal(resolution.reason,failedReview?'review_attempt_failed':'proposal_invalid');
+ const original=db.prepare('SELECT output,state,human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(original.output,output);assert.equal(original.state,'needs_review');assert.equal(original.human_review,'not_recorded');
+ assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(next.body.job_id).snippet,nextLine);
+ const visible=(await workforceStatus(s.env.DB,NOW+4,true)).body.items.find(x=>x.id===id);
+ assert.equal(visible.native_source_resolution,resolution.reason);assert.equal(visible.applied_commit,null);
+ assert.equal(await maintainNativeDraft(s.env,NOW+5,send),undefined,'active next worker never duplicated');
+});
+
 test('native standing scan fails closed on ambiguous anchors, stale scope and revoked standing authorization',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',line='.rw .rw-app-status{font-size:12px;color:#abc}',s=setup();
  s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);enable(s);

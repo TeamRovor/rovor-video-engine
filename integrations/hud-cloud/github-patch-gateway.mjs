@@ -1071,6 +1071,8 @@ export const patchResolvedSql = `(EXISTS (SELECT 1 FROM hud_cloud_workforce_jobs
  OR EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.job_id=hud_cloud_workforce_jobs.id
  AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)
  OR EXISTS(SELECT 1 FROM hud_functional_repair_rejections r WHERE r.job_id=hud_cloud_workforce_jobs.id
+ AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)
+ OR EXISTS(SELECT 1 FROM hud_native_source_attempt_outcomes r WHERE r.job_id=hud_cloud_workforce_jobs.id
  AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256))`;
 
 // A review can only use the owner's pinned documentation packet. Unsupported
@@ -1107,7 +1109,8 @@ export async function prepareWalterReview(env,id,output,hash,now){
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=hud_cloud_workforce_jobs.id AND a.cancelled_at IS NOT NULL)
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=hud_cloud_workforce_jobs.id)
   AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources r WHERE r.job_id=hud_cloud_workforce_jobs.id)
-  AND NOT EXISTS(SELECT 1 FROM hud_functional_repair_rejections r WHERE r.job_id=hud_cloud_workforce_jobs.id AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)`)
+  AND NOT EXISTS(SELECT 1 FROM hud_functional_repair_rejections r WHERE r.job_id=hud_cloud_workforce_jobs.id AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)
+  AND NOT EXISTS(SELECT 1 FROM hud_native_source_attempt_outcomes r WHERE r.job_id=hud_cloud_workforce_jobs.id AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)`)
   .bind('wr-'+id,id,cssPath(row.path)?'Review Mike’s HUD CSS proposal':HUD_CODE_PATHS.has(row.path)?'Review Mike’s HUD interface code':'Review Mike’s documentation proposal',prompt,hash,now,id,hash);
 }
 
@@ -1467,6 +1470,7 @@ async function acceptedCuratedCss(env,job){
      await chatCssRequestDigest(chat.area,packet)!==chat.request_sha256)return false;
  }
  if(!chat&&c.path===NATIVE){
+  if(await env.DB.prepare('SELECT job_id FROM hud_native_source_attempt_outcomes WHERE job_id=? AND output_sha256=?').bind(job.id,job.output_sha256).first())return false;
   let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return false;}
   if(packet.base_commit!==job.source_commit||packet.source_excerpt!==row.snippet||!matchesNativeStanding(packet,c))return false;
  }
@@ -1507,11 +1511,72 @@ export function directPresentationReleaseChange(c,packet){
 // Reuse the exact same source lease, STOP, current standing window,
 // immutable inference receipts, Walter review and draft-only GitHub writer.
 // One source read scans locally; only an eligible exact rule enters a prompt.
+// Standing visual work must not strand the source lane on an exact
+// completed, definitively invalid proposal or reviewer result. Keep the
+// model output, usage, failure and verdict immutable; only record a separate
+// terminal resolution. Missing/uncertain or rate-limited reviewer calls are
+// not closed here, and a valid missing review is still queued as usual.
+export async function reconcileNativeStandingAttempts(env,now){
+ const db=env.DB;
+ if(!ready(env)||!await gate(db))return;
+ const series=await db.prepare('SELECT active,approved_at,expires_at,source_commit FROM hud_cloud_workforce_series WHERE id=1').first();
+ // Use the same current standing scope as regular autonomous discovery.
+ if(!validDirectRequestSeries(series,now))return;
+ const rows=(await db.prepare(`SELECT j.id,j.source_commit,j.output,j.output_sha256,j.prompt,j.created_at,s.snippet,s.blob_sha,
+  w.id AS reviewer_id,w.state AS reviewer_state,w.error_code AS reviewer_error,w.output AS reviewer_output,w.output_sha256 AS reviewer_hash,
+  v.tokens_input AS wi,v.tokens_output AS wo
+  FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+  LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.employee='Walter'
+  LEFT JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
+  WHERE s.path=? AND j.employee='Mike' AND j.state='needs_review' AND j.human_review='not_recorded' AND instr(j.prompt,'"autonomous_native":true')>0
+  AND u.tokens_input>0 AND u.tokens_output>0
+  AND (w.id IS NULL OR (w.state='failed' AND w.error_code='invalid_receipt' AND w.output IS NULL AND w.output_sha256 IS NULL
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage z WHERE z.job_id=w.id))
+   OR (w.state='needs_review' AND w.error_code='walter_escalated'))
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_native_source_attempt_outcomes p WHERE p.job_id=j.id)
+  ORDER BY j.created_at LIMIT 4`).bind(NATIVE).all()).results||[];
+ for(const row of rows){
+  const candidate=nativeStandingCandidate(row.snippet);
+  if(!candidate||typeof row.output!=='string'||!DIGEST.test(row.output_sha256||'')||await digest(row.output)!==row.output_sha256)continue;
+  let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{continue;}
+  if(packet.autonomous_native!==true||packet.path!==NATIVE||packet.base_commit!==row.source_commit||packet.blob_sha!==row.blob_sha||packet.source_excerpt!==row.snippet||packet.objective!==candidate.objective)continue;
+  let exact=false;try{const p=parsePatch(row.output,row.source_commit,env);await verifyApprovedSourceScope(db,row.id,p);exact=matchesNativeStanding(packet,p.change)&&!looksSensitive(p.title)&&!looksSensitive(p.summary);}catch{}
+  let reason=null;
+  if(!exact)reason='proposal_invalid';
+  else if(!row.reviewer_id){
+   const review=row.created_at>=series.approved_at?await prepareWalterReview(env,row.id,row.output,row.output_sha256,now):null;
+   if(review){await review.run();continue;}
+   reason='review_preflight_failed';
+  }else if(row.reviewer_state==='failed'&&row.reviewer_error==='invalid_receipt')reason='review_attempt_failed';
+  else if(row.reviewer_error==='walter_escalated'&&row.wi>0&&row.wo>0&&typeof row.reviewer_output==='string'&&DIGEST.test(row.reviewer_hash||'')&&await digest(row.reviewer_output)===row.reviewer_hash&&walterVerdict(row.reviewer_output)==='walter_escalated')reason='independent_review_escalated';
+  if(!reason)continue;
+  await db.prepare(`INSERT OR IGNORE INTO hud_native_source_attempt_outcomes(job_id,output_sha256,reason,observed_at)
+   SELECT j.id,j.output_sha256,?,? FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+   WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review='not_recorded' AND u.tokens_input>0 AND u.tokens_output>0
+   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=? AND z.expires_at>?)
+   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id AND (w.state IN ('queued','running','uncertain') OR (w.state='needs_review' AND w.error_code='walter_accepted')))
+   AND ((?='proposal_invalid')
+    OR (?='review_preflight_failed' AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id))
+    OR (?='review_attempt_failed' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w WHERE w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.state='failed' AND w.error_code='invalid_receipt' AND w.output IS NULL AND w.output_sha256 IS NULL
+      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage v WHERE v.job_id=w.id)))
+    OR (?='independent_review_escalated' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs w JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0
+      WHERE w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.state='needs_review' AND w.error_code='walter_escalated' AND w.output_sha256=?)))
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources p WHERE p.job_id=j.id)
+   AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources p WHERE p.job_id=j.id)`).bind(reason,now,row.id,row.output_sha256,series.approved_at,now,reason,reason,reason,reason,row.reviewer_hash??null).run();
+ }
+}
 export async function maintainNativeDraft(env,now=Date.now(),send=fetch){
  const db=env.DB;
  if(!ready(env)||!pathPolicy(env).includes(NATIVE)||!await gate(db))return;
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  if(series?.active!==1||!SHA.test(series.source_commit||'')||!Number.isSafeInteger(series.approved_at)||series.approved_at>now||!Number.isSafeInteger(series.expires_at)||series.expires_at<=now)return;
+ await reconcileNativeStandingAttempts(env,now);
  const readyJobs=await db.prepare(`SELECT j.id,j.output_sha256 FROM hud_cloud_workforce_jobs j
  JOIN hud_github_patch_task_sources s ON s.job_id=j.id
  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
