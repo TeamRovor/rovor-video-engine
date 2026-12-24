@@ -205,7 +205,7 @@
     const roleCommand=[
       new RegExp('^assign (?:a (?:task|job) to |work to )?(?:employee )?'+roleNames+'(?:$| )'),
       new RegExp('^give (?:employee )?'+roleNames+' (?:a (?:task|job)|work)(?:$| )'),
-      new RegExp('^(?:have (?:employee )?'+roleNames+'|(?:ask|tell) (?:employee )?'+roleNames+' to) (?:work|review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take)(?:$| )')
+      new RegExp('^(?:have (?:employee )?'+roleNames+'|(?:ask|tell) (?:employee )?'+roleNames+' to) (?:work|review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|summari[sz]e|improve|update|audit|design|plan|test|compare|take)(?:$| )')
     ].map(re=>re.exec(q)).find(Boolean);
     if(roleCommand){
       const name=(roleCommand[1]||roleCommand[2]);const role=name[0].toUpperCase()+name.slice(1);
@@ -374,7 +374,7 @@
     const intent=workspaceIntent(text);
     if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
     const explicit=/^(?:task\s*:\s*\S|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
-      intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take) )/.test(q);
+      intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|summari[sz]e|improve|update|audit|design|plan|test|compare|take) )/.test(q);
     const edit=intent?.[0]==='edit'||intent?.[0]==='github-edit'||explicit||
       /^(?:edit|fix|change|improve|update|redesign|make)\b/.test(q);
     const areas=['drawer','header','workload','dashboard','navigation','chat_messages','chat_welcome','chat_suggestions','chat_model','chat_status','overview_heading','workspace_navigation','workforce_state','app_status','network_summary','provider_allowance','provider_model_metadata','file_metadata'];
@@ -1425,7 +1425,10 @@
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
         n.classList.add('rvc-work-message');
-        if(/^[a-f0-9]{64}$/.test(meta.typed_request||'')){
+        if(meta.work_lookup){
+          const line=el('div',{className:'rvc-receipt',textContent:'Checking original assignment…'});n.append(line);
+          void import('/chat-private-read-tools.mjs').then(tools=>tools.watchUnconfirmedWork(meta.work_lookup,n,line,()=>!busy&&panel.dataset.open==='true'&&!document.hidden,result=>{if(!history.includes(meta))return;Object.assign(meta,result);delete meta.work_lookup;save();redraw(true);})).catch(()=>{});
+        }else if(/^[a-f0-9]{64}$/.test(meta.typed_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved assignment · checking cloud queue…'});n.append(statusLine);
           void import('/chat-private-read-tools.mjs').then(tools=>tools.watchTypedWorkReceipt(meta.typed_request,n,statusLine,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{statusLine.textContent='Saved assignment · current status unavailable';});
         }else if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
@@ -2609,11 +2612,13 @@
       if(!input.value.trim()){input.value=kind==='github-edit'?'Edit GitHub: ':'Edit the HUD: ';input.dispatchEvent(new Event('input',{bubbles:true}));}
       input.focus({preventScroll:true});return true;
     }
-    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null){
+    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       const thread=sessions.find(s=>s.id===currentId);
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),recordedAt:Date.now()});
-      input.value='';save();drawSessions();redraw();
+      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{}),recordedAt:Date.now()});
+      input.value='';save();drawSessions();
+      if(workLookup){if(history.length===2)log.textContent='';add('rvc-user',text,history.at(-2));add('rvc-bot',result,history.at(-1));}
+      else redraw();
     }
     async function submitGroundedRead(text,intent){
       setBusy(true);stop.hidden=true;
@@ -2735,35 +2740,20 @@
         const payload=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(payload.error||'work_unconfirmed'),{status:r.status});return payload;
       };
       setBusy(true);stop.hidden=true;
+      const confirm=sourceRepair?'assign_public_hud_source_v1':'assign_public_typed_work_v1',lookup={confirm,text:trimmed,submitted_at:Date.now()};
+      recordWorkExchange(text,'Sending your instruction · awaiting its original assignment receipt.',null,null,null,null,null,lookup);
+      const pending=history.at(-1);
       try{
         const queue=async data=>{try{return await rpc('work-queue',data);}catch(e){if(e.status!==403||e.message!=='chat_session_required')throw e;await rpc('ready',{});return rpc('work-queue',data);}};
-        let r;
-        if(sourceRepair){
-          r=await queue({text:trimmed,confirm:'assign_public_hud_source_v1'});
-          const existingDraft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
-          if(r.employee!=='Mike'||r.deliverable!=='source_patch'||! /^[a-f0-9]{64}$/.test(r.request_id||'')||r.github_written!==false)throw Error('work_unconfirmed');
-          if(r.state==='queued'){
-            if(!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||''))throw Error('work_unconfirmed');
-            recordWorkExchange(text,existingDraft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,r.request_id);
-          }else if(r.state==='waiting'){
-            recordWorkExchange(text,r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,r.request_id);
-          }else if(r.state==='blocked'||r.state==='expired'){
-            recordWorkExchange(text,r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists. No new model request or duplicate edit was started.':'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,r.request_id);
-          }else throw Error('work_unconfirmed');
-        }else{
-          r=await queue({text:trimmed,confirm:'assign_public_typed_work_v1'});
-          if(!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee))throw Error('work_unconfirmed');
-          const requestId=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
-          if(requestId&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&r.execution_started===false&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null){
-            recordWorkExchange(text,r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens. You can leave the HUD.':'This saved assignment ended before execution.',null,null,null,null,requestId);
-          }else{
-            if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work'||r.execution_started!==false)))throw Error('work_unconfirmed');
-            recordWorkExchange(text,r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce; no completion has been claimed.',r.job_id,null,null,null,requestId);
-          }
-        }
+        const r=await queue({text:trimmed,confirm}),receipt=(await import('/chat-private-read-tools.mjs')).workSubmissionReceipt(r,sourceRepair);
+        if(!receipt)throw Error('work_unconfirmed');
+        Object.assign(pending,receipt);delete pending.work_lookup;save();redraw(true);
       }catch(e){
         const messages={hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
-        stateLabel.textContent=messages[e.message]||'Assignment not confirmed. Your request is preserved.';
+        const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required'].includes(e.message);
+        if(definite){pending.content=messages[e.message]||'This assignment was not accepted. Your draft is preserved.';delete pending.work_lookup;input.value=text;}
+        else pending.content='The assignment acknowledgement was interrupted. Checking its original receipt automatically; no duplicate instruction will be sent.';
+        stateLabel.textContent=pending.content;save();redraw(true);
       }finally{setBusy(false);updatePlan();}
     }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel)return;

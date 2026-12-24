@@ -683,6 +683,8 @@ test('plain typed assignments select a real edit or written-work action while re
  assert.equal(decide('Make the HUD mobile navigation text more readable')?.[0],'work-edit');
  assert.equal(decide('Make the HUD mobile navigation text more readable')?.[2],'navigation');
  assert.equal(decide('Have Hank audit the public release checklist')?.[0],'work-text');
+ assert.equal(decide('Have Hank draft a public recovery checklist')?.[0],'work-text');
+ assert.equal(decide('Have Saul prepare a public campaign brief')?.[0],'work-text');
  assert.equal(decide('Task: draft a public campaign brief')?.[0],'work-text');
  assert.equal(decide('work')?.[0],'work-detail');
  assert.equal(decide('Edit GitHub')?.[0],'work-detail');
@@ -1028,4 +1030,18 @@ test('explicit website actions route only the company homepage or fixed search d
  for(const q of ['Audit search discovery','Check robots.txt and sitemap.xml','Please inspect our sitemap and robots'])assert.equal(c.web(q)?.kind,'search-discovery',q);
  for(const [q,path,mode] of [['Check /services','/services','head'],['Inspect https://rovordigital.com/OurWork.html','/OurWork.html','html'],['Check https://www.rovordigital.com/about','/about','head'],['Can you check website page /about?','/about','head'],['Audit public link /gallery','/gallery','html']]){const intent=c.web(q);assert.equal(intent?.kind,'website-link',q);assert.equal(intent.path,path);assert.equal(intent.mode,mode);}
  for(const q of ['Check https://example.com','Fix my website','Open my website','How do I inspect my website?','Do not audit search discovery','Compare website hosting','Check /admin','Inspect /api/private','Check /about?next=https://outside.example','Check https://rovordigital.com.evil/about','Check /../about'])assert.equal(c.web(q),null,q);
+});
+
+test('lost work acknowledgement normalization uses the same validated receipt shape, without fabricating a task',async()=>{
+ const {workSubmissionReceipt}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const id='b'.repeat(64),job='gc-chat-task-'+'b'.repeat(40);
+ const base={source:'private_typed_work_request',request_id:id,job_id:null,employee:'Hank',state:'waiting',execution_started:false,deliverable:'written_work'};
+ assert.equal(workSubmissionReceipt(base,false).typed_request,id);
+ assert.equal(workSubmissionReceipt({...base,state:'queued',job_id:job},false).work_id,job);
+ assert.equal(workSubmissionReceipt({...base,job_id:'invented'},false),null);
+ assert.equal(workSubmissionReceipt({...base,execution_started:true},false),null);
+ const patch={request_id:id,employee:'Mike',deliverable:'source_patch',github_written:false,state:'waiting',job_id:null};
+ assert.equal(workSubmissionReceipt(patch,true).source_request,id);
+ assert.equal(workSubmissionReceipt({...patch,github_written:true},true),null);
+ assert.equal(workSubmissionReceipt({...patch,state:'queued',job_id:job},true),null);
 });
