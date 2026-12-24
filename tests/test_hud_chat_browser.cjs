@@ -380,9 +380,11 @@ async function main(){
     if(route==='/api/hud/chat/submit'){submits++;
       let raw='';for await(const part of req)raw+=part.toString();
       submittedPayload=JSON.parse(raw);
-      const id='051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
+      const id=submittedPayload.client_request_id||'051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
       const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
       submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,output});
+      // Simulate a connection disappearing after the server accepted this exact request.
+      if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){res.destroy();return;}
       return respond(res,{job_id:id},202);}
     if(route.startsWith('/api/hud/chat/status/')){
       const id=route.slice('/api/hud/chat/status/'.length),job=submittedJobs.get(id);
@@ -1708,23 +1710,20 @@ async function main(){
   const hotReadyRequests=readinessRequests;
   await evaluate('document.querySelector("#rvc form").requestSubmit();return true');
   await waitFor(()=>evaluate('return JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")||"[]")[0]?.history.some(x=>x.outcome==="pending"&&x.receipt)'),'durably remembered accepted hosted request');
+  await waitFor(()=>submits===4,'server accepted original receipt handle');
   assert.equal(submits,4);
   assert.equal(readinessRequests,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
-  // Reload after the acknowledged submission. Only status GETs may recover it.
+  // Reload after acceptance with a deliberately lost acknowledgement. Only status GETs may recover it.
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
   await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'restored native workspace');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
-  await waitFor(()=>evaluate('return !!document.querySelector("#rvc .rvc-recover")'),'recoverable same-browser request');
-  for(let i=0;i<3;i++){
-    await evaluate('document.querySelector("#rvc .rvc-recover")?.click();return true');
-    await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-recover")||!document.querySelector("#rvc .rvc-recover").disabled'),'settled existing receipt check');
-    if(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'))break;
-  }
+  // Reopening automatically reads the original receipt; no manual button or second Send.
   await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'),'native recovered exact hosted receipt',200);
   assert.equal(submits,4,'recovery must not submit a second model request');
   assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
-  assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'},'actual intake uses the typed provider, not the older Mistral picker');
+  assert.match(submittedPayload.client_request_id,/^[a-f0-9-]{36}$/);
+  assert.deepEqual(submittedPayload,{client_request_id:submittedPayload.client_request_id,model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'},'actual intake uses the typed provider, not the older Mistral picker');
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');
   await evaluate('document.querySelector("#rvc .rvc-save-text").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-owner-create").hidden'),'model response staged in private Files');

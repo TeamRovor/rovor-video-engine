@@ -691,3 +691,17 @@ test('a metadata-only metering failure never invalidates a successful private re
  assert.equal((await statusHostedChat(f.DB,j.id,NOW,session)).body.output,receipt.output);
  assert.equal(await hostedChatUsageSummary(f.DB,NOW),null);
 });
+
+test('client records a receipt handle before transport; duplicate ID never dispatches or leaks another browser',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await publishHostedChat(f.DB,routes,NOW);
+ const id='70e7a881-3f66-4f39-9b6b-7c1aae618a60',request={...prompt,client_request_id:id};
+ const first=await enqueueHostedChat(f.DB,request,NOW,session);
+ assert.equal(first.status,202);assert.equal(first.body.job_id,id);
+ assert.equal((await statusHostedChat(f.DB,id,NOW,session)).body.state,'queued');
+ const repeated=await enqueueHostedChat(f.DB,request,NOW,session);assert.equal(repeated.status,409);
+ assert.equal((await enqueueHostedChat(f.DB,request,NOW,'a'.repeat(64))).status,429);
+ assert.equal((await statusHostedChat(f.DB,id,NOW,'a'.repeat(64))).status,404);
+ const job=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(job.id,id);
+ assert.equal((await claimHostedChat(f.DB,routes,NOW)).body.job,null);
+});
