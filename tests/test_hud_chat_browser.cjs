@@ -624,6 +624,12 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'work opens a reviewed assignment');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
       await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      const roleRequest='Have Mike review the public HUD source';
+      await runAction(roleRequest);
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-dialog h2")?.textContent==="Assign Mike"&&document.querySelector(".rw-assign-choice")?.textContent.includes("Mike")'),'natural role request opens actual filtered reviewed assignments');
+      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),roleRequest,'role task wording remains local and intact');
+      assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;[...document.querySelectorAll("#rvc .rw-ai-resources button")].find(b=>b.textContent==="Assign employee jobs").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'real task assignment available from Ask AI tools');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
