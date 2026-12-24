@@ -693,6 +693,10 @@ async function main(){
       await runAction('Show me the latest artwork');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("AI rejected · 65/100")&&document.querySelector("#rvc-log").textContent.includes("crowded by the background")&&!!document.querySelector("#rvc-log img[alt=\'Most recent saved ROVOR artwork\']")'),'saved original and genuine review displayed in natural chat');
       assert.equal(submits,0);assert.equal(conceptSubmits,0,'reading saved artwork does not generate another image');assert.equal(typedWorkSubmissions,0);
+      await runAction("Show Mike's latest result");
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Verified original excerpt")&&document.querySelector("#rvc-log").textContent.includes("Original private text <script>never active</script>")&&!document.querySelector("#rvc-log script")'),'exact employee result preview is safe, byte-verified and in normal chat');
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0,'reading a result never assigns another task');
+
 
 
 

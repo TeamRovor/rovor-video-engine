@@ -123,3 +123,38 @@ export function groundedArtwork(data,intent={},now=Date.now()){
  links.push({label:'Creative Studio',href:'/#workspace=creative'});
  return {text:lines.join('\n'),unavailable:false,links};
 }
+
+// Exact saved private workforce artifacts. A read-only preview is fetched
+// only when explicitly requested and its original bytes match the index.
+const fileId=/^[a-z0-9][a-z0-9-]{0,149}$/;
+const fileText=(s,max=120)=>typeof s==='string'?s.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,max):'';
+const filePeople=['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'];
+export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,crypt=globalThis.crypto){
+ const employee=filePeople.includes(intent.employee)?intent.employee:null;
+ if(data?.source!=='private_d1_artifact_index'||!groundedRecent(data.observed_at,now,300000)||!Array.isArray(data.items)||data.items.length>24||
+    (employee&&data.query!==employee))throw Error('files_snapshot_unavailable');
+ const candidates=data.items.filter(f=>!employee||f?.employee===employee);
+ if(candidates.some(f=>!fileId.test(f?.id||'')||!artHash.test(f.output_sha256||'')||!fileText(f.title)||!fileText(f.employee))||new Set(candidates.map(f=>f.id)).size!==candidates.length)throw Error('files_snapshot_invalid');
+ const rows=candidates;
+ if(!rows.length)return {text:employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
+ const shown=rows.slice(0,5),links=shown.map(f=>({label:fileText(f.title),href:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}));
+ const lines=[employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
+ for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'owner review passed',failed:'owner review failed',not_recorded:'owner review not recorded'})[f.human_review]:'')+'.');
+ if(data.next)lines.push('More records are available in Files.');
+ if(intent.preview===true){
+  const first=shown[0];
+  try{
+   if(!Number.isSafeInteger(first.bytes)||first.bytes<1||first.bytes>120000||!crypt?.subtle)throw Error('artifact_preview_unavailable');
+   const r=await fetcher(links[0].href,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+   if(!r.ok||!/^text\/plain(?:;|$)/i.test(r.headers.get('Content-Type')||'')||r.headers.get('X-ROVOR-Output-SHA256')!==first.output_sha256)throw Error('artifact_preview_unverified');
+   const raw=await r.arrayBuffer();
+   if(raw.byteLength!==first.bytes||raw.byteLength>120000)throw Error('artifact_preview_unverified');
+   const digest=Array.from(new Uint8Array(await crypt.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
+   if(digest!==first.output_sha256)throw Error('artifact_preview_unverified');
+   const chars=Array.from(new TextDecoder('utf-8',{fatal:true}).decode(raw)),excerpt=chars.slice(0,1200).join('');
+   lines.push('Verified original excerpt — '+fileText(first.title)+':\n'+excerpt+(chars.length>1200?'\n[Preview ends; open the original for the full deliverable.]':''));
+  }catch{lines.push('The saved file preview could not be independently verified. No output text was guessed or rerun.');}
+ }
+ lines.push('Read from the private file index at '+new Date(data.observed_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'.');
+ return {text:lines.join('\n'),links};
+}

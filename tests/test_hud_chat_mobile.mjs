@@ -668,6 +668,8 @@ test('conversational progress and read questions select live private reads, not 
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
  for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity'],['Show me the latest artwork','artwork'],['How many images have they generated?','artwork'],['Why were our artworks rejected?','artwork']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
+ assert.equal(decide('Show me Mike’s latest result').kind,'files');assert.equal(decide('Show me Mike’s latest result').employee,'Mike');
+ assert.equal(decide('And Hank?','files').employee,'Hank');
  assert.equal(decide('what about providers','overview').kind,'providers');
  assert.equal(decide('Why were they rejected?','artwork').kind,'artwork');
  assert.deepEqual(Array.from(decide('What is my Groq quota?').providers),['groq']);
@@ -676,7 +678,7 @@ test('conversational progress and read questions select live private reads, not 
 });
 test('private workspace reads use only existing same-origin read routes, truthful current data, and no inference',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
- const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace,groundedProviders,groundedFiles})',{AbortSignal,PROVIDERS:[['groq','Groq'],['gemini','Gemini']]});
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace,groundedProviders})',{AbortSignal,PROVIDERS:[['groq','Groq'],['gemini','Gemini']]});
  const now=Date.now(),calls=[];
  const fixtures={
   '/api/hud/workforce/status':{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,
@@ -706,7 +708,7 @@ test('private workspace reads use only existing same-origin read routes, truthfu
 
  fixtures['/api/hud/workforce/status'].admission.earliest_background_slot_at=now-1;
  assert.doesNotMatch((await api.readGroundedWorkspace({kind:'workforce'},fetcher,now)).text,/Routine discovery next eligible/);
- const files=await api.readGroundedWorkspace({kind:'files'},fetcher,now);
+ const files=await api.readGroundedWorkspace({kind:'files'},fetcher,now,async()=>privateReadTools);
  assert.equal(files.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
  assert(calls.every(([path,o])=>path.startsWith('/api/hud/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
  assert(!calls.some(([path])=>path.includes('/chat/submit')));
@@ -787,6 +789,18 @@ test('natural artwork read shows actual saved original and independent review, n
  assert.throws(()=>privateReadTools.groundedArtwork({...data,observed_at:now-300001},{},now),/artwork_snapshot_unavailable/);
  const pending=privateReadTools.groundedArtwork({...data,items:[{...item,review_state:'unconfirmed',review_sha256:null,score:null,recommendation:null,reason:'review_format_unconfirmed'}]},{},now);
  assert.match(pending.text,/1 not confirmed/);assert.doesNotMatch(pending.text,/65\/100/);
+});
+test('employee-specific result query reads and rehashes the exact saved output preview without model calls',async()=>{
+ const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace})',{AbortSignal});
+ const now=Date.now(),original='Actual saved result from Mike. <script>not executed</script>',raw=new TextEncoder().encode(original),hash=createHash('sha256').update(raw).digest('hex'),path='/api/hud/workforce/artifact/gc-mike/'+hash;
+ const data={source:'private_d1_artifact_index',observed_at:now,query:'Mike',next:null,items:[{id:'gc-mike',title:'Completed source investigation',employee:'Mike',human_review:'not_recorded',finished_at:now-10,bytes:raw.length,output_sha256:hash},{id:'gc-other',title:'Mike mentioned in another task',employee:'Gale',output_sha256:hash}]};
+ const calls=[],fetcher=async(url,opts)=>{calls.push([url,opts]);if(url===path)return new Response(raw,{headers:{'Content-Type':'text/plain; charset=utf-8','X-ROVOR-Output-SHA256':hash}});return Response.json(data);};
+ const result=await api.readGroundedWorkspace({kind:'files',employee:'Mike',preview:true},fetcher,now,async()=>privateReadTools);
+ assert.match(result.text,/Actual saved result from Mike/);assert.match(result.text,/Verified original excerpt/);assert.doesNotMatch(result.text,/another task/);
+ assert.equal(result.links[0].href,path);assert.deepEqual(calls.map(([url])=>url),['/api/hud/workforce/artifacts?q=Mike',path]);assert(calls.every(([,o])=>o.method==='GET'&&o.credentials==='same-origin'));
+ const bad=await privateReadTools.groundedFiles(data,{employee:'Mike',preview:true},now,async()=>new Response('tampered',{headers:{'Content-Type':'text/plain','X-ROVOR-Output-SHA256':hash}}),webcrypto);
+ assert.match(bad.text,/could not be independently verified/);assert.doesNotMatch(bad.text,/tampered/);
 });
 test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);

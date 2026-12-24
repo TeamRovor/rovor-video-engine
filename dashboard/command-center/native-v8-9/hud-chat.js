@@ -483,6 +483,13 @@
        !/\b(?:best|better|recommend|compare|meaning|what is (?:a|an)|how does|why)\b/.test(q)){
       return {kind:'capacity',providers:capacityProviderIds(q)};
     }
+    // A named employee's saved deliverables are actual private files, not a
+    // generic workforce status or a new task. Follow-up names keep the file context.
+    const resultEmployee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
+    if(resultEmployee&&(/\b(?:files?|documents?|deliverables?|artifacts?|outputs?|results?|receipts?|produced|delivered|completed)\b/.test(q)||
+       /^(?:show|list|read|give me)\b.*\bwork\b/.test(q)||previous==='files'&&/^(?:and|what about)\b/.test(q))){
+      return {kind:'files',employee:resultEmployee[0].toUpperCase()+resultEmployee.slice(1),preview:/\b(?:latest|last|show|read|what did|what has)\b/.test(q)};
+    }
     if(/\b(?:projects?|milestones?|deadlines?)\b/.test(q))return {kind:'projects'};
     if(/\b(?:employees?|workers?|workforce|tasks?|jobs?|reviews?|queue)\b/.test(q)||/\b(?:walter|mike|jane|jesse|gale|gus|saul|hank)\b/.test(q)){
       const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
@@ -596,15 +603,6 @@
     lines.push((live?.stopped?'Read from the authenticated chat STOP state.':live?'Read from the authenticated live chat catalog at '+groundedStamp(live.at)+'.':'Read from private route admission at '+groundedStamp(data.observed_at)+'.')+' A selectable route is not proof of current quota or successful inference.');
     return lines.join('\n');
   }
-  function groundedFiles(data,now){
-    if(data?.source!=='private_d1_artifact_index'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('files_snapshot_unavailable');
-    const rows=data.items.filter(f=>f&&groundedText(f.title)&&/^[a-zA-Z0-9_-]{1,120}$/.test(f.id||'')&&/^[a-f0-9]{64}$/.test(f.output_sha256||''));
-    if(!rows.length)return {text:'No saved workforce deliverables were returned by the private file index.',links:[]};
-    const shown=rows.slice(0,5);
-    return {text:'Latest saved workforce deliverables:\n'+shown.map(f=>'• '+groundedText(f.title)+' — '+groundedText(f.employee)+'.').join('\n')+
-      (data.next?'\nMore records are available in Files.':'')+'\nRead from the private file index at '+groundedStamp(data.observed_at)+'.',
-      links:shown.map(f=>({label:groundedText(f.title),href:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}))};
-  }
   async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs')){
     const suppliedNow=now;now=now??Date.now();
     const get=async path=>{
@@ -627,7 +625,7 @@
           // Validate against completion time, not the earlier request start.
           return tools.groundedCapacity(u,d,intent,suppliedNow??Date.now());
         }
-        if(kind==='files')return groundedFiles(await get('/api/hud/workforce/artifacts'),now);
+        if(kind==='files'){const path='/api/hud/workforce/artifacts'+(intent.employee?'?q='+encodeURIComponent(intent.employee):''),[data,tools]=await Promise.all([get(path),loadTools()]);return await tools.groundedFiles(data,intent,now,fetcher);}
         if(kind==='github'){const [data,tools]=await Promise.all([get('/api/hud/workforce/repo-catchup'),loadTools()]);return tools.groundedGithub(data,now);}
         if(kind==='artwork'){const [data,tools]=await Promise.all([get('/api/hud/tools/artwork'),loadTools()]);return tools.groundedArtwork(data,intent,suppliedNow??Date.now());}
       }catch{}
@@ -1518,7 +1516,7 @@
         n.classList.add('rvc-work-message');
         n.append(el('div',{className:'rvc-receipt',textContent:meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,5):[]){
-          if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-zA-Z0-9_-]{1,120}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
+          if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
           else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
