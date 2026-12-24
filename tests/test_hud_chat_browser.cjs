@@ -679,6 +679,11 @@ async function main(){
       await runAction('And OpenRouter?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("38 / 50 left; 12 used")&&document.querySelector("#rvc-log").textContent.includes("Separate direct account")'),'direct account is explicitly separate from hosted model access');
       assert.equal(submits,0,'capacity questions use authenticated reads only');assert.equal(typedWorkSubmissions,0);
+      const beforeUsageRefresh=usageRefreshes;
+      await runAction('Refresh Groq quota');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Hosted provider readings updated")&&document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")'),'natural provider refresh returns independently read usage receipt in chat');
+      assert.equal(usageRefreshes,beforeUsageRefresh+1);assert.equal(submits,0,'natural refresh never invokes a provider model');assert.equal(typedWorkSubmissions,0);
+
 
       await runAction('Open my projects');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'explicit open still navigates');

@@ -855,6 +855,26 @@ test('consecutive natural repair follow-ups retain the last substantive instruct
  assert.equal(c.receipt({...base,request_id:'f'.repeat(64)},id),null);
  assert.equal(c.receipt({...base,job_id:'other'},id),null);
 });
+test('explicit provider usage refresh performs one existing normal-key refresh and verifies the new saved observation',async()=>{
+ const start=src.indexOf('  function capacityProviderIds('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({naturalUsageRefresh,runUsageRefresh})',{AbortSignal});
+ for(const q of ['Refresh provider usage','Can you refresh Groq quota?','Update my usage readings','Recheck OpenRouter allowance','refresh all quotas'])assert.equal(api.naturalUsageRefresh(q)?.kind,'capacity',q);
+ assert.deepEqual(Array.from(api.naturalUsageRefresh('Refresh Google Gemini usage').providers),['gemini']);
+ for(const q of ['What is my Groq quota?','Refresh providers','Do not refresh provider usage','Update provider allowance text size','What if I refresh usage?','Refresh usage?'])assert.equal(api.naturalUsageRefresh(q),null,q);
+ const now=Date.parse('2026-12-24T15:00:00Z'),calls=[],receipt={source:'hosted_omniroute_owner_refresh',state:'refreshed',observed_at:now,model_call_started:false},
+ report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now,providers:[{provider:'groq',calls:3,ok:2,tokens:20,limits:[{key:'requests_per_day',used:1,total:4,left:3,reset:null,currency:null}]}]};
+ const fixtures={'/api/hud/owner/omniroute-usage':receipt,'/api/hud/omniroute/hosted-usage?view=summary':report,'/api/hud/provider-catalogs':null};
+ const fetcher=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>fixtures[path]};};
+ const result=await api.runUsageRefresh(api.naturalUsageRefresh('Refresh Groq quota'),fetcher,()=>now,async()=>quotaAtlas);
+ assert.equal(result.refreshConfirmed,true);assert.match(result.text,/Hosted provider readings updated/);assert.match(result.text,/3 \/ 4 left/);
+ assert.equal(calls.length,3);assert.equal(calls[0][1].method,'POST');assert.equal(calls[0][1].headers.Accept,'application/json');assert.equal(calls[0][1].credentials,'same-origin');assert.equal(calls[0][1].body,undefined);
+ assert(calls.slice(1).every(([,o])=>o.method==='GET'&&!o.body));assert(!calls.some(([path])=>path.includes('/chat/submit')));
+ fixtures['/api/hud/owner/omniroute-usage']={...receipt,state:'reused'};assert.match((await api.runUsageRefresh({},fetcher,()=>now,async()=>quotaAtlas)).text,/Recent hosted reading reused/);
+ fixtures['/api/hud/omniroute/hosted-usage?view=summary']={...report,observed_at:now-1000};
+ const stale=await api.runUsageRefresh({},fetcher,()=>now,async()=>quotaAtlas);assert.equal(stale.refreshConfirmed,undefined);assert.match(stale.text,/did not retry/);
+ let attempts=0;const denied=await api.runUsageRefresh({},async()=>{attempts++;return {ok:false};},()=>now,async()=>quotaAtlas);
+ assert.equal(attempts,1);assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/updated/);
+});
 test('ordinary exact provider and workforce commands use verified existing controls, not a model or selector',async()=>{
  const start=src.indexOf('  function naturalHudControl('),end=src.indexOf('  // Live workspace questions',start);
  const context={PROVIDERS:[['groq','Groq'],['mistral','Mistral'],['cloudflare-ai','Cloudflare Workers AI']],AbortSignal};

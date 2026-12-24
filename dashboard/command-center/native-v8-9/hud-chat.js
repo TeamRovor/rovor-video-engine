@@ -434,6 +434,43 @@
     }
     throw Error('control_unconfirmed');
   }
+  function capacityProviderIds(q){
+    const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopen ?router\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsamba ?nova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaar ?link\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
+    return named.length?named:null;
+  }
+  function naturalUsageRefresh(text){
+    const raw=String(text||'').trim().toLowerCase();
+    if(raw.endsWith('?')&&!/^(?:can|could|would) you\b/.test(raw))return null;
+    const q=raw.replace(/[.!?]+$/,'').replace(/\s+/g,' ').replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    // Explicit refresh, not ordinary "what is my quota" questions or
+    // provider reconfiguration. The existing gateway refreshes its full
+    // account snapshot; a named provider only narrows the answer.
+    if(!/^(?:refresh|recheck|update) (?:the |my |our )?(?:(?:all |hosted |omniroute |provider |providers' |google gemini |gemini |groq |open ?router |cloudflare(?: workers ai| ai)? |nvidia |mistral |cohere |samba ?nova |hugging ?face |bazaar ?link )?)(?:usage(?: levels| readings)?|quota(?:s)?|(?:account |provider )?allowances?|rate limits?)(?: now| please)?$/.test(q))return null;
+    return {kind:'capacity',providers:capacityProviderIds(q)};
+  }
+  async function runUsageRefresh(intent,fetcher=fetch,clock=Date.now,loadAtlas=()=>import('/mission-atlas.mjs')){
+    const links=[{label:'Provider usage and limits',href:'/usage?view=cloud'}];
+    const unconfirmed=()=>({text:'A fresh hosted usage reading could not be independently confirmed. Saved readings remain available. No inference was requested, and I did not retry the refresh.',unavailable:true,links});
+    try{
+      // Exact existing normal-key browser endpoint. No model, raw key,
+      // alternate provider or configuration change, and never auto-retry.
+      const response=await fetcher('/api/hud/owner/omniroute-usage',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:AbortSignal.timeout(65000)});
+      if(!response.ok)return unconfirmed();
+      const receipt=await response.json(),at=clock();
+      if(receipt?.source!=='hosted_omniroute_owner_refresh'||!['refreshed','reused'].includes(receipt.state)||receipt.model_call_started!==false||
+         !Number.isSafeInteger(receipt.observed_at)||receipt.observed_at<=0||Math.abs(at-receipt.observed_at)>120000)return unconfirmed();
+      const get=async path=>{
+        const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+        if(!r.ok)throw Error('usage_read_unconfirmed');return r.json();
+      };
+      const [usage,direct,atlas]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary'),get('/api/hud/provider-catalogs').catch(()=>null),loadAtlas()]);
+      const now=clock(),model=atlas.deriveHostedAtlas(usage,now);
+      if(usage?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(usage.observed_at)||usage.observed_at<receipt.observed_at||
+         usage.observed_at>now+60000||model.observedAt!==usage.observed_at)return unconfirmed();
+      const result=groundedCapacity(usage,direct,intent,now,atlas);
+      return {...result,text:(receipt.state==='reused'&&usage.observed_at===receipt.observed_at?'Recent hosted reading reused':'Hosted provider readings updated')+' · '+new Date(usage.observed_at).toLocaleString()+'. No inference.\n\n'+result.text,refreshConfirmed:true};
+    }catch{return unconfirmed();}
+  }
   // Live workspace questions stay within the authenticated HUD. Never attach
   // these private reads or their results to provider context or model history.
   function groundedIntent(text,previous=null){
@@ -464,8 +501,7 @@
     const quotaTerm=/\b(?:quota(?:s)?|usage|allowance(?:s)?|free capacity|rate limits?|(?:tokens?|requests?|credits?|neurons?) (?:(?:are|is|do we have|do i have|we have|i have) )?(?:left|remaining|used|available)|(?:how many|how much) (?:free )?(?:tokens?|requests?|credits?|neurons?))\b/;
     if((quotaTerm.test(q)||bareCapacity||/^(?:what about|and)\s+/.test(q)&&previous==='capacity')&&
        !/\b(?:best|better|recommend|compare|meaning|what is (?:a|an)|how does|why)\b/.test(q)){
-      const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopenrouter\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsambanova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaarlink\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
-      return {kind:'capacity',providers:named.length?named:null};
+      return {kind:'capacity',providers:capacityProviderIds(q)};
     }
     if(/\b(?:projects?|milestones?|deadlines?)\b/.test(q))return {kind:'projects'};
     if(/\b(?:employees?|workers?|workforce|tasks?|jobs?|reviews?|queue)\b/.test(q)||/\b(?:walter|mike|jane|jesse|gale|gus|saul|hank)\b/.test(q)){
@@ -2171,6 +2207,7 @@
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
+      const usageRefresh=naturalUsageRefresh(text);if(usageRefresh)return ['usage-refresh','Send',usageRefresh];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
@@ -2190,7 +2227,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2735,6 +2772,17 @@
       catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
+    async function submitUsageRefresh(text,intent){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Refreshing the hosted usage reading… No model call.';
+      try{
+        const result=await runUsageRefresh(intent),thread=sessions.find(s=>s.id===currentId);
+        if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
+        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:'capacity',local_unavailable:!result.refreshConfirmed,local_links:result.links,recordedAt:Date.now()});
+        input.value='';save();drawSessions();redraw();
+        stateLabel.textContent=result.refreshConfirmed?'Hosted usage refresh independently confirmed · no inference.':'Fresh usage reading not confirmed; no retry.';
+        if(result.refreshConfirmed)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
+      }finally{setBusy(false);updatePlan();}
+    }
     async function submitWebsiteTool(text,intent){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking your public website…';
       let result;
@@ -2822,6 +2870,7 @@
       const intent=localIntent(text);
       if(intent){
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
+        if(intent[0]==='usage-refresh'){void submitUsageRefresh(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
         if(intent[0]==='source-status'){void submitSourceStatus(text,intent[2]);return;}
         if(intent[0]==='web-tool'){void submitWebsiteTool(text,intent[2]);return;}
