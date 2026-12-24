@@ -774,6 +774,24 @@ test('natural source repair and local follow-up recognize complaints but not ord
  for(const q of ['How does the button work?','What is the page layout?','Do not change the sidebar filter'])assert.equal(c.repair(q),null,q);
 });
 
+test('consecutive natural repair follow-ups retain the last substantive instruction and status reads use only its exact receipt',()=>{
+ const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
+ const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.previous=previousSourceUser;this.status=sourceStatusIntent;this.receipt=sourceStatusReceipt;this.repair=naturalSourceIntent;',c);
+ const id='e'.repeat(64),job='gc-patch-src-'+'d'.repeat(40),q='Fix the HUD edit selector',history=[{role:'user',content:q,work_request:true},{role:'assistant',source_request:id},{role:'user',content:'Fix it then',work_request:true},{role:'assistant',source_request:id},{role:'user',content:'Is it done?',work_request:true},{role:'assistant',source_request:id}];
+ assert.equal(c.previous(history),q);assert.equal(c.repair('Fix it then',c.previous(history))[2],q);
+ assert.equal(c.status('Did you fix it?',history),id);assert.equal(c.status('What is the status of my last HUD edit?',history),id);
+ const unrelated=[...history,{role:'user',content:'Tell me a story'},{role:'assistant',content:'A story'}];
+ assert.equal(c.status('Is it done?',unrelated),null);assert.equal(c.status('Check the status of my last HUD edit',unrelated),id);
+ assert.equal(c.repair('Fix it',c.previous(unrelated)),null);
+ const base={request_id:id,job_id:job,employee:'Mike',deliverable:'source_patch',github_written:false,state:'queued'};
+ assert.equal(c.receipt({...base,job_state:'failed'},id).text,'Source attempt failed · no confirmed change');
+ assert.equal(c.receipt({...base,job_state:'uncertain'},id).live,false);
+ assert.equal(c.receipt({...base,patch_state:'opened',draft_exists:true,pr_number:899},id).pr,899);
+ assert.equal(c.receipt({...base,deployment_verified:true},id).live,false);
+ assert.equal(c.receipt({...base,deployment_verified:true,release_state:'merged'},id).live,true);
+ assert.equal(c.receipt({...base,request_id:'f'.repeat(64)},id),null);
+ assert.equal(c.receipt({...base,job_id:'other'},id),null);
+});
 test('ordinary exact provider and workforce commands use verified existing controls, not a model or selector',async()=>{
  const start=src.indexOf('  function naturalHudControl('),end=src.indexOf('  // Live workspace questions',start);
  const context={PROVIDERS:[['groq','Groq'],['mistral','Mistral'],['cloudflare-ai','Cloudflare Workers AI']],AbortSignal};

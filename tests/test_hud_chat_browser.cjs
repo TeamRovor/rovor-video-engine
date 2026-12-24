@@ -1823,7 +1823,14 @@ async function main(){
   assert.equal(typedWorkPayload.text,'Fix chat editing access: '+refusal);
   assert.equal(submits,beforeRepair);
   await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'follow-up receipt returned');
-
+  const priorStatusTasks=typedWorkSubmissions,priorStatusModel=submits;
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Is it done?";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("This verifies publication, not just a proposed patch.")&&!document.querySelector("#rvc textarea").disabled'),'natural status reads exact deployed request without a new assignment');
+  assert.equal(typedWorkSubmissions,priorStatusTasks);assert.equal(submits,priorStatusModel);
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Fix it then";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>typedWorkSubmissions===priorStatusTasks+1,'repeated follow-up after status retains original exact objective');
+  assert.equal(typedWorkPayload.text,'Fix chat editing access: '+refusal);assert.equal(submits,priorStatusModel);
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'repeated follow-up receipt returned');
 
   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
   conceptEnabled=true;const beforeImage=conceptSubmits,beforeImageChat=submits;

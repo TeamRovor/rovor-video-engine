@@ -262,7 +262,7 @@
 
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
-    if(/^(?:please\s+)?(?:fix|repair|change|do) (?:it|that|this)(?: (?:now|then|please))?[.!]?$/i.test(q)&&previous){const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];}
+    if(sourceFollowup(q)&&previous){const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];}
     if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(q))return null;
     // A report that Ask ROVOR refused to edit is itself a HUD bug, even
     // when the user refers to the assistant as "it". Pin the chat-action
@@ -276,6 +276,46 @@
     const clearUi=/\b(?:hud|github|repo(?:sitory)?|workspace|dashboard|interface|screen|page|button|controls?|menu|layout|sidebar|preview|filters?|providers?|quotas?|usage|models?|chat|keyboard|typing|viewport|scroll(?:ing)?|composer|worker resource meter|job details?|task details?|activity list|task list|job list|employee list|workforce progress)\b/i.test(q);
     const malfunction=/\b(?:fix|repair|broken|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing)\b/i.test(q);
     return subject&&(action||obstructed)&&(clearUi||malfunction||obstructed)?['work-source','Send',q]:null;
+  }
+
+  const sourceFollowup=text=>/^(?:please\s+)?(?:fix|repair|change|do) (?:it|that|this)(?: (?:now|then|please))?[.!]?$/i.test(String(text||'').trim());
+  const sourceStatusQuestion=text=>/^(?:(?:is|was) (?:it|that|the (?:change|fix|edit)) (?:done|fixed|deployed|live|finished|complete)|did you (?:fix|finish|deploy) (?:it|that|the (?:change|fix|edit))|(?:where(?:'s| is)|what(?:'s| is) the status of|check (?:the )?status of) (?:that|my|the last|the) (?:hud )?(?:change|fix|edit))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim());
+  const explicitSourceStatus=text=>/^(?:show|check|what(?:'s| is)) (?:me )?(?:the )?(?:status (?:of|for) )?(?:my |the )?last (?:hud )?(?:edit|repair|source change|fix)[.!?]?$/i.test(String(text||'').trim());
+  const previousSourceUser=history=>{
+    for(let i=history.length-1;i>=0;i--){
+      const m=history[i];if(m?.role!=='user')continue;
+      if(sourceFollowup(m.content)||m.work_request===true&&(sourceStatusQuestion(m.content)||explicitSourceStatus(m.content)))continue;
+      return m.content||'';
+    }
+    return '';
+  };
+  function sourceStatusIntent(text,history){
+    const specific=explicitSourceStatus(text);if(!specific&&!sourceStatusQuestion(text))return null;
+    const latest=[...history].reverse().find(m=>m?.role==='assistant');
+    const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&/^[a-f0-9]{64}$/.test(m.source_request||'')):latest;
+    return /^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
+  }
+  function sourceStatusReceipt(r,id){
+    if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||r.github_written!==false||
+      !['queued','waiting','blocked','expired'].includes(r.state))return null;
+    const job=/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')?r.job_id:null;
+    if(r.state==='queued'&&!job)return null;
+    const pr=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0?r.pr_number:null;
+    const live=r.state==='queued'&&r.deployment_verified===true&&(r.release_state==='merged'||r.main_applied===true);
+    let text,terminal=false;
+    if(live){text='HUD change deployed · production verified';terminal=true;}
+    else if(r.state==='blocked'||r.state==='expired'){
+      text=r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
+    }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
+    else if(r.release_state==='merged'||r.main_applied===true)text='Merged · waiting for production verification';
+    else if(r.patch_state==='opened')text='GitHub change saved · release not yet verified';
+    else if(r.job_state==='failed'||r.job_state==='cancelled')text='Source attempt '+r.job_state+' · no confirmed change';
+    else if(r.job_state==='uncertain')text='Source attempt outcome uncertain · no blind retry';
+    else if(r.job_state==='running')text='Mike is editing the pinned source';
+    else if(r.job_state==='needs_review')text='Source proposal saved · independent review/release';
+    else if(r.job_state==='succeeded')text='Source task finished · release not verified';
+    else text='Assigned to Mike · exact source pinned';
+    return {text,job:r.state==='waiting'?null:job,pr,live,terminal};
   }
 
   // Explicit image commands use the existing Cloudflare artwork lane. No
@@ -1440,6 +1480,8 @@
         n.append(el('div',{className:'rvc-receipt',textContent:meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-zA-Z0-9_-]{1,120}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
+          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
+          else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
@@ -1456,23 +1498,19 @@
               const response=await fetch('/api/hud/chat/source-request/'+meta.source_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
               if(!response.ok)throw Error('request_status_unavailable');
               const r=await response.json();
-              if(r.request_id!==meta.source_request)throw Error('request_status_mismatch');
-              if(r.state==='queued'&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')){
-                statusLine.textContent=r.deployment_verified===true?'HUD change deployed · production verified':r.release_state==='merged'||r.main_applied===true?'Merged · waiting for production verification':r.patch_state==='opened'?'GitHub change saved · release not yet verified':r.job_state==='running'?'Mike is editing the pinned source':r.job_state==='needs_review'?'Source proposal saved · independent review/release':'Assigned to Mike · exact source pinned';
+              const evidence=sourceStatusReceipt(r,meta.source_request);if(!evidence)throw Error('request_status_mismatch');
+              statusLine.textContent=evidence.text;
+              if(evidence.job){
                 if(!jobLink){jobLink=el('a',{className:'rvc-copy',textContent:'Follow this assignment'});n.append(jobLink);}
-                jobLink.href='/workforce-review.html#job-'+r.job_id;
-                if(r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0){
+                jobLink.href='/workforce-review.html#job-'+evidence.job;
+                if(evidence.pr){
                   if(!prLink){prLink=el('a',{className:'rvc-copy',target:'_blank',rel:'noopener noreferrer'});n.append(prLink);}
-                  prLink.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr_number;
-                  prLink.textContent='Open GitHub change #'+r.pr_number;
+                  prLink.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+evidence.pr;
+                  prLink.textContent='Open GitHub change #'+evidence.pr;
                 }
-                if(r.deployment_verified===true)return;
-              }else if(r.state==='blocked'||r.state==='expired'){
-                statusLine.textContent=r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';return;
-              }else if(r.state==='waiting'){
-                if(jobLink){jobLink.remove();jobLink=null;}
-                statusLine.textContent=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
-              }else throw Error('request_status_invalid');
+              }else if(jobLink){jobLink.remove();jobLink=null;}
+              if(!evidence.pr&&prLink){prLink.remove();prLink=null;}
+              if(evidence.terminal)return;
             }catch{statusLine.textContent='Saved request · current status unavailable';}
             if(n.isConnected)setTimeout(read,attempts<12?15000:60000);
           };void read();
@@ -2067,7 +2105,9 @@
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
-      const previousUser=[...history].reverse().find(m=>m.role==='user')?.content||'';
+      const status=sourceStatusIntent(text,history);if(status)return ['source-status','Send',status];
+      const previousUser=previousSourceUser(history);
+      if(sourceFollowup(text)&&naturalEvolutionIntent(previousUser))return ['work-evolve','Send'];
       const repair=naturalSourceIntent(text,previousUser);
       if(repair)return repair;
       if(explicit)return explicit;
@@ -2079,7 +2119,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2604,6 +2644,20 @@
         stateLabel.textContent=result.unavailable?'Private read unavailable · nothing sent to a model.':'Private workspace response · no inference used.';
       }finally{setBusy(false);updatePlan();}
     }
+    async function submitSourceStatus(text,id){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Reading the exact saved source request…';
+      try{
+        const response=await fetch('/api/hud/chat/source-request/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+        const r=response.ok?sourceStatusReceipt(await response.json(),id):null;
+        if(!r)throw Error('request_status_unavailable');
+        const links=[];
+        if(r.job)links.push({label:'Open assignment',href:'/workforce-review.html#job-'+r.job});
+        if(r.pr)links.push({label:'Open GitHub change #'+r.pr,href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr});
+        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.'),outcome:'local_read',local_kind:'source-status',source_request:id,local_links:links,recordedAt:Date.now()});
+        input.value='';save();redraw();stateLabel.textContent='Saved source status verified · no new assignment or model call.';
+      }catch{stateLabel.textContent='Current source status unavailable. No new work was submitted; your question is preserved.';}
+      finally{setBusy(false);updatePlan();}
+    }
     async function submitHudControl(text,intent){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking and applying the requested HUD control…';
       try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0);}
@@ -2698,6 +2752,7 @@
       if(intent){
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
+        if(intent[0]==='source-status'){void submitSourceStatus(text,intent[2]);return;}
         if(intent[0]==='web-tool'){void submitWebsiteTool(text,intent[2]);return;}
         if(intent[0]==='work-artwork'){void submitArtwork(text,intent[2]);return;}
         if(intent[0]==='work-evolve'){void submitEvolution(text);return;}
