@@ -1591,11 +1591,8 @@
       const paint=()=>{log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
       if(preserveScroll)paintChatLog(log,paint);else{paint();log.scrollTop=log.scrollHeight;}
     };
-    // A new private exchange must not rebuild the entire conversation.
-    // Keeping older message nodes also keeps their existing receipt watchers,
-    // image previews and focus intact instead of starting redundant reads.
+    // Preserve existing message nodes and their receipt watchers.
     function retireLastReplyActions(){
-      // These two operations are intentionally valid only on the newest reply.
       for(const button of log.querySelectorAll('.rvc-retry,.rvc-review-proposal'))button.remove();
     }
     function appendRecordedExchange(){
@@ -2641,22 +2638,24 @@
       if(!input.value.trim()){input.value=kind==='github-edit'?'Edit GitHub: ':'Edit the HUD: ';input.dispatchEvent(new Event('input',{bubbles:true}));}
       input.focus({preventScroll:true});return true;
     }
-    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
+    function appendPrivateExchange(text,message){
       const thread=sessions.find(s=>s.id===currentId);
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{}),recordedAt:Date.now()});
-      input.value='';save();drawSessions();
-      appendRecordedExchange();
+      history.push({role:'user',content:text,work_request:true},{role:'assistant',...message,recordedAt:Date.now()});
+      input.value='';save();drawSessions();appendRecordedExchange();
+    }
+    function recordPrivateRead(text,result,kind,extra={}){
+      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,...extra});
+    }
+    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
+      appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
     }
     async function submitGroundedRead(text,intent){
       setBusy(true);stop.hidden=true;
       stateLabel.textContent='Reading the private workspace…';
       try{
         const result=await readGroundedWorkspace(intent,fetch,null,undefined,()=>refreshProof());
-        const thread=sessions.find(s=>s.id===currentId);
-        if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:intent.kind,local_unavailable:result.unavailable,local_links:result.links,recordedAt:Date.now()});
-        input.value='';save();drawSessions();appendRecordedExchange();
+        recordPrivateRead(text,result,intent.kind);
         stateLabel.textContent=result.unavailable?'Private read unavailable · nothing sent to a model.':'Private workspace response · no inference used.';
       }finally{setBusy(false);updatePlan();}
     }
@@ -2671,8 +2670,8 @@
           if(r.pr)links.push({label:'Open GitHub change #'+r.pr,href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr});
         }
         const content=rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n');
-        history.push({role:'user',content:text,work_request:true},{role:'assistant',content,outcome:'local_read',local_kind:'source-status',...(ids.length>1?{source_requests:ids}:{source_request:id}),local_links:links,recordedAt:Date.now()});
-        input.value='';save();appendRecordedExchange();stateLabel.textContent='Saved source status verified · no new assignment or model call.';
+        recordPrivateRead(text,{text:content,links},'source-status',ids.length>1?{source_requests:ids}:{source_request:id});
+        stateLabel.textContent='Saved source status verified · no new assignment or model call.';
       }catch{stateLabel.textContent='Current source status unavailable. No new work was submitted; your question is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
@@ -2704,10 +2703,7 @@
       try{
         let result;try{const tools=await import('/chat-private-read-tools.mjs');result=await tools.runUsageRefresh(intent);}
         catch{result={text:'Usage controls could not load. No refresh was sent.',unavailable:true,links:[]};}
-        const thread=sessions.find(s=>s.id===currentId);
-        if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:'capacity',local_unavailable:!result.refreshConfirmed,local_links:result.links,recordedAt:Date.now()});
-        input.value='';save();drawSessions();appendRecordedExchange();
+        recordPrivateRead(text,{...result,unavailable:!result.refreshConfirmed},'capacity');
         stateLabel.textContent=result.refreshConfirmed?'Hosted usage refresh independently confirmed · no inference.':'Fresh usage reading not confirmed; no retry.';
         if(result.refreshConfirmed)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
       }finally{setBusy(false);updatePlan();}
@@ -2718,9 +2714,7 @@
       try{result=await window.ROVOR_OPERATOR_WORKSPACE.runPublicWebsiteTool(intent.kind,intent);}
       catch(e){result={text:e?.message==='browser_access_required'?'Use your existing HUD access key to run this check.':'The website check outcome could not be confirmed. Open Web Studio to read the original saved result; I did not retry.',unavailable:true};}
       try{
-        const thread=sessions.find(s=>s.id===currentId);if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:'website-tool',local_unavailable:result.unavailable,local_links:[{href:'/#workspace=website',label:'Web Studio'}],recordedAt:Date.now()});
-        input.value='';save();drawSessions();appendRecordedExchange();
+        recordPrivateRead(text,{...result,links:[{href:'/#workspace=website',label:'Web Studio'}]},'website-tool');
         stateLabel.textContent=result.unavailable?'Website result not confirmed · no model call.':'Website receipt verified · no model call.';
       }finally{setBusy(false);updatePlan();}
     }
