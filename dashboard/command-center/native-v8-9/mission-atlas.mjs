@@ -263,6 +263,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const attempts=stat('Logged calls'),successes=stat('Logged successes'),rate=stat('Logged success rate'),tokens=stat('Recorded tokens'),share=stat('Share of calls');
     const allowances=element(doc,'div','ma-allowances');
     const liveModels=element(doc,'section','ma-allowances');liveModels.hidden=true;
+    const routeFeedback=element(doc,'p','ma-inspector-source');routeFeedback.setAttribute('role','status');routeFeedback.hidden=true;
     const modelDetails=element(doc,'details','ma-model-details'),modelSummary=element(doc,'summary','','Model usage & catalog');
     const modelTabs=element(doc,'div','ma-model-tabs'),logged=element(doc,'button','ma-model-tab','Logged usage'),catalog=element(doc,'button','ma-model-tab','Gateway catalog');
     logged.type=catalog.type='button';modelTabs.append(logged,catalog);
@@ -275,8 +276,8 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     const source=element(doc,'p','ma-inspector-source','Current source unavailable.');
     const inspection=element(doc,'button','ma-inspector-open','View provider report');inspection.type='button';
     inspection.addEventListener('click',()=>onInspect(selected));
-    description.append(provider,state,liveModels,stats,allowances,modelDetails,source,inspection,guidance);inspector.append(description);
-    details={provider,state,attempts,successes,rate,tokens,share,allowances,liveModels,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection,guidance,guidanceText,guidanceDate,guidanceLink};
+    description.append(provider,state,liveModels,routeFeedback,modelDetails,stats,allowances,source,inspection,guidance);inspector.append(description);
+    details={provider,state,attempts,successes,rate,tokens,share,allowances,liveModels,routeFeedback,modelSummary,logged,catalog,input,modelMeta,modelList,more,source,inspection,guidance,guidanceText,guidanceDate,guidanceLink};
     logged.addEventListener('click',()=>{modelTab='logged';modelLimit=30;renderModels();});
     catalog.addEventListener('click',()=>{modelTab='catalog';modelLimit=30;renderModels();});
     input.addEventListener('input',()=>{modelLimit=30;renderModels();});
@@ -312,7 +313,30 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       const item=element(doc,'div','ma-model-item'),id=element(doc,'strong','',m.id);
       const desc=modelTab==='logged'?showCount(m.calls)+' calls · '+showCount(m.ok)+' 2xx · '+showCount(m.input_tokens)+' in / '+showCount(m.output_tokens)+' out':
         (m.free_tag?'Free-tagged · unverified':'Listed · unverified');
-      item.append(id,element(doc,'small','',desc));details.modelList.append(item);
+      id.style.userSelect='text';id.style.webkitUserSelect='text';
+      const metaLine=element(doc,'small','',desc);
+      item.style.gridTemplateColumns='minmax(0,1fr) auto';
+      const copy=element(doc,'button','ma-model-more','Copy ID');copy.type='button';
+      Object.assign(copy.style,{gridColumn:'2',gridRow:'1 / 3',width:'auto',minWidth:'76px',marginTop:'0',alignSelf:'center'});
+      metaLine.style.gridColumn='1';
+      copy.setAttribute('aria-label','Copy model ID: '+m.id);
+      const feedback=element(doc,'small','');feedback.setAttribute('role','status');feedback.style.gridColumn='1 / -1';
+      copy.addEventListener('click',async()=>{
+        if(copy.disabled)return;
+        copy.disabled=true;feedback.textContent='';
+        try{
+          // Copy the unmodified identifier, never a display name or prefix guess.
+          const clipboard=doc.defaultView?.navigator?.clipboard;
+          if(typeof clipboard?.writeText!=='function')throw Error('clipboard unavailable');
+          await clipboard.writeText(m.id);
+          copy.textContent='Copied';
+          feedback.textContent='Model ID copied.';
+        }catch{
+          copy.textContent='Copy ID';
+          feedback.textContent='Clipboard unavailable. Select and copy the model ID above.';
+        }finally{copy.disabled=false;}
+      });
+      item.append(id,metaLine,copy,feedback);details.modelList.append(item);
     }
     details.more.hidden=found.length<=modelLimit;
     if(query&&data)details.modelMeta.textContent+=' '+found.length+' matches.';
@@ -343,12 +367,18 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
       const routes=live?.groups.get(row.id)??null,signature=JSON.stringify([row.id,routes]);
       if(liveSignature!==signature){
        liveSignature=signature;details.liveModels.replaceChildren();details.liveModels.hidden=!live;
+       if(live){details.routeFeedback.hidden=true;details.routeFeedback.textContent='';}
        if(routes){
         details.liveModels.append(element(doc,'h3','',routes.length?routes.length+' selectable hosted model'+(routes.length===1?'':'s'):'No selectable model in this live check'));
         for(const model of routes.slice(0,12)){
          const b=element(doc,'button','ma-model-more',model);b.type='button';
          b.setAttribute('aria-label','Open '+model+' in Ask AI');
-         b.onclick=()=>{const fresh=groupLiveProviderRoutes(liveResult,now());if(fresh?.groups.get(row.id).includes(model))onUseModel(model);};
+         b.onclick=()=>{
+          const fresh=groupLiveProviderRoutes(liveResult,now());
+          if(fresh?.groups.get(row.id).includes(model)){onUseModel(model);return;}
+          details.routeFeedback.hidden=false;
+          details.routeFeedback.textContent='This live check expired. Use Check live models in Connection Center before selecting a model.';
+         };
          details.liveModels.append(b);
         }
         if(routes.length>12)details.liveModels.append(element(doc,'small','','Open Ask AI for the remaining models.'));
@@ -378,8 +408,15 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
         ' · '+current.coverage+' coverage. Connection checks excluded in hosted reports. Quota and eligibility are separate.':'No current authenticated activity report. A missing reading is not zero or offline.';
     }
   }
-  function select(id){if(!byId.has(id))return;selected=id;paint();onSelect(id);}
-  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();return current;},select,
+  function select(id,showModels=false){
+    if(!byId.has(id))return;
+    if(selected!==id&&details){details.routeFeedback.hidden=true;details.routeFeedback.textContent='';}
+    selected=id;
+    if(showModels&&details)details.modelSummary.parentElement.open=true;
+    paint();onSelect(id);
+    if(showModels&&details)details.modelSummary.focus({preventScroll:true});
+  }
+  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();return current;},select(id){select(id,true);},
     openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};
 }
