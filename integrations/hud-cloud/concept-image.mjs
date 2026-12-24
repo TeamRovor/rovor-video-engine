@@ -73,10 +73,10 @@ export async function enrichArtworkProvenance(db,items){
  const artworkCandidates=items.filter(x=>x.cache===null&&x.sha256&&x.state==='saved');
  if(artworkCandidates.length){
   try {
-   const {results:artwork}=await db.prepare('SELECT concept_id,generator,review_model,source_blob,reference_sha256,image_mime,image_sha256,review_state,score,recommendation,reason,review_sha256 FROM hud_artwork_runs WHERE concept_id IN ('+artworkCandidates.map(()=>'?').join(',')+')').bind(...artworkCandidates.map(x=>x.id)).all();
+   const {results:artwork}=await db.prepare('SELECT a.concept_id,a.generator,a.review_model,a.source_blob,a.reference_sha256,a.image_mime,a.image_sha256,a.review_state,a.score,a.recommendation,a.reason,a.review_sha256,f.category AS feedback_category FROM hud_artwork_runs a LEFT JOIN hud_artwork_feedback f ON f.concept_id=a.concept_id WHERE a.concept_id IN ('+artworkCandidates.map(()=>'?').join(',')+')').bind(...artworkCandidates.map(x=>x.id)).all();
    for(const item of artworkCandidates){
     const a=artwork.find(x=>x.concept_id===item.id&&x.image_sha256===item.sha256);
-    if(a)item.artwork={generator:a.generator,review_model:a.review_model,source_blob:a.source_blob,reference_sha256:a.reference_sha256,mime:a.image_mime,review_state:a.review_state,score:a.score,recommendation:a.recommendation,reason:a.reason,review_sha256:a.review_sha256};
+    if(a)item.artwork={generator:a.generator,review_model:a.review_model,source_blob:a.source_blob,reference_sha256:a.reference_sha256,mime:a.image_mime,review_state:a.review_state,score:a.score,recommendation:a.recommendation,reason:a.reason,review_sha256:a.review_sha256,...(a.feedback_category?{feedback_category:a.feedback_category}:{})};
    }
   }catch{/* additive artwork schema is not installed yet */}
  }
