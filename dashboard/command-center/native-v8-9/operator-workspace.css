@@ -649,16 +649,19 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user{text-align:ri
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{text-align:left}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-msg{letter-spacing:normal;font-size:16px;line-height:1.48}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-receipt{font-size:12px;letter-spacing:normal;text-transform:none;color:#9db8d5}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{background:#10253c!important;border:1px solid #ffffff26!important;border-radius:21px;box-shadow:none}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:minmax(0,1fr) auto;background:#10253c!important;border:1px solid #ffffff26!important;border-radius:21px;box-shadow:none}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{grid-column:1}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{grid-column:2}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button:not([hidden]):last-child:not([type=submit]){grid-column:1/-1}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]:not(:disabled){background:#086bb9!important;color:white!important;border:0!important;border-radius:15px}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-context-note{color:#aaaab2}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-workspace-options>summary{color:#b7bbc9}
 @media(min-width:480px) and (max-width:880px){
- body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:minmax(0,1fr) auto auto}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:minmax(0,1fr) auto}
  body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{grid-column:1;height:46px!important}
- body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{grid-column:3}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{grid-column:2}
 }
-@media(max-width:479px){body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:auto minmax(0,1fr)}}
+@media(max-width:479px){body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:minmax(0,1fr) auto}}
 
 /* The original ROVOR emblem and Earth texture are embedded in the document. */
 .rw .rw-mark{display:block;width:44px;height:36px;flex:none;background:var(--rd-logo) center/contain no-repeat;border:0;border-radius:0;box-shadow:none;filter:drop-shadow(0 1px 8px #41c7ff44)}
