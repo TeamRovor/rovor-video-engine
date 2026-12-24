@@ -121,8 +121,8 @@ export function buildAssignmentDialog({doc,make,button,linked,root,closeAssignme
  function recoverOwnerAccess(){
   assignIntro.hidden=true;assignRecovery.hidden=false;
   assignLogin.hidden=loginUnavailable();
-  assignStatus.textContent=assignLogin.hidden?'Owner sign-in is unavailable on this deployment. Chat and local HUD settings are still available.':
-   'You have viewer access. To queue employee tasks, use your owner key in the new tab, then return here. Owner access lasts 24 hours. Chat and HUD settings don’t require it.';
+  assignStatus.textContent=assignLogin.hidden?'Restricted assignment authorization is unavailable. Chat and provider controls are still available.':
+   'Queueing employee tasks needs separate authorization. Chat and provider controls work with your existing HUD sign-in.';
   assignReload.textContent='Check access again';
  }
  assignDialog.append(assignHead,assignIntro,assignProjectNote,assignStatus,assignRecovery,assignList,assignDetail,assignBatch,assignReload,assignReview);root.append(assignDialog);
