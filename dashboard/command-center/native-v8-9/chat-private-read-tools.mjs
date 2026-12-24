@@ -2,6 +2,7 @@
 // provider credentials, new authority or arbitrary destinations. Isolated
 // from the large chat shell to keep its reviewed-source size bound intact.
 import * as quotaAtlas from './mission-atlas.mjs';
+import {validArtworkProvenance,artworkStatus} from './operator-workspace.mjs';
 const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
 const groundedRecent=(v,now,age)=>groundedTime(v,now)&&now-v<=age;
 export function groundedGithub(data,now=Date.now()){
@@ -79,3 +80,46 @@ export async function runUsageRefresh(intent,fetcher=fetch,clock=Date.now,loadAt
       return {...result,text:(receipt.state==='reused'&&usage.observed_at===receipt.observed_at?'Recent hosted reading reused':'Hosted provider readings updated')+' · '+new Date(usage.observed_at).toLocaleString()+'. No inference.\n\n'+result.text,refreshConfirmed:true};
     }catch{return unconfirmed();}
   }
+
+// The actual private artwork index, not a prompt or a fabricated generation.
+// Present saved originals and independent review evidence without inference.
+const ART_RECIPE={ 'launch-visual':'Launch visual','website-hero':'Website hero','social-poster':'Social poster','production-card':'Production card','motion-reference':'Motion reference','editorial-brand':'Editorial brand','service-card':'Service card','identity-study':'Identity study'};
+const artHash=/^[a-f0-9]{64}$/,artId=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const artCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=1000000;
+export function groundedArtwork(data,intent={},now=Date.now()){
+ if(data?.source!=='private_d1_brand_artwork'||!groundedRecent(data.observed_at,now,300000)||
+    !Array.isArray(data.items)||data.items.length>24||!artCount(data.artwork_count)||data.artwork_count<data.items.length||
+    !artCount(data.shortlisted_count)||data.shortlisted_count>data.artwork_count||!artCount(data.review_attempt_count)||
+    !artCount(data.reserved_neuron_estimate_today)||!artCount(data.local_reservation_cap)||data.local_reservation_cap===0||
+    data.reserved_neuron_estimate_today>data.local_reservation_cap||data.provider_usage_verified!==false)
+  throw Error('artwork_snapshot_unavailable');
+ const saved=[];
+ for(const row of data.items){
+  if(row?.state!=='saved')continue;
+  const proof={...row,mime:row.image_mime,feedback_category:row.feedback_category??undefined};
+  if(!artId.test(row.id||'')||!artHash.test(row.image_sha256||'')||
+     row.href!=='/api/hud/tools/concept-image/'+row.id+'/'+row.image_sha256||
+     !Number.isSafeInteger(row.size)||row.size<32||row.size>512000||
+     !Number.isSafeInteger(row.width)||row.width<32||row.width>768||!Number.isSafeInteger(row.height)||row.height<32||row.height>768||
+     !groundedTime(row.finished_at,now)||!validArtworkProvenance(proof))throw Error('artwork_saved_evidence_invalid');
+  saved.push({...row,proof});
+ }
+ if(new Set(saved.map(x=>x.id)).size!==saved.length)throw Error('artwork_saved_evidence_invalid');
+ const reviewed=saved.filter(x=>['shortlisted','rejected'].includes(x.review_state)),rejected=reviewed.filter(x=>x.review_state==='rejected');
+ const lines=[data.artwork_count+' recorded artwork runs. '+saved.length+' saved original'+(saved.length===1?'':'s')+' among '+data.items.length+' recent records.',
+  'Independent reviews in these saved records: '+reviewed.length+' completed, '+rejected.length+' rejected, '+(saved.length-reviewed.length)+' not confirmed. '+data.shortlisted_count+' shortlisted across the recorded artwork library.'];
+ const shown=saved.sort((a,b)=>b.finished_at-a.finished_at).slice(0,intent.latest===true?1:4),links=[];
+ for(const [i,row] of shown.entries()){
+  const label=ART_RECIPE[row.recipe]||'Artwork concept';
+  lines.push('• '+label+' ('+row.width+' × '+row.height+') — '+artworkStatus(row.proof)+'.');
+  if(['rejected','shortlisted'].includes(row.review_state)){
+   lines.push('  '+row.reason);
+   if(row.review_state==='shortlisted')lines.push('  Suggested use: '+row.recommendation+'. Not published.');
+  }
+  links.push({label:i===0?'Open latest saved artwork':'Open saved artwork '+(i+1),href:row.href});
+ }
+ if(saved.length>shown.length)lines.push('More saved originals are available in Creative Studio.');
+ lines.push('Artwork lane: '+data.reserved_neuron_estimate_today+' / '+data.local_reservation_cap+' estimated neurons reserved today, not measured Cloudflare account usage. Read '+new Date(data.observed_at).toLocaleString()+'.');
+ links.push({label:'Creative Studio',href:'/#workspace=creative'});
+ return {text:lines.join('\n'),unavailable:false,links};
+}

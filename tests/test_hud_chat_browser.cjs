@@ -20,6 +20,7 @@ const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen 
 let terminalRateLimit=false,sourceDraftOpened=false;
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
+const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
 let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
@@ -170,6 +171,12 @@ async function main(){
        ...(summary?{detail_mode:'summary'}:{}),model_details:summary?[]:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
+    if(route==='/api/hud/tools/artwork'){
+      assert.equal(req.method,'GET');const at=Date.now(),href='/api/hud/tools/concept-image/'+artIndexId+'/'+fixtureJpegSha;
+      return respond(res,{source:'private_d1_brand_artwork',observed_at:at,artwork_count:1,shortlisted_count:0,review_attempt_count:1,reserved_neuron_estimate_today:250,local_reservation_cap:2000,provider_usage_verified:false,items:[
+        {id:artIndexId,recipe:'website-hero',generator:'@cf/black-forest-labs/flux-2-klein-4b',review_model:'@cf/moondream/moondream3.1-9B-A2B',source_blob:'a'.repeat(40),reference_sha256:'b'.repeat(64),image_sha256:fixtureJpegSha,image_mime:'image/jpeg',review_state:'rejected',review_sha256:'c'.repeat(64),review_finished_at:at-1000,score:65,recommendation:'none',reason:'The mark is crowded by the background.',started_at:at-2000,finished_at:at-1500,state:'saved',width:64,height:64,size:fixtureJpeg.length,feedback_category:null,href}
+      ]});
+    }
     if(route==='/api/hud/tools/concept-images')return respond(res,{source:'private_d1_concept_images',observed_at:Date.now(),items:fixtureConcepts,next:null,saved_count:fixtureConcepts.length,saved_limit:100,attempts_rolling_day:fixtureConcepts.length,attempt_limit:12,hold_until:0,stop_open:conceptEnabled});
     if(route==='/api/hud/tools/artwork-request'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,'cloudflare_free_brand_artwork_v1');assert(conceptEnabled);conceptSubmits++;
@@ -185,7 +192,7 @@ async function main(){
     }
     if(route.startsWith('/api/hud/tools/concept-image/')){
       const [,id,sha]=/^\/api\/hud\/tools\/concept-image\/([a-f0-9-]+)\/([a-f0-9]+)$/.exec(route)||[];
-      if(sha===fixtureJpegSha&&fixtureConcepts.some(x=>x.id===id)){res.writeHead(200,{'Content-Type':'image/jpeg','X-ROVOR-Output-SHA256':fixtureJpegSha});return res.end(fixtureJpeg);}
+      if(sha===fixtureJpegSha&&(id===artIndexId||fixtureConcepts.some(x=>x.id===id))){res.writeHead(200,{'Content-Type':'image/jpeg','X-ROVOR-Output-SHA256':fixtureJpegSha});return res.end(fixtureJpeg);}
       return respond(res,{error:'not_found'},404);
     }
     if(route==='/api/hud/search'){
@@ -683,6 +690,10 @@ async function main(){
       await runAction('Refresh Groq quota');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Hosted provider readings updated")&&document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")'),'natural provider refresh returns independently read usage receipt in chat');
       assert.equal(usageRefreshes,beforeUsageRefresh+1);assert.equal(submits,0,'natural refresh never invokes a provider model');assert.equal(typedWorkSubmissions,0);
+      await runAction('Show me the latest artwork');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("AI rejected · 65/100")&&document.querySelector("#rvc-log").textContent.includes("crowded by the background")&&!!document.querySelector("#rvc-log img[alt=\'Most recent saved ROVOR artwork\']")'),'saved original and genuine review displayed in natural chat');
+      assert.equal(submits,0);assert.equal(conceptSubmits,0,'reading saved artwork does not generate another image');assert.equal(typedWorkSubmissions,0);
+
 
 
       await runAction('Open my projects');

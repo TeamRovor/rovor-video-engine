@@ -458,7 +458,7 @@
     if(status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
     if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
     if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
-      if(!['overview','projects','workforce','providers','files','github','capacity'].includes(previous))return null;
+      if(!['overview','projects','workforce','providers','files','github','capacity','artwork'].includes(previous))return null;
     }
     // Restrict these to questions or read/list requests about real HUD data.
     // Generic coding/educational prompts (e.g. "how do I build a queue?")
@@ -466,13 +466,16 @@
     const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q);
     const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q);
     const bareCapacity=/^(?:(?:gemini|groq|openrouter|cloudflare(?: ai)?|mistral|nvidia|cohere|sambanova|hugging ?face|bazaarlink) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);
-    if(!read&&!bare&&!bareCapacity&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
+    const artTopic=/\b(?:artworks?|brand concepts?|concept images?|generated images?|generated art|image reviews?|image generation status)\b/.test(q)||/\bimages?\b.*\b(?:generated|made|created|saved|reviewed|shortlisted)\b/.test(q);
+    const artRead=artTopic&&(read||/^(?:my |our |the )?artwork$/.test(q)||/^why (?:was|were|did|is|are)\b/.test(q))||previous==='artwork'&&/^(?:why (?:was it|were they) rejected|what (?:did|does) (?:the )?review (?:say|mean)|(?:show me|and) (?:the )?(?:latest|last) one)$/.test(q);
+    if(!read&&!bare&&!bareCapacity&&!artRead&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
     if(/\b(?:how does|how do i|in general|tutorial|example|sample|recommend|should i|would you recommend|explain)\b/.test(q)||/^what (?:is (?:a|an)|are) (?:ai )?(?:models?|providers?|projects?|employees?|files?|documents?|workforce|tasks?|queues?)$/.test(q))return null;
     // Read the saved GitHub-main checkpoint; never interpret a repository
     // edit instruction or generic Git question as a private status request.
     if(/\b(?:github|repo(?:sitory)?|main branch|pull requests?|commits?|ci runs?)\b/.test(q)&&
        /\b(?:status|progress|changes?|changed|updates?|updated|commits?|latest|recent|merged|made|done|working|fail(?:ed|ures?)?|passed|open|what about|and)\b/.test(q)&&
        !/\b(?:how to|best|better|recommend|compare|which should|what is (?:a|an))\b/.test(q)&&!/^what are (?:pull requests?|commits?|ci runs?)$/.test(q))return {kind:'github'};
+    if(artRead&&!/^what is (?:artwork|concept art)$/.test(q)&&!/\b(?:best model|which model|how to|compare|recommend a model)\b/.test(q))return {kind:'artwork',latest:/\b(?:latest|last|newest|most recent)\b/.test(q)};
     // Quota questions need the verified account readings, not a model list
     // or inferred capacity. Reuse the Connection Center validators below.
     const quotaTerm=/\b(?:quota(?:s)?|usage|allowance(?:s)?|free capacity|rate limits?|(?:tokens?|requests?|credits?|neurons?) (?:(?:are|is|do we have|do i have|we have|i have) )?(?:left|remaining|used|available)|(?:how many|how much) (?:free )?(?:tokens?|requests?|credits?|neurons?))\b/;
@@ -626,6 +629,7 @@
         }
         if(kind==='files')return groundedFiles(await get('/api/hud/workforce/artifacts'),now);
         if(kind==='github'){const [data,tools]=await Promise.all([get('/api/hud/workforce/repo-catchup'),loadTools()]);return tools.groundedGithub(data,now);}
+        if(kind==='artwork'){const [data,tools]=await Promise.all([get('/api/hud/tools/artwork'),loadTools()]);return tools.groundedArtwork(data,intent,suppliedNow??Date.now());}
       }catch{}
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
@@ -1518,6 +1522,10 @@
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
           else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(meta.local_kind==='artwork'&&/^(?:Open latest saved artwork|Open saved artwork [2-4])$/.test(link?.label||'')&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(link.href||'')){
+            if(link.label==='Open latest saved artwork'){const preview=el('img',{alt:'Most recent saved ROVOR artwork',loading:'lazy',src:link.href});preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';n.append(preview);}
+            n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }

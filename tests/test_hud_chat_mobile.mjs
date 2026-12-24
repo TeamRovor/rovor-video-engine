@@ -666,9 +666,10 @@ test('conversational progress and read questions select live private reads, not 
  const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
  const decide=vm.runInNewContext(src.slice(start,end)+'\ngroundedIntent');
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
- for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity']])assert.equal(decide(q)?.kind,k,q);
+ for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity'],['Show me the latest artwork','artwork'],['How many images have they generated?','artwork'],['Why were our artworks rejected?','artwork']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
  assert.equal(decide('what about providers','overview').kind,'providers');
+ assert.equal(decide('Why were they rejected?','artwork').kind,'artwork');
  assert.deepEqual(Array.from(decide('What is my Groq quota?').providers),['groq']);
  assert.deepEqual(Array.from(decide('And OpenRouter?','capacity').providers),['openrouter']);
  for(const q of ['Open my projects','Compare AI providers','How do I create a project?', 'What is a provider?', 'Write a project plan','Have Mike audit the queue','Do not show files','What are commits?','What is a pull request?','Explain GitHub changes','Edit GitHub'])assert.equal(decide(q),null,q);
@@ -769,6 +770,23 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
  },null,async()=>privateReadTools);
  assert.equal(refreshed.unavailable,false);assert.match(refreshed.text,/35 \/ 50 left/);
 
+});
+test('natural artwork read shows actual saved original and independent review, never inventing completion or free account usage',async()=>{
+ const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace})',{AbortSignal});
+ const now=Date.now(),id='11111111-1111-4111-8111-111111111111',hash='a'.repeat(64),href='/api/hud/tools/concept-image/'+id+'/'+hash;
+ const item={id,recipe:'website-hero',generator:'@cf/black-forest-labs/flux-2-klein-4b',review_model:'@cf/moondream/moondream3.1-9B-A2B',source_blob:'a'.repeat(40),reference_sha256:'b'.repeat(64),image_sha256:hash,image_mime:'image/jpeg',review_state:'rejected',review_sha256:'c'.repeat(64),review_finished_at:now-1000,score:65,recommendation:'none',reason:'The mark is crowded by the background.',started_at:now-2000,finished_at:now-1500,state:'saved',width:512,height:384,size:1000,feedback_category:null,href};
+ const data={source:'private_d1_brand_artwork',observed_at:now,artwork_count:1,shortlisted_count:0,review_attempt_count:1,reserved_neuron_estimate_today:250,local_reservation_cap:2000,provider_usage_verified:false,items:[item]};
+ const calls=[],f=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>data};};
+ const result=await api.readGroundedWorkspace({kind:'artwork',latest:true},f,now,async()=>privateReadTools);
+ assert.equal(result.unavailable,false);assert.match(result.text,/1 saved original/);assert.match(result.text,/AI rejected · 65\/100/);assert.match(result.text,/crowded by the background/);assert.match(result.text,/not measured Cloudflare account usage/);
+ assert.equal(result.links[0].href,href);assert.equal(result.links[0].label,'Open latest saved artwork');assert.equal(result.links[1].href,'/#workspace=creative');
+ assert.equal(calls.length,1);assert.equal(calls[0][0],'/api/hud/tools/artwork');assert.equal(calls[0][1].method,'GET');assert.equal(calls[0][1].credentials,'same-origin');
+ assert.throws(()=>privateReadTools.groundedArtwork({...data,items:[{...item,href:'https://outside.example/'}]},{},now),/artwork_saved_evidence_invalid/);
+ assert.throws(()=>privateReadTools.groundedArtwork({...data,items:[{...item,score:99}]},{},now),/artwork_saved_evidence_invalid/);
+ assert.throws(()=>privateReadTools.groundedArtwork({...data,observed_at:now-300001},{},now),/artwork_snapshot_unavailable/);
+ const pending=privateReadTools.groundedArtwork({...data,items:[{...item,review_state:'unconfirmed',review_sha256:null,score:null,recommendation:null,reason:'review_format_unconfirmed'}]},{},now);
+ assert.match(pending.text,/1 not confirmed/);assert.doesNotMatch(pending.text,/65\/100/);
 });
 test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
