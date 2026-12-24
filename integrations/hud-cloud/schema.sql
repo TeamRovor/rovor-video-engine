@@ -617,6 +617,14 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_presence (
  updated_at INTEGER,
  models TEXT NOT NULL
 );
+-- Short-lived aggregate transition counts, not conversation records. No
+-- identifiers, model names, credentials, text, sessions or request payloads.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_transitions (
+ minute INTEGER NOT NULL,
+ stage TEXT NOT NULL CHECK(stage IN ('submit_session_missing','submit_invalid','submit_consent_rejected','submit_route_unavailable','submit_stopped','submit_busy','submit_accepted','submit_unconfirmed','claim_accepted','claim_unconfirmed','authorize_accepted','authorize_denied','result_complete','result_failed','result_unconfirmed')),
+ count INTEGER NOT NULL CHECK(count BETWEEN 1 AND 1000000),
+ PRIMARY KEY(minute,stage)
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_jobs (
  id TEXT PRIMARY KEY,
  state TEXT NOT NULL CHECK(state IN ('queued','running','complete','failed')),
