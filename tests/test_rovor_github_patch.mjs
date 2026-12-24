@@ -966,8 +966,18 @@ test('worker detects and publishes the exact cold-model local-command functional
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
  usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
+ // Three prior visual drafts spent the former shared budget. The actual
+ // independently accepted functional fix must still open its own draft.
+ for(let i=0;i<3;i++){
+  const visual='gc-patch-visual-'+i;
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
+   VALUES(?,?,'Mike','code_review','Prior visual repair','{"autonomous_native":true}',?,'v2',?,'needs_review')`).run(visual,visual,base,NOW-60000);
+  db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state)
+   VALUES(?,?,?,'dashboard/command-center/native-v8-9/operator-workspace.css',?,?,?,?,?,'opened')`).run(visual,hash,base,'rovor/patch-visual-'+i,NOW-60000,NOW+3600000,NOW-59000,NOW-58000);
+ }
  assert.equal((await maintainFunctionalDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).status,202);
  assert.equal((await githubPatchTick(s.env,NOW,upstream(s,[],{source,expectedSource:expected,sourcePath:nativePath}))).state,'opened');
+ assert.equal((await githubPatchStatus(s.env)).functional_outcomes.find(x=>x.title==='Keep real HUD controls available during model discovery').draft_state,'opened');
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
  let draftFlag=true,merged=false,green=false,tampered=false;const calls=[];

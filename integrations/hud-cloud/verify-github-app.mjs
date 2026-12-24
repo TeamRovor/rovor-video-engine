@@ -259,6 +259,11 @@ export async function verifyGithubPatchWorker(env,send=fetch,{attempts=16,pause=
     // Public GitHub PR identifiers and exact commit hashes only. Never log
     // request text, private job IDs, raw model output or credentials.
     native_public_release_prs:(Array.isArray(data.native_releases)?data.native_releases:[]).filter(x=>Number.isSafeInteger(x.pr_number)&&x.pr_number>0).slice(0,6).map(x=>({pr_number:x.pr_number,state:['claimed','merged','failed','uncertain'].includes(x.state)?x.state:'unverified',merge_sha:/^[a-f0-9]{40}$/.test(x.merge_sha||'')?x.merge_sha:null,deployment_verified:Number.isSafeInteger(x.deployed_at)&&Number.isSafeInteger(x.deployment_run_id)})),
+    functional_draft_outcomes:(Array.isArray(data.functional_outcomes)?data.functional_outcomes:[]).filter(x=>['Keep real HUD controls available during model discovery','Refresh provider availability after a real conversational control'].includes(x.title)).map(x=>({
+      objective:x.title,source_state:['queued','running','needs_review','failed','uncertain'].includes(x.source_state)?x.source_state:'unverified',
+      draft_state:['queued','running','opened','failed','uncertain'].includes(x.draft_state)?x.draft_state:null,
+      error:['patch_stopped_or_expired','patch_proposal_invalid','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','github_operation_denied','github_write_receipt_unconfirmed','patch_source_scope_mismatch','patch_execution_unconfirmed'].includes(x.error_code)?x.error_code:null,
+      pr_number:Number.isSafeInteger(x.pr_number)&&x.pr_number>0?x.pr_number:null})),
     functional_public_draft_prs:data.items.filter(x=>x.state==='opened'&&Number.isSafeInteger(x.pr_number)&&x.pr_number>0&&['dashboard/command-center/native-v8-9/hud-chat.js','dashboard/command-center/native-v8-9/operator-workspace.mjs','dashboard/command-center/native-v8-9/workforce-job-detail.mjs'].includes(x.path)).map(x=>({pr_number:x.pr_number,commit_sha:/^[a-f0-9]{40}$/.test(x.commit_sha||'')?x.commit_sha:null})),
     repository_written_by_verifier:false};
   // Cloudflare secret-bulk creates an independent version. Wait for exact
