@@ -119,6 +119,20 @@
     return previous?.role==='user'&&typeof previous.content==='string'&&previous.content.trim()?previous.content:null;
   }
 
+  // A returned suggestion is never a command. Offer a local review handoff
+  // only for the latest verified hosted reply to a HUD-related user request.
+  // Keep the exact bounded text; do not silently summarize or submit it.
+  function hudResponseProposal(history,item){
+    if(!Array.isArray(history)||history.at(-1)!==item||item?.role!=='assistant'||item.platform!=='omniroute'||item.outcome!=='complete'||
+       !hostedJobId(item.receipt)||!exactRoute(item.model))return null;
+    const r=item.hosted_receipt,previous=history.at(-2),text=item.content;
+    if(!r||r.provider+'/'+r.actual_model!==item.model||r.cost_usd!==0||
+       !Number.isSafeInteger(r.tokens_input)||r.tokens_input<1||!Number.isSafeInteger(r.tokens_output)||r.tokens_output<1||
+       previous?.role!=='user'||typeof previous.content!=='string'||!/(?:\bhud\b|\bask (?:ai|rovor)\b|\bcommand center\b)/i.test(previous.content)||
+       typeof text!=='string'||text.trim().length<8||text.length>500||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)||text.includes('```'))return null;
+    return text;
+  }
+
   // A pin is a local UI preference, never an admission grant or model fallback.
   const MODEL_PINS_KEY='rovor_hud_model_pins_v1',MODEL_PIN_LIMIT=40;
   function modelPinKey(source,id){
@@ -821,6 +835,7 @@
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
     sideBackdrop.setAttribute('aria-label','Close conversation history');
     panel.append(sideBackdrop,modelSheet);
+    let reviewHudResponse=null;
     // Build action is separated from conversational Send. The exact private
     // browser request goes through the existing public CSS workforce pipeline,
     // never asks a chat model to pretend it edited the product.
@@ -876,7 +891,7 @@
 #rvc .rvc-edit-history-label{display:grid;gap:3px;min-width:0}
 @media(max-width:600px){#rvc .rvc-edit-dialog{padding:16px;width:calc(100vw - 16px);max-height:calc(100dvh - 24px);border-radius:16px}}
 `}));
-      let displayed=null,editBusy=false,editJob=null,editTimer=null,historyEpoch=0,resultEpoch=0;
+      let displayed=null,editBusy=false,editJob=null,editTimer=null,historyEpoch=0,resultEpoch=0,editBriefFromResponse=false;
       const editStore='rovor-last-hud-edit-v1';
       try{const remembered=localStorage.getItem(editStore);if(/^gc-patch-src-[a-f0-9]{40}$/.test(remembered||''))editJob=remembered;}catch{}
       const rpc=async(path,data)=>{
@@ -927,7 +942,7 @@
       }
       closeEdit.onclick=()=>dialog.close();dialog.addEventListener('close',()=>{if(dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;editHud.focus({preventScroll:true});});
       refreshEdit.onclick=resultCheck;
-      editHud.onclick=async()=>{if(busy||editBusy||dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'',oversizedBrief=!resumeBrief&&input.value.length>500;if(!resumeBrief&&!oversizedBrief)brief.value=input.value;area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
+      const openEdit=async(proposal=null)=>{if(busy||editBusy||dialog.open)return;historyEpoch++;resultEpoch++;if(editTimer)clearInterval(editTimer);editTimer=null;resetEditPreview();draftLink.hidden=reviewLink.hidden=refreshEdit.hidden=true;editHistory.open=false;historyList.replaceChildren();historyHeading.textContent='Previous HUD changes';const resumeBrief=!!brief.value.trim(),resumeArea=resumeBrief?area.value:'',fromResponse=typeof proposal==='string'&&!resumeBrief,keptExisting=typeof proposal==='string'&&resumeBrief,oversizedBrief=!resumeBrief&&!fromResponse&&input.value.length>500;if(!resumeBrief){editBriefFromResponse=fromResponse;if(!oversizedBrief)brief.value=fromResponse?proposal:input.value;}area.disabled=true;area.replaceChildren();state.textContent='Connecting to the existing cloud editing pipeline…';editBusy=true;editControls();dialog.showModal();
         try{await rpc('ready',{});const r=await rpc('edit-options');if(r.configured!==true||r.draft_only!==true||!Array.isArray(r.areas)||!r.areas.length)throw Error('github_patch_not_enabled');
           area.append(el('option',{value:'',textContent:'Choose an area',disabled:true,selected:true}));const groups=new Map();for(const option of r.areas)if(typeof option.id==='string'&&typeof option.label==='string'){
             const [prefix,...rest]=option.label.split(' · '),label=rest.length?rest.join(' · '):prefix,group=rest.length?prefix:'Mobile layout';
@@ -937,10 +952,12 @@
           if(resumeArea&&Array.from(area.options).some(option=>option.value===resumeArea))area.value=resumeArea;
           const suggested=!resumeBrief?suggestEditArea(brief.value,Array.from(area.options).filter(option=>!option.disabled).map(option=>option.value)):null;
           if(suggested)area.value=suggested;
-          area.disabled=false;state.textContent=resumeBrief?'Your unsent change is restored. Review the current source before starting.':oversizedBrief?'Your full request stays in the composer. Describe one change under 500 characters here before reviewing.':suggested?'Suggested '+area.selectedOptions[0].textContent+' from your request. Review the exact source before starting.':'Choose the affected area and describe the improvement.';
+          area.disabled=false;state.textContent=keptExisting?'Your existing unsent edit is preserved. Clear it before reviewing a different response.':fromResponse?(suggested?'Model suggestion staged for '+area.selectedOptions[0].textContent+'. Review and edit the instruction before previewing source.':'Model suggestion staged. Choose the area and review the instruction before previewing source.'):resumeBrief?'Your unsent change is restored. Review the current source before starting.':oversizedBrief?'Your full request stays in the composer. Describe one change under 500 characters here before reviewing.':suggested?'Suggested '+area.selectedOptions[0].textContent+' from your request. Review the exact source before starting.':'Choose the affected area and describe the improvement.';
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
         if(dialog.open){void readEditHistory();const openEpoch=historyEpoch;if(editJob)await resultCheck();if(dialog.open&&historyEpoch===openEpoch)editTimer=setInterval(resultCheck,10000);}
       };
+      editHud.onclick=()=>void openEdit();
+      reviewHudResponse=proposal=>void openEdit(proposal);
       preview.onclick=async()=>{if(preview.disabled)return;resetEditPreview();editBusy=true;editControls();state.textContent='Reading the current public CSS rule…';const chosen=area.value,objective=brief.value.trim();area.disabled=true;brief.disabled=true;
         try{const p=await rpc('edit-preview',{area:chosen});if(p.area!==chosen||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false)throw Error('source_mismatch');
           displayed={...p,objective};code.textContent=p.snippet;sourceInfo.textContent='Public CSS · '+p.start_line+'–'+p.end_line+' · '+p.base_commit.slice(0,8);code.hidden=sourceInfo.hidden=consentLabel.hidden=false;consent.disabled=false;state.textContent='Review the exact source before starting the change.';
@@ -949,7 +966,7 @@
       startEdit.onclick=async()=>{if(startEdit.disabled||!displayed||displayed.objective!==brief.value.trim()||displayed.area!==area.value)return;editBusy=true;area.disabled=brief.disabled=consent.disabled=true;editControls();state.textContent='Sending one authorized change to the cloud workforce…';
         try{const {area,base_commit,blob_sha,snippet_sha256,objective}=displayed;const r=await rpc('edit-queue',{area,base_commit,blob_sha,snippet_sha256,brief:objective,confirm:'authorize_public_hud_css_draft'});
           if(r.state!=='queued'||!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')||r.snippet_sha256!==snippet_sha256||r.github_written!==false)throw Error('receipt_mismatch');
-          editJob=r.job_id;try{localStorage.setItem(editStore,editJob);}catch{}if(input.value.trim()===brief.value.trim())input.value='';resetEditPreview();brief.value='';state.textContent='Assignment queued. You can close this window while the cloud workforce runs.';reviewLink.href='/workforce-review.html#job-'+editJob;reviewLink.hidden=false;refreshEdit.hidden=false;draftLink.hidden=true;void readEditHistory();
+          editJob=r.job_id;try{localStorage.setItem(editStore,editJob);}catch{}if(!editBriefFromResponse&&input.value.trim()===brief.value.trim())input.value='';resetEditPreview();brief.value='';editBriefFromResponse=false;state.textContent='Assignment queued. You can close this window while the cloud workforce runs.';reviewLink.href='/workforce-review.html#job-'+editJob;reviewLink.hidden=false;refreshEdit.hidden=false;draftLink.hidden=true;void readEditHistory();
         }catch(e){resetEditPreview();state.textContent=e.message==='workforce_stopped'?'STOP is active. No assignment was created.':e.message==='patch_task_duplicate_or_queue_busy'?'A matching assignment or another pending change already exists. Review it before continuing.':'The change request was not confirmed. Preview again before retrying.';}
         finally{editBusy=false;area.disabled=brief.disabled=false;editControls();}
       };
@@ -1116,6 +1133,12 @@
             catch{copy.textContent='Copy unavailable';}
           };
           n.append(copy);
+          if(reviewHost&&workspaceHost&&reviewHudResponse&&hudResponseProposal(history,meta)!==null){
+            const review=el('button',{className:'rvc-copy rvc-review-proposal',type:'button',textContent:'Review as HUD change'});
+            review.setAttribute('aria-label','Review this model suggestion as a HUD change');
+            review.onclick=()=>{if(busy)return;const text=hudResponseProposal(history,meta);if(text!==null&&reviewHudResponse)reviewHudResponse(text);};
+            n.append(review);
+          }
           if(reviewHost&&workspaceDraft&&typeof meta.content==='string'){
             const saveText=el('button',{className:'rvc-copy rvc-save-text',type:'button',textContent:'Save to Files'});
             saveText.setAttribute('aria-label','Save this response as private text');
