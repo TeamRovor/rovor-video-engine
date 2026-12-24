@@ -383,6 +383,21 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_superseded_sources (
  observed_at INTEGER NOT NULL
 );
 
+-- An exact public functional replacement can be independently repaired
+-- after a definitive failed reviewer. Preserve the model's original output
+-- and failed review; never insert a fabricated acceptance or model-applied row.
+CREATE TABLE IF NOT EXISTS hud_github_functional_superseded_sources (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ output_sha256 TEXT NOT NULL CHECK(length(output_sha256)=64),
+ commit_sha TEXT NOT NULL CHECK(length(commit_sha)=40),
+ blob_sha TEXT NOT NULL CHECK(length(blob_sha)=40),
+ reason TEXT NOT NULL CHECK(reason='independent_functional_repair'),
+ observed_at INTEGER NOT NULL
+);
+CREATE VIEW IF NOT EXISTS hud_github_all_superseded_sources AS
+ SELECT job_id,output_sha256,commit_sha,blob_sha,reason,observed_at FROM hud_github_patch_superseded_sources
+ UNION ALL SELECT job_id,output_sha256,commit_sha,blob_sha,reason,observed_at FROM hud_github_functional_superseded_sources;
+
 -- Cached private current GitHub evidence, never an approval or inference.
 CREATE TABLE IF NOT EXISTS hud_workforce_review_evidence (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),

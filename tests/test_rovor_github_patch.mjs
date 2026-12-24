@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,functionalPatchProjection,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,maintainFunctionalIndependentApplied,functionalPatchProjection,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -1366,4 +1366,46 @@ test('busy private workforce status remains bounded without losing active assign
  const item=s1.body.items.find(x=>x.walter_verdict==='walter_accepted');assert.equal(item.walter_response_format,'exact_accept');
  assert.equal(item.walter_reason,raw);assert(!Object.hasOwn(item,'functional_rejection'));
  assert.equal(db.prepare("SELECT output FROM hud_cloud_workforce_jobs WHERE id='wr-gc-busy-0'").get().output,raw);
+});
+
+test('definitively failed reviewer releases an exact functional repair only after independent full-blob main proof',async()=>{
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',line="      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';}",source=line+'\n';
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const send0=upstream(s,[],{source,sourcePath:path}),first=(await maintainFunctionalDraft(s.env,NOW,send0)).body.job_id;
+ const bad=JSON.stringify({...proposal,change:{path,blob_sha:blob,before:line,after:line.replace('recordWorkExchange(text,outcome);','')}}),badHash=digest(bad);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(bad,badHash,NOW,first);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'cloudflare-ai','test','test',4,5,?,?,0)");usage.run(first,badHash,NOW,'first');
+ const retry=(await maintainFunctionalDraft(s.env,NOW+1,send0)).body.job_id;
+ const packet=JSON.parse(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry).prompt.split('\n').at(-1));
+ const raw=JSON.stringify({...proposal,change:{path,blob_sha:blob,before:line,after:packet.expected_exact_after}}),hash=digest(raw);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(raw,hash,NOW+2,retry);usage.run(retry,hash,NOW+2,'corrected');
+ const reviewer=await prepareWalterReview(s.env,retry,raw,hash,NOW+3);assert(reviewer);await reviewer.run();
+ const reviewId='wr-'+retry;
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='invalid_receipt',finished_at=? WHERE id=?").run(NOW+4,reviewId);
+ let unrelated=true;const send=async(url,init)=>{
+  const route=url.split('/rovor-video-engine')[1];
+  if(route==='/git/trees/'+aheadTree+'?recursive=1')return Response.json({sha:aheadTree,truncated:false,tree:[{path,mode:'100644',type:'blob',sha:changedBlob}]});
+  if(route==='/git/blobs/'+changedBlob){const text=source.replace(line,packet.expected_exact_after)+(unrelated?'// unrelated':'');return Response.json({sha:changedBlob,encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')});}
+  return upstream(s,calls,{source,sourcePath:path,rebase:true})(url,init);
+ };
+ const count=()=>db.prepare('SELECT COUNT(*) n FROM hud_github_functional_superseded_sources').get().n;
+ await maintainFunctionalIndependentApplied(s.env,NOW+5,send);assert.equal(count(),0,'unrelated source does not prove sole repair');
+ unrelated=false;db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain' WHERE id=?").run(reviewId);
+ await maintainFunctionalIndependentApplied(s.env,NOW+6,send);assert.equal(count(),0,'uncertain reviewer may not be resolved');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(reviewId);
+ db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ await maintainFunctionalIndependentApplied(s.env,NOW+7,send);assert.equal(count(),0,'STOP remains closed');
+ enable(s);await maintainFunctionalIndependentApplied(s.env,NOW+8,send);await maintainFunctionalIndependentApplied(s.env,NOW+9,send);
+ assert.equal(count(),1);const saved=db.prepare('SELECT * FROM hud_github_functional_superseded_sources').get();
+ assert.equal(saved.commit_sha,ahead);assert.equal(saved.output_sha256,hash);assert.equal(saved.reason,'independent_functional_repair');
+ assert.equal(db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(retry).output,raw);
+ assert.equal(db.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(reviewId).error_code,'invalid_receipt');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_applied_sources').get().n,0);
+ assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(retry).human_review,'not_recorded');
+ const status=(await workforceStatus(s.env.DB,NOW+10,true)).body;assert.equal(status.admission.pending_reviews,0);
+ assert.equal(status.items.find(x=>x.id===retry).superseded_reason,'independent_functional_repair');
+ assert.equal((await review(s.env.DB,{job_id:retry,output_sha256:hash,verdict:'passed'},NOW+11)).status,409);
+ assert.equal((await queueGithubPatch(s.env,{job_id:retry,output_sha256:hash},NOW+12)).status,409);
+ assert(!calls.some(c=>c.method==='POST'&&!c.url.endsWith('/access_tokens')));
 });

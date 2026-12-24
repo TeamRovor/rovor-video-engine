@@ -2539,7 +2539,7 @@
     }
     async function submitHudControl(text,intent){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking and applying the requested HUD control…';
-      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';}
+      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0);}
       catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
