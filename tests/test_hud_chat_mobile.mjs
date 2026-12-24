@@ -1192,3 +1192,15 @@ test('written chat result requires exact same job, positive free metering, and v
  assert.equal(await verifiedTypedWorkResult({...r,result:{...result,tokens_output:0}},id),null);
  assert.equal(await verifiedTypedWorkResult({...r,job_id:'gc-chat-task-'+'b'.repeat(40)},id),null);
 });
+
+test('natural refresh-timing question reads only the existing private usage snapshot with no refresh mutation or model call',async()=>{
+ const now=Date.now(),a=now-3000,doc={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:a,providers:[{provider:'groq',calls:2,ok:2,tokens:10,limits:[]}],refresh:{source:'registered_vps_usage_refresh_lease',state:'last_refresh_confirmed',last_attempt_at:a,next_eligible_at:a+600000}};
+ for(const q of ['When did provider usage last refresh?','When will my usage refresh again?','When is the next VPS quota refresh?']){
+  const intent=groundedIntent(q);assert.equal(intent?.kind,'capacity');assert.equal(intent?.refreshStatus,true);
+  const paths=[];const result=await privateReadTools.readGroundedWorkspace(intent,async(path,options)=>{paths.push(path);assert.equal(options.method,'GET');assert.equal(options.credentials,'same-origin');return Response.json(doc);},now);
+  assert.deepEqual(paths,['/api/hud/omniroute/hosted-usage?view=summary']);assert.equal(result.unavailable,false);
+  assert.match(result.text,/Automatic VPS refresh confirmed at/);assert.match(result.text,/Next eligible after/);assert.match(result.text,/Latest saved usage/);
+ }
+ const invalid=await privateReadTools.readGroundedWorkspace(groundedIntent('When did provider usage last refresh?'),async()=>Response.json({...doc,refresh:{...doc.refresh,next_eligible_at:a+1}}),now);
+ assert.equal(invalid.unavailable,true);assert.match(invalid.text,/timing is unavailable/);
+});

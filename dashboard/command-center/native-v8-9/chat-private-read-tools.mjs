@@ -165,6 +165,7 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     }
     const lines=known.length?['Verified account capacity (not a model eligibility guarantee):',...known]:['No current exact remaining account allowance is verified for this request.'];
     if(unknown.length)lines.push('Remaining allowance unknown: '+unknown.join(', ')+'. Unknown is not zero.');
+    const refresh=atlas.hostedRefreshSummary?.(usage,now);if(refresh)lines.push(refresh);
     const ceilings=providers.includes('gemini')?atlas.boundGeminiProjectLimits?.(direct,now):null;
     if(ceilings)lines.push('Gemini verified project ceilings (not remaining allowance):',...ceilings.rows.map(q=>'• '+number(q.limit)+' '+q.unit.replace('_',' ')+' / '+q.window+(q.location?' · '+q.location:'')+'; read '+new Date(ceilings.observedAt).toLocaleString()+'.'));
     if(historical.length)lines.push('Last reported account readings (historical, not current capacity):',...historical);
@@ -369,6 +370,11 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           return {text:groundedProviders(d,u,suppliedNow??Date.now(),c,providers)};
         }
         if(kind==='capacity'){
+          if(intent.refreshStatus===true){
+            const u=await get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null);
+            const at=suppliedNow??Date.now(),text=quotaAtlas.hostedRefreshSummary(u,at),m=quotaAtlas.deriveHostedAtlas(u,at);
+            return {text:(text||'Automatic VPS refresh timing is unavailable.')+(m.observedAt?' Latest saved usage: '+new Date(m.observedAt).toLocaleString()+(m.fresh?' (current).':' (dated).'):' No saved usage reading confirmed.'),unavailable:!text,links:[{label:'Provider usage and limits',href:'/usage?view=cloud'}]};
+          }
           const [u,d,a]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),get('/api/hud/omniroute/route-admission').catch(()=>null)]);
           // A saved reading may have been refreshed while these GETs ran.
           // Validate against completion time, not the earlier request start.

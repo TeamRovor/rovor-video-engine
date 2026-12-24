@@ -169,7 +169,7 @@ async function main(){
       hostedUsageReads++;
       const at=Date.now(),summary=new URL(req.url,'http://127.0.0.1').searchParams.get('view')==='summary';
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
-       connection_checks_excluded:true,observed_at:at,connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:usageRemaining,used:20-usageRemaining,reset:at+3600000,currency:null}]}],
+       connection_checks_excluded:true,observed_at:at,refresh:{source:'registered_vps_usage_refresh_lease',state:'last_refresh_confirmed',last_attempt_at:at-1000,next_eligible_at:at-1000+600000},connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:usageRemaining,used:20-usageRemaining,reset:at+3600000,currency:null}]}],
        ...(summary?{detail_mode:'summary'}:{}),model_details:summary?[]:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
@@ -766,6 +766,8 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("38 / 50 left; 12 used")&&document.querySelector("#rvc-log").textContent.includes("Separate direct account")'),'direct account is explicitly separate from hosted model access');
       await runAction('What is my Gemini quota?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Gemini verified project ceilings (not remaining allowance)")&&document.querySelector("#rvc-log").textContent.includes("15 requests / minute")'),'bound project ceilings are not represented as remaining');
+      await runAction('When did provider usage last refresh?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Automatic VPS refresh confirmed at")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Next eligible after")'),'normal chat reads actual refresh lease timing');
       assert.equal(submits,0,'capacity questions use authenticated reads only');assert.equal(typedWorkSubmissions,0);
       const beforeUsageRefresh=usageRefreshes;
       await runAction('Refresh Groq quota');
@@ -1004,6 +1006,7 @@ async function main(){
     assert(await evaluate('return document.querySelector(".rw-connection-directory summary").textContent.includes("2/9 configured")'));
     assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
     assert(await evaluate('return document.querySelector(".rw-measured-value").textContent.includes("16 / 20")'));
+    assert(await evaluate('return document.querySelector(".rw").textContent.includes("Automatic VPS refresh confirmed at")'));
     await waitFor(()=>evaluate('return !document.querySelector(".rw-direct-allowance").hidden&&document.querySelector(".rw-direct-allowance").textContent.includes("38 / 50 free requests left")'),'fresh direct account counter in same native HUD');
     assert(await evaluate('return document.querySelector(".rw-direct-allowance").textContent.includes("Gemini · bound project limits")&&document.querySelector(".rw-direct-allowance").textContent.includes("Remaining allowance unknown")&&document.querySelectorAll(".rw-direct-allowance meter").length===1'));
     assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.href.includes("chatgpt.site"))&&document.querySelector(".rw-direct-allowance").textContent.includes("not proof of hosted model access")'));
