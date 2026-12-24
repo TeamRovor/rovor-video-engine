@@ -34,6 +34,7 @@ const batchFixtureItems=['1','2'].map((x,i)=>{const item={...canonicalItem,job_i
 
 const sourceText='/* real fixture styling */\n.rw{color:white}',sourceDigest=createHash('sha256').update(sourceText).digest('hex');
 const missionSha='b'.repeat(40),missionId='hud-hosted-worker-employee-dispatch-20261222';
+let fixtureMainSha=missionSha,fixtureMainStatus=200;const fixtureCoordinationReads={head:0,tasks:0,routing:0};
 const missionFixture={id:missionId,title:'Fixture shared engineering objective',status:'active',updated_at:new Date().toISOString(),next_action:'Prove exact free route before a real assignment',acceptance:'Exact receipt and zero paid fallback',evidence:{product_scope_register:{revision:'fixture-r1',scope:'Full product roadmap, not execution evidence',roadmap:[{gate:'P0 / foundation',features:[['free-routes','Independent account entitlement','Unverified','Exact free receipt'],['chat','Hosted chat','Partial','Actual response']]}]}}};
 const callbacks=new Map();
 const cmd=(method,params={})=>new Promise((resolve,reject)=>{
@@ -72,9 +73,9 @@ async function main(){
       if(route==='/operator-workspace-start.mjs')body=body.replace("const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev'","const PRIVATE='127.0.0.1'");
       res.writeHead(200,{'Content-Type':route.endsWith('.css')?'text/css':'text/javascript'});return res.end(body);
     }
-    if(route==='/fixture-github/head')return respond(res,{sha:missionSha});
-    if(route==='/fixture-github/tasks')return respond(res,{tasks:[missionFixture]});
-    if(route==='/fixture-github/routing')return respond(res,{tasks:{}});
+    if(route==='/fixture-github/head'){fixtureCoordinationReads.head++;return respond(res,{sha:fixtureMainSha},fixtureMainStatus);}
+    if(route==='/fixture-github/tasks'){fixtureCoordinationReads.tasks++;return respond(res,{tasks:[missionFixture]});}
+    if(route==='/fixture-github/routing'){fixtureCoordinationReads.routing++;return respond(res,{tasks:{}});}
     if(route==='/fixture-github/source'){res.writeHead(200,{'Content-Type':'text/plain'});return res.end(sourceText);}
     if(route==='/api/hud/workforce/repo-catchup'){
       assert.equal(req.method,'GET');
@@ -664,6 +665,27 @@ async function main(){
     assert.deepEqual(await evaluate('return [...document.querySelectorAll("#rvc .rvc-quick-action")].map(b=>b.dataset.action)'),["work","report","projects","edit","github-edit"],'native welcome provides five actual operations');
     assert(await evaluate('return !document.querySelector("#rvc .rvc-welcome-shortcuts").open&&[...document.querySelectorAll("#rvc .rvc-quick-action")].every(b=>!b.getClientRects().length)'),'chat welcome keeps optional selection boxes collapsed');
     if(width===320){
+      await waitFor(()=>evaluate('return window.ROVOR_NATIVE?.state.mode==="verified"&&!window.ROVOR_NATIVE.state.busy'),'initial exact public coordination snapshot');
+      const refreshNative=()=>evaluate('return window.ROVOR_NATIVE.refresh().then(()=>true)');
+      const prior={...fixtureCoordinationReads};
+      await refreshNative();
+      assert.equal(fixtureCoordinationReads.head,prior.head+1,'refresh independently checks the current head');
+      assert.equal(fixtureCoordinationReads.tasks,prior.tasks,'same exact commit does not redownload the full task ledger');
+      assert.equal(fixtureCoordinationReads.routing,prior.routing,'same exact commit does not redownload routing policy');
+      fixtureMainSha='c'.repeat(40);
+      await refreshNative();
+      assert.equal(fixtureCoordinationReads.tasks,prior.tasks+1);assert.equal(fixtureCoordinationReads.routing,prior.routing+1);
+      assert.equal(await evaluate('return window.ROVOR_NATIVE.state.sha'),fixtureMainSha,'different exact head loads a new matched pair');
+      fixtureMainStatus=429;
+      await refreshNative();
+      assert.equal(fixtureCoordinationReads.tasks,prior.tasks+2);assert.equal(fixtureCoordinationReads.routing,prior.routing+2);
+      assert.equal(await evaluate('return window.ROVOR_NATIVE.state.sha'),'main','symbolic rate-limit fallback is not presented as exact SHA');
+      fixtureMainStatus=200;
+      await refreshNative();
+      assert.equal(fixtureCoordinationReads.tasks,prior.tasks+2);assert.equal(fixtureCoordinationReads.routing,prior.routing+2);
+      assert.equal(await evaluate('return window.ROVOR_NATIVE.state.sha'),fixtureMainSha,'fresh exact head may reuse only the still-pinned immutable pair');
+      fixtureMainSha=missionSha;await refreshNative();
+      assert.equal(fixtureCoordinationReads.tasks,prior.tasks+3);assert.equal(fixtureCoordinationReads.routing,prior.routing+3);
       const before=canonicalSubmissions;
       assert(await evaluate('return document.documentElement.classList.contains("private-workspace")&&!document.querySelector("#hud")'));
       const clickWelcome=key=>evaluate('document.querySelector("#rvc .rvc-welcome-shortcuts").open=true;document.querySelector("#rvc .rvc-quick-action[data-action='+key+']").click();return true');

@@ -9,6 +9,30 @@ import * as privateReadTools from '../dashboard/command-center/native-v8-9/chat-
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
+test('unchanged exact public GitHub head reuses the validated coordination pair; symbolic or changed heads do not',async()=>{
+ const html=readFileSync(new URL('../dashboard/command-center/native-v8-9/index.html',import.meta.url),'utf8');
+ const start=html.indexOf('let pinnedCoordination=null;'),end=html.indexOf('async function refresh(){if(state.busy||document.hidden)',start);
+ assert(start>=0&&end>start);
+ const calls=[],ids={a:'a'.repeat(40),b:'b'.repeat(40),c:'c'.repeat(40)};
+ let fail=false;
+ const read=vm.runInNewContext(html.slice(start,end)+'\nreadCoordination',{
+  repo:'TeamRovor/rovor-video-engine',statusList:['active','ready','blocked','done'],
+  get:async url=>{
+   calls.push(url);
+   if(url.endsWith('tasks.json'))return {tasks:[{id:'hud-hosted-worker-employee-dispatch-20261222',title:'Public objective',status:'active',evidence:{product_scope_register:{revision:'r1'},omitted:'not projected'}}]};
+   if(fail)throw Error('routing unavailable');
+   return {tasks:{}};
+  }
+ });
+ const first=await read(ids.a);assert.equal(calls.length,2);assert.equal(first.sha,ids.a);assert.equal(first.mission.register.revision,'r1');assert.equal(first.mission.evidence,undefined);
+ assert.equal(await read(ids.a),first);assert.equal(calls.length,2);
+ fail=true;await assert.rejects(()=>read(ids.b),/routing unavailable/);assert.equal(calls.length,4);
+ fail=false;assert.equal(await read(ids.a),first,'failed pair never replaces a verified immutable projection');assert.equal(calls.length,4);
+ const next=await read(ids.b);assert.equal(calls.length,6);assert.notEqual(next,first);
+ await read('main');await read('main');assert.equal(calls.length,10,'symbolic fallback is always read, never reused as exact');
+ assert.equal(await read(ids.b),next);assert.equal(calls.length,10);
+ await read(ids.c);assert.equal(calls.length,12);assert(calls.slice(-2).every(u=>u.includes('/'+ids.c+'/coordination/')));
+});
 function latestControl(){
   const events={},observers=[],buttonEvents={};
   const log={scrollTop:0,scrollHeight:1000,clientHeight:400,
