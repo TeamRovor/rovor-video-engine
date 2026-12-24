@@ -1409,7 +1409,7 @@ test('natural visual change waits durably and retains the exact curated CSS scop
 
 test('every exact natural code repair span is still present and bounded in current public source',async()=>{
  const {directHudRepairTarget}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
- for(const q of ['Fix provider quota levels','Fix the chat history not saving','Fix HUD edit selector','Fix the mobile keyboard','Fix chat scrolling','Fix the composer','Fix workforce job details','Fix worker resource meter']){
+ for(const q of ['Fix provider quota levels','Fix the chat history not saving','Fix HUD edit selector','Fix the mobile keyboard','Fix the slow typing in chat','Fix chat scrolling','Fix the composer','Fix workforce job details','Fix worker resource meter']){
   const t=directHudRepairTarget(q);assert(t?.start&&t.end,q);
   const lines=readFileSync(new URL('../'+t.path,import.meta.url),'utf8').split('\n'),starts=lines.flatMap((x,i)=>x===t.start?[i]:[]);
   assert.equal(starts.length,1,t.id);
@@ -1428,6 +1428,10 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal(directHudRepairTarget(text).id,'keyboard');
  assert.equal(directHudRepairTarget('Please fix the chat scrolling').id,'scroll');
  assert.equal(directHudRepairTarget('Improve the model selector').id,'model');
+ assert.equal(directHudRepairTarget('Fix HUD chat responsiveness: The HUD typing is slow').id,'typing_performance');
+ assert.equal(directHudRepairTarget('Fix HUD chat responsiveness: Ask ROVOR is laggy').id,'search');
+ assert.equal(directHudRepairTarget('Fix the slow composer and model selector'),null);
+
  assert.equal(directHudRepairTarget('Fix the workforce job details').id,'job');
  assert.equal(directHudRepairTarget('It just said please use the HUD edit selector').id,'chat_actions');
  assert.equal(directHudRepairTarget('Improve the worker resource meter').id,'runtime');

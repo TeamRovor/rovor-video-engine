@@ -946,6 +946,10 @@ test('natural source repair and local follow-up recognize complaints but not ord
  assert.equal(c.repair('Improve the HUD provider usage quota displays')[0],'work-source');
  for(const q of ['Why is the send button missing?','The gallery image preview won’t load','The interface keeps freezing','The sidebar filter is missing','Fix the button layout'])assert.equal(c.repair(q.replace('’',"'"))[0],'work-source',q);
  for(const q of ['How does the button work?','What is the page layout?','Do not change the sidebar filter'])assert.equal(c.repair(q),null,q);
+ for(const q of ['Write a story about a model who fixes a broken screen','Can you draft a dialogue where an AI says it cannot edit the HUD?','Explain how to improve chat keyboard performance','Compare models that can fix broken code','Make a model that predicts sales','Build a new website','Create a project for my vacation','Recommend one small HUD improvement','Use Groq to write a story about a model fixing a broken screen','Use Cloudflare AI to explain why a model is slow'])assert.equal(c.repair(q),null,q);
+ for(const q of ['Ask ROVOR is laggy','The HUD typing is slow','Fix the slow chat composer','Improve Ask ROVOR performance','Please make a new page in my HUD'])assert.equal(c.repair(q)?.[0],'work-source',q);
+ assert.equal(c.repair('The HUD typing is slow')[2],'Fix HUD chat responsiveness: The HUD typing is slow');
+
 });
 
 test('consecutive natural repair follow-ups retain the last substantive instruction and status reads use only its exact receipt',()=>{

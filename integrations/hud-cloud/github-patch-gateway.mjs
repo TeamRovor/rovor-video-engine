@@ -462,6 +462,7 @@ const DIRECT_HUD_TARGETS=[
  {id:'chat_status',pattern:/\b(?:connection status|ask ai status|chat status)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_status.anchor},
  {id:'app_status',pattern:/\b(?:tool status badges?|app status badges?)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.app_status.anchor},
  {id:'network',pattern:/\b(?:network metric values?|ai network metrics?)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.network_summary.anchor},
+ {id:'typing_performance',pattern:/\b(?:typing|composer|keyboard|message input)\b.{0,60}\b(?:slow|lag|laggy|lagging|unresponsive|performance)\b|\b(?:slow|lag|laggy|lagging|unresponsive|performance)\b.{0,60}\b(?:typing|composer|keyboard|message input)\b/i,path:CHAT_CODE,start:"    input.addEventListener('input',event=>{",end:'    });'},
  {id:'keyboard',pattern:/\b(?:keyboard|typing|viewport|iphone zoom|input focus|software keyboard)\b/i,path:CHAT_CODE,start:'    const syncVisualViewport=()=>{',end:'    };'},
  {id:'scroll',pattern:/\b(?:scroll(?:ing)?|jump to latest|jump button|latest message)\b/i,path:CHAT_CODE,start:'  function bindLatestControl(log,button){',end:'  }'},
  {id:'composer',pattern:/\b(?:composer|send button|return key|enter key|message input)\b/i,path:CHAT_CODE,start:'    input.onkeydown=e=>{',end:'    };'},
@@ -586,6 +587,7 @@ export function directHudRepairTarget(text,{visual=true}={}){
  // Multiple related terms can describe the same underlying keyboard bug.
  const found=DIRECT_HUD_TARGETS.filter(x=>x.pattern.test(text));
  if(found.some(x=>x.id==='chat_actions'))return found.find(x=>x.id==='chat_actions');
+ if(found.some(x=>x.id==='typing_performance')&&found.every(x=>['typing_performance','keyboard','composer'].includes(x.id)))return found.find(x=>x.id==='typing_performance');
  if(found.some(x=>x.id==='keyboard')&&found.every(x=>['keyboard','composer','scroll'].includes(x.id)))return found.find(x=>x.id==='keyboard');
  if(found.length===1){
   const target=found[0];
