@@ -29,9 +29,9 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     // Reuse the exact same source, consistency, age, reset and estimate
     // exclusion validators as the Connection Center. No separate quota math.
     const model=atlas.deriveHostedAtlas(usage,now),limits=atlas.measuredHostedLimits(model,now);
-    const open=atlas.directOpenRouterAllowance(direct,now);
+    const open=atlas.directOpenRouterAllowance(direct,now),lastOpen=atlas.lastReportedOpenRouterAllowance(direct,now),lastHosted=atlas.lastReportedHostedLimits(model,now);
     const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);
-    const known=[],unknown=[],activity=[];
+    const known=[],unknown=[],activity=[],historical=[];
     const number=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
     for(const id of providers){
       const name=atlas.PROVIDERS.find(p=>p.id===id)?.label||(id==='bazaarlink'?'BazaarLink':null);
@@ -39,12 +39,17 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
       const readings=limits.filter(q=>q.provider===id);
       if(id==='openrouter'&&open&&!readings.some(q=>q.label==='Requests / day'))readings.push({...open,provider:id,name,label:'Free requests / day (direct account)',currency:null,direct:true});
       if(!readings.length)unknown.push(name);
+      const old=lastHosted.filter(q=>q.provider===id);
+      if(id==='openrouter'&&lastOpen&&!readings.some(q=>q.label==='Requests / day'))old.push({...lastOpen,label:'Free requests / day (direct account)',currency:null});
+      for(const q of old)historical.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' reported left at '+new Date(q.observedAt).toLocaleString()+'. Current remaining allowance is unknown.');
+
       for(const q of readings)known.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' left; '+number(q.used)+' used. '+(q.reset===null?'Reset not reported.':'Reset '+new Date(q.reset).toLocaleString()+'.')+' Read '+new Date(q.observedAt).toLocaleString()+'.'+(q.direct?' Separate direct account, not verified hosted access.':q.currency?' Account budget, not free inference entitlement.':''));
       const row=model.rows.find(r=>r.id===id);
       if(row&&Number.isSafeInteger(row.attempts)&&Number.isSafeInteger(row.tokens))activity.push('• '+name+': '+number(row.attempts)+' logged calls, '+number(row.tokens)+' logged tokens.');
     }
     const lines=known.length?['Verified account capacity (not a model eligibility guarantee):',...known]:['No current exact remaining account allowance is verified for this request.'];
     if(unknown.length)lines.push('Remaining allowance unknown: '+unknown.join(', ')+'. Unknown is not zero.');
+    if(historical.length)lines.push('Last reported account readings (historical, not current capacity):',...historical);
     if(activity.length){
       lines.push('Saved OmniRoute activity (retained connection history, not remaining quota; '+new Date(model.observedAt).toLocaleString()+'):',...activity);
     }

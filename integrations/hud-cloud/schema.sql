@@ -454,6 +454,15 @@ CREATE TABLE IF NOT EXISTS hud_site_catalog_rows (
  models_json TEXT NOT NULL
 );
 
+-- Existing authorized direct OpenRouter key: independent read-only free
+-- account counter. Private key tag binds observations; no key or model call.
+CREATE TABLE IF NOT EXISTS hud_openrouter_account_quota (
+ id INTEGER PRIMARY KEY CHECK(id=1),key_tag TEXT NOT NULL CHECK(length(key_tag)=64),
+ attempted_at INTEGER NOT NULL,next_attempt_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('checking','ready','counter_unavailable','transport_unavailable','provider_auth_denied','provider_rate_limited','provider_http_unavailable','invalid_catalog_body','invalid_catalog_shape','key_unavailable','stopped_before_read','day_changed_during_read')),
+ observed_at INTEGER,used INTEGER,quota_limit INTEGER,remaining INTEGER
+);
+
 -- A private gateway address and one-use ticket digests only.
 CREATE TABLE IF NOT EXISTS hud_omni_console (
  id INTEGER PRIMARY KEY CHECK(id=1),origin TEXT NOT NULL,registered_at INTEGER NOT NULL

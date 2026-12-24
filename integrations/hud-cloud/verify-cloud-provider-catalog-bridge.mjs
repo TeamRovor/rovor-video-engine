@@ -4,6 +4,7 @@
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CATALOG_PROVIDERS} from './cloud-provider-catalog-bridge.mjs';
+import {directOpenRouterAllowance} from '../../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const URL=ORIGIN+'/api/hud/provider-catalogs';
 const statuses=new Set([
@@ -30,7 +31,27 @@ function validateFreeRequestCounter(row,now){
     q.scope!=='provider_account')
   throw Error('catalog_bridge_readback_invalid');
  // The counter can expire in transit; never report it current after expiry.
- return q.observed_at<=now&&now-q.observed_at<=60*60000&&now<q.resets_at;
+ return q.observed_at<=now&&now-q.observed_at<=15*60000&&now<q.resets_at;
+}
+const accountStates=new Set(['unavailable','unconfigured','not_checked','checking','ready','counter_unavailable','transport_unavailable','provider_auth_denied','provider_rate_limited','provider_http_unavailable','invalid_catalog_body','invalid_catalog_shape','key_unavailable','stopped_before_read','day_changed_during_read']);
+function validateIndependentAccount(data,row,now){
+ const a=data.openrouter_account_quota;
+ if(a===undefined)return null; // older temporarily valid release
+ if(a?.source!=='private_openrouter_account_quota'||a.model_called!==false||!accountStates.has(a.state)||
+    !(a.checked_at===null||Number.isSafeInteger(a.checked_at)&&a.checked_at>0)||
+    (a.state!=='ready'&&a.current!==null)||
+    (row.direct_setup_blocker!==null&&(a.current!==null||a.last_observed!==null))||
+    (['provider_auth_denied','key_unavailable','unconfigured'].includes(a.state)&&(a.current!==null||a.last_observed!==null)))
+  throw Error('catalog_bridge_readback_invalid');
+ for(const value of [a.current,a.last_observed]){
+  if(value===null)continue;
+  // Same strict shape and arithmetic as the catalogue counter. This is
+  // account-only proof and must not require a successful model catalogue.
+  validateFreeRequestCounter({provider:'openrouter',catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,checked_at:Number.isSafeInteger(value?.observed_at)?new Date(value.observed_at).toISOString():null,free_model_daily_requests:value},now);
+  if(value===undefined||a.checked_at===null)throw Error('catalog_bridge_readback_invalid');
+ }
+ if(a.current!==null&&JSON.stringify(a.current)!==JSON.stringify(a.last_observed))throw Error('catalog_bridge_readback_invalid');
+ return a.state;
 }
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=delay}={}){
@@ -93,6 +114,8 @@ export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=del
    const counterAvailable=validateFreeRequestCounter(row,observedNow);
    if(row.provider==='openrouter')openRouterCounterAvailable=counterAvailable;
   }
+  const independentState=validateIndependentAccount(data,data.providers.find(p=>p.provider==='openrouter'),observedNow);
+  openRouterCounterAvailable=directOpenRouterAllowance(data,observedNow)!==null;
   const verified=data.providers.filter(p=>p.site_d1_verified&&p.freshness==='fresh').length;
   if(verified!==data.site_d1_verified_count)throw Error('catalog_bridge_readback_invalid');
   const direct=data.providers.filter(p=>p.catalog_source==='direct_provider'&&
@@ -109,7 +132,7 @@ export async function verifyCatalogBridge(token,send=fetch,{attempts=5,pause=del
    catalog_sources:Object.fromEntries(data.providers.map(p=>[p.provider,p.catalog_source])),
    direct_error_categories:Object.fromEntries(data.providers.map(p=>[p.provider,p.direct_error_category])),
    direct_setup_blockers:Object.fromEntries(data.providers.map(p=>[p.provider,p.direct_setup_blocker])),
-   openrouter_free_request_counter_available:openRouterCounterAvailable,
+   openrouter_free_request_counter_available:openRouterCounterAvailable,openrouter_independent_account_read_state:independentState,
    verified_online_inference_providers:0,
    catalog_only:true,mac_required:false};
  }

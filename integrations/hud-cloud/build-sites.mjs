@@ -26,10 +26,10 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if(core.split(consoleImport).length!==2)throw Error('Unexpected private console import');
   const noConsole="const usageScreen=()=>new Response(null,{status:404}),hostedUsageSnapshot=()=>null,requestCounts=usageScreen,scheduledHostedUsage=()=>null,launchConsole=usageScreen,consoleChannel=usageScreen,authenticateConsoleWorker=()=>false;\n";
   const monitorImport = "import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';";
-  const catalogBridgeImport = "import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';";
+  const catalogBridgeImport = "import {catalogBridgeStatus,refreshCatalogBridge,refreshOpenRouterAccountQuota} from './cloud-provider-catalog-bridge.mjs';";
   if(core.split(catalogBridgeImport).length!==2)throw Error('Unexpected cloud catalog bridge import');
   // The old Site has a distinct D1 and never gets Cloudflare-only catalog tables.
-  const cloudCatalogUnavailable = "const catalogBridgeStatus=()=>({source:'cloudflare_only',provider_count:0,providers:[]}),refreshCatalogBridge=()=>({state:'cloudflare_only'});\n";
+  const cloudCatalogUnavailable = "const catalogBridgeStatus=()=>({source:'cloudflare_only',provider_count:0,providers:[]}),refreshCatalogBridge=()=>({state:'cloudflare_only'}),refreshOpenRouterAccountQuota=()=>({state:'cloudflare_only'});\n";
   const cloudGeminiImport = "import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';";
   const workforceImport = "import {intake as workforceIntake,control as workforceControl,status as workforceStatus,\n  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork}\n  from './approved-workforce.mjs';";
   if(core.split(workforceImport).length!==2)throw Error('Unexpected Cloudflare workforce import');

@@ -531,7 +531,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       const quotaNow=Date.now(),quotaModel=deriveHostedAtlas(capacityReads[0],quotaNow),
        quotaLimits=measuredHostedLimits(quotaModel,quotaNow),quotaDirect=directOpenRouterAllowance(capacityReads[1],quotaNow);
       console.log(JSON.stringify({normal_key_account_capacity_verified:true,hosted_measured_allowance_count:quotaLimits.length,
-       direct_openrouter_account_allowance_verified:quotaDirect!==null,logged_provider_reading_count:quotaModel.reported,
+       direct_openrouter_account_allowance_verified:quotaDirect!==null,openrouter_independent_account_read_state:['ready','checking','not_checked','unconfigured','counter_unavailable','transport_unavailable','provider_auth_denied','provider_rate_limited','provider_http_unavailable','invalid_catalog_body','invalid_catalog_shape','key_unavailable','stopped_before_read','day_changed_during_read'].includes(capacityReads[1]?.openrouter_account_quota?.state)?capacityReads[1].openrouter_account_quota.state:null,logged_provider_reading_count:quotaModel.reported,
        capacity_inference_sent:false,capacity_repository_written:false}));
 
 
