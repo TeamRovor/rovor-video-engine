@@ -5,12 +5,16 @@ on:
       - "tools/hank_cloud_watchdog.py"
       - "tests/test_hank_cloud_watchdog.py"
       - ".github/workflows/hank-cloud-watchdog.yml"
+      - "tools/rovor-private-live-readback.mjs"
+      - "tests/test_rovor_private_live_readback.mjs"
   push:
     branches: [main]
     paths:
       - "tools/hank_cloud_watchdog.py"
       - "tests/test_hank_cloud_watchdog.py"
       - ".github/workflows/hank-cloud-watchdog.yml"
+      - "tools/rovor-private-live-readback.mjs"
+      - "tests/test_rovor_private_live_readback.mjs"
       - "coordination/tasks.json"
       - "coordination/work-routing.json"
       - "coordination/ghost-role-bootstrap.json"
@@ -46,3 +50,26 @@ jobs:
           path: ${{ runner.temp }}/hank-cloud-audit.json
           retention-days: 90
           if-no-files-found: error
+
+  # Read-only monitoring of the same single production D1/Worker. Never
+  # deploys, starts a task or sends inference. A deliberate main commit
+  # marker can request the first observation without another deployment.
+  observe:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-readback]')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: rovor-hud-production
+    concurrency:
+      group: rovor-hud-private-readback
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Read fixed authenticated production routes, without inference, writes or deployment
+        env:
+          ROVOR_HUD_READER_TOKEN: ${{ secrets.ROVOR_HUD_READER_TOKEN }}
+        run: node tools/rovor-private-live-readback.mjs
