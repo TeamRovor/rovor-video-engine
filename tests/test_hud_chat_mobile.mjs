@@ -357,6 +357,17 @@ test('only an exact terminal 429 from the latest hosted user turn can prepare a 
  assert.match(src,/retry\?history\.slice\(0,-2\):history/);
  assert.match(src,/id!==retryDraft\.route/);
 });
+test('only the latest bounded verified HUD response may stage a local edit review',()=>{
+ const start=src.indexOf('  const AUTO_ROUTE='),end=src.indexOf('  // A pin is a local UI preference',start);
+ const proposal=vm.runInNewContext(src.slice(start,end)+'\nhudResponseProposal');
+ const user={role:'user',content:'Recommend a HUD navigation improvement'};
+ const item={role:'assistant',platform:'omniroute',outcome:'complete',model:'groq/openai/gpt-oss-20b',receipt:'123e4567-e89b-42d3-a456-426614174000',content:'Increase mobile header text size.',hosted_receipt:{provider:'groq',actual_model:'openai/gpt-oss-20b',tokens_input:2,tokens_output:4,cost_usd:0}};
+ assert.equal(proposal([user,item],item),item.content);
+ for(const changed of [{...item,outcome:'archived'},{...item,outcome:'pending'},{...item,receipt:'invalid'},{...item,content:'x'.repeat(501)},{...item,content:'```css body{}```'},{...item,hosted_receipt:{...item.hosted_receipt,cost_usd:1}},{...item,hosted_receipt:{...item.hosted_receipt,tokens_output:0}}])assert.equal(proposal([user,changed],changed),null);
+ assert.equal(proposal([{role:'user',content:'Discuss sports'},item],item),null);
+ assert.equal(proposal([user,item,{role:'user',content:'later'}],item),null);
+ assert.match(src,/!editBriefFromResponse&&input\.value\.trim\(\)===brief\.value\.trim\(\)/);
+});
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
   assert.equal(plan('Ask Groq',[]).routes.length,0);

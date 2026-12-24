@@ -355,7 +355,8 @@ async function main(){
       let raw='';for await(const part of req)raw+=part.toString();
       submittedPayload=JSON.parse(raw);
       const id='051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
-      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit});
+      const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
+      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,output});
       return respond(res,{job_id:id},202);}
     if(route.startsWith('/api/hud/chat/status/')){
       const id=route.slice('/api/hud/chat/status/'.length),job=submittedJobs.get(id);
@@ -364,7 +365,7 @@ async function main(){
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
         job.rateLimited?{state:'failed',requested_model:job.model,error:'chat_rate_limited'}:
-        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update('Confirmed mocked backend response. '+job.model).digest('hex'),model_attribution:'exact_hosted_receipt',output:'Confirmed mocked backend response. '+job.model});}
+        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output});}
     if(route.startsWith('/api/hud/chat/cancel/'))return respond(res,{cancelled:false,error:'request_already_running'},409);
     if(route==='/api/chat'){res.writeHead(200,{'Content-Type':'text/event-stream'});
       return res.end('data: {"choices":[{"delta":{"content":"Cloud reply"}}]}\n\ndata: [DONE]\n\n');}
@@ -1662,6 +1663,22 @@ async function main(){
   assert(!(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent')).includes(rejectedSmartModel),'automatic draft excludes the definitively rejected route');
   terminalRateLimit=false;
   
+  const beforeProposal=submits,beforeEditProposal=editQueues;
+  await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&!document.querySelector("#rvc form button[type=submit]").disabled'),'new HUD suggestion conversation');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Recommend one small HUD improvement.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>evaluate('return !!document.querySelector("#rvc .rvc-review-proposal")'),'verified HUD suggestion can open real edit review',400);
+  assert.equal(submits,beforeProposal+1);
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Owner unsent note";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc .rvc-review-proposal").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog").open&&!document.querySelector("#rvc-edit-area").disabled'),'model suggestion opens existing scoped edit dialog');
+  assert(await evaluate('return document.querySelector("#rvc-edit-brief").value==="Increase mobile header text size to improve readability."&&document.querySelector("#rvc-edit-area").value==="header"&&document.querySelector("#rvc .rvc-edit-start").disabled&&document.querySelector("#rvc textarea").value==="Owner unsent note"'),'exact suggestion staged and unrelated composer retained, Start disabled');
+  assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
+  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+  await evaluate('document.querySelector("#rvc .rvc-review-proposal").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-status").textContent.includes("existing unsent edit is preserved")'),'existing edit protected on reopening suggestion');
+  assert.equal(editQueues,beforeEditProposal);assert.equal(submits,beforeProposal+1);
+  await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
