@@ -14,7 +14,7 @@ const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const model='openrouter/example:free',otherModel='mistral/owner-approved-test-route',jobId='051bf69b-cc2d-4453-825e-8d10f16556b4';
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
-let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[],archivedIdeas=new Set();
+let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,groundedAdmissionCold=false,ideas=[],archivedIdeas=new Set();
 let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null,typedWorkSubmissions=0,typedWorkPayload=null,evolveRequests=0;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 let terminalRateLimit=false,sourceDraftOpened=false;
@@ -141,6 +141,7 @@ async function main(){
     }
     if(route==='/api/hud/omniroute/route-admission'){
       const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>{
+        if(groundedAdmissionCold)return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:null,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null};
         if(provider==='mistral'&&providerPauseAt!==null)return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'owner_paused',output_count_30d:0,last_output_at:null,owner_paused_at:providerPauseAt};
         if(provider==='openrouter'||provider==='mistral')return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:1,cooldown_retry_at:null,state:'selectable',output_count_30d:0,last_output_at:null,owner_paused_at:null};
         if(provider==='groq')return {provider,verified_policy_routes:1,held_routes:1,selectable_routes:0,cooldown_retry_at:at+120000,state:'cooldown',output_count_30d:1,last_output_at:at-1000,owner_paused_at:null,tokens_input_30d:30,tokens_output_30d:12};
@@ -649,9 +650,11 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-quick-action")'),'welcome returns to same conversation');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);assert.equal(editQueues,0);
       const runAction=message=>evaluate('const input=document.querySelector("#rvc form textarea");input.value='+JSON.stringify(message)+';input.dispatchEvent(new Event("input"));input.form.requestSubmit();return true');
-      await runAction('where we at');
+      groundedAdmissionCold=true;await runAction('where we at');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Jobs:")&&document.querySelector("#rvc-log").textContent.includes("PRIVATE HUD READ")'),'grounded overview appears in conversation');
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("confirmed selectable")||document.querySelector("#rvc-log").textContent.includes("Confirmed selectable")'));
+      assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("2 providers have 2 selectable free models")&&document.querySelector("#rvc-log").textContent.includes("authenticated live chat catalog")'),'normal-key chat catalog wins over the idle provider-admission snapshot');
+      groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log .rvc-work-message")].some(x=>x.textContent.includes("rolling day"))'),'actual queue report appears as local conversational response');
       await runAction('Show me my projects');

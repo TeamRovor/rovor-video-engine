@@ -700,6 +700,27 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
  assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
 });
+test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
+ const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const PROVIDERS=[['gemini','Gemini'],['groq','Groq'],['cloudflare-ai','Cloudflare AI'],['openrouter','OpenRouter'],['mistral','Mistral']];
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace,groundedProviders})',{AbortSignal,PROVIDERS});
+ const now=Date.now(),admission={source:'private_hosted_route_admission',mac_required:false,observed_at:now,providers:PROVIDERS.map(([provider])=>({provider,state:'no_current_free_policy',selectable_routes:0}))};
+ const catalog={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:now,models:['gemini/test','groq/test','cloudflare-ai/@cf/test','openrouter/example:free']};
+ const usage={source:'hosted_omniroute_saved_usage',observed_at:now,connection_inventory:PROVIDERS.map(([provider])=>({provider,connection_count:1,enabled_count:1}))};
+ const calls=[],fixtures={'/api/hud/omniroute/route-admission':admission,'/api/hud/omniroute/hosted-usage?view=summary':usage,'/api/hud/chat/models':catalog};
+ const fetcher=async(path,options)=>{calls.push([path,options]);return {ok:path in fixtures,json:async()=>fixtures[path]};};
+ const r=await api.readGroundedWorkspace({kind:'providers'},fetcher,now);
+ assert.match(r.text,/4 providers have 4 selectable free models/);assert.match(r.text,/5 configured providers, 5 enabled providers/);
+ assert.match(r.text,/Groq: 1 selectable route/);assert.match(r.text,/Mistral: not in current chat catalog/);
+ assert.match(r.text,/authenticated live chat catalog/);assert.doesNotMatch(r.text,/0 of 5/);assert(calls.every(([,o])=>o.method==='GET'&&!o.body));
+ const stale=api.groundedProviders(admission,usage,now,{...catalog,last_seen_at:now-45001});
+ assert.match(stale,/No current selectable route is confirmed/);assert.doesNotMatch(stale,/0 of 5/);
+ const stopped=api.groundedProviders(admission,usage,now,{...catalog,stopped:true,online:false,models:[]});
+ assert.match(stopped,/STOP is active/);assert.doesNotMatch(stopped,/4 selectable/);
+ assert.throws(()=>api.groundedProviders({...admission,providers:[{provider:'groq',state:'owner_paused',selectable_routes:0}]},usage,now,catalog),/provider_snapshots_conflict/);
+ assert.match(api.groundedProviders(null,usage,now,catalog),/4 providers have 4 selectable free models/);
+ assert.throws(()=>api.groundedProviders(null,usage,now,{...catalog,models:['groq/']}),/provider_snapshot_unavailable/);
+});
 test('local workspace exchanges remain excluded from provider history and private archive restore',()=>{
  const start=src.indexOf('  const ARCHIVE_SOURCE='),end=src.indexOf('  // Group only by explicit route prefixes',start);
  const api=vm.runInNewContext(src.slice(start,end)+'\n({packHostedConversation,serializeConversationArchive,parseConversationArchive})',{TextEncoder,MAX_KEPT:100});
