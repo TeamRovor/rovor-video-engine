@@ -58,7 +58,17 @@ export function parseArtworkReview(value,diagnose=null){
   const labels='OVERALL SCORE|SCORE|REASON|RECOMMENDED USE CASE|RECOMMENDED USE|POTENTIAL USE|RECOMMENDED APPLICATION|USE|VERDICT';
   const field=new RegExp('^('+labels+')\\s*:\\s*(.*)$','i');
   const embedded=new RegExp('\\b(?:'+labels+')\\s*:','i');
-  const normalized=text.replace(new RegExp('\\*\\*('+labels+')(:)?\\*\\*(:)?','gi'),(_,label)=>label+':')
+  // Explicit bold field boundaries are sometimes emitted inline without
+  // semicolons. Bare emphasis in review prose (e.g. "**score**") is not a
+  // field and must not be converted into one. Do not infer missing labels.
+  const boldField='\\*\\*('+labels+')(?::\\*\\*|\\*\\*:)';
+  const normalized=text.replace(new RegExp('^\\s*(?:[-*]|#{1,4})\\s+(?='+boldField+')','gmi'),'')
+   .replace(new RegExp('[ \\t]+(?='+boldField+')','gi'),'\n')
+   .replace(new RegExp(boldField,'gi'),(_,label)=>label+':')
+   // A complete explicitly labeled numeric score or verdict may be
+   // followed by another field on the same line, never arbitrary prose.
+   .replace(new RegExp('^(VERDICT\\s*:\\s*(?:shortlist|reject))[ \\t]+(?=(?:'+labels+')\\s*:)','gmi'),'$1\n')
+   .replace(new RegExp('^((?:OVERALL SCORE|SCORE)\\s*:\\s*(?:\\*\\*)?(?:100|[0-9]{1,2})(?:\\s*\\/\\s*100)?(?:\\*\\*)?)[ \\t]+(?=(?:'+labels+')\\s*:)','gmi'),'$1\n')
    .replace(new RegExp('^\\s*(?:[-*]|#{1,4})\\s+(?=(?:'+labels+')\\s*:)','gmi'),'')
    .replace(new RegExp(';\\s*(?=(?:'+labels+')\\s*:)','gi'),'\n');
   const lines=normalized.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean),fields=Object.create(null);
@@ -71,10 +81,11 @@ export function parseArtworkReview(value,diagnose=null){
    if(match){
     const label=match[1].toLowerCase();
     const key=label==='overall score'?'score':/^(?:recommended |potential )/.test(label)?'use':label;
-    if(Object.hasOwn(fields,key)||embedded.test(match[2]))return fail('duplicate_or_embedded_label');
+    if(Object.hasOwn(fields,key))return fail('duplicate_label');
+    if(embedded.test(match[2]))return fail('embedded_label');
     current=key;fields[key]=[match[2]];
    }else{
-    if(embedded.test(line))return fail('duplicate_or_embedded_label');
+    if(embedded.test(line))return fail('embedded_label');
     if(!current)return fail('unexpected_intro');
     if(!['reason','use'].includes(current))return fail('unlabeled_after_score_or_verdict');
     // Quality labels are genuine reason detail, not new instructions or a
