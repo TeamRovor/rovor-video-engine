@@ -177,6 +177,35 @@ test('vision formatting recovery preserves original image and raw private eviden
  assert.deepEqual(s.sqlite.prepare('SELECT review_model FROM hud_artwork_review_engines ORDER BY attempt_no').all().map(x=>x.review_model),[ART_REVIEWER,ART_REVIEWER_ALT]);
  const gallery=await conceptIndex(s.DB,new URLSearchParams(),NOW+63000);assert.equal(conceptPage(gallery.body,NOW+63000),gallery.body);assert.equal(gallery.body.items[0].artwork.review_model,ART_REVIEWER_ALT);
 });
+test('recover an exact completed long rejection locally without spending another vision call or overwriting receipts',async()=>{
+ const s=setup(),created=await s.run();assert.equal(created.state,'artwork_generated');
+ const id=created.concept_id,finished=NOW+1000;
+ const reason='The reference mark is warped and the composition is too busy for a professional website hero. The blue elements compete with the original silhouette, which needs more negative space and sharper contrast. The background also has uneven lighting that reduces readability.';
+ assert(reason.length>240&&reason.length<400);
+ const response='SCORE: 42\nREASON: '+reason,hash=sha(Buffer.from(response));
+ s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(NOW+500,finished,id);
+ s.sqlite.prepare("INSERT INTO hud_artwork_review_attempts(concept_id,attempt_no,started_at,finished_at,reserved,state,response_sha256,response_text) VALUES(?,1,?,?,120,'format_unconfirmed',?,?)").run(id,NOW+500,finished,hash,response);
+ s.sqlite.prepare('INSERT INTO hud_artwork_review_engines(concept_id,attempt_no,review_model) VALUES(?,1,?)').run(id,ART_REVIEWER);
+ const now=NOW+100000;assert.equal(await artworkReadiness(s.env,now),'free_proof_stale');
+ s.sqlite.prepare('UPDATE hud_artwork_review_attempts SET response_sha256=? WHERE concept_id=?').run('f'.repeat(64),id);
+ assert.equal((await s.run(now)).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,1);
+ s.sqlite.prepare('UPDATE hud_artwork_review_attempts SET response_sha256=? WHERE concept_id=?').run(hash,id);
+ s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal((await s.run(now+1)).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,1);
+ s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const result=await s.run(now+2);assert.equal(result.state,'review_recovered');assert.equal(result.provider_call_started,false);assert.deepEqual(s.calls,[ART_GENERATOR]);
+ const receipt=s.sqlite.prepare('SELECT * FROM hud_artwork_review_attempts WHERE concept_id=?').get(id);
+ assert.equal(receipt.state,'format_unconfirmed');assert.equal(receipt.response_text,response);assert.equal(receipt.response_sha256,hash);
+ const recovered=s.sqlite.prepare('SELECT * FROM hud_artwork_review_recoveries WHERE concept_id=?').get(id);
+ assert.equal(recovered.response_sha256,hash);assert.equal(recovered.image_sha256,created.image_sha256);
+ const gallery=await conceptIndex(s.DB,new URLSearchParams(),now+2);
+ assert.equal(conceptPage(gallery.body,now+2),gallery.body);assert.equal(artworkStatus(gallery.body.items[0].artwork),'AI rejected · 42/100');
+ assert.equal(gallery.body.items[0].artwork.reason,reason);
+ assert.equal((await s.run(now+3)).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,1);
+ const index=await artworkIndex(s.DB,now+3,s.env);assert.equal(index.body.review_attempt_count,1);assert.equal(index.body.review_format_failures,1);assert.equal(index.body.review_recovered_count,1);assert.equal(index.body.reserved_neuron_estimate_today,250);
+ assert.equal(parseArtworkReview('SCORE: 90\nREASON: '+reason),null,'no recovered shortlist without an actual positive use');
+});
+
 test('an older definitive format failure is eligible once, but an unknown vision call is never retried',async()=>{
  const s=setup(),generated=await s.run();
  s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(NOW+1,NOW+2,generated.concept_id);

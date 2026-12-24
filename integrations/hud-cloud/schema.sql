@@ -819,6 +819,18 @@ CREATE TABLE IF NOT EXISTS hud_artwork_review_engines (
 );
 
 
+-- A format-only recovery reuses the exact completed vision response. Preserve
+-- the original attempt and reservation unchanged and record its source hash.
+CREATE TABLE IF NOT EXISTS hud_artwork_review_recoveries (
+ concept_id TEXT PRIMARY KEY REFERENCES hud_artwork_runs(concept_id),
+ attempt_no INTEGER NOT NULL CHECK(attempt_no IN (1,2)),
+ response_sha256 TEXT NOT NULL CHECK(length(response_sha256)=64),
+ image_sha256 TEXT NOT NULL CHECK(length(image_sha256)=64),
+ review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+ recovered_at INTEGER NOT NULL,
+ FOREIGN KEY(concept_id,attempt_no) REFERENCES hud_artwork_review_attempts(concept_id,attempt_no)
+);
+
 -- A rejected reviewed concept may guide the next generation via a fixed
 -- remediation category. Never feed free-form model/image instructions back.
 CREATE TABLE IF NOT EXISTS hud_artwork_feedback (
