@@ -391,7 +391,8 @@ export function validArtworkProvenance(a){
  if(!reviewed)return a.score===null&&a.recommendation===null&&a.review_sha256===null&&(a.reason===null||artText(a.reason,1,240));
  return Number.isSafeInteger(a.score)&&a.score>=0&&a.score<=100&&
    (a.review_state==='shortlisted')===(a.score>=80)&&ART_HASH.test(a.review_sha256||'')&&
-   artText(a.reason,8,400)&&artText(a.recommendation,4,80);
+   artText(a.reason,8,400)&&artText(a.recommendation,1,400)&&
+   (a.review_state!=='shortlisted'||a.recommendation.length>=4&&/\p{L}/u.test(a.recommendation)&&!/^(?:none|no|n\/?a|not applicable|unknown|nil|null|tbd|not suitable)[.!]?$\s*$/i.test(a.recommendation));
 }
 export function artworkStatus(a){
  if(!validArtworkProvenance(a))return null;

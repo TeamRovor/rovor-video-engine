@@ -87,7 +87,12 @@ export function parseArtworkReview(value,diagnose=null){
  if(!d||Array.isArray(d)||Object.keys(d).sort().join(',')!=='reason,recommended_use,score,verdict')return fail('review_schema');
  if(!['shortlist','reject'].includes(d.verdict)||!Number.isSafeInteger(d.score)||d.score<0||d.score>100||d.verdict!==(d.score>=80?'shortlist':'reject'))return fail('score_or_verdict_invalid');
  if(typeof d.reason!=='string'||d.reason.trim()!==d.reason||d.reason.length<8||d.reason.length>400)return fail('reason_length_or_type');
- if(typeof d.recommended_use!=='string'||d.recommended_use.trim()!==d.recommended_use||d.recommended_use.length<4||d.recommended_use.length>80)return fail('use_length_or_type');
+ // Preserve the reviewer's actual bounded recommendation rather than
+ // rejecting a legitimate sentence solely for exceeding a UI label length.
+ // A shortlist must still include a substantive positive use, never a
+ // placeholder; even short exact rejection advice (e.g. N/A) is valid.
+ if(typeof d.recommended_use!=='string'||d.recommended_use.trim()!==d.recommended_use||d.recommended_use.length<1||d.recommended_use.length>400)return fail('use_length_or_type');
+ if(d.verdict==='shortlist'&&(d.recommended_use.length<4||!/\p{L}/u.test(d.recommended_use)||/^(?:none|no|n\/?a|not applicable|unknown|nil|null|tbd|not suitable)[.!]?$\s*$/i.test(d.recommended_use)))return fail('positive_use_missing');
  if(/[\x00-\x1f\x7f]/.test(d.reason+d.recommended_use))return fail('text_control_characters');
  return {verdict:d.verdict,score:d.score,reason:d.reason,recommended_use:d.recommended_use};
 }
