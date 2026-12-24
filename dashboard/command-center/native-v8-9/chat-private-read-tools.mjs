@@ -273,7 +273,18 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
 
 // The private typed-task inbox can outlive browser presence. Observe its
 // receipt using only same-origin GETs and link the actual canonical job.
-export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=fetch){
+export async function verifiedTypedWorkResult(r,id){
+ const x=r?.result;
+ if(!/^[a-f0-9]{64}$/.test(id||'')||r?.source!=='private_typed_work_request'||r.request_id!==id||r.state!=='queued'||r.job_state!=='needs_review'||r.job_id!=='gc-chat-task-'+id.slice(0,40)||!x||
+  typeof x.text!=='string'||!x.text.trim()||x.text.length>12000||! /^[a-f0-9]{64}$/.test(x.output_sha256||'')||
+  !['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink'].includes(x.provider)||
+  typeof x.actual_model!=='string'||! /^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(x.actual_model)||
+  !Number.isSafeInteger(x.tokens_input)||x.tokens_input<1||!Number.isSafeInteger(x.tokens_output)||x.tokens_output<1||x.cost_usd!==0||
+  !['not_recorded','passed','failed'].includes(x.human_review))return null;
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(x.text))),b=>b.toString(16).padStart(2,'0')).join('');
+ return digest===x.output_sha256?x:null;
+}
+export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=fetch,render=null){
  if(!/^[a-f0-9]{64}$/.test(id||''))return;
  let attempts=0,jobLink=null;
  const read=async()=>{
@@ -293,7 +304,20 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
     statusLine.textContent=r.employee+' · '+({queued:'assigned, waiting for worker',running:'working',uncertain:'execution outcome unconfirmed',needs_review:'written result saved',succeeded:'completed',failed:'assignment ended without confirmed result'})[r.job_state];
     if(!jobLink){jobLink=container.ownerDocument.createElement('a');jobLink.className='rvc-copy';jobLink.textContent='Open assignment and result';container.append(jobLink);}
     jobLink.href='/workforce-review.html#job-'+r.job_id;
-    if(['needs_review','succeeded','failed','uncertain'].includes(r.job_state))return;
+    if(r.job_state==='needs_review'){
+     const result=await verifiedTypedWorkResult(r,id);
+     if(!result){statusLine.textContent=r.employee+' · written result not independently verified';return;}
+     if(!container.isConnected)return;
+     const doc=container.ownerDocument,header=doc.createElement('strong'),body=doc.createElement('div'),copy=doc.createElement('button');
+     header.textContent=r.employee+' · verified written result · '+result.provider+'/'+result.actual_model+' · $0';
+     body.className='rvc-message-body';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';
+     if(render)render(body,result.text);else body.textContent=result.text;
+     copy.className='rvc-copy';copy.type='button';copy.textContent='Copy written result';
+     copy.onclick=async()=>{try{await navigator.clipboard.writeText(result.text);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}};
+     statusLine.textContent=result.human_review==='failed'?'Saved result · marked rejected':'Saved original written result · no publication claimed';
+     container.append(header,body,copy);return;
+    }
+    if(['succeeded','failed','uncertain'].includes(r.job_state))return;
    }
   }catch{statusLine.textContent='Saved assignment · current status unavailable';}
   if(container.isConnected)setTimeout(read,attempts<6?15000:60000);

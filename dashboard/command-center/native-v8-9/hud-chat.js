@@ -1449,7 +1449,7 @@
           void import('/chat-private-read-tools.mjs').then(tools=>tools.watchUnconfirmedWork(meta.work_lookup,n,line,()=>!busy&&panel.dataset.open==='true'&&!document.hidden,result=>{if(!history.includes(meta))return;Object.assign(meta,result);delete meta.work_lookup;save();redraw(true);})).catch(()=>{});
         }else if(/^[a-f0-9]{64}$/.test(meta.typed_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved assignment · checking cloud queue…'});n.append(statusLine);
-          void import('/chat-private-read-tools.mjs').then(tools=>tools.watchTypedWorkReceipt(meta.typed_request,n,statusLine,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{statusLine.textContent='Saved assignment · current status unavailable';});
+          void import('/chat-private-read-tools.mjs').then(tools=>tools.watchTypedWorkReceipt(meta.typed_request,n,statusLine,()=>panel.dataset.open==='true'&&!document.hidden,fetch,renderText)).catch(()=>{statusLine.textContent='Saved assignment · current status unavailable';});
         }else if(/^[a-f0-9]{64}$/.test(meta.source_request||'')||Array.isArray(meta.source_requests)){
           const ids=meta.source_requests||[meta.source_request];
           if(ids.length<=3&&ids.every(id=>/^[a-f0-9]{64}$/.test(id)))ids.forEach((id,i)=>{

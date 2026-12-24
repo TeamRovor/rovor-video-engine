@@ -233,7 +233,10 @@ export async function queueNaturalWork(env,body,session,now=Date.now()){
   if((await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return fail(409,'workforce_stopped');
   const request=await digest(JSON.stringify([session,plan.approved_at,text])),id='gc-chat-task-'+request.slice(0,40);
   const prior=await db.prepare('SELECT j.id,j.state,j.employee,a.request_sha256 FROM hud_cloud_workforce_jobs j JOIN hud_chat_work_assignments a ON a.job_id=j.id WHERE j.id=? AND a.session_sha256=?').bind(id,session).first();
-  if(prior&&prior.request_sha256===request)return {status:200,body:{job_id:id,employee:prior.employee,state:prior.state,duplicate:true,execution_started:false}};
+  if(prior&&prior.request_sha256===request){
+   const existing=await typedWorkRequestStatus(env,request,session);
+   return existing.status===200?{status:200,body:{...existing.body,duplicate:true}}:{status:200,body:{job_id:id,employee:prior.employee,state:prior.state,duplicate:true,execution_started:false}};
+  }
   const {employee,kind}=naturalWorkRole(text);
   try{await maintainPendingTypedWork(env,now);}catch{}
   const saved=await db.prepare(`INSERT OR IGNORE INTO hud_pending_typed_work(id,job_id,session_sha256,request_text,employee,kind,series_approved_at,source_commit,created_at,expires_at,state)
@@ -260,7 +263,25 @@ export async function typedWorkRequestStatus(env,id,session){
    WHERE p.id=? AND p.session_sha256=?`).bind(id,session).first();
   if(!row)return {status:404,body:{error:'work_request_not_found'}};
   if(row.state==='queued'&&!row.job_state)return {status:503,body:{error:'work_assignment_unconfirmed'}};
-  return {status:200,body:{source:'private_typed_work_request',request_id:id,job_id:row.state==='queued'?row.job_id:null,
+  // Return only the originating browser's exact saved written deliverable.
+  // The original authorized hosted attempt and immutable output digest must
+  // agree. Never infer a result from job state or manufacture a review.
+  let receipt=null;
+  if(row.state==='queued'&&row.job_state==='needs_review'){
+   const saved=await env.DB.prepare(`SELECT j.output,j.output_sha256,j.human_review,u.provider,u.actual_model,u.requested_model,u.tokens_input,u.tokens_output,u.cost_usd
+    FROM hud_pending_typed_work p JOIN hud_chat_work_assignments a ON a.job_id=p.job_id AND a.request_sha256=p.id AND a.session_sha256=p.session_sha256
+    JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id AND j.source_commit=p.source_commit AND j.employee=p.employee
+    JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at
+    WHERE p.id=? AND p.session_sha256=? AND p.state='queued' AND j.id=? AND j.state='needs_review'
+    AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.requested_model=u.provider||'/'||u.actual_model`)
+    .bind(id,session,'gc-chat-task-'+id.slice(0,40)).first();
+   if(saved&&typeof saved.output==='string'&&saved.output.trim()&&saved.output.length<=12000&&
+    /^[a-f0-9]{64}$/.test(saved.output_sha256||'')&&await digest(saved.output)===saved.output_sha256&&
+    ['not_recorded','passed','failed'].includes(saved.human_review)&&['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink'].includes(saved.provider)&&
+    typeof saved.actual_model==='string'&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(saved.actual_model)&&Number.isSafeInteger(saved.tokens_input)&&Number.isSafeInteger(saved.tokens_output))
+    receipt={text:saved.output,output_sha256:saved.output_sha256,provider:saved.provider,actual_model:saved.actual_model,tokens_input:saved.tokens_input,tokens_output:saved.tokens_output,cost_usd:0,human_review:saved.human_review};
+  }
+  return {status:200,body:{source:'private_typed_work_request',request_id:id,job_id:row.state==='queued'?row.job_id:null,...(receipt?{result:receipt}:{}),
    employee:row.employee,state:row.state,job_state:row.job_state??null,error_code:row.error_code??null,
    execution_started:false,deliverable:'written_work',mac_required:false}};
  }catch{return {status:503,body:{error:'work_assignment_unconfirmed'}};}

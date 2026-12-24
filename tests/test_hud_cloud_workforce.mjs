@@ -1243,6 +1243,14 @@ test('typed work HTTP requires the existing signed-in same-origin hosted browser
  const read=(headers)=>handle(new Request(host+'/api/hud/chat/work-request/'+receipt.request_id,{headers}),s.env,now,never);
  assert.equal((await read({})).status,401);assert.equal((await read({Cookie:cookies})).status,200);
  assert.equal((await read({Authorization:'Bearer '+reader})).status,403);
+ const written='Public campaign brief: a useful saved deliverable.',outputHash=createHash('sha256').update(written).digest('hex');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model=?,output=?,output_sha256=? WHERE id=?").run(now,now+100,'openai/gpt-oss-20b',written,outputHash,receipt.job_id);
+ const beforeProof=await read({Cookie:cookies});assert.equal((await beforeProof.json()).result,undefined,'job state alone cannot verify output');
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd) VALUES(?,?,?,?,?,?,?,?,?,0)').run(receipt.job_id,outputHash,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',10,20,now+100,'fixture-result');
+ const output=await read({Cookie:cookies}),saved=await output.json();assert.equal(saved.result.text,written);assert.equal(saved.result.output_sha256,outputHash);assert.equal(saved.result.cost_usd,0);
+ assert.equal((await read({Cookie:otherCookies})).status,404,'other browsers cannot get this task receipt');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET output='tampered' WHERE id=?").run(receipt.job_id);
+ assert.equal((await (await read({Cookie:cookies})).json()).result,undefined,'mismatching output remains unverified');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_chat_work_assignments').get().n,1);
 });
 
