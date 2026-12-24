@@ -20,7 +20,7 @@ import {reviewEvidence} from './review-evidence.mjs';
 import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
-  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce}
+  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork}
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
@@ -1119,7 +1119,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || url.pathname === '/api/hud/chat/work-queue' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -1293,6 +1293,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_hud_edit'});}
         const edit=url.pathname.endsWith('edit-preview')?await previewHudChatEdit(env,data,now,fetcher):await queueHudChatEdit(env,data,now,fetcher,session);
         return response(edit.status,edit.body);
+      }
+      if(url.pathname==='/api/hud/chat/work-queue'&&request.method==='POST'){
+        let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_typed_work'});}
+        const work=await queueNaturalWork(env,data,session,now);return response(work.status,work.body);
       }
       let result;
       if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){

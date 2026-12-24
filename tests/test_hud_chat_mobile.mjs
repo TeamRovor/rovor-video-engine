@@ -638,3 +638,18 @@ test('all ambiguous or unrelated intake failures are never replayed, including m
  await assert.rejects(()=>submit(payload,stopped.signal,async()=>stopped.abort(),rejected),/stopped_waiting/);
  assert.equal(posts,1);
 });
+
+
+test('plain typed assignments select a real edit or written-work action while regular chat remains conversational',()=>{
+ const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const decide=vm.runInNewContext(src.slice(start,end)+'\nnaturalWorkIntent');
+ assert.equal(decide('Make the HUD mobile navigation text more readable')?.[0],'work-edit');
+ assert.equal(decide('Make the HUD mobile navigation text more readable')?.[2],'navigation');
+ assert.equal(decide('Have Hank audit the public release checklist')?.[0],'work-text');
+ assert.equal(decide('Task: draft a public campaign brief')?.[0],'work-text');
+ assert.equal(decide('work')?.[0],'work-detail');
+ assert.equal(decide('Edit GitHub')?.[0],'work-detail');
+ assert.equal(decide('Why is the model selector broken?'),null);
+ assert.equal(decide('Explain how to edit a HUD model selector'),null);
+ assert.equal(decide('Do not edit my HUD'),null);
+});

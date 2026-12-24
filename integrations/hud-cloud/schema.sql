@@ -193,6 +193,16 @@ CREATE TABLE IF NOT EXISTS hud_owner_canonical_assignments (
  approved_at INTEGER NOT NULL
 );
 
+-- Public-safe typed workforce requests use the same private job ledger.
+-- The browser session digest is never forwarded to a model.
+CREATE TABLE IF NOT EXISTS hud_chat_work_assignments (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ session_sha256 TEXT NOT NULL CHECK(length(session_sha256)=64),
+ request_sha256 TEXT NOT NULL CHECK(length(request_sha256)=64),
+ approved_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hud_chat_work_session ON hud_chat_work_assignments(session_sha256,approved_at);
+
 -- Explicit, time-limited standing owner authorization for fresh discovery triage.
 -- Never inferred from a one-shot pilot. STOP disarms this independently.
 CREATE TABLE IF NOT EXISTS hud_cloud_workforce_series (

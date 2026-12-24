@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {generateKeyPairSync} from 'node:crypto';
-import {intake,control,status,draft,review,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {intake,control,status,draft,review,tick,queueNaturalWork,naturalWorkRole,cancelQueuedWorkforce} from '../integrations/hud-cloud/approved-workforce.mjs';
 import worker,{handle} from '../integrations/hud-cloud/worker.mjs';
 import {verifyWorkforce} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
 import {queueHostedOnce,planOwnerSelectedPilot,checkOperatorContext} from '../tools/cloud_gemini_workforce_control.mjs';
@@ -1136,4 +1136,55 @@ test('owner agenda uses only current incomplete dated milestones across projects
  const read=await(await handle(jsonRequest(route,reader),s.env,now,noUpstream)).json();assert(!Object.hasOwn(read,'deadline_agenda'));
  assert.equal((await handle(jsonRequest(route,null),s.env,now,noUpstream)).status,401);
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+});
+
+
+test('ordinary signed-in chat can queue a typed public task with automatic employee selection, no canonical menu',async()=>{
+ const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Assign someone to draft a public marketing campaign brief.'};
+ assert.deepEqual(naturalWorkRole(request.text),{employee:'Saul',kind:'plan'});
+ assert.equal(naturalWorkRole('Have Hank audit the public release checklist').employee,'Hank');
+ assert.equal((await queueNaturalWork(s.env,request,session,now)).status,409);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const result=await queueNaturalWork(s.env,request,session,now);
+ assert.equal(result.status,201);assert.equal(result.body.employee,'Saul');assert.equal(result.body.execution_started,false);
+ const id=result.body.job_id,row=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(row.state,'queued');assert.match(row.prompt,/actual written deliverable/);assert.match(row.prompt,/marketing campaign brief/);assert(!row.prompt.includes(session));
+ assert.equal((await queueNaturalWork(s.env,request,session,now+1)).body.duplicate,true);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_chat_work_assignments').get().n,1);
+ assert.equal((await queueNaturalWork(s.env,{...request,text:'Fix the HUD and push to GitHub'},session,now)).body.error,'exact_source_change_required');
+ assert.equal((await queueNaturalWork(s.env,{...request,text:'password=secretvalue123'},session,now)).status,400);
+ assert.equal((await queueNaturalWork(s.env,request,'invalid',now)).status,400);
+ assert.equal((await cancelQueuedWorkforce(s.DB,id,now+1)).status,200);
+ const next=await queueNaturalWork(s.env,{...request,text:'Have Walter summarize the public project objectives.'},session,now+2);
+ assert.equal(next.status,201);
+ await control(s.DB,false,null,now+3);
+ assert.equal(s.db.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(next.body.job_id).error_code,'stopped_before_claim');
+});
+
+
+test('typed work HTTP requires the existing signed-in same-origin hosted browser session',async()=>{
+ const s=setup(),host='https://rovor-hud-telemetry.rovordigital.workers.dev',route='/api/hud/chat/work-queue';
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const never=()=>{throw Error('external call prohibited')};
+ const body={confirm:'assign_public_typed_work_v1',text:'Assign someone to draft a public campaign brief.'};
+ const send=(path,b,headers={})=>handle(new Request(host+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:host,...headers},body:JSON.stringify(b)}),s.env,now,never);
+ assert.equal((await send(route,body)).status,401);
+ assert.equal((await send(route,body,{Authorization:'Bearer '+reader})).status,403);
+ const login=await send('/login',{token:reader});
+ let cookies=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ assert.equal((await send(route,body,{Cookie:cookies})).status,403);
+ const ready=await send('/api/hud/chat/ready',{}, {Cookie:cookies});
+ assert.equal(ready.status,200);
+ cookies+='; '+ready.headers.getSetCookie().filter(x=>x.startsWith('__Host-rovor_chat=')).map(x=>x.split(';')[0]).join('; ');
+ assert.equal((await send(route,body,{Cookie:cookies,Origin:'https://evil.invalid'})).status,403);
+ const queued=await send(route,body,{Cookie:cookies});
+ assert.equal(queued.status,201);
+ assert.equal((await queued.json()).employee,'Saul');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_chat_work_assignments').get().n,1);
 });
