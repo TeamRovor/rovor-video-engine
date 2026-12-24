@@ -5,6 +5,7 @@ import {providerCards,providerLabels,mountAtlas,groupLiveProviderRoutes,measured
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountChatActions,mountWorkforceJobInspector,savedResultProof,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
+import {drawOfficialMark,conceptExportGeometry} from './creative-brand-frame.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
 import {mountProjectMilestones,mountProjectAgenda,validMilestoneDate} from './project-milestones.mjs';
 import {mountProjectRevisions,ideaProjectFields} from './project-revisions.mjs';
@@ -371,16 +372,7 @@ function assignmentStatus(x){
 }
 const CONCEPT_STATUS={running:'In progress',saved:'Saved',failed:'Failed',uncertain:'Unconfirmed'};
 const CONCEPT_ASPECT={square:'Square',landscape:'Landscape',portrait:'Portrait'};
-const CONCEPT_EXPORT_FRAMES=Object.freeze({square:[1080,1080],portrait:[1080,1920],landscape:[1920,1080]});
-// Fit, never crop: the original picture and its watermark remain visible.
-// Output pixels are not newly AI-generated detail.
-export function conceptExportGeometry(width,height,frame){
- if(!Number.isSafeInteger(width)||width<32||width>768||!Number.isSafeInteger(height)||height<32||height>768||
-    typeof frame!=='string'||!Object.hasOwn(CONCEPT_EXPORT_FRAMES,frame))return null;
- const [outWidth,outHeight]=CONCEPT_EXPORT_FRAMES[frame],scale=Math.min(outWidth/width,outHeight/height);
- const drawWidth=Math.min(outWidth,Math.round(width*scale)),drawHeight=Math.min(outHeight,Math.round(height*scale));
- return {width:outWidth,height:outHeight,drawWidth,drawHeight,x:Math.floor((outWidth-drawWidth)/2),y:Math.floor((outHeight-drawHeight)/2)};
-}
+export {conceptExportGeometry};
 
 const ART_GENERATOR='@cf/black-forest-labs/flux-2-klein-4b',ART_REVIEWER='@cf/moondream/moondream3.1-9B-A2B',ART_REVIEWER_ALT='@cf/google/gemma-4-26b-a4b-it';
 const ART_STATES={pending:'Vision review pending',running:'Vision review running',shortlisted:'AI shortlisted',rejected:'AI rejected',unconfirmed:'Review unconfirmed'};
@@ -1872,12 +1864,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const option=make(doc,'option','',label);option.value=id;exportFrame.append(option);
  }
  exportLabel.append(exportFrame);
+ const brandLabel=make(doc,'label','rw-project-field','Optional brand frame'),exportBrand=make(doc,'input');exportBrand.type='checkbox';exportBrand.setAttribute('aria-label','Add official ROVOR brand frame');
+ brandLabel.append(exportBrand,make(doc,'span','','Add exact ROVOR mark and wordmark below the original.'));
  const exportCanvas=make(doc,'canvas','rw-concept-export-preview');exportCanvas.hidden=true;exportCanvas.setAttribute('role','img');
  exportCanvas.style.cssText='max-width:100%;max-height:260px;width:auto;height:auto;object-fit:contain';
  const exportStatus=make(doc,'p','rw-source');exportStatus.setAttribute('role','status');
  const exportButton=button(doc,'Prepare PNG',()=>prepareConceptExport(),'rw-button rw-primary');exportButton.disabled=true;
  const exportDownload=linked(doc,'Download PNG','#','rw-button');exportDownload.download='';exportDownload.hidden=true;
- conceptExport.append(exportSummary,make(doc,'p','rw-muted','A private browser-only copy. Fits the entire original with a neutral background; preserves the full original, including any existing watermark. No new image detail or provider request.'),exportLabel,exportCanvas,exportStatus,exportButton,exportDownload);
+ conceptExport.append(exportSummary,make(doc,'p','rw-muted','A private browser-only copy. Fits the entire original with a neutral background; preserves the full original, including any existing watermark. No new image detail or provider request.'),exportLabel,brandLabel,exportCanvas,exportStatus,exportButton,exportDownload);
 
  conceptForm.append(promptLabel,aspectRow,consent,conceptAvailability,conceptSend,conceptNotice);
  conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptReview,conceptDownload,conceptExport);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
@@ -1900,7 +1894,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function renderConceptExport(){
   clearExportCopy();exportCanvas.hidden=true;exportButton.disabled=true;
   if(!conceptExport.open||!exportItem||conceptImage.hidden)return;
-  const g=conceptExportGeometry(exportItem.width,exportItem.height,exportFrame.value);
+  const g=conceptExportGeometry(exportItem.width,exportItem.height,exportFrame.value,exportBrand.checked);
   if(!g)return;
   try{
    exportCanvas.width=g.width;exportCanvas.height=g.height;
@@ -1908,23 +1902,28 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    ctx.fillStyle='#101820';ctx.fillRect(0,0,g.width,g.height);
    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
    ctx.drawImage(conceptImage,g.x,g.y,g.drawWidth,g.drawHeight);
-   exportCanvas.setAttribute('aria-label','Export preview, '+g.width+' by '+g.height+' pixels, entire original visible');
-   exportCanvas.hidden=false;exportButton.disabled=false;exportStatus.textContent=g.width+' × '+g.height+' PNG · original fully visible.';
+   if(g.brand){
+    const b=g.brand;ctx.fillStyle='#0b1621';ctx.fillRect(0,b.y,g.width,b.height);
+    ctx.fillStyle='#32495a';ctx.fillRect(0,b.y,g.width,1);drawOfficialMark(ctx,win.Path2D,b.mark);
+    ctx.fillStyle='#ecf6ff';ctx.font='700 '+b.fontSize+'px system-ui, sans-serif';ctx.textBaseline='middle';ctx.fillText('ROVOR DIGITAL',b.labelX,b.labelY,g.width-b.labelX-b.mark.x);
+   }
+   exportCanvas.setAttribute('aria-label','Export preview, '+g.width+' by '+g.height+' pixels, entire original visible'+(g.brand?', official ROVOR brand frame':''));
+   exportCanvas.hidden=false;exportButton.disabled=false;exportStatus.textContent=g.width+' × '+g.height+' PNG · original fully visible.'+(g.brand?' Official brand mark in a separate footer.':'');
   }catch{exportStatus.textContent='This browser could not prepare an image preview. The original download remains available.';}
  }
  function prepareConceptExport(){
   if(exportBusy||exportButton.disabled||!exportItem||exportCanvas.hidden)return;
-  clearExportCopy();const epoch=exportEpoch,item=exportItem,frame=exportFrame.value;
+  clearExportCopy();const epoch=exportEpoch,item=exportItem,frame=exportFrame.value,branded=exportBrand.checked;
   exportBusy=true;exportButton.disabled=true;exportStatus.textContent='Preparing PNG locally…';
   try{exportCanvas.toBlob(blob=>{
-   if(destroyed||exportEpoch!==epoch||exportItem!==item||exportFrame.value!==frame)return;
+   if(destroyed||exportEpoch!==epoch||exportItem!==item||exportFrame.value!==frame||exportBrand.checked!==branded)return;
    exportBusy=false;exportButton.disabled=false;
    if(!blob||blob.type!=='image/png'||blob.size<=0||blob.size>16*1024*1024){exportStatus.textContent='PNG conversion unavailable. Use the verified original download.';return;}
-   exportUrl=win.URL.createObjectURL(blob);exportDownload.href=exportUrl;exportDownload.download='rovor-concept-'+frame+'.png';exportDownload.hidden=false;
+   exportUrl=win.URL.createObjectURL(blob);exportDownload.href=exportUrl;exportDownload.download='rovor-concept-'+frame+(branded?'-brand':'')+'.png';exportDownload.hidden=false;
    exportStatus.textContent='PNG ready · '+exportCanvas.width+' × '+exportCanvas.height+' · '+blob.size.toLocaleString()+' bytes. Original unchanged.';
   },'image/png');}catch{exportBusy=false;exportButton.disabled=false;exportStatus.textContent='PNG conversion unavailable. Use the verified original download.';}
  }
- exportFrame.addEventListener('change',renderConceptExport);
+ exportFrame.addEventListener('change',renderConceptExport);exportBrand.addEventListener('change',renderConceptExport);
  conceptExport.addEventListener('toggle',()=>{if(conceptExport.open)renderConceptExport();else{clearExportCopy();exportCanvas.width=exportCanvas.height=1;exportCanvas.hidden=true;exportButton.disabled=true;}});
 
  function clearConceptPreview(){
