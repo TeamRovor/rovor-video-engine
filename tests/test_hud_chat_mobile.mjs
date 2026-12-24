@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createHash,webcrypto} from 'node:crypto';
 import {workforceEvidence,workforceNext} from '../dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
+import * as quotaAtlas from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
@@ -664,9 +665,11 @@ test('conversational progress and read questions select live private reads, not 
  const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
  const decide=vm.runInNewContext(src.slice(start,end)+'\ngroundedIntent');
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
- for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github']])assert.equal(decide(q)?.kind,k,q);
+ for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
  assert.equal(decide('what about providers','overview').kind,'providers');
+ assert.deepEqual(Array.from(decide('What is my Groq quota?').providers),['groq']);
+ assert.deepEqual(Array.from(decide('And OpenRouter?','capacity').providers),['openrouter']);
  for(const q of ['Open my projects','Compare AI providers','How do I create a project?', 'What is a provider?', 'Write a project plan','Have Mike audit the queue','Do not show files','What are commits?','What is a pull request?','Explain GitHub changes','Edit GitHub'])assert.equal(decide(q),null,q);
 });
 test('private workspace reads use only existing same-origin read routes, truthful current data, and no inference',async()=>{
@@ -730,6 +733,33 @@ test('natural GitHub status reads one authenticated saved checkpoint and safely 
  assert.throws(()=>api.groundedGithub({...snap,model_called:true},now),/github_snapshot_unavailable/);
  assert.throws(()=>api.groundedGithub({...snap,snapshot:{...snap.snapshot,changed_paths:['bad\npath']}},now),/github_snapshot_unavailable/);
  const denied=await api.readGroundedWorkspace({kind:'github'},async()=>({ok:false}),now);assert.equal(denied.unavailable,true);assert.equal(denied.links.length,0);
+});
+test('conversational remaining allowance reuses canonical hosted and direct validators with no inference or invented zero',async()=>{
+ const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({groundedCapacity,readGroundedWorkspace})',{AbortSignal});
+ const now=Date.parse('2026-12-24T15:00:00Z'),reset=(Math.floor(now/86400000)+1)*86400000;
+ const report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now-1000,providers:[
+  {provider:'groq',calls:12,ok:10,tokens:2300,limits:[{key:'requests_per_day',used:15,total:50,left:35,currency:null,reset:null}]},
+  {provider:'cloudflare-ai',calls:3,ok:2,tokens:600,limits:[{key:'neurons',used:100,total:10000,left:9900,currency:null,reset}]},
+ ]};
+ const direct={source:'cloudflare_site_catalog_bridge',mac_required:false,providers:['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>provider==='openrouter'?{provider,catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,free_model_daily_requests:{source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:12,limit:50,remaining:38,observed_at:now-1000,resets_at:reset}}:{provider})};
+ const calls=[],fixtures={'/api/hud/omniroute/hosted-usage?view=summary':report,'/api/hud/provider-catalogs':direct};
+ const f=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>fixtures[path]};};
+ const result=await api.readGroundedWorkspace({kind:'capacity',providers:null},f,now,async()=>quotaAtlas);
+ assert.match(result.text,/Groq · Requests \/ day: 35 \/ 50 left; 15 used/);
+ assert.match(result.text,/OpenRouter · Free requests \/ day \(direct account\): 38 \/ 50 left/);
+ assert.match(result.text,/Unknown is not zero/);assert.doesNotMatch(result.text,/9,900/);
+ assert.match(result.text,/12 logged calls, 2,300 logged tokens/);
+ assert.equal(result.unavailable,false);assert.equal(result.links[0].href,'/usage?view=cloud');
+ assert.equal(calls.length,2);assert(calls.every(([,o])=>o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ const only=api.groundedCapacity(report,direct,{providers:['cloudflare']},now,quotaAtlas);
+ assert.equal(only.unavailable,true);assert.match(only.text,/Remaining allowance unknown: Cloudflare/);assert.doesNotMatch(only.text,/Groq ·/);
+ const stale=api.groundedCapacity({...report,observed_at:now-900001},null,{providers:['groq']},now,quotaAtlas);
+ assert.equal(stale.unavailable,true);assert.doesNotMatch(stale.text,/35 \/ 50 left/);
+ const inconsistent=api.groundedCapacity({...report,providers:[{...report.providers[0],limits:[{...report.providers[0].limits[0],left:34}]}]},null,{providers:['groq']},now,quotaAtlas);
+ assert.equal(inconsistent.unavailable,true);
+ const expired=api.groundedCapacity(null,{...direct,providers:direct.providers.map(p=>p.provider==='openrouter'?{...p,free_model_daily_requests:{...p.free_model_daily_requests,resets_at:now-1}}:p)},{providers:['openrouter']},now,quotaAtlas);
+ assert.equal(expired.unavailable,true);assert.doesNotMatch(expired.text,/38 \/ 50 left/);
 });
 test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);

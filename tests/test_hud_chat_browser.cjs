@@ -674,6 +674,12 @@ async function main(){
       await runAction('What changed in GitHub?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Latest saved GitHub main-branch checkpoint")&&document.querySelector("#rvc-log").textContent.includes("hud-chat.js")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.href==="https://github.com/TeamRovor/rovor-video-engine/commit/"+"b".repeat(40))'),'natural GitHub checkpoint and exact commit link');
       assert.equal(submits,0,'GitHub status does not send a model call');assert.equal(typedWorkSubmissions,0,'GitHub status does not assign a task');
+      await runAction('How many Groq requests are left?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/usage?view=cloud")'),'natural exact provider allowance and usage link');
+      await runAction('And OpenRouter?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("38 / 50 left; 12 used")&&document.querySelector("#rvc-log").textContent.includes("Separate direct account")'),'direct account is explicitly separate from hosted model access');
+      assert.equal(submits,0,'capacity questions use authenticated reads only');assert.equal(typedWorkSubmissions,0);
+
       await runAction('Open my projects');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'explicit open still navigates');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');

@@ -444,20 +444,29 @@
     if(status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
     if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
     if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
-      if(!['overview','projects','workforce','providers','files','github'].includes(previous))return null;
+      if(!['overview','projects','workforce','providers','files','github','capacity'].includes(previous))return null;
     }
     // Restrict these to questions or read/list requests about real HUD data.
     // Generic coding/educational prompts (e.g. "how do I build a queue?")
     // remain regular chat.
     const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q);
-    const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|files?|documents?|deliverables?|artifacts?)$/.test(q);
-    if(!read&&!bare&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
+    const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q);
+    const bareCapacity=/^(?:(?:gemini|groq|openrouter|cloudflare(?: ai)?|mistral|nvidia|cohere|sambanova|hugging ?face|bazaarlink) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);
+    if(!read&&!bare&&!bareCapacity&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
     if(/\b(?:how does|how do i|in general|tutorial|example|sample|recommend|should i|would you recommend|explain)\b/.test(q)||/^what (?:is (?:a|an)|are) (?:ai )?(?:models?|providers?|projects?|employees?|files?|documents?|workforce|tasks?|queues?)$/.test(q))return null;
     // Read the saved GitHub-main checkpoint; never interpret a repository
     // edit instruction or generic Git question as a private status request.
     if(/\b(?:github|repo(?:sitory)?|main branch|pull requests?|commits?|ci runs?)\b/.test(q)&&
        /\b(?:status|progress|changes?|changed|updates?|updated|commits?|latest|recent|merged|made|done|working|fail(?:ed|ures?)?|passed|open|what about|and)\b/.test(q)&&
        !/\b(?:how to|best|better|recommend|compare|which should|what is (?:a|an))\b/.test(q)&&!/^what are (?:pull requests?|commits?|ci runs?)$/.test(q))return {kind:'github'};
+    // Quota questions need the verified account readings, not a model list
+    // or inferred capacity. Reuse the Connection Center validators below.
+    const quotaTerm=/\b(?:quota(?:s)?|usage|allowance(?:s)?|free capacity|rate limits?|(?:tokens?|requests?|credits?|neurons?) (?:(?:are|is|do we have|do i have|we have|i have) )?(?:left|remaining|used|available)|(?:how many|how much) (?:free )?(?:tokens?|requests?|credits?|neurons?))\b/;
+    if((quotaTerm.test(q)||bareCapacity||/^(?:what about|and)\s+/.test(q)&&previous==='capacity')&&
+       !/\b(?:best|better|recommend|compare|meaning|what is (?:a|an)|how does|why)\b/.test(q)){
+      const named=[['gemini',/\bgemini\b/],['groq',/\bgroq\b/],['openrouter',/\bopenrouter\b/],['cloudflare',/\bcloudflare\b/],['mistral',/\bmistral\b/],['nvidia',/\bnvidia\b/],['cohere',/\bcohere\b/],['sambanova',/\bsambanova\b/],['huggingface',/\bhugging ?face\b/],['bazaarlink',/\bbazaarlink\b/]].filter(([,pattern])=>pattern.test(q)).map(([id])=>id);
+      return {kind:'capacity',providers:named.length?named:null};
+    }
     if(/\b(?:projects?|milestones?|deadlines?)\b/.test(q))return {kind:'projects'};
     if(/\b(?:employees?|workers?|workforce|tasks?|jobs?|reviews?|queue)\b/.test(q)||/\b(?:walter|mike|jane|jesse|gale|gus|saul|hank)\b/.test(q)){
       const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
@@ -601,7 +610,33 @@
       'Last successful read: '+new Date(data.observed_at).toLocaleString()+'. GitHub commits do not by themselves prove a live HUD deployment.');
     return {text:lines.join('\n'),unavailable:!fresh,links:snap.recent_commit_shas.map((id,i)=>({label:(i===0?'Open main commit ':'Open commit ')+id.slice(0,12),href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+id}))};
   }
-  async function readGroundedWorkspace(intent,fetcher=fetch,now=Date.now()){
+  function groundedCapacity(usage,direct,intent,now,atlas){
+    // Reuse the exact same source, consistency, age, reset and estimate
+    // exclusion validators as the Connection Center. No separate quota math.
+    const model=atlas.deriveHostedAtlas(usage,now),limits=atlas.measuredHostedLimits(model,now);
+    const open=atlas.directOpenRouterAllowance(direct,now);
+    const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);
+    const known=[],unknown=[],activity=[];
+    const number=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
+    for(const id of providers){
+      const name=atlas.PROVIDERS.find(p=>p.id===id)?.label||(id==='bazaarlink'?'BazaarLink':null);
+      if(!name)continue;
+      const readings=limits.filter(q=>q.provider===id);
+      if(id==='openrouter'&&open&&!readings.some(q=>q.label==='Requests / day'))readings.push({...open,provider:id,name,label:'Free requests / day (direct account)',currency:null,direct:true});
+      if(!readings.length)unknown.push(name);
+      for(const q of readings)known.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' left; '+number(q.used)+' used. '+(q.reset===null?'Reset not reported.':'Reset '+new Date(q.reset).toLocaleString()+'.')+' Read '+new Date(q.observedAt).toLocaleString()+'.'+(q.direct?' Separate direct account, not verified hosted access.':q.currency?' Account budget, not free inference entitlement.':''));
+      const row=model.rows.find(r=>r.id===id);
+      if(row&&Number.isSafeInteger(row.attempts)&&Number.isSafeInteger(row.tokens))activity.push('• '+name+': '+number(row.attempts)+' logged calls, '+number(row.tokens)+' logged tokens.');
+    }
+    const lines=known.length?['Verified account capacity (not a model eligibility guarantee):',...known]:['No current exact remaining account allowance is verified for this request.'];
+    if(unknown.length)lines.push('Remaining allowance unknown: '+unknown.join(', ')+'. Unknown is not zero.');
+    if(activity.length){
+      lines.push('Saved OmniRoute activity (retained connection history, not remaining quota; '+new Date(model.observedAt).toLocaleString()+'):',...activity);
+    }
+    lines.push('Limits have different units and cannot be added into one free-credit total. Cloudflare neuron estimates are not exact account allowance.');
+    return {text:lines.join('\n'),unavailable:known.length===0,links:[{label:'Provider usage and limits',href:'/usage?view=cloud'}]};
+  }
+  async function readGroundedWorkspace(intent,fetcher=fetch,now=Date.now(),loadAtlas=()=>import('/mission-atlas.mjs')){
     const get=async path=>{
       const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
       if(!r.ok)throw Error('private_read_unavailable');
@@ -615,6 +650,10 @@
         if(kind==='providers'){
           const [d,u,c]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/chat/models').catch(()=>null)]);
           return {text:groundedProviders(d,u,now,c)};
+        }
+        if(kind==='capacity'){
+          const [u,d,atlas]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadAtlas()]);
+          return groundedCapacity(u,d,intent,now,atlas);
         }
         if(kind==='files')return groundedFiles(await get('/api/hud/workforce/artifacts'),now);
         if(kind==='github')return groundedGithub(await get('/api/hud/workforce/repo-catchup'),now);
@@ -1510,6 +1549,7 @@
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
           else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
