@@ -653,3 +653,67 @@ test('plain typed assignments select a real edit or written-work action while re
  assert.equal(decide('Explain how to edit a HUD model selector'),null);
  assert.equal(decide('Do not edit my HUD'),null);
 });
+
+test('conversational progress and read questions select live private reads, not generic or action prompts',()=>{
+ const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const decide=vm.runInNewContext(src.slice(start,end)+'\ngroundedIntent');
+ for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
+ for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files']])assert.equal(decide(q)?.kind,k,q);
+ assert.equal(decide('What is Mike working on?').employee,'Mike');
+ assert.equal(decide('what about providers','overview').kind,'providers');
+ for(const q of ['Open my projects','Compare AI providers','How do I create a project?', 'What is a provider?', 'Write a project plan','Have Mike audit the queue','Do not show files'])assert.equal(decide(q),null,q);
+});
+test('private workspace reads use only existing same-origin read routes, truthful current data, and no inference',async()=>{
+ const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace,groundedProviders,groundedFiles})',{AbortSignal,PROVIDERS:[['groq','Groq'],['gemini','Gemini']]});
+ const now=Date.now(),calls=[];
+ const fixtures={
+  '/api/hud/workforce/status':{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,
+    admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:2,running_or_uncertain:1,pending_reviews:3,rolling_day_attempts:7,rolling_day_limit:24},
+    hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now},items:[{id:'gc-test',employee:'Mike',title:'Improve HUD source',state:'needs_review',human_review:'not_recorded'}]},
+  '/api/hud/projects':{source:'private_d1_project_library',observed_at:now,items:[{title:'ROVOR Workspace',stage:'active',milestones_done:2,milestones_total:5}]},
+  '/api/hud/omniroute/route-admission':{source:'private_hosted_route_admission',mac_required:false,observed_at:now,providers:[{provider:'groq',selectable_routes:2},{provider:'gemini',selectable_routes:null}]},
+  '/api/hud/omniroute/hosted-usage?view=summary':{source:'hosted_omniroute_saved_usage',observed_at:now,connection_inventory:[{provider:'groq',connection_count:2,enabled_count:1}]},
+  '/api/hud/workforce/artifacts':{source:'private_d1_artifact_index',observed_at:now,items:[{id:'gc-test',title:'Scoped change',employee:'Mike',output_sha256:'a'.repeat(64)}],next:null}
+ };
+ const fetcher=async(path,options)=>{calls.push([path,options]);return {ok:path in fixtures,json:async()=>fixtures[path]};};
+ const result=await api.readGroundedWorkspace({kind:'overview'},fetcher,now);
+ assert.match(result.text,/2 queued, 1 running or uncertain, 3 awaiting review/);
+ assert.match(result.text,/Mike: Improve HUD source/);
+ assert.match(result.text,/ROVOR Workspace — active · 2\/5/);
+ assert.match(result.text,/Groq: 2 selectable routes/);
+ assert.match(result.text,/Gemini: selectability unverified/);
+ assert.equal(result.unavailable,false);
+ const files=await api.readGroundedWorkspace({kind:'files'},fetcher,now);
+ assert.equal(files.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
+ assert(calls.every(([path,o])=>path.startsWith('/api/hud/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ assert(!calls.some(([path])=>path.includes('/chat/submit')));
+ fixtures['/api/hud/projects'].observed_at=now-600000;
+ const stale=await api.readGroundedWorkspace({kind:'projects'},fetcher,now);
+ assert.equal(stale.unavailable,true);assert.match(stale.text,/could not verify/);assert.doesNotMatch(stale.text,/ROVOR Workspace/);
+ const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
+ assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
+});
+test('local workspace exchanges remain excluded from provider history and private archive restore',()=>{
+ const start=src.indexOf('  const ARCHIVE_SOURCE='),end=src.indexOf('  // Group only by explicit route prefixes',start);
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({packHostedConversation,serializeConversationArchive,parseConversationArchive})',{TextEncoder,MAX_KEPT:100});
+ const messages=[{role:'user',content:'What is private project X?',work_request:true},{role:'assistant',content:'Private status X',outcome:'local_read'},{role:'user',content:'Hello'}];
+ const next=api.packHostedConversation(messages,'What is CSS?','groq/test');
+ assert.deepEqual(JSON.parse(JSON.stringify(next.messages)),[{role:'user',content:'Hello'},{role:'user',content:'What is CSS?'}]);
+ const archive=api.parseConversationArchive(api.serializeConversationArchive('Private chat',messages));
+ assert.equal(archive.messages[0].local_only,true);assert.equal(archive.messages[1].state,'unverified');
+ assert.match(src,/m\.local_only===true\?\{work_request:true\}/);
+});
+test('safe message formatting uses text nodes only and jump control occupies its own row',()=>{
+ const start=src.indexOf('  function renderText('),end=src.indexOf('  function build(){',start);
+ const el=(tag,props)=>({tag,textContent:props?.textContent||'',children:[],append(...kids){this.children.push(...kids);}});
+ const document={createTextNode:text=>({tag:'#text',textContent:text})};
+ const render=vm.runInNewContext(src.slice(start,end)+'\nrenderText',{el,document});
+ const root=el('div');render(root,'**Verified**\n* Example <script>alert(1)</script>');
+ assert(root.children.some(x=>x.tag==='strong'&&x.textContent==='Verified'));
+ assert(root.children.some(x=>x.tag==='#text'&&x.textContent==='• '));
+ assert(root.children.some(x=>x.tag==='#text'&&x.textContent.includes('<script>')));
+ assert(!root.children.some(x=>x.tag==='script'));
+ assert.match(src,/\.rvc-log-shell\{display:flex;flex-direction:column/);
+ assert.match(src,/\.rvc-jump-latest\{position:static;flex:none/);
+});

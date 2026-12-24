@@ -29,12 +29,12 @@
     const states=['reply','not_completed','pending','unverified'];
     if(!a.messages.every(m=>m&&typeof m.content==='string'&&m.content.length>0&&m.content.length<=12000&&
       !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(m.content)&&
-      (m.role==='user'?Object.keys(m).sort().join(',')==='content,role':m.role==='assistant'&&Object.keys(m).sort().join(',')==='content,role,state'&&states.includes(m.state))))return null;
+      (m.role==='user'?(Object.keys(m).sort().join(',')==='content,role'||Object.keys(m).sort().join(',')==='content,local_only,role'&&m.local_only===true):m.role==='assistant'&&Object.keys(m).sort().join(',')==='content,role,state'&&states.includes(m.state))))return null;
     return a;
   }
   function serializeConversationArchive(title,history){
     if(!Array.isArray(history)||!history.length||history.length>MAX_KEPT||!history.every(m=>m&&typeof m.content==='string'&&['user','assistant'].includes(m.role)))return null;
-    const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content}:
+    const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content,...(m.work_request===true?{local_only:true}:{})}:
       {role:m.role,content:m.content,state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
     const text=JSON.stringify({source:ARCHIVE_SOURCE,title,messages},null,2);
     return parseConversationArchive(text)?text:null;
@@ -271,6 +271,134 @@
     if(intent?.[0]==='edit'||intent?.[0]==='github-edit'||intent?.[0]==='work')return ['work-detail','Send'];
     return null;
   }
+  // Live workspace questions stay within the authenticated HUD. Never attach
+  // these private reads or their results to provider context or model history.
+  function groundedIntent(text,previous=null){
+    const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
+      .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
+    if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+    const status=/^(?:where (?:are|were|we|we're) (?:we |things )?at|where we at|where are we now|how far (?:are we|along (?:are we))|what (?:have we (?:got|done|finished|accomplished)|do we (?:have|got)|we got|has been (?:done|completed)|is (?:the |our )?(?:current |latest )?(?:status|progress)|(?:are|is) (?:we|things) (?:doing|going)|(?:is|what's) (?:happening|going on))|what's (?:the |our )?(?:current |latest )?(?:status|progress)|(?:current |latest |last )?(?:status|progress|report)|how (?:are we doing|is (?:it|everything|rovor) going)|what got done)(?: (?:right )?now| today| so far| on rovor)?$/;
+    if(status.test(q)||/^(?:where are we|where do we stand|what are we working on|what's going on|what's new|what did we get done|what did we accomplish|how's (?:the )?progress|update me|give me an update)$/.test(q))return {kind:'overview'};
+    if(/^(?:explain|write|draft|design|implement|assign|give (?!me)|have (?!we|i)|ask|tell (?!me)|fix|edit|update|create|research|compare|open|manage|view|navigate)\b/.test(q))return null;
+    if(/^(?:what (?:about|else)|and (?:the|our|my)?)\b/.test(q)||/^(?:what about|and)\s+/.test(q)){
+      if(!['overview','projects','workforce','providers','files'].includes(previous))return null;
+    }
+    // Restrict these to questions or read/list requests about real HUD data.
+    // Generic coding/educational prompts (e.g. "how do I build a queue?")
+    // remain regular chat.
+    const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q);
+    const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|files?|documents?|deliverables?|artifacts?)$/.test(q);
+    if(!read&&!bare)return null;
+    if(/\b(?:how does|how do i|in general|tutorial|example|sample|recommend|should i|would you recommend|explain)\b/.test(q)||/^what (?:is (?:a|an)|are) (?:ai )?(?:models?|providers?|projects?|employees?|files?|documents?|workforce|tasks?|queues?)$/.test(q))return null;
+    if(/\b(?:projects?|milestones?|deadlines?)\b/.test(q))return {kind:'projects'};
+    if(/\b(?:employees?|workers?|workforce|tasks?|jobs?|reviews?|queue)\b/.test(q)||/\b(?:walter|mike|jane|jesse|gale|gus|saul|hank)\b/.test(q)){
+      const employee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
+      return {kind:'workforce',employee:employee?employee[0].toUpperCase()+employee.slice(1):null};
+    }
+    if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova)\b/.test(q)){
+      if(/\b(?:best|better|recommend|difference between|compare|meaning|choose|which model should)\b/.test(q))return null;
+      return {kind:'providers'};
+    }
+    if(/\b(?:files?|documents?|deliverables?|artifacts?)\b/.test(q))return {kind:'files'};
+    if(/\b(?:status|progress)\b/.test(q)&&/\b(?:hud|rovor|workflow|project)\b/.test(q))return {kind:'overview'};
+    return null;
+  }
+  const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,limit):'';
+  const groundedCount=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+  const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
+  const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
+  const groundedStamp=v=>new Date(v).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+  function groundedWork(data,intent,now){
+    const a=data?.admission;
+    if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||
+       a?.source!=='read_only_private_D1'||!groundedRecent(a.observed_at,now)||
+       !['queued_jobs','running_or_uncertain','pending_reviews','rolling_day_attempts','rolling_day_limit'].every(k=>groundedCount(a[k])!==null)||!Array.isArray(data.items))
+      throw Error('workforce_snapshot_unavailable');
+    const h=data.hosted_presence;
+    const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
+    const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
+    const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
+    const order=r=>r.state==='running'?0:r.state==='queued'?1:r.state==='needs_review'?2:3;
+    const shown=rows.slice().sort((a,b)=>order(a)-order(b)).slice(0,5);
+    const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
+      online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
+      'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
+      'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
+    if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
+    else if(shown.length)summary.push('Recent recorded work:');
+    for(const r of shown){
+      const verdict=r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':labels[r.state]||'State unverified';
+      summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
+    }
+    summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
+    return summary.join('\n');
+  }
+  function groundedProjects(data,now){
+    if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
+    const rows=data.items.filter(p=>p&&groundedText(p.title));
+    if(!rows.length)return 'No projects are recorded in the private project library as of '+groundedStamp(data.observed_at)+'.';
+    const lines=[rows.length+' recorded project'+(rows.length===1?'':'s')+'.'];
+    for(const p of rows.slice(0,6)){
+      const done=groundedCount(p.milestones_done),total=groundedCount(p.milestones_total);
+      lines.push('• '+groundedText(p.title)+' — '+(groundedText(p.stage)||'stage unverified')+(done!==null&&total!==null&&done<=total?' · '+done+'/'+total+' milestones recorded complete':'')+'.');
+    }
+    if(rows.length>6)lines.push('Showing the first six returned projects.');
+    const deadlines=data.deadline_agenda;
+    if(groundedCount(deadlines?.total)!==null&&deadlines.total)lines.push(deadlines.total+' open milestone deadline'+(deadlines.total===1?'':'s')+' recorded.');
+    lines.push('Read from the private project library at '+groundedStamp(data.observed_at)+'.');
+    return lines.join('\n');
+  }
+  function groundedProviders(data,usage,now){
+    if(data?.source!=='private_hosted_route_admission'||data.mac_required!==false||!groundedRecent(data.observed_at,now)||!Array.isArray(data.providers))throw Error('provider_snapshot_unavailable');
+    const rows=data.providers.filter(p=>p&&groundedText(p.provider)&&(p.selectable_routes===null||groundedCount(p.selectable_routes)!==null));
+    if(rows.length!==data.providers.length)throw Error('provider_snapshot_invalid');
+    const selected=rows.filter(p=>p.selectable_routes>0);
+    const unknown=rows.filter(p=>p.selectable_routes===null).length;
+    const lines=[unknown?selected.length+' providers have confirmed selectable free routes; '+unknown+' provider readings are not yet verified.':selected.length+' of '+rows.length+' reported providers currently have selectable free routes.',
+      'Confirmed selectable models: '+selected.reduce((n,p)=>n+p.selectable_routes,0)+'.'];
+    if(usage?.source==='hosted_omniroute_saved_usage'&&groundedTime(usage.observed_at,now)&&Array.isArray(usage.connection_inventory)){
+      const known=usage.connection_inventory.filter(p=>groundedCount(p.connection_count)!==null&&groundedCount(p.enabled_count)!==null);
+      if(known.length===usage.connection_inventory.length)lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
+    }
+    for(const p of rows){
+      const name=PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
+      const state=p.selectable_routes>0?p.selectable_routes+' selectable route'+(p.selectable_routes===1?'':'s'):p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':p.selectable_routes===null?'selectability unverified':'no verified selectable route';
+      lines.push('• '+name+': '+state+'.');
+    }
+    lines.push('Read from private route admission at '+groundedStamp(data.observed_at)+'. A selectable route is not proof of current quota or successful inference.');
+    return lines.join('\n');
+  }
+  function groundedFiles(data,now){
+    if(data?.source!=='private_d1_artifact_index'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('files_snapshot_unavailable');
+    const rows=data.items.filter(f=>f&&groundedText(f.title)&&/^[a-zA-Z0-9_-]{1,120}$/.test(f.id||'')&&/^[a-f0-9]{64}$/.test(f.output_sha256||''));
+    if(!rows.length)return {text:'No saved workforce deliverables were returned by the private file index.',links:[]};
+    const shown=rows.slice(0,5);
+    return {text:'Latest saved workforce deliverables:\n'+shown.map(f=>'• '+groundedText(f.title)+' — '+groundedText(f.employee)+'.').join('\n')+
+      (data.next?'\nMore records are available in Files.':'')+'\nRead from the private file index at '+groundedStamp(data.observed_at)+'.',
+      links:shown.map(f=>({label:groundedText(f.title),href:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}))};
+  }
+  async function readGroundedWorkspace(intent,fetcher=fetch,now=Date.now()){
+    const get=async path=>{
+      const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+      if(!r.ok)throw Error('private_read_unavailable');
+      return r.json();
+    };
+    const kinds=intent.kind==='overview'?['workforce','projects','providers']:[intent.kind];
+    const results=await Promise.all(kinds.map(async kind=>{
+      try{
+        if(kind==='workforce')return {text:groundedWork(await get('/api/hud/workforce/status'),intent,now)};
+        if(kind==='projects')return {text:groundedProjects(await get('/api/hud/projects'),now)};
+        if(kind==='providers'){
+          const [d,u]=await Promise.all([get('/api/hud/omniroute/route-admission'),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null)]);
+          return {text:groundedProviders(d,u,now)};
+        }
+        if(kind==='files')return groundedFiles(await get('/api/hud/workforce/artifacts'),now);
+      }catch{}
+      return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
+    }));
+    return {text:results.map(r=>r.text).join('\n\n'),links:results.flatMap(r=>r.links||[]),
+      unavailable:results.every(r=>r.unavailable===true)};
+  }
   // Only currently advertised free-eligible routes can be selected.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
     const routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
@@ -505,9 +633,20 @@
   }
   function renderText(node,text){
     node.textContent='';
-    text.split(/(```[\s\S]*?(?:```|$))/g).forEach(part=>{
-      if(part.startsWith('```')){const code=part.replace(/^```[^\n]*\n?/,'').replace(/```$/,'');node.append(el('pre',{textContent:code}));}
-      else if(part)node.append(document.createTextNode(part));
+    const inline=(target,line)=>line.split(/(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`)/g).forEach(part=>{
+      if(/^\*\*[^*\n]+\*\*$|^__[^_\n]+__$/.test(part))target.append(el('strong',{textContent:part.slice(2,-2)}));
+      else if(/^`[^`\n]+`$/.test(part))target.append(el('code',{textContent:part.slice(1,-1)}));
+      else if(part)target.append(document.createTextNode(part));
+    });
+    String(text||'').split(/(```[\s\S]*?(?:```|$))/g).forEach(part=>{
+      if(part.startsWith('```')){const code=part.replace(/^```[^\n]*\n?/,'').replace(/```$/,'');node.append(el('pre',{textContent:code}));return;}
+      part.split('\n').forEach((line,index,lines)=>{
+        const heading=line.match(/^#{1,4}\s+(.+)$/),bullet=line.match(/^\s*[-*+]\s+(.+)$/);
+        if(heading){const strong=el('strong',{});inline(strong,heading[1]);node.append(strong);}
+        else if(bullet){node.append(document.createTextNode('• '));inline(node,bullet[1]);}
+        else inline(node,line);
+        if(index<lines.length-1)node.append(document.createTextNode('\n'));
+      });
     });
   }
 
@@ -737,8 +876,8 @@
     jumpLatest.setAttribute('aria-controls','rvc-log');
     const logShell=el('div',{className:'rvc-log-shell'},log,jumpLatest);
     document.head.append(el('style',{textContent:`
-#rvc .rvc-log-shell{position:relative;display:flex;flex:1;min-height:0;min-width:0}
-#rvc .rvc-jump-latest{position:absolute;z-index:2;bottom:12px;left:50%;transform:translateX(-50%);min-height:44px;padding:9px 16px;border:1px solid #76c8ff;border-radius:22px;background:#0a2c4d;color:#e7f7ff;font:600 13px system-ui;white-space:nowrap;box-shadow:0 4px 18px #0008}
+#rvc .rvc-log-shell{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
+#rvc .rvc-jump-latest{position:static;flex:none;align-self:center;margin:4px 0 8px;min-height:44px;padding:9px 16px;border:1px solid #76c8ff;border-radius:22px;background:#0a2c4d;color:#e7f7ff;font:600 13px system-ui;white-space:nowrap;box-shadow:0 4px 18px #0008}
 #rvc .rvc-jump-latest[hidden]{display:none!important}
 #rvc .rvc-jump-latest:focus-visible{outline:2px solid #d5f2ff;outline-offset:3px}
 `}));
@@ -1138,7 +1277,13 @@
     const add=(cls,text,meta=null,target=log)=>{
       const n=el('div',{className:'rvc-msg '+cls});
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
-      if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
+      if(meta?.role==='assistant'&&meta.outcome==='local_read'){
+        n.classList.add('rvc-work-message');
+        n.append(el('div',{className:'rvc-receipt',textContent:meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
+        for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,5):[]){
+          if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-zA-Z0-9_-]{1,120}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
+        }
+      }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
         n.classList.add('rvc-work-message');
         if(/^gc-(?:patch-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
           n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'}));
@@ -1694,13 +1839,17 @@
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
-      return naturalWorkIntent(text)||workspaceIntent(text);
+      const explicit=naturalWorkIntent(text);
+      if(explicit)return explicit;
+      const previous=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
+      const local=groundedIntent(text,previous);
+      return local?['grounded-read','Read workspace',local]:workspaceIntent(text);
     }
     function updatePlan(){
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2212,6 +2361,18 @@
       history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:jobId?'work_queued':'work_notice',...(jobId?{work_id:jobId}:{}),recordedAt:Date.now()});
       input.value='';save();drawSessions();redraw();
     }
+    async function submitGroundedRead(text,intent){
+      setBusy(true);stop.hidden=true;
+      stateLabel.textContent='Reading the private workspace…';
+      try{
+        const result=await readGroundedWorkspace(intent);
+        const thread=sessions.find(s=>s.id===currentId);
+        if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
+        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:intent.kind,local_unavailable:result.unavailable,local_links:result.links,recordedAt:Date.now()});
+        input.value='';save();drawSessions();redraw();
+        stateLabel.textContent=result.unavailable?'Private read unavailable · nothing sent to a model.':'Private workspace response · no inference used.';
+      }finally{setBusy(false);updatePlan();}
+    }
     async function submitNaturalWork(text,intent){
       if(intent[0]==='work-detail'){
         recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
@@ -2248,6 +2409,7 @@
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy)return;
       const intent=localIntent(text);
       if(intent){
+        if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
         if(['work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'){editHud.click();return;}
         if(intent[0]==='github-edit'){openGithubEdit(text);return;}
@@ -2378,7 +2540,7 @@
       const empty=sessions.length>=16?sessions.find(s=>s.id===currentId?!history.length:!s.history.length):null;
       if(sessions.length>=16&&!empty)return false;
       save();if(empty)sessions=sessions.filter(s=>s.id!==empty.id);currentId=crypto.randomUUID();
-      history=a.messages.map(m=>m.role==='user'?{role:'user',content:m.content}:
+      history=a.messages.map(m=>m.role==='user'?{role:'user',content:m.content,...(m.local_only===true?{work_request:true}:{})}:
         {role:'assistant',content:m.content,outcome:m.state==='reply'?'archived':'archived_status',...(m.state==='reply'?{}:{archive_state:m.state})});
       sessions.unshift({id:currentId,title:a.title,source:'omniroute',model:null,history:[]});
       workspaceRouteIntent=null;panel.dataset.sideOpen='false';sourceSelect.value='omniroute';save();drawSessions();redraw();
