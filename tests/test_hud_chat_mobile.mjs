@@ -683,6 +683,8 @@ test('plain typed assignments select a real edit or written-work action while re
  assert.equal(decide('Make the HUD mobile navigation text more readable')?.[0],'work-edit');
  assert.equal(decide('Make the HUD mobile navigation text more readable')?.[2],'navigation');
  assert.equal(decide('Have Hank audit the public release checklist')?.[0],'work-text');
+ assert.equal(decide('Have Hank draft a public recovery checklist')?.[0],'work-text');
+ assert.equal(decide('Have Saul prepare a public campaign brief')?.[0],'work-text');
  assert.equal(decide('Task: draft a public campaign brief')?.[0],'work-text');
  assert.equal(decide('work')?.[0],'work-detail');
  assert.equal(decide('Edit GitHub')?.[0],'work-detail');

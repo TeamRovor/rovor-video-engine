@@ -205,7 +205,7 @@
     const roleCommand=[
       new RegExp('^assign (?:a (?:task|job) to |work to )?(?:employee )?'+roleNames+'(?:$| )'),
       new RegExp('^give (?:employee )?'+roleNames+' (?:a (?:task|job)|work)(?:$| )'),
-      new RegExp('^(?:have (?:employee )?'+roleNames+'|(?:ask|tell) (?:employee )?'+roleNames+' to) (?:work|review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take)(?:$| )')
+      new RegExp('^(?:have (?:employee )?'+roleNames+'|(?:ask|tell) (?:employee )?'+roleNames+' to) (?:work|review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|summari[sz]e|improve|update|audit|design|plan|test|compare|take)(?:$| )')
     ].map(re=>re.exec(q)).find(Boolean);
     if(roleCommand){
       const name=(roleCommand[1]||roleCommand[2]);const role=name[0].toUpperCase()+name.slice(1);
@@ -374,7 +374,7 @@
     const intent=workspaceIntent(text);
     if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
     const explicit=/^(?:task\s*:\s*\S|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
-      intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take) )/.test(q);
+      intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|summari[sz]e|improve|update|audit|design|plan|test|compare|take) )/.test(q);
     const edit=intent?.[0]==='edit'||intent?.[0]==='github-edit'||explicit||
       /^(?:edit|fix|change|improve|update|redesign|make)\b/.test(q);
     const areas=['drawer','header','workload','dashboard','navigation','chat_messages','chat_welcome','chat_suggestions','chat_model','chat_status','overview_heading','workspace_navigation','workforce_state','app_status','network_summary','provider_allowance','provider_model_metadata','file_metadata'];
