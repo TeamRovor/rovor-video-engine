@@ -116,6 +116,18 @@ export function completionReceipt(doc,headers,route){
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
+// Fixed, sanitized diagnostics for native Gemini's pre-cloud proof gate.
+// No key fragment, connection ID, account or raw provider error is emitted.
+export function geminiCandidateIssue(c,connectionId=null){
+ const p=c?.providerSpecificData||{},empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0)||(typeof v==='object'&&Object.keys(v).length===0);
+ if(!CONNECTION.test(c?.id||'')||(connectionId!==null&&connectionId!==c.id))return 'connection_identity_mismatch';
+ if(c.authType!=='apikey')return 'native_api_key_auth_unconfirmed';
+ if(typeof p!=='object'||Array.isArray(p))return 'provider_configuration_invalid';
+ if(!geminiKeyMarkerShape(c.apiKey))return 'masked_key_format_unconfirmed';
+ if(c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
+    [c.baseUrl,c.proxyUrl,c.customHeaders,c.extraApiKeys,p.baseUrl,p.proxyUrl,p.customHeaders,p.extraApiKeys].some(x=>!empty(x)))return 'connection_overrides_present';
+ return null;
+}
 export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sampleRuntime=makeRuntimeSampler()}={}){
  let cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
@@ -169,33 +181,37 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   }catch{return null;}
  }
  async function nativeGeminiCandidate(connectionId=null){
+  const blocked=reason=>{log({event:'gemini_candidate_blocked',reason});return null;};
   const rows=(await management('/api/providers')).connections;
-  if(!Array.isArray(rows))return null;
+  if(!Array.isArray(rows))return blocked('inventory_unavailable');
   const matches=rows.filter(c=>c?.provider==='gemini'&&c.isActive===true);
-  if(matches.length!==1)return null;
-  const c=matches[0],p=c.providerSpecificData||{},empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0)||(typeof v==='object'&&Object.keys(v).length===0);
-  if(!CONNECTION.test(c.id||'')||(connectionId!==null&&connectionId!==c.id)||c.authType!=='apikey'||typeof p!=='object'||Array.isArray(p)||
-     !geminiKeyMarkerShape(c.apiKey)||c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
-     [c.baseUrl,c.proxyUrl,c.customHeaders,c.extraApiKeys,p.baseUrl,p.proxyUrl,p.customHeaders,p.extraApiKeys].some(x=>!empty(x)))return null;
+  if(matches.length!==1)return blocked('active_connection_count_mismatch');
+  const c=matches[0],issue=geminiCandidateIssue(c,connectionId);
+  if(issue)return blocked(issue);
   const proxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(c.id));
-  if(proxy?.level!=='direct'||proxy.proxy!==null||proxy.levelId!==null)return null;
+  if(proxy?.level!=='direct'||proxy.proxy!==null||proxy.levelId!==null)return blocked('direct_proxy_unconfirmed');
   return {connection_id:c.id,connection_key_marker_sha256:await sha(c.apiKey)};
  }
  async function freshGemini(connectionId=null){
   if(!config.bootstrap)return null;
+  let stage='connection_read';
+  const blocked=reason=>{log({event:'gemini_candidate_blocked',reason});return null;};
   try{
    const first=await nativeGeminiCandidate(connectionId);
    if(!first)return null;
+   stage='catalog_read';
    const models=(await management('/api/models/catalog?configuredOnly=1&prefix=canonical'))?.catalog?.gemini?.models;
-   if(!Array.isArray(models)||models.filter(m=>m?.id===GEMINI_ROUTE&&m.type==='chat').length!==1)return null;
+   if(!Array.isArray(models)||models.filter(m=>m?.id===GEMINI_ROUTE&&m.type==='chat').length!==1)return blocked('exact_chat_model_unlisted');
+   stage='cloud_binding';
    const result=await rpc(PRIVATE+'bootstrap',{route:GEMINI_ROUTE,...first,catalog_listed:true}),r=result?.route;
    if(r?.route!==GEMINI_ROUTE||r.provider!=='gemini'||r.actual_model!==GEMINI_MODEL||r.connection_id!==first.connection_id||
       r.connection_key_marker_sha256!==first.connection_key_marker_sha256||!TOKEN.test(r.project_sha256||'')||
-      r.evidence!==GEMINI_EVIDENCE||!count(r.verified_at)||r.verified_at>clock()+5000||clock()-r.verified_at>60000)return null;
+      r.evidence!==GEMINI_EVIDENCE||!count(r.verified_at)||r.verified_at>clock()+5000||clock()-r.verified_at>60000)return blocked('cloud_binding_not_confirmed');
+   stage='connection_reread';
    const final=await nativeGeminiCandidate(first.connection_id);
-   if(!final||final.connection_key_marker_sha256!==first.connection_key_marker_sha256)return null;
+   if(!final||final.connection_key_marker_sha256!==first.connection_key_marker_sha256)return blocked('connection_changed');
    return r;
-  }catch{return null;}
+  }catch{return blocked(stage+'_unavailable');}
  }
  let nextGeminiBind=0;
  async function bindGemini(){
