@@ -2,7 +2,7 @@
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
 import {providerCards,providerLabels,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
-import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
+import {runWebsitePathTool,mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {drawOfficialMark,conceptExportGeometry} from './creative-brand-frame.mjs';
@@ -2673,11 +2673,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment:openTaskComposer,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
- async function runPublicWebsiteTool(kind){
-  if(destroyed||current!=='ai'||!['website','search-discovery'].includes(kind))throw Error('website_tool_unavailable');
-  const tool=kind==='website'?inspectWebsite:auditDiscovery;if(typeof tool!=='function')throw Error('website_tool_unavailable');
+ async function runPublicWebsiteTool(kind,intent){
+  if(destroyed||current!=='ai'||!['website','search-discovery','website-link'].includes(kind))throw Error('website_tool_unavailable');
+  const tool=kind==='website-link'?checkWebsiteLink:kind==='website'?inspectWebsite:auditDiscovery;if(typeof tool!=='function')throw Error('website_tool_unavailable');
   const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),22000);
-  try{const result=publicWebToolSummary(kind,await tool(ctl.signal),now());if(!result)throw Error('website_read_unconfirmed');return result;}
+  try{if(kind==='website-link')return await runWebsitePathTool({checkWebsiteLink,inspectWebsite,path:intent?.path,mode:intent?.mode,signal:ctl.signal,now});const result=publicWebToolSummary(kind,await tool(ctl.signal),now());if(!result)throw Error('website_read_unconfirmed');return result;}
   finally{win.clearTimeout(timer);}
  }
  return {navigate,chatAction,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
