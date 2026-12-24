@@ -1465,8 +1465,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const autonomousWork=group(doc,'AUTONOMOUS WORK','Workforce instructions','Describe an outcome in ordinary language. Typed work uses the live queue and current standing authorization; no predefined task or role choice is required.');
  const autonomousState=make(doc,'p','rw-source','Reading current workforce state…');autonomousState.setAttribute('role','status');
  autonomousWork.append(autonomousState,button(doc,'Give instructions in Ask AI',()=>openTaskComposer(),'rw-button rw-primary'));
- // The previously reviewed exact public-source queue remains available on
- // explicit advanced access only. Ordinary navigation never reads choices.
+ // Advanced exact packet tools stay optional.
  const advancedSource=make(doc,'details','rw-advanced-source');
  advancedSource.append(make(doc,'summary','','Advanced source task controls'),make(doc,'p','rw-muted','Inspect or queue exact reviewed repository packets only when this specific workflow is needed.'),
   button(doc,'Review exact repository tasks',()=>openAssignment(),'rw-button'));
@@ -1758,7 +1757,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
 
  activityCard.append(button(doc,'Open recent activity →',()=>openNative('activity')),button(doc,'Repository revisions →',()=>openNative('github')),linked(doc,'Review completed workforce outputs','/workforce-review.html'));
  activity.append(jobFeed,activityCard);
- const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','The hosted gateway uses a protected owner session. Viewer access does not authorize job or credential changes.');
+ const system=views.get('system'),systemCard=group(doc,'INFRASTRUCTURE','Private cloud controls','Your HUD sign-in controls ordinary work. Gateway credentials stay separately protected.');
  const ownerApps=group(doc,'MORE TOOLS','Explore the workspace');ownerApps.classList.add('rw-secondary-apps');
  const appList=make(doc,'div','rw-app-grid');ownerApps.append(appList,button(doc,'Manage integrations & resources',()=>navigate('system')));overview.append(ownerApps);
  const management=group(doc,'MANAGEMENT','Business integrations','Unavailable integrations are listed here with their specific missing proof. No setup or permission changes occur from browsing.');
@@ -2166,7 +2165,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   managerMode.setAttribute('aria-pressed',String(level==='management'));developerMode.setAttribute('aria-pressed',String(level==='developer'));
   system.dataset.level=level;
  }
- let latestLedger=null,latestUsage=null,latestEngineering=null;
+ let latestLedger=null,latestUsage=null,latestEngineering=null,deferredUsage;
  const appNodes=new Map();
  const actions={chat:()=>mountChat?navigate('ai'):openAsk(),assign:()=>openTaskComposer(),tasks:()=>openNative('tasks'),projects:()=>navigate('projects'),files:()=>navigate('files'),creative:()=>navigate('creative'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
  const links={review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
@@ -2555,7 +2554,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
   if(current==='files'&&id!=='files'){ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
-  if(leavingChat){renderLedger(overviewLedger,latestLedger);renderLedger(workLedger,latestLedger);renderRuntime(latestRuntime);updateTimeline();renderCapabilities();}
+  if(leavingChat){renderLedger(overviewLedger,latestLedger);renderLedger(workLedger,latestLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage);renderEngineering();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
@@ -2615,12 +2614,17 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;if(current==='overview'){if(ledger?.enabled!==true)homeModels.clear();homeModels.paint();if(ledger?.enabled===true)void homeModels.refresh();}assignmentControls();paintControls();renderCapabilities();
  }
  function renderEngineering(){
+  if(current==='ai')return;
   let e=null,m=null;try{const state=getEngineering();e=engineeringEvidence(state);m=engineeringMission(state,now());}catch{}
   renderMission(m);
   for(const [key,m] of engMetrics)m.value.textContent=showCount(e?.counts[key]??null);latestEngineering=e;renderCapabilities();
  }
  function updateUsage(report){
-  const m=atlas.update(report);
+  // Defer hidden usage painting, not reads or STOP.
+  const m=atlas.update(report,current!=='ai');latestUsage=m;
+  status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';
+  if(current==='ai'){deferredUsage=report??null;return m;}
+  deferredUsage=undefined;
   const inventory=m.connectionInventory;
   connectionMeta.hidden=!inventory;
   connectionMeta.textContent=inventory?inventory.configured+'/9 providers configured · '+inventory.enabled+' with enabled connections'+
@@ -2641,7 +2645,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   networkSummary.hidden=m.attempts===null;
   networkCalls.value.textContent=calls.value.textContent;networkSuccess.value.textContent=ok.value.textContent;networkCoverage.value.textContent=coverage.value.textContent;
   usageMeta.textContent=m.observedAt?(m.fresh?'Hosted log · ':'Saved hosted log · dated · ')+time(m.observedAt)+' · '+m.coverage+' coverage':'No hosted reading. Open Cloud usage to refresh as owner.';
-  status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';latestUsage=m;if(current==='network')paintAdmission(admissionView);renderCapabilities();return m;
+  if(current==='network')paintAdmission(admissionView);renderCapabilities();return m;
  }
  async function refresh(){
   if(destroyed||doc.hidden)return;if(pending){refreshAgain=true;return;}refreshAgain=false;

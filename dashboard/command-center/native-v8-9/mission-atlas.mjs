@@ -415,7 +415,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     }
   }
   function select(id){if(!byId.has(id))return;if(details&&selected!==id)details.liveStatus.textContent='';selected=id;paint();onSelect(id);}
-  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());paint();return current;},select,
+  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report,shouldPaint=true){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());if(shouldPaint)paint();return current;},select,
     openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};
 }

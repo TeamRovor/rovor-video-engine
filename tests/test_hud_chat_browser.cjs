@@ -22,7 +22,7 @@ const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=n
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
-let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040;
+let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
@@ -166,9 +166,10 @@ async function main(){
       return respond(res,{source:'cloudflare_site_catalog_bridge',mac_required:false,providers});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
+      hostedUsageReads++;
       const at=Date.now(),summary=new URL(req.url,'http://127.0.0.1').searchParams.get('view')==='summary';
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
-       connection_checks_excluded:true,observed_at:at,connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:16,used:4,reset:at+3600000,currency:null}]}],
+       connection_checks_excluded:true,observed_at:at,connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:usageRemaining,used:20-usageRemaining,reset:at+3600000,currency:null}]}],
        ...(summary?{detail_mode:'summary'}:{}),model_details:summary?[]:[{at,provider:'groq',usage:{coverage:'complete',models:[{id:'model-a',calls:3,ok:2,input_tokens:5,output_tokens:7},{id:'model-a-high',calls:1,ok:1,input_tokens:3,output_tokens:6}]},
         catalog:{reported:2,complete:true,models:[{id:'gr/model-a',free_tag:true},{id:'gr/model-a-high',free_tag:false}]}}]});
     }
@@ -789,15 +790,16 @@ async function main(){
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);
       await evaluate('const box=document.querySelector("#rvc form textarea");box.value="";box.dispatchEvent(new Event("input"));return true');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
-      await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid")?.textContent.includes("40 MiB")'),'initial worker meter rendered off previous workspace');
-      const beforeAIRefresh=workforceStatusReads;runtimeRss=50331648;
-      await evaluate('window.rovorHiddenRuntime=document.querySelector(".rw-resource-grid").firstElementChild;return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
-      await waitFor(()=>workforceStatusReads>beforeAIRefresh,'signed-in workforce status still refreshes during chat');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid")?.textContent.includes("40 MiB")&&document.querySelector(".rw-measured-value")?.textContent.includes("16 / 20")'),'initial worker and provider meters rendered off previous workspace');
+      const beforeAIRefresh=workforceStatusReads,beforeUsage=hostedUsageReads;runtimeRss=50331648;usageRemaining=14;
+      await evaluate('window.rovorHiddenRuntime=document.querySelector(".rw-resource-grid").firstElementChild;window.rovorHiddenUsage=document.querySelector(".rw-measured-value");return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
+      await waitFor(()=>workforceStatusReads>beforeAIRefresh&&hostedUsageReads>beforeUsage,'signed-in workforce and provider readings still refresh during chat');
       await delay(250);
       assert(await evaluate('return document.querySelector(".rw-resource-grid").firstElementChild===window.rovorHiddenRuntime'),'typing workspace does not rebuild hidden resource meter');
+      assert(await evaluate('return window.rovorHiddenUsage&&document.querySelector(".rw-measured-value")===window.rovorHiddenUsage&&window.rovorHiddenUsage.textContent.includes("16 / 20")'),'typing workspace does not repaint the hidden provider quota meter');
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-review-link").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid").textContent.includes("48 MiB")'),'leaving chat applies the latest actual worker reading');
-      runtimeRss=41943040;await evaluate('return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-resource-grid").textContent.includes("48 MiB")&&document.querySelector(".rw-measured-value").textContent.includes("14 / 20")'),'leaving chat applies the latest actual worker and allowance readings');
+      runtimeRss=41943040;usageRemaining=16;await evaluate('return window.ROVOR_OPERATOR_WORKSPACE.refresh().then(()=>true)');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"activity");
       assert.equal(await evaluate('return document.querySelector("[data-view-section=activity] .rw-job-filter").value'),"review");
       await evaluate('const f=document.querySelector("[data-view-section=activity] .rw-job-filter");f.value="all";f.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
