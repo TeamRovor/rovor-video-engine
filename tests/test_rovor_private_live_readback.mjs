@@ -40,9 +40,9 @@ test('anonymous exposure, wrong original bytes and invalid private ledger fail c
  const f=fixture();f.work.items[0].prompt='private prompt';await assert.rejects(()=>observePrivateHud({token,send:f.send,clock:()=>now}),/private_evidence_invalid/);
 });
 test('scheduled protected observer has no mutation credential or inference job and PR checks receive no secrets',()=>{
- const workflow=readFileSync(new URL('../.github/workflows/hud-cloud.yml',import.meta.url),'utf8');
+ const workflow=readFileSync(new URL('../.github/workflows/hank-cloud-watchdog.yml',import.meta.url),'utf8');
  assert.match(workflow,/environment: rovor-hud-production/);assert.match(workflow,/github.ref == 'refs\/heads\/main'/);
- assert.match(workflow,/cron: '7,37 \* \* \* \*'/);assert.match(workflow,/ROVOR_HUD_READER_TOKEN/);
+ assert.match(workflow,/cron: "17,47 \* \* \* \*"/);assert.match(workflow,/ROVOR_HUD_READER_TOKEN/);
  assert.doesNotMatch(workflow,/WRITER_TOKEN|OWNER_TOKEN|CLOUDFLARE_API_TOKEN|wrangler deploy|permissions:\s*\n\s*contents: write/);
  assert.doesNotMatch(workflow.split('  observe:')[0],/secrets\./);
 });

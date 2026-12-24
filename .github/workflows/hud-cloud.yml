@@ -5,14 +5,10 @@ on:
   push:
     branches: [main, feature/hud-persistent-telemetry-20261024, feature/hud-sites-adapter-20261024, feature/hud-cloud-activity-20261024, feature/hud-owner-reviews-20261024]
     paths: ['integrations/hud-cloud/**', 'coordination/cloud-shifts/**', 'tools/hud_telemetry_publisher.mjs', 'dashboard/command-center/native-v8-9/live-quota-board.js', 'tests/test_hud_cloud.mjs', 'tests/test_hud_sites.mjs', 'tests/test_hud_cloud_activity.mjs', 'tests/test_hud_cloud_reviews.mjs', 'coordination/cloud-reviews/**', '.github/workflows/hud-cloud-reviews.yml', 'tools/rovor-private-live-readback.mjs', 'tests/test_rovor_private_live_readback.mjs', '.github/workflows/hud-cloud.yml']
-  schedule:
-    - cron: '7,37 * * * *'
-  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   test:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,25 +20,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node integrations/hud-cloud/verify-cloud-activity.mjs
-  # Read-only monitoring of the same single production D1/Worker. Never
-  # deploys, starts a task or sends inference. A deliberate main commit
-  # marker can request the first observation without another deployment.
-  observe:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-readback]')))
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    environment: rovor-hud-production
-    concurrency:
-      group: rovor-hud-private-readback
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Read fixed authenticated production routes, without inference, writes or deployment
-        env:
-          ROVOR_HUD_READER_TOKEN: ${{ secrets.ROVOR_HUD_READER_TOKEN }}
-        run: node tools/rovor-private-live-readback.mjs
