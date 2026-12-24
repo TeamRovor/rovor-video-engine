@@ -57,7 +57,10 @@ async function main(){
       const inject='<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>';
       res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; media-src blob: 'self'; connect-src 'self'"});
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
-      return res.end(home.replace('<head>','<head>'+mockGitHub+(req.url.includes('layout=classic')?'':'<script>document.documentElement.classList.add("private-workspace");</script>')).replace('</body>',inject+'</body>'));
+      const {privateWorkspaceShell}=await import('../integrations/hud-cloud/worker.mjs');
+      const shell=privateWorkspaceShell(home);
+      assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
+      return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
     if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
@@ -486,8 +489,8 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Prepare repository task"))'));
     assert(await evaluate('return document.querySelector(".rw-attention .rw-contact").textContent.includes("Hosted worker connected")'));
     assert(await evaluate('return document.querySelector(".rw-attention").textContent.includes("7 / 24 workforce attempts in the last 24 hours")'),'native attempt budget is measured, separate from provider quota');
-    assert.equal(await evaluate('return document.querySelector("#hud").hidden'),true);
-    assert.equal(await evaluate('return document.querySelector("#hud").inert'),true);
+    assert.equal(await evaluate('return document.querySelector("#hud")'),null);
+    assert(await evaluate('return [...document.querySelectorAll(".rw-mark")].some(m=>m.getBoundingClientRect().width>0&&getComputedStyle(m).backgroundImage.includes("data:image/webp"))'),'original brand asset stays visible');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'workspace overflow at '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'workspace touch targets at '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
@@ -586,7 +589,7 @@ async function main(){
     assert.equal(submits,0,'history and tool navigation never sends inference');
     if(width===320){
       const before=canonicalSubmissions;
-      assert(await evaluate('return document.documentElement.classList.contains("private-workspace")&&getComputedStyle(document.querySelector("#hud")).display==="none"'));
+      assert(await evaluate('return document.documentElement.classList.contains("private-workspace")&&!document.querySelector("#hud")'));
       const runAction=message=>evaluate('const input=document.querySelector("#rvc form textarea");input.value='+JSON.stringify(message)+';input.dispatchEvent(new Event("input"));input.form.requestSubmit();return true');
       await runAction('last report');
       await waitFor(()=>evaluate('return !!document.querySelector(".rw-local-report[open] .rw-ledger")'),'actual queue report inside AI');
@@ -1360,9 +1363,8 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector(".rw")?.dataset.rwView==="projects"'),'generic workspace deep link on reload');
   assert.equal(submits,0,'direct workspace link cannot invoke a model');
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&layout=classic'});
-  await waitFor(()=>evaluate('return document.readyState==="complete" && !!document.querySelector("#rvc-fab")'),'classic same-home fallback');
-  assert.equal(await evaluate('return document.body.classList.contains("rw-active")'),false);
-  assert.equal(await evaluate('return document.querySelector("#hud").hidden'),false);
+  await waitFor(()=>evaluate('return document.readyState==="complete" && document.body.classList.contains("rw-active")'),'old bookmark opens current workspace');
+  assert.equal(await evaluate('return document.querySelectorAll("#hud, #interactiveEarth, [href*=classic]").length'),0);
   await cmd('Emulation.setTouchEmulationEnabled',{enabled:false});
   for(const [width,height,name] of views){
     await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name!=='Windows/Mac desktop'});
