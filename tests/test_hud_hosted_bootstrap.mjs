@@ -387,3 +387,10 @@ test('a lost claim response holds all dispatch but keeps authenticated policy co
  assert.equal((await worker.runOnce()).state,'employee_claim_unconfirmed','after the full hold, only ordinary reconciliation can resume');
  assert.deepEqual(calls,['policy','claim','policy','policy','policy','policy','policy','claim']);
 });
+
+// The VPS is one exact owner-approved hostname; no arbitrary host or fake Railway metadata.
+test('portable hosted worker requires the exact VPS console and explicit instance identity',()=>{
+ const base={ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',ROVOR_WORKER_INSTANCE_ID:'rovor-vps-worker'};
+ assert.equal(readConfig(base).serviceId,'rovor-vps-worker');
+ for(const bad of [{WORKER_CONSOLE_ORIGIN:'http://omni.rovordigital.com'},{WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com.evil.example'},{WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com/'},{ROVOR_WORKER_INSTANCE_ID:''},{RAILWAY_SERVICE_ID:'fake'},{WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app'}])assert.throws(()=>readConfig({...base,...bad}),/private_console_reference_required/);
+});
