@@ -1628,6 +1628,17 @@ async function main(){
   assert.equal(submittedPayload.model,otherModel);
   assert.equal(submittedPayload.messages.filter(m=>m.content===retryPrompt).length,1,'original user prompt is not duplicated as context');
   
+  const smartRetryStart=submits,smartRetryPrompt='Compare approaches to a public project';
+  terminalRateLimit=true;
+  await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&!document.querySelector("#rvc form button[type=submit]").disabled'),'new Smart retry conversation');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(smartRetryPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc textarea").value==='+JSON.stringify(smartRetryPrompt)+'&&document.querySelector("#rvc .rvc-prompt-notice").textContent.includes("Press Send")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'Smart terminal 429 automatically prepares a ready alternate',400);
+  const rejectedSmartModel=submittedPayload.model;
+  assert.equal(submits,smartRetryStart+1,'automatic draft preparation never sends another model call');
+  assert(!(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent')).includes(rejectedSmartModel),'automatic draft excludes the definitively rejected route');
+  terminalRateLimit=false;
+  
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
