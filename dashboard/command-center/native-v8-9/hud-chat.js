@@ -319,8 +319,8 @@
     const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
     const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
     const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
-    const order=r=>r.state==='running'?0:r.state==='queued'?1:r.state==='needs_review'?2:3;
-    const shown=rows.slice().sort((a,b)=>order(a)-order(b)).slice(0,5);
+    const order=r=>r.state==='running'?0:r.state==='queued'?1:2;
+    const shown=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0)).slice(0,5);
     const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
       online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
       'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
@@ -328,7 +328,7 @@
     if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
     else if(shown.length)summary.push('Recent recorded work:');
     for(const r of shown){
-      const verdict=r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':labels[r.state]||'State unverified';
+      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
       summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
     }
     summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');

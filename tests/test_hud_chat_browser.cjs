@@ -490,7 +490,7 @@ async function main(){
 
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
-    assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Prepare repository task"))'));
+    assert(await evaluate('return [...document.querySelectorAll(".rw-attention a")].some(a=>a.getAttribute("href")==="/workforce-review.html#first-pr"&&a.textContent.includes("Advanced source tools"))'));
     assert(await evaluate('return document.querySelector(".rw-attention .rw-contact").textContent.includes("Hosted worker connected")'));
     assert(await evaluate('return document.querySelector(".rw-attention").textContent.includes("7 / 24 workforce attempts in the last 24 hours")'),'native attempt budget is measured, separate from provider quota');
     assert.equal(await evaluate('return document.querySelector("#hud")'),null);
