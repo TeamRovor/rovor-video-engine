@@ -370,12 +370,15 @@ test('local video frame export fits source aspect and never upscales',()=>{
  assert.equal(videoFrameGeometry(99999,2160),null);assert.equal(videoFrameGeometry(0,480),null);
 });
 
-test('website link evidence is exact observed company path, owner receipt and honest HEAD status',()=>{
+test('website link evidence is exact observed company path, owner or automatic worker receipt and honest HEAD status',()=>{
  const r={source:'rovor_public_website_tool',tool:'website.check_link',path:'/about',requested_url:'https://rovordigital.com/about',state:'redirect_observed',http_status:302,observed_at:now};
  const value={source:'rovor_website_link_receipts',in_progress:false,receipt:{actor:'owner',result:r}};
  assert.equal(websiteLinkEvidence(value,now,'/about').status,302);
  assert.equal(websiteLinkEvidence(value,now,'/other'),null);
- assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:r}},now),null);
+ assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:r}},now).actor,'worker');
+ const stopped={...r,state:'stopped_before_fetch',http_status:null};
+ assert.equal(websiteLinkEvidence({...value,receipt:{actor:'worker',result:stopped}},now).state,'stopped_before_fetch');
+ assert.equal(websiteLinkEvidence({...value,receipt:{actor:'owner',result:stopped}},now),null);
  for(const bad of [{requested_url:'https://outside.example/about'},{path:'/api/private',requested_url:'https://rovordigital.com/api/private'},{state:'reachable'}])assert.equal(websiteLinkEvidence({...value,receipt:{actor:'owner',result:{...r,...bad}}},now),null);
 });
 
@@ -416,6 +419,7 @@ test('selected page HTML evidence rejects wrong target and missing exact source 
  assert.equal(websitePageEvidence(packet,now,'/wrong'),null);
  assert.equal(websitePageEvidence({...packet,receipt:{actor:'owner',result:{...r,sample_sha256:'bad'}}},now),null);
  assert.equal(websiteLinkEvidence(packet,now),null);
+ assert.equal(websitePageEvidence({...packet,receipt:{actor:'worker',result:r}},now),null);
 });
 
 test('earlier plan snapshot binds exact current and historic revisions, never artifact or job links',()=>{

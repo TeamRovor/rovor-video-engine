@@ -735,6 +735,7 @@ export async function inspectPublicWebsite(send=fetch,now=Date.now(),path=null){
 const HOME_RECEIPT_FILTER="(report IS NULL OR CASE WHEN json_valid(report) THEN json_extract(report,'$.tool')='website.inspect_home' ELSE 0 END)";
 const LINK_RECEIPT_FILTER="(CASE WHEN json_valid(report) THEN json_extract(report,'$.tool') IN ('website.check_link','website.inspect_page') ELSE 0 END)";
 const LINK_CHECK_INTERVAL=15*60000,LINK_CHECK_LIMIT=4,LINK_HOME_FRESH=24*60*60000;
+const WORKER_LINK_INTERVAL=3*3600000,WORKER_LINK_DAY=24*3600000,WORKER_LINK_LIMIT=4;
 // Compare only consecutive immutable observations of the same company home.
  // A sampled prefix can never establish that the full site stayed unchanged.
 export function compareWebsiteObservations(current,previous){
@@ -816,8 +817,8 @@ export async function scheduledWebsiteInspection(env,now=Date.now(),send=fetch){
  return {state:result.reused?'reused':'recorded',receipt:result.receipt??null};
 }
 
-// Explicit owner-only reachability check for one path already observed in
-// the latest private company-home receipt. No crawl, arbitrary URL, redirect
+// Reachability checks only for one path already observed in the latest
+// private company-home receipt. Automatic worker checks are HEAD only. No crawl, arbitrary URL, redirect
 // following, authentication forwarding, or model request. Home receipts stay
 // immutable and retain their own throttle.
 function websiteLinkReceipt(row){return row?{id:row.id,started_at:row.started_at,finished_at:row.finished_at,actor:row.actor,result:JSON.parse(row.report)}:null;}
@@ -827,8 +828,9 @@ async function latestWebsiteLinkCheck(db,now){
  const saved=row&&row.finished_at==null?await db.prepare(`SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1`).first():row;
  return {source:'rovor_website_link_receipts',in_progress:busy,receipt:websiteLinkReceipt(saved)};
 }
-export async function checkObservedWebsiteLink(db,path,now,send,mode='head'){
- if(!safeWebsitePath(path)||!['head','html'].includes(mode))return {status:400,body:{error:'invalid_website_path'}};
+export async function checkObservedWebsiteLink(db,path,now,send,mode='head',actor='owner'){
+ if(!safeWebsitePath(path)||!['head','html'].includes(mode)||!['owner','worker'].includes(actor)||actor==='worker'&&(mode!=='head'||path==='/'))return {status:400,body:{error:'invalid_website_path'}};
+ if(actor==='worker'&&!await websiteWorkerAllowed(db,now))return {status:409,body:{error:'website_worker_not_authorized'}};
  const home=await latestWebsiteInspection(db,now),r=home.receipt?.result;
  if(!r||!['inspected','inspected_prefix'].includes(r.state)||!Number.isSafeInteger(r.observed_at)||r.observed_at>now+5000||now-r.observed_at>LINK_HOME_FRESH||
     r.navigation?.source!=='sampled_html_navigation'||!Array.isArray(r.navigation.paths)||!r.navigation.paths.includes(path))
@@ -840,13 +842,22 @@ export async function checkObservedWebsiteLink(db,path,now,send,mode='head'){
  const id=crypto.randomUUID(),wall=Date.now(),clock=()=>now+Math.max(0,Date.now()-wall),url=WEBSITE_TOOL_URL.replace(/\/$/,'')+path;
  const base={source:'rovor_public_website_tool',tool,path,requested_url:url,observed_at:now,state:'checking',http_status:null};
  const claim=await db.prepare(`INSERT INTO hud_website_tool_receipts(id,started_at,actor,report)
-  SELECT ?,?,'owner',? WHERE
+  SELECT ?,?,?,? WHERE
   (SELECT COUNT(*) FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND started_at>?)<?
-  AND NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NULL AND started_at>?)`)
-  .bind(id,now,JSON.stringify(base),now-LINK_CHECK_INTERVAL,LINK_CHECK_LIMIT,now-30000).run();
+  AND NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND finished_at IS NULL AND started_at>?)
+  AND (?='owner' OR (
+    (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?)
+    AND (SELECT COUNT(*) FROM hud_website_tool_receipts WHERE actor='worker' AND ${LINK_RECEIPT_FILTER} AND started_at>?)<?
+    AND NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE actor='worker' AND ${LINK_RECEIPT_FILTER} AND started_at>?)
+    AND NOT EXISTS(SELECT 1 FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND json_extract(report,'$.tool')='website.check_link'
+      AND json_extract(report,'$.path')=? AND started_at>?)))`)
+  .bind(id,now,actor,JSON.stringify(base),now-LINK_CHECK_INTERVAL,LINK_CHECK_LIMIT,now-30000,
+    actor,now,now,now-WORKER_LINK_DAY,WORKER_LINK_LIMIT,now-WORKER_LINK_INTERVAL,path,now-WORKER_LINK_DAY).run();
  if(claim.meta?.changes!==1)return {status:429,body:{error:'website_link_check_limit_or_busy'}};
  let report;
- if(mode==='html')report=await inspectPublicWebsite(send,clock(),path);
+ if(actor==='worker'&&!await websiteWorkerAllowed(db,clock()))report={...base,observed_at:clock(),state:'stopped_before_fetch'};
+ else if(mode==='html')report=await inspectPublicWebsite(send,clock(),path);
  else try{
   const result=await send(url,{method:'HEAD',redirect:'manual',credentials:'omit',headers:{Accept:'text/html,application/xhtml+xml'},signal:AbortSignal.timeout(8000)});
   await result.body?.cancel().catch(()=>{});
@@ -858,6 +869,26 @@ export async function checkObservedWebsiteLink(db,path,now,send,mode='head'){
  const saved=await db.prepare('SELECT id,started_at,finished_at,actor,report FROM hud_website_tool_receipts WHERE id=? AND finished_at IS NOT NULL').bind(id).first();
  if(saved?.report!==JSON.stringify(report))throw Error('website_link_readback_unconfirmed');
  return {status:200,body:{source:'rovor_website_link_receipts',in_progress:false,reused:false,receipt:websiteLinkReceipt(saved)}};
+}
+
+// Independent, bounded real website maintenance on the existing native
+// clock. Check at most one already-observed safe same-domain page every
+// three hours and four per rolling day; never repeat a checked path for a
+// day, crawl a new destination, call a model or write the public site.
+export async function scheduledWebsiteLinkMaintenance(env,now=Date.now(),send=fetch){
+ const db=env?.DB;
+ if(!db||!Number.isSafeInteger(now)||now<1||!await websiteWorkerAllowed(db,now))return {state:'not_authorized'};
+ const prior=await db.prepare(`SELECT COUNT(*) n,MAX(started_at) latest FROM hud_website_tool_receipts WHERE actor='worker' AND ${LINK_RECEIPT_FILTER} AND started_at>?`).bind(now-WORKER_LINK_DAY).first();
+ if(!Number.isSafeInteger(prior?.n)||prior.n>=WORKER_LINK_LIMIT||prior.latest!==null&&now-prior.latest<WORKER_LINK_INTERVAL)return {state:'not_due'};
+ const home=await latestWebsiteInspection(db,now),r=home.receipt?.result;
+ if(!r||!['inspected','inspected_prefix'].includes(r.state)||!Number.isSafeInteger(r.observed_at)||r.observed_at>now+5000||now-r.observed_at>LINK_HOME_FRESH||
+   r.navigation?.source!=='sampled_html_navigation'||!Array.isArray(r.navigation.paths)||r.navigation.paths.length>12)return {state:'no_recent_home_paths'};
+ for(const path of new Set(r.navigation.paths.filter(x=>safeWebsitePath(x)&&x!=='/'))){
+  if(await db.prepare(`SELECT id FROM hud_website_tool_receipts WHERE ${LINK_RECEIPT_FILTER} AND json_extract(report,'$.tool')='website.check_link' AND json_extract(report,'$.path')=? AND started_at>? LIMIT 1`).bind(path,now-WORKER_LINK_DAY).first())continue;
+  const result=await checkObservedWebsiteLink(db,path,now,send,'head','worker');
+  return {state:result.status===200?(result.body.reused?'reused':'recorded'):'not_due',receipt:result.status===200?result.body.receipt:null};
+ }
+ return {state:'nothing_unchecked'};
 }
 
 // Owner-initiated deterministic search-discovery audit. Fixed two public
@@ -949,7 +980,7 @@ async function toolReportRecord(row){
  const bytes=new TextEncoder().encode(row.report);
  if(!bytes.length||bytes.length>TOOL_REPORT_MAX)return null;
  let data;try{data=JSON.parse(row.report);}catch{return null;}
- if(row.kind==='website'?(data?.source!=='rovor_public_website_tool'||!(data.tool==='website.inspect_home'||(['website.check_link','website.inspect_page'].includes(data.tool)&&row.actor==='owner'&&safeWebsitePath(data.path)))):
+ if(row.kind==='website'?(data?.source!=='rovor_public_website_tool'||!(data.tool==='website.inspect_home'||((data.tool==='website.check_link'||data.tool==='website.inspect_page'&&row.actor==='owner')&&safeWebsitePath(data.path)))):
     row.kind!=='search-discovery'||data?.source!=='rovor_public_search_discovery')return null;
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
  return {id:row.id,kind:row.kind,actor:row.actor,started_at:row.started_at,finished_at:row.finished_at,
@@ -1818,7 +1849,7 @@ export default {
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now())]);
+        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now()))]);
       },
       patch:()=>githubPatchTick(env,Date.now()),
       artwork:()=>observeArtworkTick(env,Date.now())

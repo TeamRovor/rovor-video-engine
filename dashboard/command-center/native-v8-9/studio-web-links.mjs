@@ -1,18 +1,19 @@
-// A selected observed public path is checked only on an explicit owner click.
+// Manual checks and bounded automatic worker HEAD observations use observed public paths.
 // There is no automatic crawl, redirect follow or inference.
 const safePath=p=>typeof p==='string'&&p.length<=120&&/^\/(?:[a-z0-9_-]{1,32}\/)*(?:[a-z0-9_-]{1,32}(?:\.html)?\/?)?$/i.test(p)&&
  !p.split('/').some(x=>/^(?:api|admin|auth|oauth|account|login|logout|signin|signout|checkout|cart|reset|private|dashboard|billing|token|secret|password)$/i.test(x.replace(/\.html$/i,'')));
 export function websiteLinkEvidence(value,now=Date.now(),expectedPath=null){
  const receipt=value?.receipt,r=receipt?.result;
- if(value?.source!=='rovor_website_link_receipts'||typeof value.in_progress!=='boolean'||receipt?.actor!=='owner'||
+ if(value?.source!=='rovor_website_link_receipts'||typeof value.in_progress!=='boolean'||!['owner','worker'].includes(receipt?.actor)||
     r?.source!=='rovor_public_website_tool'||r.tool!=='website.check_link'||!safePath(r.path)||
     r.requested_url!=='https://rovordigital.com'+r.path||(expectedPath!==null&&r.path!==expectedPath)||
     !Number.isSafeInteger(r.observed_at)||r.observed_at<1||r.observed_at>now+5000||
-    !['reachable','redirect_observed','redirect_rejected','http_error','unavailable'].includes(r.state)||
+    !['reachable','redirect_observed','redirect_rejected','http_error','unavailable','stopped_before_fetch'].includes(r.state)||
     !(r.http_status===null||Number.isInteger(r.http_status)&&r.http_status>=100&&r.http_status<=599))return null;
  if(r.state==='reachable'&&!(r.http_status>=200&&r.http_status<300))return null;
  if(r.state==='redirect_observed'&&![301,302,303,307,308].includes(r.http_status))return null;
- return {path:r.path,status:r.http_status,state:r.state,observedAt:r.observed_at,reused:value.reused===true};
+ if(r.state==='stopped_before_fetch'&&(receipt.actor!=='worker'||r.http_status!==null))return null;
+ return {path:r.path,status:r.http_status,state:r.state,observedAt:r.observed_at,reused:value.reused===true,actor:receipt.actor};
 }
 export function websitePageEvidence(value,now=Date.now(),expectedPath=null){
  const receipt=value?.receipt,r=receipt?.result;
@@ -39,7 +40,7 @@ export function mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,che
  const root=make(doc,'div','rw-website-link-check'),label=make(doc,'label','rw-project-field','Check one observed public page');
  const pick=make(doc,'select','rw-project-input');pick.setAttribute('aria-label','Observed website path');label.append(pick);
  const run=button(doc,'Check HTTP status',()=>void check('head'),'rw-button rw-primary'),audit=button(doc,'Inspect page HTML',()=>void check('html')),status=make(doc,'p','rw-source');status.setAttribute('role','status');
- const facts=make(doc,'div','rw-tool-list');root.append(label,run,audit,make(doc,'p','rw-source','Check one public page with HEAD or inspect its bounded HTML. No redirects, rendering, external destinations or crawl.'),status,facts);root.hidden=true;
+ const facts=make(doc,'div','rw-tool-list');root.append(label,run,audit,make(doc,'p','rw-source','Check one public page with HEAD or inspect its bounded HTML. Workers also check previously observed links automatically. No redirected or external destinations, rendering or crawl.'),status,facts);root.hidden=true;
  let paths=[],ctl=null,busy=false;
  const controls=()=>{run.disabled=audit.disabled=busy||!paths.includes(pick.value)||typeof checkWebsiteLink!=='function';pick.disabled=busy;};
  function setPaths(input){
@@ -53,8 +54,8 @@ export function mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,che
   const html=mode==='html'||mode===null&&value?.receipt?.result?.tool==='website.inspect_page';
   const r=html?websitePageEvidence(value,now(),expected):websiteLinkEvidence(value,now(),expected);
   if(!r){status.textContent=value?.in_progress?'A recent check is in progress.':'No verified saved page check.';return;}
-  const descriptions={reachable:'HEAD returned success',redirect_observed:'Redirect observed (not followed)',redirect_rejected:'Unexpected redirect rejected',http_error:'HTTP error',unavailable:'No response confirmed',not_html:'Not HTML',inspected:'HTML inspected',inspected_prefix:'HTML prefix inspected'};
-  status.textContent=r.path+' · '+(r.status===null?'No HTTP status':'HTTP '+r.status)+' · '+descriptions[r.state]+' · '+new Date(r.observedAt).toLocaleString()+(r.reused?' · recent receipt reused':'');
+  const descriptions={reachable:'HEAD returned success',redirect_observed:'Redirect observed (not followed)',redirect_rejected:'Unexpected redirect rejected',http_error:'HTTP error',unavailable:'No response confirmed',stopped_before_fetch:'STOP closed before checking',not_html:'Not HTML',inspected:'HTML inspected',inspected_prefix:'HTML prefix inspected'};
+  status.textContent=r.path+' · '+(r.status===null?'No HTTP status':'HTTP '+r.status)+' · '+descriptions[r.state]+' · '+new Date(r.observedAt).toLocaleString()+(r.actor==='worker'?' · automatic worker check':'')+(r.reused?' · recent receipt reused':'');
   if(r.metadata){
    const m=r.metadata,tag=v=>v===true?'Present':v===false?'Not found':'Not observed';
    for(const [name,result]of [['Page title',m.title||'Not observed'],['Description',tag(m.description)],['Viewport',tag(m.viewport)],['Canonical',tag(m.canonical)],['HTML language',m.access.language],['Zoom declaration',m.access.viewport_zoom.replaceAll('_',' ')],['Read coverage',m.bytes.toLocaleString()+' bytes · '+(r.state==='inspected'?'complete response':'prefix only')]]){
