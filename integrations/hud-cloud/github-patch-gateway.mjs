@@ -602,16 +602,45 @@ const directRequestReceipt=row=>{
   release_state:observed?'merged':row.release_state??null,patch_state:row.patch_state??null,
   main_applied:SHA.test(row.applied_commit||'')||native||observed,pr_number:opened?row.pr_number:null,
   deployment_verified:(native&&Number.isSafeInteger(row.deployed_at))||(observed&&Number.isSafeInteger(row.observed_deploy)&&Number.isSafeInteger(row.observed_run)),
-  employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',github_written:false,draft_exists:opened};
+  employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',github_written:false,draft_exists:opened,...(row.reused===1?{reused_existing_request:true}:{})};
 };
 async function directSourceRequest(db,id,session){
- return db.prepare(`SELECT a.id,a.state,a.job_id,a.error_code,j.state AS job_state,r.state AS release_state,r.deployed_at,p.state AS patch_state,p.pr_number,p.commit_sha AS patch_commit,v.commit_sha AS applied_commit,
-  o.head_sha AS observed_head,o.pr_number AS observed_pr,o.merge_sha AS observed_merge,o.deployed_at AS observed_deploy,o.deployment_run_id AS observed_run
-  FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+ return db.prepare(`SELECT a.id,q.state,q.job_id,q.error_code,j.state AS job_state,r.state AS release_state,r.deployed_at,p.state AS patch_state,p.pr_number,p.commit_sha AS patch_commit,v.commit_sha AS applied_commit,
+  o.head_sha AS observed_head,o.pr_number AS observed_pr,o.merge_sha AS observed_merge,o.deployed_at AS observed_deploy,o.deployment_run_id AS observed_run,
+  CASE WHEN duplicate.request_id IS NULL THEN 0 ELSE 1 END AS reused
+  FROM hud_direct_source_requests a LEFT JOIN hud_direct_source_request_aliases duplicate ON duplicate.request_id=a.id
+  JOIN hud_direct_source_requests q ON q.id=COALESCE(duplicate.canonical_id,a.id)
+   AND q.request_text=a.request_text AND q.target=a.target AND q.series_approved_at=a.series_approved_at AND q.expires_at=a.expires_at
+  LEFT JOIN hud_cloud_workforce_jobs j ON j.id=q.job_id
   LEFT JOIN hud_github_native_releases r ON r.job_id=j.id LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
   LEFT JOIN hud_github_patch_applied_sources v ON v.job_id=j.id AND v.output_sha256=j.output_sha256
   LEFT JOIN hud_github_direct_release_observations o ON o.job_id=p.job_id AND o.head_sha=p.commit_sha AND o.pr_number=p.pr_number
   WHERE a.id=? AND a.session_sha256=?`).bind(id,session).first();
+}
+// Exact same submitted text/target/window only. No other browser's request ID,
+// prompt or session is returned; the caller gets its own receipt. A duplicate
+// never acquires a job ID or its own correction budget and cannot stall FIFO.
+async function coalesceDirectSourceRequest(db,id,session,series,now){
+ const results=await db.batch([
+  db.prepare(`INSERT OR IGNORE INTO hud_direct_source_request_aliases(request_id,canonical_id,linked_at)
+   SELECT a.id,b.id,? FROM hud_direct_source_requests a JOIN hud_direct_source_requests b
+    ON b.id<>a.id AND b.request_text=a.request_text AND b.target=a.target AND b.series_approved_at=a.series_approved_at AND b.expires_at=a.expires_at
+   WHERE a.id=? AND a.session_sha256=? AND a.state='waiting' AND a.job_id IS NULL AND a.series_approved_at=? AND a.expires_at>?
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=a.series_approved_at AND expires_at=a.expires_at)
+    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.request_id=a.id)
+    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_request_aliases x WHERE x.request_id=b.id OR x.canonical_id=a.id)
+    AND (b.job_id IS NOT NULL OR b.state IN ('blocked','expired') OR EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.request_id=b.id)
+      OR b.created_at<a.created_at OR (b.created_at=a.created_at AND b.id<a.id))
+   ORDER BY CASE WHEN b.job_id IS NOT NULL OR b.state IN ('blocked','expired') OR EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.request_id=b.id) THEN 0 ELSE 1 END,b.created_at,b.id LIMIT 1`)
+   .bind(now,id,session,series.approved_at,now),
+  db.prepare(`UPDATE hud_direct_source_requests SET state='blocked',error_code='matching_request_reused'
+   WHERE id=? AND session_sha256=? AND state='waiting' AND job_id IS NULL
+   AND EXISTS(SELECT 1 FROM hud_direct_source_request_aliases x WHERE x.request_id=hud_direct_source_requests.id)`).bind(id,session)
+ ]);
+ if(!results[0]?.meta?.changes&&!results[1]?.meta?.changes)return null;
+ const row=await directSourceRequest(db,id,session);
+ return row?.reused===1?directRequestReceipt(row):null;
 }
 export async function directHudRequestStatus(env,id,session){
  if(!DIGEST.test(id||'')||!DIGEST.test(session||''))return result(400,{error:'invalid_source_request'});
@@ -656,12 +685,13 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   if(inserted.meta?.changes!==1){
    const prior=await directSourceRequest(db,id,session);return prior?result(200,directRequestReceipt(prior)):result(409,{error:'source_request_capacity_unavailable'});
   }
+  const duplicate=await coalesceDirectSourceRequest(db,id,session,series,now);if(duplicate)return result(200,duplicate);
   // Preserve order; a request is accepted even while an earlier source patch runs.
   const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(now).first();
   if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
   const reply=await processDirectHudRequest(env,row,series,now,send);
   if(reply.status===202)return reply;
-  if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large'].includes(reply.body.error)){
+  if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted'].includes(reply.body.error)){
    await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,id).run();
    return result(202,directRequestReceipt({id,state:'blocked',error_code:reply.body.error}));
   }
@@ -737,12 +767,19 @@ export async function maintainDirectHudRequests(env,now,send=fetch){
  await db.prepare("UPDATE hud_direct_source_requests SET state='expired',error_code='standing_authorization_inactive' WHERE state='waiting' AND expires_at<=?").bind(now).run();
  if(!validDirectRequestSeries(series,now))return;
  await reconcileDirectSourceAttempts(env,now);
- const row=await db.prepare("SELECT id,request_text,target,session_sha256 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? AND series_approved_at=? ORDER BY created_at,id LIMIT 1").bind(now,series.approved_at).first();
- if(!row)return;
- const reply=await processDirectHudRequest(env,row,series,now,send);
- if(reply.status!==202&&['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large'].includes(reply.body.error))
-  await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,row.id).run();
- return reply;
+ // Old identical waiting rows can be coalesced in the same tick; they
+ // never consume another source or model slot or block a distinct request.
+ for(let i=0;i<12;i++){
+  const row=await db.prepare("SELECT id,request_text,target,session_sha256 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? AND series_approved_at=? ORDER BY created_at,id LIMIT 1").bind(now,series.approved_at).first();
+  if(!row)return;
+  if(await coalesceDirectSourceRequest(db,row.id,row.session_sha256,series,now))continue;
+  const reply=await processDirectHudRequest(env,row,series,now,send);
+  if(reply.status!==202&&['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large','matching_source_already_attempted'].includes(reply.body.error)){
+   await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,row.id).run();
+   if(reply.body.error==='matching_source_already_attempted')continue;
+  }
+  return reply;
+ }
 }
 
 export async function previewGithubPatchSource(env,body,now=Date.now(),send=fetch){
@@ -926,7 +963,19 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   if(directRequest)statements.push(db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=?,error_code=NULL WHERE id=? AND state='waiting' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)").bind(job.id,directRequest,job.id,now));
   if(functionalCorrection)statements.push(db.prepare("UPDATE hud_functional_repair_rejections SET corrective_job_id=? WHERE job_id=? AND corrective_job_id IS NULL AND changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)").bind(job.id,functionalCorrection,job.id,now));
   const writes=await db.batch(statements);
-  if(writes.some(x=>x.meta?.changes!==1))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
+  if(writes.some(x=>x.meta?.changes!==1)){
+   // Cross-window/manual duplicates cannot silently receive another attempt.
+   // Distinguish an actual matching immutable source packet from a busy
+   // lane; only the latter should keep the new instruction waiting.
+   if(directRequest){
+    const matching=await db.prepare(`SELECT 1 found FROM hud_cloud_workforce_jobs j
+     JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=? AND s.blob_sha=? AND s.snippet_sha256=?
+     WHERE (j.id=? AND j.prompt=?) OR (? IS NOT NULL AND EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.request_sha256=?))
+     LIMIT 1`).bind(scope.path,scope.blob_sha,scope.snippet_sha256,job.id,job.prompt,chatRequest,chatRequest).first();
+    if(matching?.found===1)return result(409,{error:'matching_source_already_attempted'});
+   }
+   return result(409,{error:'patch_task_duplicate_or_queue_busy'});
+  }
   return result(202,{job_id:job.id,state:'queued',model:scope.model,source_commit:scope.base_commit,
    snippet_sha256:scope.snippet_sha256,provider_called:false,github_written:false,...(project?{project_link:{id:project.id,revision:project.revision}}:{})});
  }catch(e){return result(409,{error:['patch_source_not_public_safe','patch_source_scope_invalid'].includes(e.message)?e.message:'patch_task_unavailable'});}

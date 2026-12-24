@@ -305,7 +305,7 @@
     let text,terminal=false;
     if(live){text='HUD change deployed · production verified';terminal=true;}
     else if(r.state==='blocked'||r.state==='expired'){
-      text=r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
+      text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
     }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
     else if(r.release_state==='merged'||r.main_applied===true)text='Merged · waiting for production verification';
     else if(r.patch_state==='opened')text='GitHub change saved · release not yet verified';
@@ -2788,11 +2788,11 @@
           if(r.employee!=='Mike'||r.deliverable!=='source_patch'||! /^[a-f0-9]{64}$/.test(r.request_id||'')||r.github_written!==false)throw Error('work_unconfirmed');
           if(r.state==='queued'){
             if(!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||''))throw Error('work_unconfirmed');
-            recordWorkExchange(text,existingDraft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,r.request_id);
+            recordWorkExchange(text,existingDraft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,r.request_id);
           }else if(r.state==='waiting'){
-            recordWorkExchange(text,'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,r.request_id);
+            recordWorkExchange(text,r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,r.request_id);
           }else if(r.state==='blocked'||r.state==='expired'){
-            recordWorkExchange(text,'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,r.request_id);
+            recordWorkExchange(text,r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists. No new model request or duplicate edit was started.':'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,r.request_id);
           }else throw Error('work_unconfirmed');
         }else{
           r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_typed_work_v1'});

@@ -1460,13 +1460,37 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(queued.body.job_id).snippet,snippet);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
  const repeated=await queueDirectHudRepair(s.env,req,session,NOW,send);assert.equal(repeated.body.job_id,queued.body.job_id);
+ // The same independently submitted public-safe request on a phone/second
+ // browser follows the actual canonical job, without another source fetch.
+ const secondSession='b'.repeat(64),callCount=calls.length;
+ const sameFromPhone=await queueDirectHudRepair(s.env,req,secondSession,NOW+1,send);
+ assert.equal(sameFromPhone.status,200);assert.equal(sameFromPhone.body.reused_existing_request,true);
+ assert.equal(sameFromPhone.body.job_id,queued.body.job_id);assert.notEqual(sameFromPhone.body.request_id,queued.body.request_id);
+ assert.equal(calls.length,callCount);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_request_aliases').get().n,1);
+ assert.equal(db.prepare('SELECT job_id FROM hud_direct_source_requests WHERE id=?').get(sameFromPhone.body.request_id).job_id,null);
+ assert.equal((await directHudRequestStatus(s.env,sameFromPhone.body.request_id,session)).status,404);
+ assert.equal((await directHudRequestStatus(s.env,queued.body.request_id,secondSession)).status,404);
+ assert(!JSON.stringify(sameFromPhone.body).includes(queued.body.request_id));
+ const aliasStatus=()=>directHudRequestStatus(s.env,sameFromPhone.body.request_id,secondSession);
+ assert.equal((await aliasStatus()).body.job_id,queued.body.job_id);
+ // Simulate a pre-migration duplicate already left waiting in the FIFO.
+ const oldId='0'.repeat(64),oldSession='c'.repeat(64);
+ db.prepare("INSERT INTO hud_direct_source_requests VALUES(?,?,?,'keyboard',?,?,?,'waiting',NULL,NULL)").run(oldId,oldSession,text,NOW-1000,NOW+1,NOW+3600000);
+
  const second=await queueDirectHudRepair(s.env,{...req,text:'Improve keyboard input focus.'},session,NOW+1,send);
  assert.equal(second.status,202);assert.equal(second.body.state,'waiting');assert.equal(second.body.job_id,null);
  const pending=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(pending.body.state,'waiting');
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'b'.repeat(64))).status,404);
+ // Existing waiters are ordered behind the exact active work. Coalescing
+ // the obsolete duplicate does not send a request to GitHub or model.
+ await maintainDirectHudRequests(s.env,NOW+1,send);
+ const migrated=await directHudRequestStatus(s.env,oldId,oldSession);
+ assert.equal(migrated.body.reused_existing_request,true);assert.equal(migrated.body.job_id,queued.body.job_id);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_direct_source_requests WHERE state='waiting'").get().n,1);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(queued.body.job_id);
  const retry=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(retry.status,202,JSON.stringify(retry.body));
  const original=await directHudRequestStatus(s.env,queued.body.request_id,session);assert.equal(original.body.state,'queued');assert.equal(original.body.job_id,retry.body.job_id);assert.notEqual(retry.body.job_id,queued.body.job_id);
+ assert.equal((await aliasStatus()).body.job_id,retry.body.job_id);assert.equal((await directHudRequestStatus(s.env,oldId,oldSession)).body.job_id,retry.body.job_id);
  assert.equal(db.prepare('SELECT reason FROM hud_direct_source_attempt_outcomes WHERE job_id=?').get(queued.body.job_id).reason,'worker_attempt_failed');
  assert.match(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt,/"corrective_attempt":1/);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(retry.body.job_id);
@@ -1474,12 +1498,24 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  const linked=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(linked.body.state,'queued');assert.equal(linked.body.job_id,next.body.job_id);
  assert.equal((await directHudRequestStatus(s.env,queued.body.request_id,session)).body.state,'blocked');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').get(queued.body.request_id).n,2);
+ assert.equal((await aliasStatus()).body.state,'blocked');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').get(sameFromPhone.body.request_id).n,0);
+ const repeatAfterFailure=await queueDirectHudRepair(s.env,req,'d'.repeat(64),NOW+3,send);
+ assert.equal(repeatAfterFailure.status,200);assert.equal(repeatAfterFailure.body.reused_existing_request,true);assert.equal(repeatAfterFailure.body.state,'blocked');
+
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(queued.body.job_id).state,'failed');
  const stopped=await control(s.env.DB,false,null,NOW+4);assert.equal(stopped.body.enabled,false);
  const stoppedReceipt=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(stoppedReceipt.body.state,'blocked');assert.equal(stoppedReceipt.body.error_code,'workforce_stopped');
  assert.equal(db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(linked.body.job_id).state,'failed');
  await control(s.env.DB,true,null,NOW+5);await maintainDirectHudRequests(s.env,NOW+5,send);
  assert.equal((await directHudRequestStatus(s.env,second.body.request_id,session)).body.state,'blocked','old STOP-revoked instruction never revives');
+ // A new standing window cannot replay the identical old pinned packet
+ // (or consume FIFO indefinitely), but a distinct public objective can run.
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW+6,NOW+3600000);
+ const sameNewWindow=await queueDirectHudRepair(s.env,req,session,NOW+7,send);
+ assert.equal(sameNewWindow.status,202);assert.equal(sameNewWindow.body.state,'blocked');assert.equal(sameNewWindow.body.error_code,'matching_source_already_attempted');
+ const useful=await queueDirectHudRepair(s.env,{...req,text:'Fix the keyboard focusing the message input.'},session,NOW+8,send);
+ assert.equal(useful.status,202,JSON.stringify(useful.body));assert.equal(useful.body.state,'queued');assert.notEqual(useful.body.job_id,queued.body.job_id);
 });
 
 test('a malformed positive-receipt employee edit and an escalated correction cannot block later direct requests',async()=>{

@@ -113,6 +113,10 @@ export async function verifyNormalBrowserWorkflows({token,send=fetch,clock=Date.
  for(const [route,body,error] of invalidRoutes){
   const r=await post(route,body,base);if(r.status!==400||(await r.json()).error!==error)throw Error('normal_key_workspace_action_not_verified');
  }
+ // Read an intentionally nonexistent session-bound receipt. This checks
+ // the current D1 source-receipt/alias schema without creating an edit.
+ const absentSource=await get('/api/hud/chat/source-request/'+'0'.repeat(64),signed);
+ if(absentSource.status!==404||(await absentSource.json()).error!=='source_request_not_found')throw Error('normal_key_source_receipt_boundary_not_verified');
  const ideas=await get('/api/hud/ideas?view=saved&invalid=1',base);
  if(ideas.status!==400||(await ideas.json()).error!=='invalid_idea')throw Error('normal_key_saved_ideas_not_verified');
  let state=hostedRouteEvidence(await ready.json(),clock());
@@ -135,7 +139,7 @@ export async function verifyNormalBrowserWorkflows({token,send=fetch,clock=Date.
  if(!actual||Object.hasOwn(await bearerUsage.json(),'chat_recorded_usage'))throw Error('normal_key_recorded_chat_usage_boundary_not_verified');
  const labels=new Set(['groq','gemini','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']);
  const providers=state.state==='selectable'?[...new Set(state.models.map(x=>x.split('/')[0]).filter(x=>labels.has(x)))].sort():[];
- return {normal_key_recorded_chat_usage_verified:true,normal_key_recorded_chat_usage_provider_count:actual.size,normal_key_continuation_verified:true,normal_key_website_tools_verified:true,normal_key_project_ideas_verified:true,
+ return {normal_key_source_receipt_boundary_verified:true,normal_key_recorded_chat_usage_verified:true,normal_key_recorded_chat_usage_provider_count:actual.size,normal_key_continuation_verified:true,normal_key_website_tools_verified:true,normal_key_project_ideas_verified:true,
   normal_key_catalog_state:state.state,normal_key_selectable_routes:state.state==='selectable'?state.models.length:state.state==='stopped'?0:null,
   normal_key_selectable_providers:providers,normal_key_catalog_observed_at:state.observedAt??null,normal_key_inference_sent:false};
 }

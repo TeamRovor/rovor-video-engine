@@ -363,6 +363,18 @@ CREATE TABLE IF NOT EXISTS hud_direct_source_requests (
  job_id TEXT REFERENCES hud_cloud_workforce_jobs(id),error_code TEXT
 );
 CREATE INDEX IF NOT EXISTS hud_direct_source_wait ON hud_direct_source_requests(state,created_at);
+CREATE INDEX IF NOT EXISTS hud_direct_source_exact_objective ON hud_direct_source_requests(series_approved_at,target,request_text,created_at,id);
+-- Same exact public-safe objective in the same standing window may be
+-- independently submitted from another signed-in browser. Keep each receipt
+-- session-bound, and only one canonical request owns work/attempts.
+CREATE TABLE IF NOT EXISTS hud_direct_source_request_aliases (
+ request_id TEXT PRIMARY KEY REFERENCES hud_direct_source_requests(id),
+ canonical_id TEXT NOT NULL REFERENCES hud_direct_source_requests(id),
+ linked_at INTEGER NOT NULL,
+ CHECK(request_id<>canonical_id)
+);
+CREATE INDEX IF NOT EXISTS hud_direct_source_alias_canonical ON hud_direct_source_request_aliases(canonical_id);
+
 
 -- Failed source attempts remain immutable and attributable. A definitive
 -- rejected/failed attempt releases its source lease without a human PASS;
