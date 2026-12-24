@@ -38,6 +38,24 @@ export function jpegSize(bytes){
  }
  return null;
 }
+// Static PNGs are accepted only by the digest-checked saved-file path.
+export function conceptImageHeader(bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.length<32||bytes.length>MAX_BYTES)return null;
+ const jpg=jpegSize(bytes);if(jpg)return {...jpg,mime:'image/jpeg'};
+ if(![137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v))return null;
+ const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(d.getUint32(8)!==13||d.getUint32(12)!==0x49484452)return null;
+ const width=d.getUint32(16),height=d.getUint32(20);
+ if(width<32||height<32||width>768||height>768)return null;
+ let p=8,first=true,idat=false,end=false;
+ while(p+12<=bytes.length){
+  const n=d.getUint32(p),tag=d.getUint32(p+4);if(n>bytes.length-p-12)return null;
+  if(tag===0x49484452&&!first||tag===0x6163544c||tag===0x6663544c||tag===0x66644154)return null;
+  first=false;if(tag===0x49444154)idat=true;
+  p+=n+12;if(tag===0x49454e44){end=n===0&&p===bytes.length;break;}
+ }
+ return end&&idat?{width,height,mime:'image/png'}:null;
+}
 async function readJpeg(response){
  const declared=response.headers.get('Content-Length');
  if(declared!==null&&(!/^[0-9]+$/.test(declared)||Number(declared)>MAX_BYTES)){await response.body?.cancel();return null;}
@@ -49,6 +67,21 @@ async function readJpeg(response){
  const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.byteLength;}
  const dimensions=jpegSize(bytes);return dimensions?{bytes,...dimensions}:null;
 }
+export async function enrichArtworkProvenance(db,items){
+ // Separate artwork provenance is optional before the additive migration.
+ // No BLOB, prompt or credentials from this companion table are returned.
+ const artworkCandidates=items.filter(x=>x.cache===null&&x.sha256&&x.state==='saved');
+ if(artworkCandidates.length){
+  try {
+   const {results:artwork}=await db.prepare('SELECT concept_id,generator,review_model,source_blob,reference_sha256,image_mime,image_sha256,review_state,score,recommendation,reason,review_sha256 FROM hud_artwork_runs WHERE concept_id IN ('+artworkCandidates.map(()=>'?').join(',')+')').bind(...artworkCandidates.map(x=>x.id)).all();
+   for(const item of artworkCandidates){
+    const a=artwork.find(x=>x.concept_id===item.id&&x.image_sha256===item.sha256);
+    if(a)item.artwork={generator:a.generator,review_model:a.review_model,source_blob:a.source_blob,reference_sha256:a.reference_sha256,mime:a.image_mime,review_state:a.review_state,score:a.score,recommendation:a.recommendation,reason:a.reason,review_sha256:a.review_sha256};
+   }
+  }catch{/* additive artwork schema is not installed yet */}
+ }
+ return items;
+}
 export async function conceptIndex(db,params,now=Date.now()){
  const keys=[...params.keys()],before=params.get('before_at'),id=params.get('before_id');
  if(keys.some(k=>!['before_at','before_id'].includes(k))||new Set(keys).size!==keys.length||
@@ -57,6 +90,7 @@ export async function conceptIndex(db,params,now=Date.now()){
  const {results}=await db.prepare('SELECT '+fields+' FROM hud_concept_images WHERE (? IS NULL OR started_at<? OR (started_at=? AND id<?)) ORDER BY started_at DESC,id DESC LIMIT 25')
   .bind(before===null?null:+before,before===null?null:+before,before===null?null:+before,id).all();
  const items=results.slice(0,24).map(x=>record(x,now)),last=items.at(-1);
+ await enrichArtworkProvenance(db,items);
  const counts=await db.prepare("SELECT COUNT(CASE WHEN state='saved' THEN 1 END) AS saved,COUNT(CASE WHEN started_at>=? THEN 1 END) AS attempts,MAX(cooldown_until) AS hold FROM hud_concept_images").bind(now-DAY).first();
  return ret(200,{source:SOURCE,observed_at:now,items,next:results.length>24?{before_at:last.started_at,before_id:last.id}:null,
   saved_count:counts.saved,saved_limit:MAX_SAVED,attempts_rolling_day:counts.attempts,attempt_limit:MAX_DAY,hold_until:Math.max(0,counts.hold||0),stop_open:await open(db)});
@@ -113,9 +147,9 @@ export async function conceptFile(db,id,sha){
  const row=await db.prepare("SELECT content,sha256,size,width,height FROM hud_concept_images WHERE id=? AND state='saved'").bind(id).first();
  if(!row||row.sha256!==sha||!Number.isSafeInteger(row.size)||row.size<32||row.size>MAX_BYTES||!row.content)return ret(404,{error:'saved_image_unavailable'});
  const bytes=new Uint8Array(row.content);
- const dimensions=jpegSize(bytes);
+ const dimensions=conceptImageHeader(bytes);
  if(bytes.length!==row.size||!dimensions||dimensions.width!==row.width||dimensions.height!==row.height||await digest(bytes)!==sha)return ret(409,{error:'image_digest_mismatch'});
- return new Response(bytes,{headers:{'Content-Type':'image/jpeg','Content-Disposition':'inline; filename="rovor-concept-'+id+'.jpg"',
+ return new Response(bytes,{headers:{'Content-Type':dimensions.mime,'Content-Disposition':'inline; filename="rovor-concept-'+id+(dimensions.mime==='image/png'?'.png':'.jpg')+'"',
   'X-ROVOR-Output-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer'}});
 }

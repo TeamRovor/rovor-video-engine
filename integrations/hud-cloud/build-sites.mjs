@@ -52,6 +52,10 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   if(core.split(searchImport).length!==2)throw Error('Unexpected workspace search import');
   const searchUnavailable='const findWorkspace=__cloudflareOnlyWorkforce;\n';
   const conceptImport="import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';";
+  const artworkImport="import {artworkTick,artworkIndex} from './artwork-lane.mjs';";
+  if(core.split(artworkImport).length!==2)throw Error('Unexpected artwork import');
+  const artworkUnavailable='const artworkTick=()=>({state:"cloudflare_only"}),artworkIndex=__cloudflareOnlyWorkforce;\n';
+
   if(core.split(conceptImport).length!==2)throw Error('Unexpected concept image import');
   const conceptUnavailable='const conceptIndex=__cloudflareOnlyWorkforce,generateConcept=__cloudflareOnlyWorkforce,conceptFile=__cloudflareOnlyWorkforce;\n';
   const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision} from './project-library.mjs';";
@@ -142,9 +146,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + searchUnavailable + conceptUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(canonicalAssignmentImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +

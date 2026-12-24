@@ -6,6 +6,7 @@
 // trusted-main merge. No key is read on pull_request or another provider's job.
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import {githubAppCredentialIssue} from './github-app.mjs';
 import {routePolicies} from './hosted-workforce.mjs';
 
@@ -41,6 +42,11 @@ export function buildHudSecretPayload(env) {
   // The owner-approved hosted GPT-OSS model is scoped to this protected
   // deployment. Revoke the binding on missing key or explicit disable.
   if(env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_REPOSITORY==='TeamRovor/rovor-video-engine'){
+    // The owner requested autonomous brand artwork. The AI binding's
+    // deployment account must match the independent free-account proof.
+    // Only a trusted main deploy can configure this hash; no new credential.
+    payload.ROVOR_ARTWORK_ENABLED=env.ROVOR_ARTWORK_ENABLED!=='0'&&/^[a-f0-9]{32}$/i.test(env.CLOUDFLARE_ACCOUNT_ID||'')?'1':'0';
+    if(payload.ROVOR_ARTWORK_ENABLED==='1')payload.ROVOR_ARTWORK_ACCOUNT_SHA256=createHash('sha256').update('rovor-cf-account-v1:'+env.CLOUDFLARE_ACCOUNT_ID.toLowerCase()).digest('hex');
     payload.ROVOR_HOSTED_GROQ_MODEL=env.ROVOR_HOSTED_WORKFORCE!=='0'&&/^gsk_[A-Za-z0-9]{24,128}$/.test(env.GROQ_HUD_API_KEY||'')
       ?'openai/gpt-oss-20b':'disabled';
   }

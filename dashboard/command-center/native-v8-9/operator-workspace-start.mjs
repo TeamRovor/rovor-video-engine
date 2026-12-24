@@ -122,14 +122,15 @@ function start(){
    readConceptImage:async(path,digest,signal)=>{
     if(!/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid image reference');
     const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
-    if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||r.headers.get('Content-Type')!=='image/jpeg')throw Error('image unavailable');
+    const mime=r.headers.get('Content-Type');
+    if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||!['image/jpeg','image/png'].includes(mime))throw Error('image unavailable');
     const reader=r.body?.getReader(),chunks=[];if(!reader)throw Error('image missing');let size=0;
     try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>512000)throw Error('image too large');chunks.push(next.value);}}
     finally{await reader.cancel().catch(()=>{});}
     const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
     if(actual!==digest)throw Error('image fingerprint mismatch');
-    return new Blob([bytes],{type:'image/jpeg'});
+    return new Blob([bytes],{type:mime});
    },
    readSearch:(query,signal)=>read('/api/hud/search?'+new URLSearchParams({q:query}),signal),
    readToolReports:(signal,cursor=null)=>read('/api/hud/tools/reports'+(cursor?'?'+new URLSearchParams({before_at:String(cursor.at),before_id:cursor.id,before_kind:cursor.kind}):''),signal),

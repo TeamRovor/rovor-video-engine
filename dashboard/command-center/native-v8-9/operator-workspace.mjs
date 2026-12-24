@@ -408,11 +408,28 @@ export function conceptExportGeometry(width,height,frame){
  return {width:outWidth,height:outHeight,drawWidth,drawHeight,x:Math.floor((outWidth-drawWidth)/2),y:Math.floor((outHeight-drawHeight)/2)};
 }
 
+const ART_GENERATOR='@cf/black-forest-labs/flux-2-klein-4b',ART_REVIEWER='@cf/moondream/moondream3.1-9B-A2B';
+const ART_STATES={pending:'Vision review pending',running:'Vision review running',shortlisted:'AI shortlisted',rejected:'AI rejected',unconfirmed:'Review unconfirmed'};
+const ART_HASH=/^[a-f0-9]{64}$/;
+const artText=(s,min,max)=>typeof s==='string'&&s.length>=min&&s.length<=max&&s===s.trim()&&!/[\x00-\x1f\x7f]/.test(s);
+export function validArtworkProvenance(a){
+ if(!a||a.generator!==ART_GENERATOR||a.review_model!==ART_REVIEWER||!['image/png','image/jpeg'].includes(a.mime)||
+    !/^[a-f0-9]{40}$/.test(a.source_blob||'')||!ART_HASH.test(a.reference_sha256||'')||!Object.hasOwn(ART_STATES,a.review_state))return false;
+ const reviewed=['shortlisted','rejected'].includes(a.review_state);
+ if(!reviewed)return a.score===null&&a.recommendation===null&&a.review_sha256===null&&(a.reason===null||artText(a.reason,1,240));
+ return Number.isSafeInteger(a.score)&&a.score>=0&&a.score<=100&&
+   (a.review_state==='shortlisted')===(a.score>=80)&&ART_HASH.test(a.review_sha256||'')&&
+   artText(a.reason,8,240)&&artText(a.recommendation,4,80);
+}
+export function artworkStatus(a){
+ if(!validArtworkProvenance(a))return null;
+ return ART_STATES[a.review_state]+(a.score===null?'':' · '+a.score+'/100');
+}
 function conceptItem(x,now){
  if(!x||!projectId(x.id)||typeof x.prompt!=='string'||x.prompt.length<8||x.prompt.length>480||
   !Object.hasOwn(CONCEPT_ASPECT,x.aspect)||!Object.hasOwn(CONCEPT_STATUS,x.state)||!observedTime(x.started_at,now)||
   (x.finished_at!==null&&(!observedTime(x.finished_at,now)||x.finished_at<x.started_at)))return false;
- if(x.state==='saved')return x.finished_at!==null&&['MISS','HIT'].includes(x.cache)&&Number.isSafeInteger(x.width)&&x.width>=32&&x.width<=768&&Number.isSafeInteger(x.height)&&x.height>=32&&x.height<=768&&Number.isSafeInteger(x.bytes)&&x.bytes>=32&&x.bytes<=512000&&typeof x.sha256==='string'&&/^[a-f0-9]{64}$/.test(x.sha256);
+ if(x.state==='saved')return x.finished_at!==null&&(['MISS','HIT'].includes(x.cache)&&x.artwork===undefined||x.cache===null&&validArtworkProvenance(x.artwork))&&Number.isSafeInteger(x.width)&&x.width>=32&&x.width<=768&&Number.isSafeInteger(x.height)&&x.height>=32&&x.height<=768&&Number.isSafeInteger(x.bytes)&&x.bytes>=32&&x.bytes<=512000&&typeof x.sha256==='string'&&/^[a-f0-9]{64}$/.test(x.sha256);
  return (x.reason===null||typeof x.reason==='string')&&x.sha256===null&&x.bytes===null;
 }
 export function conceptPage(d,now=Date.now()){
@@ -1836,7 +1853,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const conceptSend=make(doc,'button','rw-button rw-primary','Generate concept');conceptSend.type='submit';conceptSend.disabled=true;
  const conceptAvailability=make(doc,'p','rw-source','Reading private availability…'),conceptNotice=make(doc,'p','rw-source');conceptNotice.setAttribute('role','status');
  const conceptTitle=make(doc,'strong','','Saved preview'),conceptImage=make(doc,'img','rw-concept-image');conceptImage.alt='Generated concept';conceptImage.hidden=true;
- const conceptEmpty=make(doc,'p','rw-muted','Select a saved image or create a new concept.'),conceptInfo=make(doc,'p','rw-source');
+ const conceptEmpty=make(doc,'p','rw-muted','Select a saved image or create a new concept.'),conceptInfo=make(doc,'p','rw-source'),conceptReview=make(doc,'div','rw-concept-review');
+ conceptReview.hidden=true;
  const conceptDownload=linked(doc,'Download original','#','rw-button rw-primary');conceptDownload.download='';conceptDownload.hidden=true;
  const conceptExport=make(doc,'details','rw-concept-export'),exportSummary=make(doc,'summary','','Resize & export copy');
  conceptExport.hidden=true;
@@ -1854,8 +1872,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  conceptExport.append(exportSummary,make(doc,'p','rw-muted','A private browser-only copy. Fits the entire original with a neutral background; preserves the watermark. No new image detail or provider request.'),exportLabel,exportCanvas,exportStatus,exportButton,exportDownload);
 
  conceptForm.append(promptLabel,aspectRow,consent,conceptAvailability,conceptSend,conceptNotice);
- conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptDownload,conceptExport);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
- const conceptGallery=group(doc,'PRIVATE IMAGE LIBRARY','Saved concepts & attempts','Preview and download stored originals. A cached image is not a new generation; failures are not saved as artwork.');
+ conceptPreview.append(conceptTitle,conceptImage,conceptEmpty,conceptInfo,conceptReview,conceptDownload,conceptExport);conceptLayout.append(conceptForm,conceptPreview);concept.append(conceptLayout);
+ const conceptGallery=group(doc,'PRIVATE IMAGE LIBRARY','Saved concepts & attempts','Originals stay private. Cloudflare brand artwork has an independent visual review; shortlists are suggestions, never publishing or logo approval.');
  const conceptRows=make(doc,'div','rw-project-rows'),conceptMeta=make(doc,'p','rw-source');conceptMeta.setAttribute('role','status');
  const conceptNav=make(doc,'div','rw-actions'),conceptPrev=button(doc,'Previous',()=>{if(conceptStack.length>1){conceptStack.pop();void loadConcepts();}}),conceptNext=button(doc,'Next',()=>{if(conceptDoc?.next){conceptStack.push(conceptDoc.next);void loadConcepts();}}),conceptRefresh=button(doc,'Refresh',()=>{conceptStack=[null];void loadConcepts();});
  conceptNav.append(conceptPrev,conceptNext,conceptRefresh);conceptGallery.append(conceptMeta,conceptRows,conceptNav);creative.append(concept,conceptGallery);
@@ -1904,7 +1922,17 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function clearConceptPreview(){
   clearConceptExport();conceptImageCtl?.abort();conceptImageCtl=null;
   if(conceptObjectUrl){win.URL.revokeObjectURL(conceptObjectUrl);conceptObjectUrl=null;}
-  conceptImage.hidden=true;conceptImage.removeAttribute('src');conceptDownload.hidden=true;conceptInfo.textContent='';conceptEmpty.hidden=false;
+  conceptImage.hidden=true;conceptImage.removeAttribute('src');conceptDownload.hidden=true;conceptInfo.textContent='';conceptReview.hidden=true;conceptReview.replaceChildren();conceptEmpty.hidden=false;
+ }
+ function paintConceptProvenance(item){
+  const a=item.artwork,art=validArtworkProvenance(a);
+  conceptInfo.textContent=item.width+' × '+item.height+' · '+item.bytes.toLocaleString()+' bytes · '+(art?'Cloudflare Workers AI · FLUX.2 Klein 4B · exact ROVOR reference':(item.cache==='MISS'?'Provider recorded fresh generation':'Retrieved from provider cache')+' · watermark retained');
+  conceptReview.hidden=!art;conceptReview.replaceChildren();
+  if(art){
+   conceptReview.append(make(doc,'strong','',artworkStatus(a)),make(doc,'p','rw-muted','Independent visual inspection · Moondream 3.1. Concept only; no publication or logo approval.'));
+   if(a.score!==null){conceptReview.append(make(doc,'p','rw-source',a.reason),make(doc,'p','rw-source','Suggested use: '+a.recommendation));}
+   else if(a.review_state==='unconfirmed')conceptReview.append(make(doc,'p','rw-muted','No reliable review decision was returned. The original is retained.'));
+  }
  }
  async function showConcept(item){
   clearConceptPreview();selectedConcept=item.id;conceptTitle.textContent='Saved image';conceptEmpty.textContent='Verifying original…';
@@ -1912,11 +1940,12 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   try{
    const blob=await readConceptImage(conceptPath(item),item.sha256,ctl.signal);
    if(conceptImageCtl!==ctl||destroyed)return;
+   if(blob.type!==(item.artwork?.mime||'image/jpeg'))throw Error('image type mismatch');
    conceptObjectUrl=win.URL.createObjectURL(blob);conceptImage.src=conceptObjectUrl;await conceptImage.decode();
    if(conceptImageCtl!==ctl||destroyed)return;
    if(conceptImage.naturalWidth!==item.width||conceptImage.naturalHeight!==item.height)throw Error('image size mismatch');
    conceptImage.hidden=false;conceptEmpty.hidden=true;conceptImage.alt=item.prompt;
-   conceptInfo.textContent=item.width+' × '+item.height+' · '+item.bytes.toLocaleString()+' bytes · '+(item.cache==='MISS'?'Provider recorded fresh generation':'Retrieved from provider cache')+' · watermark retained';
+   paintConceptProvenance(item);
    conceptDownload.href=conceptPath(item);conceptDownload.hidden=false;exportItem=item;conceptExport.hidden=false;
   }catch{if(conceptImageCtl===ctl&&!destroyed){clearConceptPreview();conceptEmpty.textContent='The image could not be verified. Try reopening it.';}}
   finally{win.clearTimeout(timer);}
@@ -1936,10 +1965,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const items=d?.items||[];
   conceptRows.replaceChildren(...(items.length?items.map(x=>{
    const row=button(doc,'',()=>{if(x.state==='saved')void showConcept(x);},'rw-project-row');row.dataset.conceptId=x.id;row.disabled=x.state!=='saved';
-   const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',x.prompt),make(doc,'small','',time(x.started_at)+' · '+CONCEPT_ASPECT[x.aspect]+(x.state==='saved'?' · '+x.width+' × '+x.height+' · '+(x.cache==='MISS'?'fresh':'cached'):x.reason?' · '+(conceptReasons[x.reason]||'No confirmed image'):'')));
+   const name=make(doc,'span','rw-project-name');name.append(make(doc,'strong','',x.prompt),make(doc,'small','',time(x.started_at)+' · '+CONCEPT_ASPECT[x.aspect]+(x.state==='saved'?' · '+x.width+' × '+x.height+' · '+(x.artwork?artworkStatus(x.artwork):(x.cache==='MISS'?'fresh':'cached')):x.reason?' · '+(conceptReasons[x.reason]||'No confirmed image'):'')));
    row.append(name,make(doc,'span','rw-project-stage',CONCEPT_STATUS[x.state]),make(doc,'span','rw-project-chevron',x.state==='saved'?'›':''));return row;
   }):[make(doc,'p','rw-muted',d?'No saved concept attempts yet.':'Try refreshing this private library.')]));
   if(d&&!selectedConcept){const saved=items.find(x=>x.state==='saved');if(saved)void showConcept(saved);}
+  else if(d&&exportItem&&!conceptImage.hidden){const updated=items.find(x=>x.id===selectedConcept&&x.sha256===exportItem.sha256&&x.state==='saved');if(updated){exportItem=updated;paintConceptProvenance(updated);}}
  }
  async function loadConcepts(){
   if(destroyed||current!=='creative'||typeof readConcepts!=='function')return;

@@ -13,7 +13,7 @@ const safeFailure={
  receipt:'scheduled_workforce_receipt_failed',
  patch:'scheduled_github_patch_failed'
 };
-export async function runCloudScheduledLanes({maintain,discover,workforce,record,refreshCatalogs,patch,clock=Date.now}={}){
+export async function runCloudScheduledLanes({maintain,discover,workforce,record,refreshCatalogs,patch,artwork=null,clock=Date.now}={}){
  if([maintain,discover,workforce,record,refreshCatalogs,patch,clock].some(fn=>typeof fn!=='function'))
   throw Error('scheduled_lanes_not_configured');
  const work=async()=>{
@@ -32,7 +32,10 @@ export async function runCloudScheduledLanes({maintain,discover,workforce,record
   // Provider catalogs are optional GET-only telemetry; failure must not
   // suppress inference or GitHub patch work, as in the prior implementation.
   fail(refreshCatalogs,null),
-  fail(patch,safeFailure.patch)
+  fail(patch,safeFailure.patch),
+  // Artwork owns its separate quota reservation; a slow visual model must
+  // never delay the dispatch or GitHub patch branches.
+  typeof artwork==='function'?fail(artwork,null):Promise.resolve(null)
  ]);
  const problem=outcomes.find(code=>code!==null);
  if(problem)throw Error(problem); // Fixed codes only: no secrets/error bodies.
