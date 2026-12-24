@@ -141,6 +141,11 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
     admission.observed_constraints.some(x=>typeof x!=='string')||
     new Set(admission.observed_constraints).size!==admission.observed_constraints.length)
   throw Error('workforce_admission_readback_invalid');
+ if(admission.priority_queued_jobs!==undefined&&(!nonnegative(admission.priority_queued_jobs)||!nonnegative(admission.background_queued_jobs)||
+    admission.priority_queued_jobs+admission.background_queued_jobs!==admission.queued_jobs||
+    !nonnegative(admission.background_attempt_limit)||!nonnegative(admission.priority_attempt_limit)||admission.priority_attempt_limit!==admission.rolling_day_limit||
+    admission.background_attempt_limit>admission.priority_attempt_limit||admission.priority_reserve_active!==(admission.rolling_day_attempts>=admission.background_attempt_limit&&admission.rolling_day_attempts<admission.priority_attempt_limit)))
+  throw Error('workforce_priority_reserve_readback_invalid');
  const reasons=[
   !data.enabled?'stop_closed':null,
   !data.recurring_execution_authorized?'standing_authorization_inactive':null,
@@ -350,6 +355,12 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
 
  return {source:'existing_cloudflare_hud',private_auth_verified:true,
   writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,hosted_route_admission_verified:admissionVerified,hosted_policy_provider_count:policyProviders,hosted_selectable_provider_count:selectableProviders,hosted_cooldown_provider_count:cooldownProviders,hosted_output_provider_count_30d:outputProviders,hosted_output_count_30d:outputCount,hosted_owner_paused_provider_count:ownerPausedProviders,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
+  known_functional_source_repairs:data.items.filter(x=>/^gc-patch-src-[a-f0-9]{40}$/.test(x.id||'')&&
+    ['Keep real HUD controls available during model discovery','Refresh provider availability after a real conversational control'].includes(x.title)).map(x=>({
+      objective:x.title,state:['queued','running','uncertain','needs_review','failed','succeeded'].includes(x.state)?x.state:'unverified',provider:typeof x.provider==='string'&&/^[a-z-]+$/.test(x.provider)?x.provider:null,
+      positive_zero_cost_receipt:verifiedHostedWorkforceReceipt(x,admission.observed_at),
+      independent_review:['walter_accepted','walter_escalated'].includes(x.walter_verdict)?x.walter_verdict:null,
+      applied_commit:/^[a-f0-9]{40}$/.test(x.applied_commit||'')?x.applied_commit:null})),
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,
   scoped_mobile_header_task_state:headerState,scoped_mobile_header_receipt_verified:headerReceipt,scoped_mobile_header_public_patch:headerPatch,scoped_mobile_header_independently_repaired:headerIndependentlyRepaired,
@@ -375,6 +386,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
     pending_reviews_observed:admission.pending_reviews,
     rolling_day_attempts_observed:admission.rolling_day_attempts,
     rolling_day_attempt_limit:admission.rolling_day_limit,
+    ...(admission.priority_queued_jobs!==undefined?{priority_queued_jobs:admission.priority_queued_jobs,background_queued_jobs:admission.background_queued_jobs,background_attempt_limit:admission.background_attempt_limit,priority_reserve_active:admission.priority_reserve_active}:{}),
     pending_review_limit:admission.pending_review_limit,
     fresh_unattempted_discoveries_observed:admission.fresh_unattempted_discoveries,
     oldest_observed_attempt_expires_at:slot===null?null:new Date(slot).toISOString(),

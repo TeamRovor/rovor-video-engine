@@ -94,6 +94,41 @@ async function effectivePolicies(env,now){
  const gemini=active?await geminiBinding(env,now):null;
  return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...other];
 }
+// Exact, already verified route capabilities match the native Smart selector.
+// The worker's rotated order remains the tie-breaker; no extra model, proof,
+// price, secret, or account permission can be created by affinity.
+const WORK_AFFINITY=Object.freeze({
+ 'groq/openai/gpt-oss-20b':{code:3,review:2,research:2,creative:2,plan:3},
+ [GEMINI_ROUTE]:{code:2,review:3,research:3,creative:2,plan:3},
+ [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
+ [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2}
+});
+export function chooseHostedTaskRoute(job,routes,priorProvider=null){
+ if(!Array.isArray(routes)||!routes.length)return null;
+ const reviewer=job?.employee==='Walter'&&job?.id?.startsWith('wr-');
+ // A real independent reviewer should prefer a different admitted provider
+ // when possible; if none is available, retain the only valid free route.
+ const independent=reviewer&&priorProvider?routes.filter(r=>r.provider!==priorProvider):[];
+ const candidates=independent.length?independent:routes;
+ const known=candidates.filter(r=>Object.hasOwn(WORK_AFFINITY,r.route));
+ if(known.length<2)return candidates[0];
+ const kind=reviewer?'review':job?.kind==='code_review'||job?.employee==='Mike'?'code':
+  job?.employee==='Jane'||job?.employee==='Jesse'||job?.employee==='Gale'||job?.employee==='Saul'?'creative':
+  job?.kind==='research'?'research':'plan';
+ let best=candidates[0],score=WORK_AFFINITY[best.route]?.[kind]??0;
+ for(const r of candidates.slice(1)){const next=WORK_AFFINITY[r.route]?.[kind]??0;if(next>score){best=r;score=next;}}
+ return best;
+}
+async function chooseVerifiedJobRoute(db,id,routes){
+ const job=await db.prepare('SELECT id,employee,kind,task_id FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
+ let priorProvider=null;
+ if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
+  const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
+   WHERE j.id=? AND j.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(job.task_id).first();
+  if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
+ }
+ return chooseHostedTaskRoute(job,routes,priorProvider);
+}
 async function availableRoutes(db,env,proofs,now,jobId=null){
  const paused=await pausedProviders(db),eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now)).filter(p=>!paused.has(p.provider));
  const rows=(await db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()).results||[];
@@ -241,7 +276,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   // The global policy can include a previously rejected route after its
   // account cooldown expires. Select for THIS job before creating a lease,
   // rather than consuming a job that authorizeHosted will reject.
-  const p=(await availableRoutes(db,env,body?.proofs,now,id))[0];
+  const p=await chooseVerifiedJobRoute(db,id,await availableRoutes(db,env,body?.proofs,now,id));
   if(!p)return value(200,{job:null,state:'no_verified_free_route_for_job'});
   const leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
   const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
@@ -329,7 +364,7 @@ export async function retryHosted(env,body,now=Date.now()){
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id);
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   const budget=await hostedAttemptBudget(db,now),jobDaily=await hostedPriorityJob(db,c.job_id)?PRIORITY_DAILY:MAX_DAILY;
-  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?eligible[0]:null;
+  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?await chooseVerifiedJobRoute(db,c.job_id,eligible):null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
   const evidence=normalizeHostedRateLimit(body.rate_limit,c.provider,now);
