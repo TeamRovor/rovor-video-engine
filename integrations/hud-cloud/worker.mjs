@@ -27,7 +27,7 @@ import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} fr
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
 import {prepareBazaarBootstrap,activateBazaarBootstrap,revokeBazaarBootstrap} from './hosted-bazaarlink-bootstrap.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,changeHostedProviderPause} from './hosted-workforce.mjs';
-import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions} from './hosted-chat-relay.mjs';
+import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions,pruneHostedChatUsage} from './hosted-chat-relay.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -1287,7 +1287,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if(request.method==='GET'&&url.pathname==='/usage')return await usageScreen(env.DB,await latest(env.DB,'24h',now),now,url.searchParams.get('view'));
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/route-admission'&&!url.search){
       if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'cloudflare_only'});
-      const result=await hostedRouteAdmissionSummary(env,now,await ownerSession(request,env,now));return response(result.status,result.body);
+      const result=await hostedRouteAdmissionSummary(env,now,await ownerSession(request,env,now),await chatBrowser(request,env));return response(result.status,result.body);
     }
     if(request.method==='GET'&&url.pathname==='/api/hud/omniroute/hosted-usage'&&(!url.search||url.search==='?view=summary')){
       const hosted=await hostedUsageSnapshot(env.DB,now,!url.search);
@@ -1881,7 +1881,7 @@ export default {
     return runCloudScheduledLanes({
       maintain:async()=>{
         const now=Date.now();await expireChat(env.DB,now);
-        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);}
+        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);}
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),

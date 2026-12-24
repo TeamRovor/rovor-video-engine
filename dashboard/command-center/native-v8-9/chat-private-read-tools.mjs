@@ -26,13 +26,14 @@ export function groundedGithub(data,now=Date.now()){
       'Last successful read: '+new Date(data.observed_at).toLocaleString()+'. GitHub commits do not by themselves prove a live HUD deployment.');
     return {text:lines.join('\n'),unavailable:!fresh,links:snap.recent_commit_shas.map((id,i)=>({label:(i===0?'Open main commit ':'Open commit ')+id.slice(0,12),href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+id}))};
   }
-export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaAtlas){
+export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaAtlas,admission=null){
     // Reuse the exact same source, consistency, age, reset and estimate
     // exclusion validators as the Connection Center. No separate quota math.
     const model=atlas.deriveHostedAtlas(usage,now),limits=atlas.measuredHostedLimits(model,now);
     const open=atlas.directOpenRouterAllowance(direct,now),lastOpen=atlas.lastReportedOpenRouterAllowance(direct,now),lastHosted=atlas.lastReportedHostedLimits(model,now);
     const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);
-    const known=[],unknown=[],activity=[],historical=[];
+    const known=[],unknown=[],activity=[],historical=[],chatActivity=[],employeeActivity=[];
+    const chat=atlas.recordedChatUsage(admission?.chat_recorded_usage,now),employee=atlas.hostedAdmissionEvidence(admission,now);
     const number=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
     for(const id of providers){
       const name=atlas.PROVIDERS.find(p=>p.id===id)?.label||(id==='bazaarlink'?'BazaarLink':null);
@@ -45,6 +46,11 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
       for(const q of old)historical.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' reported left at '+new Date(q.observedAt).toLocaleString()+'. Current remaining allowance is unknown.');
 
       for(const q of readings)known.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' left; '+number(q.used)+' used. '+(q.reset===null?'Reset not reported.':'Reset '+new Date(q.reset).toLocaleString()+'.')+' Read '+new Date(q.observedAt).toLocaleString()+'.'+(q.direct?' Separate direct account, not verified hosted access.':q.currency?' Account budget, not free inference entitlement.':''));
+      const provider=id==='cloudflare'?'cloudflare-ai':id;
+      const work=employee?.rows.find(r=>r.provider===provider);
+      if(work?.outputCount>0)employeeActivity.push('• '+name+': '+number(work.outputCount)+' verified outputs'+(work.receiptInput!==undefined?', '+number(work.receiptInput)+' input / '+number(work.receiptOutput)+' output tokens':'')+' at $0.');
+      const recorded=chat?.get(provider);
+      if(recorded)chatActivity.push('• '+name+': '+number(recorded.replies)+' replies, '+number(recorded.input_tokens)+' input / '+number(recorded.output_tokens)+' output tokens at $0, since '+new Date(recorded.first_at).toLocaleString()+'.');
       const row=model.rows.find(r=>r.id===id);
       if(row&&Number.isSafeInteger(row.attempts)&&Number.isSafeInteger(row.tokens))activity.push('• '+name+': '+number(row.attempts)+' logged calls, '+number(row.tokens)+' logged tokens.');
     }
@@ -54,6 +60,8 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     if(activity.length){
       lines.push('Saved OmniRoute activity (retained connection history, not remaining quota; '+new Date(model.observedAt).toLocaleString()+'):',...activity);
     }
+    if(employeeActivity.length)lines.push('Verified employee output receipts (30 days, separate from OmniRoute logs):',...employeeActivity);
+    if(chatActivity.length)lines.push('Recorded Ask AI replies (separate from OmniRoute log history; older replies were not backfilled):',...chatActivity);
     lines.push('Limits have different units and cannot be added into one free-credit total. Cloudflare neuron estimates are not exact account allowance.');
     return {text:lines.join('\n'),unavailable:known.length===0,links:[{label:'Provider usage and limits',href:'/usage?view=cloud'}]};
   }
@@ -72,11 +80,11 @@ export async function runUsageRefresh(intent,fetcher=fetch,clock=Date.now,loadAt
         const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
         if(!r.ok)throw Error('usage_read_unconfirmed');return r.json();
       };
-      const [usage,direct,atlas]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary'),get('/api/hud/provider-catalogs').catch(()=>null),loadAtlas()]);
+      const [usage,direct,atlas,admission]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary'),get('/api/hud/provider-catalogs').catch(()=>null),loadAtlas(),get('/api/hud/omniroute/route-admission').catch(()=>null)]);
       const now=clock(),model=atlas.deriveHostedAtlas(usage,now);
       if(usage?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(usage.observed_at)||usage.observed_at<receipt.observed_at||
          usage.observed_at>now+60000||model.observedAt!==usage.observed_at)return unconfirmed();
-      const result=groundedCapacity(usage,direct,intent,now,atlas);
+      const result=groundedCapacity(usage,direct,intent,now,atlas,admission);
       return {...result,text:(receipt.state==='reused'&&usage.observed_at===receipt.observed_at?'Recent hosted reading reused':'Hosted provider readings updated')+' · '+new Date(usage.observed_at).toLocaleString()+'. No inference.\n\n'+result.text,refreshConfirmed:true};
     }catch{return unconfirmed();}
   }

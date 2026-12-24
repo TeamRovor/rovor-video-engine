@@ -620,10 +620,10 @@
           return {text:groundedProviders(d,u,now,c)};
         }
         if(kind==='capacity'){
-          const [u,d,tools]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadTools()]);
+          const [u,d,tools,a]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadTools(),get('/api/hud/omniroute/route-admission').catch(()=>null)]);
           // A saved reading may have been refreshed while these GETs ran.
           // Validate against completion time, not the earlier request start.
-          return tools.groundedCapacity(u,d,intent,suppliedNow??Date.now());
+          return tools.groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
         }
         if(kind==='files'){const path='/api/hud/workforce/artifacts'+(intent.employee?'?q='+encodeURIComponent(intent.employee):''),[data,tools]=await Promise.all([get(path),loadTools()]);return await tools.groundedFiles(data,intent,now,fetcher);}
         if(kind==='github'){const [data,tools]=await Promise.all([get('/api/hud/workforce/repo-catchup'),loadTools()]);return tools.groundedGithub(data,now);}

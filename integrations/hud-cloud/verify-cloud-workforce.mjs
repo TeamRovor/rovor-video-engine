@@ -9,6 +9,7 @@ import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {createHash} from 'node:crypto';
 import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea,approvedFootnoteSafeArea,functionalPatchProjection,nativeStandingCandidate} from './github-patch-gateway.mjs';
 import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue,hostedAdmissionEvidence,hostedRouteEvidence} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {recordedChatUsage} from '../../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 // A fixed, public-safe projection for the one pre-authorized CSS objective.
 // Never return arbitrary model text, titles, summary, prompt or job IDs.
@@ -127,9 +128,14 @@ export async function verifyNormalBrowserWorkflows({token,send=fetch,clock=Date.
   state=hostedRouteEvidence(await reply.json(),clock());
   if(!state)throw Error('normal_key_route_catalog_invalid');
  }
+ const usagePath='/api/hud/omniroute/route-admission';
+ const [browserUsage,bearerUsage]=await Promise.all([get(usagePath,base),get(usagePath,{Authorization:'Bearer '+token})]);
+ if(browserUsage.status!==200||bearerUsage.status!==200)throw Error('normal_key_recorded_chat_usage_unavailable');
+ const actual=recordedChatUsage((await browserUsage.json()).chat_recorded_usage,clock());
+ if(!actual||Object.hasOwn(await bearerUsage.json(),'chat_recorded_usage'))throw Error('normal_key_recorded_chat_usage_boundary_not_verified');
  const labels=new Set(['groq','gemini','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']);
  const providers=state.state==='selectable'?[...new Set(state.models.map(x=>x.split('/')[0]).filter(x=>labels.has(x)))].sort():[];
- return {normal_key_continuation_verified:true,normal_key_website_tools_verified:true,normal_key_project_ideas_verified:true,
+ return {normal_key_recorded_chat_usage_verified:true,normal_key_recorded_chat_usage_provider_count:actual.size,normal_key_continuation_verified:true,normal_key_website_tools_verified:true,normal_key_project_ideas_verified:true,
   normal_key_catalog_state:state.state,normal_key_selectable_routes:state.state==='selectable'?state.models.length:state.state==='stopped'?0:null,
   normal_key_selectable_providers:providers,normal_key_catalog_observed_at:state.observedAt??null,normal_key_inference_sent:false};
 }

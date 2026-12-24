@@ -1226,6 +1226,7 @@ test('protected ordinary-key probe reaches real action validation and refreshes 
  const result=await verifyNormalBrowserWorkflows({token:reader,send,clock:()=>now,polls:1,pause:async ms=>{
   assert.equal(ms,5000);waits++;s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(now,JSON.stringify(['groq/openai/gpt-oss-20b','gemini/gemini-3.5-flash-lite']));
  }});
+ assert.equal(result.normal_key_recorded_chat_usage_verified,true);assert.equal(result.normal_key_recorded_chat_usage_provider_count,0);
  assert.equal(result.normal_key_continuation_verified,true);assert.equal(result.normal_key_project_ideas_verified,true);assert.equal(result.normal_key_website_tools_verified,true);
  assert.equal(result.normal_key_inference_sent,false);assert.equal(result.normal_key_selectable_routes,2);assert.deepEqual(result.normal_key_selectable_providers,['gemini','groq']);
  assert.equal(waits,1);assert.equal(calls.filter(x=>x[0]==='/api/hud/chat/ready').length,1);
