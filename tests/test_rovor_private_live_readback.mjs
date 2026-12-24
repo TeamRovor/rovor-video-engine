@@ -82,3 +82,13 @@ test('scheduled protected observer has no mutation credential or inference job a
  assert.doesNotMatch(workflow,/WRITER_TOKEN|OWNER_TOKEN|CLOUDFLARE_API_TOKEN|wrangler deploy|permissions:\s*\n\s*contents: write/);
  assert.doesNotMatch(workflow.split('  observe:')[0],/secrets\./);
 });
+
+test('production release observation precedes browser demand and uses the exact deployed SHA',()=>{
+ const deploy=readFileSync(new URL('../.github/workflows/deploy-private-hud-cloudflare.yml',import.meta.url),'utf8');
+ const publish=deploy.indexOf('Publish original HUD and existing private secrets as one Worker version');
+ const observe=deploy.indexOf('Read latest private production receipts without inference or writes');
+ const browser=deploy.indexOf('Verify anonymous denial, authenticated original HUD, quota script, and D1 status');
+ assert(publish>=0&&observe>publish&&browser>observe);
+ assert.equal(deploy.match(/run: node \.\.\/\.\.\/tools\/rovor-private-live-readback\.mjs/g)?.length,1);
+ assert.match(deploy.slice(observe,browser),/ROVOR_EXPECTED_RELEASE_SHA: \$\{\{ github\.sha \}\}/);
+});
