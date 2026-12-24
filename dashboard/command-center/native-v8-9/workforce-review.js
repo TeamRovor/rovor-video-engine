@@ -167,7 +167,7 @@ async function refreshNativeDiscovery(){
 }
 const ownerSessionLabel=byId('owner-session'),ownerStart=byId('owner-start'),ownerStop=byId('owner-stop'),ownerActionStatus=byId('owner-action-status');
 const githubPatchReadiness=byId('github-patch-readiness'),firstPrState=byId('first-pr-state');
-let ownerActive=false,ownerConfigured=false,ownerBusy=false,ownerStartArmed=false,patchConfigured=false;
+let ownerActive=false,ownerConfigured=false,browserActive=false,ownerBusy=false,ownerStartArmed=false,patchConfigured=false;
 function startGuidance(data,authenticated,configured,now=Date.now()){
  const r=data?.start_readiness,valid=r?.source==='read_only_private_D1'&&Number.isSafeInteger(r.observed_at)&&
   r.observed_at<=now&&now-r.observed_at<=300000&&
@@ -177,7 +177,7 @@ function startGuidance(data,authenticated,configured,now=Date.now()){
   !r.review_slot_available?'Authorized, but waiting for a review slot. Review one saved draft to resume.':
   !r.attempt_slot_available?'Authorized, but today’s attempt limit has been reached.':
   'New claims are authorized; route availability and task checks still apply.'};
- if(!authenticated)return {canStart:false,note:configured?'Verify owner access to review drafts or authorize work.':'Owner access is not configured; the protected GitHub controls are available.'};
+ if(!authenticated)return {canStart:false,note:'Refresh the existing signed-in HUD to verify workforce access.'};
  if(!r.review_slot_available)return {canStart:false,note:'Review one waiting draft to make room. Then Start will be available if the other prerequisites pass.'};
  if(!r.prior_owner_pass)return {canStart:false,note:'A verified prior owner PASS is required before recurring work can be authorized.'};
  if(!r.queue_clear||!r.standing_inactive)return {canStart:false,note:'Resolve the existing queued or uncertain work first; no previous job will be replayed.'};
@@ -185,11 +185,11 @@ function startGuidance(data,authenticated,configured,now=Date.now()){
  return {canStart:true,note:'Ready for owner authorization. Start opens the seven-day work window; free models and queued work are checked before dispatch.'};
 }
 function ownerButtons(data){
- const readiness=startGuidance(data,ownerActive,ownerConfigured);
+ const readiness=startGuidance(data,browserActive,ownerConfigured);
  ownerStart.disabled=ownerBusy||!readiness.canStart;
- ownerStop.disabled=ownerBusy||!ownerActive||data?.enabled!==true;
- byId('owner-sign-in').hidden=ownerActive||!ownerConfigured;
- byId('stop-fallback').hidden=ownerActive||data?.enabled!==true;
+ ownerStop.disabled=ownerBusy||!browserActive||data?.enabled!==true;
+ byId('owner-sign-in').hidden=true;
+ byId('stop-fallback').hidden=browserActive||data?.enabled!==true;
  byId('quick-control-note').textContent=readiness.note;
  if(ownerStart.disabled)ownerStartArmed=false;
  if(!ownerStartArmed)ownerStart.textContent='Start recurring workforce';
@@ -200,9 +200,9 @@ const canonicalLoad=byId('canonical-load'),canonicalChooser=byId('canonical-choo
  canonicalConsent=byId('canonical-consent'),canonicalSubmit=byId('canonical-submit'),canonicalStatus=byId('canonical-assignment-status');
 let canonicalCandidates=[],canonicalReady=false,canonicalBusy=false,canonicalSelection=null,canonicalReviewed=false;
 function canonicalControls(){
- canonicalLoad.disabled=canonicalBusy||!ownerActive;
+ canonicalLoad.disabled=canonicalBusy||!browserActive;
  canonicalConsent.disabled=canonicalBusy||!canonicalReviewed;
- canonicalSubmit.disabled=canonicalBusy||!ownerActive||!canonicalReady||!canonicalSelection||
+ canonicalSubmit.disabled=canonicalBusy||!browserActive||!canonicalReady||!canonicalSelection||
   !canonicalReviewed||!canonicalConsent.checked||latestWorkforce?.enabled!==true;
 }
 function resetCanonical(){
@@ -227,7 +227,7 @@ canonicalLoad.addEventListener('click',async()=>{
  canonicalStatus.textContent='Reading reviewed public tasks…';
  try{
   const data=await privateRequest('/api/hud/owner/canonical-assignments');
-  if(!ownerActive||data.source!=='pinned_public_owner_assignments'||data.mac_required!==false||data.model_call_started!==false||
+  if(!browserActive||data.source!=='pinned_public_owner_assignments'||data.mac_required!==false||data.model_call_started!==false||
     !/^[a-f0-9]{40}$/.test(data.source_commit||'')||typeof data.ready!=='boolean'||!Array.isArray(data.candidates)||data.candidates.length>8)
    throw Error('canonical_readback_unconfirmed');
   const seen=new Set();
@@ -404,7 +404,7 @@ function firstPrProgress(patch){
   return;
  }
  if(!ownerActive){
-  note.textContent='GitHub write permissions passed at the protected deployment. Sign in with the owner key to choose a safe source excerpt.';
+  note.textContent='GitHub draft PR preparation is an advanced permission. You can still assign and review work with your normal HUD access.';
  }else if(latestWorkforce?.enabled!==true){
   note.textContent='GitHub write permissions passed. STOP is active; the workforce must be explicitly restarted before an engineering task can be queued.';
  }else{
@@ -414,14 +414,12 @@ function firstPrProgress(patch){
  }
 }
 async function refreshOwner(){
- ownerActive=false;ownerConfigured=false;patchConfigured=false;let patch=null;
+ ownerActive=false;ownerConfigured=false;browserActive=false;patchConfigured=false;let patch=null;
  try{
   const session=await privateRequest('/api/hud/owner/session');
   ownerConfigured=session.configured===true;
   ownerActive=ownerConfigured&&session.owner_authenticated===true;
-  ownerSessionLabel.textContent=ownerActive?'Owner access verified':
-   ownerConfigured?'Viewer access · verify owner access for decisions and controls':
-   'Owner access not configured · protected GitHub fallback remains available';
+  browserActive=true;ownerSessionLabel.textContent='Signed in';
   patch=await privateRequest('/api/hud/workforce/github-patch');
   patchConfigured=patch.configured===true&&Array.isArray(patch.allowed_paths)&&patch.allowed_paths.length>0;
   const messages={
@@ -442,18 +440,18 @@ async function refreshOwner(){
    const option=make('option','',path);option.value=path;patchPath.append(option);
   }
   if([...patchPath.options].some(x=>x.value===current))patchPath.value=current;
- }catch{ownerSessionLabel.textContent='Owner session could not be verified';
+ }catch{ownerSessionLabel.textContent=browserActive?'Signed in':'HUD session could not be verified';
   githubPatchReadiness.textContent='GitHub draft PRs: private configuration could not be verified.';}
- patchPanel.hidden=!(ownerActive&&patchConfigured);patchOpenLink.hidden=patchPanel.hidden;patchOwnerLink.hidden=ownerActive;
+ patchPanel.hidden=!(ownerActive&&patchConfigured);patchOpenLink.hidden=patchPanel.hidden;patchOwnerLink.hidden=true;
  firstPrProgress(patch);
  await refreshAssignmentProject();
  clearSourcePreview();ownerButtons(latestWorkforce);updatePatchButtons();
- if(!ownerActive){resetCanonical();canonicalStatus.textContent='Verify existing owner access above to approve an assignment.';}
- else if(canonicalStatus.textContent==='Checking owner access…'||canonicalStatus.textContent.startsWith('Verify existing'))canonicalStatus.textContent='Load the available canonical tasks when ready.';
+ if(!browserActive){resetCanonical();canonicalStatus.textContent='Refresh your existing signed-in HUD to load assignments.';}
+ else if(canonicalStatus.textContent==='Checking HUD access…'||canonicalStatus.textContent.startsWith('Refresh your'))canonicalStatus.textContent='Load the available canonical tasks when ready.';
  canonicalControls();
 }
 async function ownerControl(action){
- if(!ownerActive||ownerBusy||(action==='start'&&ownerStart.disabled))return;
+ if(!browserActive||ownerBusy||(action==='start'&&ownerStart.disabled))return;
  if(action==='start'&&!ownerStartArmed){
   ownerStartArmed=true;ownerStart.textContent='Confirm seven-day authorization';
   ownerActionStatus.textContent='Confirm to authorize future bounded triage, not an immediate inference.';
@@ -944,11 +942,11 @@ async function refresh(clearNotice=true){
    if(unknownClosed)card.append(make('p','explanation','The owner closed this expired attempt without a verified result. Whether inference happened remains unknown. No receipt or PASS was invented, and this job will not be replayed.'));
    if(technical){
     card.append(make('p','explanation','A hosted job may have reached a provider, but no result is verified. Check the provider history before deciding what to do. ROVOR will not replay this task or count it as a success.'));
-    if(!data.enabled&&ownerActive&&entry.hosted_uncertain_closable===1){
+    if(!data.enabled&&browserActive&&entry.hosted_uncertain_closable===1){
      let armed=false;
      const actions=make('div','actions'),feedback=make('p','review-feedback');
      const close=actionButton('Close unknown result without retry',async()=>{
-      if(generation!==refreshGeneration||!ownerActive||latestWorkforce?.enabled!==false)return;
+      if(generation!==refreshGeneration||!browserActive||latestWorkforce?.enabled!==false)return;
       if(!armed){armed=true;close.textContent='Confirm close without retry';
        feedback.textContent='Only confirm if you accept that the provider outcome and usage remain unknown. The attempt stays in history; STOP stays active.';return;}
       close.disabled=true;
@@ -964,7 +962,7 @@ async function refresh(clearNotice=true){
       }catch{feedback.textContent='Closure not confirmed. Refresh and check saved state before trying again.';close.disabled=false;armed=false;close.textContent='Close unknown result without retry';}
      });
      actions.append(close);card.append(actions,feedback);
-    }else card.append(make('p','metadata','Closing an expired hosted attempt requires STOP and an authenticated owner session. An active or unverified attempt cannot be closed.'));
+    }else card.append(make('p','metadata','Closing an expired hosted attempt requires STOP and a signed-in HUD session. An active or unverified attempt cannot be closed.'));
    }
    if(awaiting){
     card.append(ownerBrief(entry,context));
@@ -1032,7 +1030,7 @@ async function refresh(clearNotice=true){
   message.textContent=errorMessage(error);
   pending.textContent='?';reviewed.textContent='?';stop.textContent='?';
   nativeClock.textContent='?';nativeDetail.textContent='Readback unavailable';standing.textContent='?';githubDiscoveryState.textContent='?';githubDiscoveryDetail.textContent='Readback unavailable';
-  jobs.textContent='';history.textContent='';guidance.textContent='Could not load the inbox. Try Refresh inbox.';latestWorkforce=null;ownerActive=false;ownerButtons(null);patchPanel.hidden=true;clearSourcePreview();
+  jobs.textContent='';history.textContent='';guidance.textContent='Could not load the inbox. Try Refresh inbox.';latestWorkforce=null;ownerActive=false;browserActive=false;ownerButtons(null);patchPanel.hidden=true;clearSourcePreview();
  }finally{if(generation===refreshGeneration)refreshButton.disabled=false;}
 }
 refreshButton.addEventListener('click',()=>refresh());
