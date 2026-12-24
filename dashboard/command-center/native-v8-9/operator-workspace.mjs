@@ -3,7 +3,7 @@
  *  actions and validated authenticated readbacks are injected by the host. */
 import {providerCards,providerLabels,mountAtlas,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
-import {mountChatActions,mountWorkforceJobInspector,savedResultProof,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
+import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
 import {drawOfficialMark,conceptExportGeometry} from './creative-brand-frame.mjs';
 import {mountProjectDocumentLinks,validOwnerDocument,conversationArchiveFilename,conversationArchiveTranscript,mountArchiveDraft} from './project-documents.mjs';
@@ -218,7 +218,9 @@ export function workforceTimeline(doc,now=Date.now()){
   if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
   const functionalRejected=verifiedHosted&&saved&&['unsupported_proposal','unsafe_metadata'].includes(x.functional_rejection)&&observedTime(x.functional_rejected_at,now)&&x.functional_rejected_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const correction=functionalRejected&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.functional_corrective_job_id||'')?x.functional_corrective_job_id:null;
-  const needsDecision=saved&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
+  const nativeResolved=verifiedHosted&&saved&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(x.native_source_resolution)&&observedTime(x.native_source_resolved_at,now)&&x.native_source_resolved_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
+  const sourceWrite=saved&&verifiedHosted&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved?sourceWriteEvidence(x,now):null;
+  const needsDecision=saved&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
   const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
   let category='problem',label='Not completed';
@@ -228,6 +230,8 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(sourceApplied){category='result';label='Applied on main';}
   else if(sourceSuperseded){category='result';label='Independent fix · model output not applied';}
   else if(functionalRejected){category='problem';label=correction?'Source proposal rejected · correction queued':'Source proposal rejected · no release';}
+  else if(nativeResolved){category='problem';label='Source not applied · worker can continue';}
+  else if(sourceWrite){category=['failed','uncertain'].includes(sourceWrite.state)?'problem':sourceWrite.state==='opened'?'result':'active';label=sourceWrite.label;}
   else if(needsDecision){category='review';label='Needs your decision';}
   else if(saved&&ownerVerdict){category='result';label=x.human_review==='passed'?'Owner accepted':'Owner rejected';}
   else if(saved&&x.walter_verdict==='walter_accepted'){category='result';label='Walter reviewed';}
@@ -2403,11 +2407,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     const d=await verifiedResult(job,ctl.signal);
     if(destroyed||resultCtrl!==ctl||!resultDialog.open)return;
     resultBody.textContent=d.output;resultLoaded=true;
-    if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit||['unsupported_proposal','unsafe_metadata'].includes(d.functional_rejection))resultJob={...job,category:'result'};
+    if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit||['unsupported_proposal','unsafe_metadata'].includes(d.functional_rejection)||['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(d.native_source_resolution)||sourceWriteEvidence(d,now()))resultJob={...job,category:'result'};
     const proof=savedResultProof(d,job,now());
     if(proof?.usage){const u=proof.usage;resultUsage.textContent=u.label+' · '+u.input.toLocaleString()+' input / '+u.output.toLocaleString()+' output tokens · recorded hosted receipt';resultUsage.hidden=false;}
     if(proof?.source){resultSource.href=proof.source.href;resultSource.textContent=proof.source.label;resultSource.hidden=false;}
-    resultNote.textContent=proof?.rejected||proof?.source?.note||'Exact saved AI output verified. Claims and proposed changes still require independent review.';
+    resultNote.textContent=proof?.rejected||proof?.source?.note||proof?.write?.label||'Exact saved AI output verified. Claims and proposed changes still require independent review.';
    }
   }catch{if(!destroyed&&resultCtrl===ctl)resultNote.textContent=job.queueCancellable?'This assignment is no longer confirmed queued. Close and refresh to inspect its current state.':'The saved result could not be verified. No decision is available.';}
   finally{win.clearTimeout(timer);if(resultCtrl===ctl){resultCtrl=null;resultBusy=false;resultControls();}}
