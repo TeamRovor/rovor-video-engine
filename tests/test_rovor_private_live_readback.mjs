@@ -33,6 +33,7 @@ test('only GETs, actual D1 receipts and exact original artwork verified, no priv
  assert.equal(result.search_discovery.actor,'worker');assert.equal(result.search_discovery.files[0].declares_site_sitemap,true);assert.equal(result.search_discovery.files[1].homepage_listed,true);
  assert.deepEqual(result.website_link,{in_progress:false,actor:"worker",state:"http_error",http_status:404,observed_at:now-1000});
  assert.equal(result.workforce.outputs_30d,1);assert.equal(result.workforce.visible_receipts,1);
+ assert.deepEqual(result.artwork.recent_rejection_categories,{logo_fidelity:0,unwanted_text:0,composition:1,contrast:0,sharpness:0});assert.deepEqual(result.artwork.recent_image_formats,{png:1,jpeg:0});
  assert.equal(result.artwork.recent_reviewed,1);assert.equal(result.artwork.recovered_count,1);assert.equal(result.artwork.original_sample_verified,true);
  assert.equal(result.native_readability_repairs[0].source_continuation,'retained');assert.equal(result.provider_admission.selectable_provider_count,null);
  assert.equal(result.inference_sent,false);assert.equal(result.repository_written,false);

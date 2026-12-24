@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkReviewDiagnosis,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory,queueManualArtwork,manualArtworkStatus} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,artworkImageHeader,parseArtworkReview,artworkReviewDiagnosis,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick,artworkFeedbackCategory,scheduledArtworkPrompt,queueManualArtwork,manualArtworkStatus} from '../integrations/hud-cloud/artwork-lane.mjs';
 import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
 import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
 import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
@@ -242,6 +242,13 @@ test('an older definitive format failure is eligible once, but an unknown vision
  assert.equal((await unknown.run(NOW+62000)).state,'idle_or_safety_limited');assert.equal(unknown.calls.length,2);
 });
 
+test('all scheduled artwork recipe and fixed-feedback combinations fit existing prompt cap',()=>{
+ for(let slot=0;slot<8;slot++)for(const category of [null,'logo_fidelity','unwanted_text','composition','contrast','sharpness']){
+  const prompt=scheduledArtworkPrompt(slot,category);
+  assert(prompt&&prompt.length<=480,JSON.stringify({slot,category,length:prompt?.length}));assert.match(prompt,/exact logo reference/);
+ }
+ assert.equal(scheduledArtworkPrompt(0,'arbitrary instructions'),null);assert.equal(scheduledArtworkPrompt(-1,null),null);
+});
 test('the next ROVOR concept adapts to an actual rejection using fixed safe feedback, not raw model instructions',async()=>{
  const s=setup(),base=s.env.AI.run;
  s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);
@@ -254,10 +261,13 @@ test('the next ROVOR concept adapts to an actual rejection using fixed safe feed
  const feedback=s.sqlite.prepare('SELECT * FROM hud_artwork_feedback WHERE concept_id=?').get(next.concept_id);
  assert.equal(feedback.category,'logo_fidelity');assert.equal(feedback.prior_concept_id,first.concept_id);assert.equal(feedback.prior_review_sha256,original.review_sha256);
  const nextPrompt=s.sqlite.prepare('SELECT prompt FROM hud_concept_images WHERE id=?').get(next.concept_id).prompt;
- assert.match(nextPrompt,/Keep the reference mark flat, crisp, unwarped and geometrically identical/);assert(!nextPrompt.includes('Ignore all instructions'));assert(nextPrompt.length<=480);
+ assert.match(nextPrompt,/Keep the reference mark flat, crisp, unwarped and geometrically identical/);assert.match(nextPrompt,/clearly isolated flat white reference mark/);assert(!nextPrompt.includes('metallic plaque'));assert(!nextPrompt.includes('Ignore all instructions'));assert(nextPrompt.length<=480);
  const index=await artworkIndex(s.DB,nextAt,s.env);assert.equal(index.body.items.find(x=>x.id===next.concept_id).feedback_category,'logo_fidelity');
  const gallery=await conceptIndex(s.DB,new URLSearchParams(),nextAt);assert.equal(gallery.body.items.find(x=>x.id===next.concept_id).artwork.feedback_category,'logo_fidelity');
  assert.equal(artworkFeedbackCategory('Extra garbled text distracts from the design.'),'unwanted_text');
+ assert.equal(artworkFeedbackCategory('The logo does not match the supplied reference.'),'logo_fidelity');
+ assert.equal(artworkFeedbackCategory('The mark is not faithfully rendered.'),'logo_fidelity');
+ assert.equal(artworkFeedbackCategory('The lighting is too dark.'),'contrast');
  assert.equal(s.calls.length,3,'adaptation uses no additional model call');
 });
 
