@@ -393,10 +393,12 @@
     currentId=crypto.randomUUID();sessions=[{id:currentId,title:'New conversation',source:'gemini',model:null,history:[]}];
   }
   // Prior single-chat history remains on this device but new sessions have isolated histories.
+  let historyPersistenceFailed=false;
   const save=()=>{try{
     const active=sessions.find(s=>s.id===currentId);if(active)active.history=history.slice(-MAX_KEPT);
     localStorage.setItem(SESSIONS_KEY,JSON.stringify(sessions.slice(0,16)));
-  }catch{}};
+    historyPersistenceFailed=false;
+  }catch{historyPersistenceFailed=true;}};
 
   function bindLatestControl(log,button){
     const update=()=>{button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;};
@@ -1565,8 +1567,9 @@
           auto.title=route||'Automatically choose a current free-eligible model';
         }
       }
-      const notice=reviewHost&&!action?(plan.promptError?plan.error:plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':''):'';
-      promptNotice.hidden=!notice;promptNotice.textContent=notice;promptNotice.dataset.error=String(!!plan.promptError&&!action);
+      const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':'';
+      const notice=reviewHost&&!action&&plan.promptError?plan.error:storageNotice||(reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
+      promptNotice.hidden=!notice;promptNotice.textContent=notice;promptNotice.dataset.error=String(!!(plan.promptError&&!action||storageNotice));
       routingNote.dataset.error=String(!!plan.error);
       routingNote.textContent=plan.error
         ?plan.error
