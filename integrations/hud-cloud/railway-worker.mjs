@@ -1,4 +1,4 @@
-import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE} from './hosted-gemini-free.mjs';
+import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
@@ -165,7 +165,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(matches.length!==1)return null;
   const c=matches[0],p=c.providerSpecificData||{},empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0)||(typeof v==='object'&&Object.keys(v).length===0);
   if(!CONNECTION.test(c.id||'')||(connectionId!==null&&connectionId!==c.id)||c.authType!=='apikey'||typeof p!=='object'||Array.isArray(p)||
-     !/^AIza[A-Za-z0-9_-]{4}\*{4}[A-Za-z0-9_-]{4}$/.test(c.apiKey||'')||c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
+     !geminiKeyMarkerShape(c.apiKey)||c.perKeyProxyEnabled===true||p.perKeyProxyEnabled===true||
      [c.baseUrl,c.proxyUrl,c.customHeaders,c.extraApiKeys,p.baseUrl,p.proxyUrl,p.customHeaders,p.extraApiKeys].some(x=>!empty(x)))return null;
   const proxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(c.id));
   if(proxy?.level!=='direct'||proxy.proxy!==null||proxy.levelId!==null)return null;
