@@ -1728,7 +1728,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(focusedId){const candidate=[...target.children].find(n=>n.dataset.jobId===focusedId);candidate?.focus({preventScroll:true});}
  }
  function updateTimeline(model=lastTimeline){
-  lastTimeline=model;
+  lastTimeline=model;if(current==='ai')return;
   const outputs=model?.hostedOutputs;
   readSuccess.value.textContent=showCount(outputs?.count??null);
   readSuccessSub.textContent=outputs?outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
@@ -1774,7 +1774,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const resourceValues=make(doc,'div','rw-resource-grid'),resourceStamp=make(doc,'p','rw-source');
  resources.append(resourceValues,resourceStamp);
  const devSection=make(doc,'div','rw-system-section');devSection.append(resources,developer,systemCard);
+ let latestRuntime=null;
  function renderRuntime(model){
+  latestRuntime=model;if(current==='ai')return;
   resourceValues.replaceChildren();
   if(!model){resourceStamp.textContent='No recent authenticated worker sample. Readings remain hidden.';return;}
   const num=(v,dec=0)=>v.toLocaleString('en-US',{maximumFractionDigits:dec});
@@ -2170,6 +2172,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const links={review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
  const actionTitles={chat:'Open AI',assign:'Describe work',review:'Open inbox',tasks:'Open task queue',projects:'Open projects',files:'Find files',creative:'Open studio',workforce:'Open workforce',network:'Open intelligence',diagnostics:'Inspect system',gateway:'Open gateway',website:'Open inspection'};
  function renderCapabilities(){
+  if(current==='ai')return;
   for(const app of workspaceCapabilities({workforce:latestLedger,usage:latestUsage,engineering:latestEngineering})){
    let row=appNodes.get(app.id);
    if(!row){
@@ -2541,6 +2544,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  function navigate(id,preferredRoute=null,rememberLocation=true){
   if(!views.has(id))return;
+  const leavingChat=current==='ai'&&id!=='ai';
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
   if(current==='overview'&&id!=='overview')homeModels.clear();
@@ -2551,6 +2555,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
   if(current==='files'&&id!=='files'){ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
+  if(leavingChat){renderLedger(overviewLedger,latestLedger);renderLedger(workLedger,latestLedger);renderRuntime(latestRuntime);updateTimeline();renderCapabilities();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
@@ -2598,7 +2603,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  function updateLedger(ledger){
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
-  renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
+  if(current!=='ai'){renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);}
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
   autonomousState.textContent=workforceAutonomyText(ledger,next);
   overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
