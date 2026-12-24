@@ -619,3 +619,15 @@ test('Gemini model refresh trusts only exact same-connection live generateConten
  assert(geminiDiscoveryHasExactModel(valid,connectionId));
  for(const changed of [{...valid,source:'local_catalog'},{...valid,connectionId:'other'},{...valid,provider:'openrouter'},{...valid,discoveryFailure:{code:'denied'}},{...valid,models:[model,model]},{...valid,models:[{...model,id:'gemini-3.5-flash-lite-preview'}]},{...valid,models:[{...model,supportedGenerationMethods:['embedContent']}]}])assert(!geminiDiscoveryHasExactModel(changed,connectionId));
 });
+
+test('native hosted worker preserves substantial exact user prompts within the existing aggregate bound',async()=>{
+ const {validatedRequest}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const job=messages=>({id:'123e4567-e89b-42d3-a456-426614174000',model:BOOTSTRAP_ROUTE,request:{model:BOOTSTRAP_ROUTE,context:false,messages}});
+ const content='a'.repeat(19999)+'Z';
+ const parsed=validatedRequest(job([{role:'user',content}]));
+ assert.equal(parsed.messages.at(-1).content,content);
+ assert.equal(parsed.max_tokens,2048);
+ assert.equal(validatedRequest(job([{role:'user',content:content+'!'}])),null);
+ assert.equal(validatedRequest(job([{role:'user',content},{role:'assistant',content},{role:'user',content:'x'}])),null);
+ assert.equal(validatedRequest(job([{role:'system',content:'x'},{role:'user',content:'y'}])),null);
+});
