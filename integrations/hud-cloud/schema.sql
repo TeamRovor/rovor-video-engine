@@ -906,6 +906,23 @@ CREATE TABLE IF NOT EXISTS hud_artwork_review_engines (
 );
 
 
+-- Supplemental typed reviewer identity; keep the legacy engine table and
+-- receipts intact. The trigger prevents an older rollback from backfilling a
+-- decision attempt as Moondream. No existing table or record is replaced.
+CREATE TABLE IF NOT EXISTS hud_artwork_review_decision_engines (
+ concept_id TEXT NOT NULL,attempt_no INTEGER NOT NULL,
+ review_model TEXT NOT NULL CHECK(review_model='@cf/cloudflare/clef-2'),
+ PRIMARY KEY(concept_id,attempt_no),
+ FOREIGN KEY(concept_id,attempt_no) REFERENCES hud_artwork_review_attempts(concept_id,attempt_no)
+);
+CREATE TRIGGER IF NOT EXISTS hud_artwork_legacy_engine_no_decision
+ BEFORE INSERT ON hud_artwork_review_engines
+ WHEN EXISTS(SELECT 1 FROM hud_artwork_review_decision_engines d WHERE d.concept_id=NEW.concept_id AND d.attempt_no=NEW.attempt_no)
+ BEGIN SELECT RAISE(IGNORE); END;
+CREATE VIEW IF NOT EXISTS hud_artwork_review_engine_read AS
+ SELECT concept_id,attempt_no,review_model FROM hud_artwork_review_engines
+ UNION ALL SELECT concept_id,attempt_no,review_model FROM hud_artwork_review_decision_engines;
+
 -- Fixed shape-only diagnosis from a completed provider response. No raw
 -- envelope, model text, arbitrary error code or account detail is recorded.
 CREATE TABLE IF NOT EXISTS hud_artwork_review_envelopes (
