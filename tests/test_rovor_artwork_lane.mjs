@@ -252,11 +252,22 @@ test('normal signed-in HUD key can queue manual art without owner elevation; bea
  s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET approved_at=?,expires_at=? WHERE id=1').run(at-1000,at+86400000);
  s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(at-90001);
  const id=crypto.randomUUID(),body={id,prompt:'Public blue ROVOR concept artwork',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'},url=origin+'/api/hud/tools/artwork-request';
- const post=(headers,b=body)=>handle(new Request(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(b)}),s.env,at,()=>{throw Error('no external fetch');});
+ const post=(headers,b=body)=>handle(new Request(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(b)}),s.env,at,()=>{throw Error('no external fetch');},null);
  assert.equal((await post({Origin:origin,Authorization:'Bearer '+reader})).status,403);
  assert.equal((await post({Origin:'https://outside.invalid',Cookie:'rovor_hud_reader='+reader})).status,403);
  assert.equal((await post({Origin:origin,Cookie:'rovor_hud_reader='+reader},{...body,prompt:'api key: private material'})).status,400);
  const result=await post({Origin:origin,Cookie:'rovor_hud_reader='+reader});assert.equal(result.status,200,await result.clone().text());assert.equal((await result.json()).state,'waiting');assert.equal(s.calls.length,0);
  const status=await handle(new Request(url+'/'+id,{headers:{Cookie:'rovor_hud_reader='+reader}}),s.env,at,()=>{throw Error('no fetch');});
  assert.equal(status.status,200);assert.equal((await status.json()).state,'waiting');
+});
+
+test('interactive queued artwork uses a newly refreshed same-account proof without waiting for the next cron',async()=>{
+ const s=setup(),id=crypto.randomUUID(),body={id,prompt:'Public ROVOR blue metal artwork',aspect:'square',confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+ let at=NOW,waits=0;s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-90001);
+ const r=await queueManualArtwork(s.env,body,NOW,()=>at,async ms=>{assert.equal(ms,2000);assert.equal(s.calls.length,0);at+=ms;waits++;if(waits===2)s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(at);});
+ assert.equal(r.body.state,'saved',JSON.stringify(r));assert.equal(waits,2);assert.deepEqual(s.calls,[ART_GENERATOR]);
+ assert.equal((await queueManualArtwork(s.env,body,at,()=>at)).body.state,'saved');assert.equal(s.calls.length,1);
+ const stopped=setup(),next={...body,id:crypto.randomUUID()};stopped.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-90001);
+ const cancelled=await queueManualArtwork(stopped.env,next,NOW,()=>NOW,async()=>{await control(stopped.DB,false,null,NOW+1);});
+ assert.equal(cancelled.body.state,'cancelled');assert.equal(stopped.calls.length,0);
 });

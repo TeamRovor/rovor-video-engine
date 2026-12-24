@@ -324,7 +324,7 @@ export async function manualArtworkStatus(env,id,now=Date.now()){
   return {status:200,body:{source:'private_d1_cloudflare_artwork_request',id,state,item}};
  }catch{return {status:503,body:{error:'artwork_request_unavailable'}};}
 }
-export async function queueManualArtwork(env,b,now=Date.now(),clock=Date.now){
+export async function queueManualArtwork(env,b,now=Date.now(),clock=Date.now,waitForProof=null){
  if(!b||Array.isArray(b)||Object.keys(b).sort().join(',')!=='aspect,confirm_public_prompt,id,prompt'||
   !UUID.test(b.id||'')||!Object.hasOwn(MANUAL_ASPECT,b.aspect)||b.confirm_public_prompt!=='cloudflare_free_brand_artwork_v1'||!manualPromptOk(b.prompt))
   return {status:400,body:{error:'invalid_or_sensitive_public_prompt'}};
@@ -343,11 +343,20 @@ export async function queueManualArtwork(env,b,now=Date.now(),clock=Date.now){
    AND (SELECT COUNT(*) FROM hud_concept_images WHERE state='saved')<100
    AND (${dayBudgetSql})+?<=?`).bind(b.id,b.prompt,b.aspect,now,now+MANUAL_TTL,now,now,account,now,now-HOLD,now-DAY,...budgetArgs(day),GEN,ART_CAP).run();
   if(row.meta?.changes!==1)return {status:409,body:{error:'concept_hold_or_limit'}};
-  // An expired proof does not authorize inference. Existing demand polling
-  // refreshes it, and the next native cron picks up the durable request.
-  if(await gate(db,account,clock())){
-   const queued=await manualDue(db,now);
-   if(queued?.id===b.id)await generate(env,account,now,clock,queued);
+  // An expired proof never authorizes inference. Once the request is
+  // durable, existing hosted demand wakes its proof refresher. Give one
+  // normal interactive poll interval a chance before returning the waiting
+  // receipt; native cron still owns recovery if the browser disappears.
+  const tries=typeof waitForProof==='function'?6:1;
+  for(let i=0;i<tries;i++){
+   const at=Math.max(now,clock()),state=await db.prepare('SELECT state FROM hud_artwork_manual_requests WHERE id=?').bind(b.id).first();
+   if(state?.state!=='waiting')break;
+   if(await gate(db,account,at)){
+    const queued=await manualDue(db,at);
+    if(queued?.id===b.id)await generate(env,account,at,clock,queued);
+    break;
+   }
+   if(i+1<tries)await waitForProof(2000);
   }
   return manualArtworkStatus(env,b.id,Math.max(now,clock()));
  }catch{return {status:503,body:{error:'artwork_request_unavailable'}};}

@@ -1027,7 +1027,7 @@ async function changeProjectReport(db,b,now){
 }
 
 
-export async function handle(request, env, now = Date.now(), fetcher = fetch) {
+export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms))) {
   const url = new URL(request.url);
   if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&url.pathname==='/access/continue'&&request.method==='GET')
     return new Response(ACCESS_CONTINUE_PAGE,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
@@ -1481,7 +1481,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(request.method!=='POST'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'method_not_allowed'});
       if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_public_prompt'});}
-      const result=await queueManualArtwork(env,body,now,Date.now);return response(result.status,result.body);
+      const result=await queueManualArtwork(env,body,now,Date.now,artworkWait);return response(result.status,result.body);
     }
     if(url.pathname.startsWith('/api/hud/tools/artwork-request/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'method_not_allowed'});

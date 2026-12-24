@@ -2557,7 +2557,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(id==='network'){paintAdmission(admissionView);void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
-  if(id==='creative'){mediaTools.load();conceptStack=[null];void loadConcepts();}
+  if(id==='creative'){
+   mediaTools.load();conceptStack=[null];void loadConcepts();
+   // A visible Creative Studio can warm the existing private proof refresher
+   // before the user's first image request. This is the existing read-only
+   // presence hint, not a generation or a provider permission change.
+   if(!doc.hidden&&doc.hasFocus?.()!==false&&typeof requestChatRoutes==='function'){
+    const warm=new AbortController(),timer=win.setTimeout(()=>warm.abort(),8000);
+    void Promise.resolve().then(()=>current==='creative'&&!doc.hidden?requestChatRoutes(warm.signal):null).catch(()=>{}).finally(()=>win.clearTimeout(timer));
+   }
+  }
   if(id==='files'){fileStack=[null];void loadFiles();void toolFiles.load();void loadOwnerFiles();}
  }
  function renderLedger(box,model){
