@@ -10,7 +10,7 @@ import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,HASH=/^[a-f0-9]{64}$/;
 const ROUTE=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const RECEIPT=/^[A-Za-z0-9._:-]{1,160}$/;
-const MAX_QUEUE=3,TTL=90_000,LEASE=120_000,RETAIN=600_000,BRIDGE=45_000,DEMAND=100_000;
+const MAX_QUEUE=3,TTL=90_000,LEASE=120_000,RETAIN=600_000,MAILBOX_RETAIN=86400000,BRIDGE=45_000,DEMAND=100_000;
 export const HOSTED_CHAT_CONSENT='selected_hosted_provider_v1';
 const ret=(status,body)=>({status,body});
 const digest=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('');
@@ -85,10 +85,15 @@ const pausedModels=async(db,models)=>{
 const validRoute=r=>r&&ROUTE.test(r.route||'')&&typeof r.connection_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.connection_id)&&typeof r.provider==='string'&&r.route===r.provider+'/'+r.actual_model;
 const allowedError=new Set(['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','model_not_available','response_too_large','invalid_receipt','repo_context_unavailable']);
 const containsCredential=s=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|gsk_|sk-or-v1-|xox[baprs]-)[A-Za-z0-9_-]{16,})/i.test(s);
+// A completed reply requested by the resumable browser is retained for up
+// to one day only until the original browser confirms its durable local save.
+// All other jobs (including old clients and failures) keep the old window.
+const receiptExpiredSql="finished_at IS NOT NULL AND finished_at < CASE WHEN state='complete' AND EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) THEN ? ELSE ? END";
+const receiptExpiryArgs=now=>[now-MAILBOX_RETAIN,now-RETAIN];
 export async function expireHostedChat(db,now){
  await sql(db,`UPDATE hud_hosted_chat_jobs SET state='failed',error='relay_timeout',request_body=NULL,finished_at=?
   WHERE (state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?)`,now,now-TTL,now).run();
- await db.batch([sql(db,'DELETE FROM hud_hosted_chat_jobs WHERE finished_at IS NOT NULL AND finished_at<?',now-RETAIN),
+ await db.batch([sql(db,'DELETE FROM hud_hosted_chat_jobs WHERE '+receiptExpiredSql,...receiptExpiryArgs(now)),
   sql(db,'DELETE FROM hud_hosted_chat_access WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE id=hud_hosted_chat_access.job_id)')]);
  await sql(db,'DELETE FROM hud_hosted_chat_holds WHERE cooldown_until<=?',now).run();
 }
@@ -130,8 +135,9 @@ export async function publishHostedChat(db,routes,now){
 }
 export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.randomUUID()){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
- if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model'].includes(Object.keys(b).sort().join(','))||
-    (Object.hasOwn(b,'client_request_id')&&!ID.test(b.client_request_id||''))||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
+ if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model,resume_reply'].includes(Object.keys(b).sort().join(','))||
+    (Object.hasOwn(b,'client_request_id')&&!ID.test(b.client_request_id||''))||
+    (Object.hasOwn(b,'resume_reply')&&b.resume_reply!==true)||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
  await expireHostedChat(db,now);
  const cat=await hostedChatCatalog(db,now);
  if(!cat.online)return ret(503,{error:cat.stopped?'workforce_stopped':'omniroute_offline'});
@@ -148,14 +154,15 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE created_at>=?)<12`,
   id,request.model,JSON.stringify(request),now,request.model.split('/')[0],MAX_QUEUE,now-60000);
  const access=sql(db,`INSERT INTO hud_hosted_chat_access(job_id,session_sha256) SELECT ?,? WHERE changes()=1`,id,session);
- const [r,a]=await db.batch([job,access]);
+ const mailbox=b.resume_reply===true?sql(db,'INSERT INTO hud_hosted_chat_mailboxes(job_id) SELECT ? WHERE changes()=1',id):null;
+ const [r,a,m]=await db.batch([job,access,...mailbox?[mailbox]:[]]);
  if(r.meta?.changes!==1){
   // A client-generated ID is the receipt handle, recorded before transport.
   // A repeated ID must never create a second job or reveal another browser.
   if(b.client_request_id&&await sql(db,'SELECT job_id FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?',id,session).first())return ret(409,{error:'chat_request_id_already_used'});
   return ret(429,{error:'chat_busy'});
  }
- if(a.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
+ if(a.meta?.changes!==1||mailbox&&m?.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
  return ret(202,{job_id:id,state:'queued',requested_model:request.model});
 }
 export async function claimHostedChat(db,routes,now){
@@ -251,7 +258,7 @@ export async function statusHostedChat(db,id,now,session){
  if(!ID.test(id))return ret(400,{error:'invalid_job_id'});
  // Polling is frequent. Read the exact session-bound row first, without
  // global maintenance writes. Scheduled/claim/intake cleanup still runs.
- const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,lease_expires_at,finished_at FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
+ const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,lease_expires_at,finished_at,EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) AS mailbox_pending FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
  let j=await read();if(!j)return ret(404,{error:'job_not_found'});
  if((j.state==='queued'&&j.created_at<now-TTL)||(j.state==='running'&&Number.isSafeInteger(j.lease_expires_at)&&j.lease_expires_at<now)){
   // An authorization or completion may race this read. Only expire the
@@ -261,15 +268,30 @@ export async function statusHostedChat(db,id,now,session){
    AND ((state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?))`,now,id,id,session,now-TTL,now).run();
   j=await read();if(!j)return ret(404,{error:'job_not_found'});
  }
- if(Number.isSafeInteger(j.finished_at)&&j.finished_at<now-RETAIN){
+ if(Number.isSafeInteger(j.finished_at)&&j.finished_at<now-(j.state==='complete'&&j.mailbox_pending===1?MAILBOX_RETAIN:RETAIN)){
   await db.batch([
-   sql(db,`DELETE FROM hud_hosted_chat_jobs WHERE id=? AND finished_at<? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)`,id,now-RETAIN,id,session),
+   sql(db,`DELETE FROM hud_hosted_chat_jobs WHERE id=? AND ${receiptExpiredSql} AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)`,id,...receiptExpiryArgs(now),id,session),
    sql(db,`DELETE FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=? AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE id=?)`,id,session,id)]);
   return ret(404,{error:'job_not_found'});
  }
  const completed=j.state==='complete';
  return ret(200,{state:j.state,requested_model:j.model,output:completed?j.output:null,error:j.error??null,
   ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt'}:{})});
+}
+// A receipt ack is not an inference, cancellation, or read by another
+// viewer. Require the exact verified response digest and original browser.
+export async function acknowledgeHostedReply(db,id,body,now,session){
+ if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
+ if(!ID.test(id)||!body||Array.isArray(body)||Object.keys(body).join(',')!=='output_sha256'||!HASH.test(body.output_sha256||''))return ret(400,{error:'invalid_reply_ack'});
+ const match=()=>sql(db,`SELECT m.delivered_at FROM hud_hosted_chat_mailboxes m JOIN hud_hosted_chat_jobs j ON j.id=m.job_id
+  JOIN hud_hosted_chat_access a ON a.job_id=j.id WHERE j.id=? AND a.session_sha256=? AND j.state='complete'
+  AND j.output_sha256=? AND j.finished_at>=?`,id,session,body.output_sha256,now-MAILBOX_RETAIN).first();
+ const row=await match();if(!row)return ret(404,{error:'job_not_found'});
+ if(row.delivered_at===null)await sql(db,`UPDATE hud_hosted_chat_mailboxes SET delivered_at=?
+  WHERE job_id=? AND delivered_at IS NULL AND EXISTS(SELECT 1 FROM hud_hosted_chat_jobs j JOIN hud_hosted_chat_access a ON a.job_id=j.id
+  WHERE j.id=? AND a.session_sha256=? AND j.state='complete' AND j.output_sha256=? AND j.finished_at>=?)`,now,id,id,session,body.output_sha256,now-MAILBOX_RETAIN).run();
+ const confirmed=await match();
+ return Number.isSafeInteger(confirmed?.delivered_at)?ret(200,{acknowledged:true,model_call_started:false}):ret(409,{error:'reply_ack_unconfirmed'});
 }
 export async function cancelHostedChat(db,id,now,session){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});

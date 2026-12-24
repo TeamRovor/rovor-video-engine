@@ -1156,7 +1156,7 @@
       el('div',{className:'rvc-main'},
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
         connectionBar,providerDetails,logShell,
-        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares the typed conversation with the selected model through the cloud worker. No files or HUD data are attached. Save idea stays private.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
+        el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares your typed conversation with the selected model. An undelivered reply can be recovered on this browser for up to 24 hours. No files or HUD data are attached.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     panel.setAttribute('aria-label','ROVOR chat');
     panel.dataset.open='false';
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
@@ -1563,7 +1563,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;save();retryDraft=null;currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();resumePendingReplies();};
+        b.onclick=()=>{if(busy)return;save();retryDraft=null;currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -1629,17 +1629,21 @@
       // The original local transcript contains only already-submitted receipt IDs.
       // Read at most two visible pending receipts per pass; never submit again.
       const now=Date.now(),items=history.filter(item=>item.outcome==='pending'&&hostedJobId(item.receipt)&&
-        exactRoute(item.model)&&Number.isSafeInteger(item.submittedAt||item.recordedAt)&&now-(item.submittedAt||item.recordedAt)<600000);
+        exactRoute(item.model)&&Number.isSafeInteger(item.submittedAt||item.recordedAt)&&now-(item.submittedAt||item.recordedAt)<(item.resume_reply===true?86400000:600000));
       for(const item of items.slice(-2))void checkStoredReply(item,null);
       if(!items.length){receiptPass=0;return;}
-      if(!receiptTimer)receiptTimer=setTimeout(()=>{receiptTimer=null;receiptPass++;resumePendingReplies();},receiptPass<4?2500:30000);
+      if(!receiptTimer&&receiptPass<12)receiptTimer=setTimeout(()=>{receiptTimer=null;receiptPass++;resumePendingReplies();},receiptPass<4?2500:30000);
+    }
+    async function acknowledgeSavedReply(item,hash){
+      if(!reviewHost||historyPersistenceFailed||item.resume_reply!==true||!hostedJobId(item.receipt)||! /^[a-f0-9]{64}$/.test(hash||''))return;
+      try{await fetch('/api/hud/chat/ack/'+encodeURIComponent(item.receipt),{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify({output_sha256:hash})});}catch{}// Mailbox expires automatically if acknowledgement is lost.
     }
     async function checkStoredReply(item,button){
       if(busy||button?.disabled||receiptChecks.has(item.receipt)||!history.includes(item)||item.outcome!=='pending'||
          !hostedJobId(item.receipt)||!exactRoute(item.model))return;
       const thread=currentId;receiptChecks.add(item.receipt);if(button){button.disabled=true;button.textContent='Checking…';}
       const same=()=>!busy&&thread===currentId&&history.includes(item);
-      let updated=null;
+      let updated=null,verifiedHash=null;
       try{
         const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(item.receipt),{
           credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -1649,7 +1653,7 @@
         const result=await r.json();
         if(result.requested_model!==item.model)throw Error('receipt_route_mismatch');
         if(result.state==='complete'){
-          const verified=await verifyHostedReply(result,item.model);
+          const verified=await verifyHostedReply(result,item.model);verifiedHash=result.output_sha256;
           updated={...item,outcome:'complete',content:result.output,hosted_receipt:verified,recordedAt:Date.now()};
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
@@ -1667,6 +1671,7 @@
       }finally{
         if(same()&&updated){
           const changed=item.content!==updated.content||item.outcome!==updated.outcome;Object.assign(item,updated);if(changed){save();redraw(true);}
+          if(updated.outcome==='complete'&&verifiedHash)void acknowledgeSavedReply(item,verifiedHash);
           stateLabel.textContent=updated.outcome==='complete'?'Recovered verified reply · '+item.model+' · $0 inference':updated.outcome==='failed'?'Existing request ended · no verified reply':'Existing request still pending · no new inference submitted';
         }
         receiptChecks.delete(item.receipt);if(button?.isConnected){button.disabled=false;button.textContent='Check response';}
@@ -1755,12 +1760,12 @@
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
-      if(open){load();refreshProviderInventory();void refreshReviewShortcut();resumePendingReplies();
+      if(open){load();refreshProviderInventory();void refreshReviewShortcut();receiptPass=0;resumePendingReplies();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
     // Recheck immediately when the owner returns to the open workspace.
-    const resumeVisibleChat=()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
+    const resumeVisibleChat=()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){receiptPass=0;load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
     window.addEventListener('focus',resumeVisibleChat);
     window.addEventListener('pageshow',resumeVisibleChat);
     document.addEventListener('visibilitychange',resumeVisibleChat);
@@ -2276,7 +2281,7 @@
       const bubble=add('rvc-bot','Preparing request · no model call confirmed');
       const painter=createStreamPainter(log,bubble,renderText);
       const singleStarted=Date.now();
-      let reply='',sourceCommit=null,hostedReceipt=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
+      let reply='',sourceCommit=null,hostedReceipt=null,hostedOutputHash=null,savedPending=null,terminalReceipt=false;pendingJob=null;cancelConfirmed=false;setBusy(true);stop.textContent='Stop waiting';controller=new AbortController();
       const signal=controller.signal;
       try{
         const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
@@ -2339,8 +2344,8 @@
           // between server acceptance and HTTP acknowledgement is recoverable.
           // It is never replayed after an ambiguous transport failure.
           if(reviewHost){
-            payload.client_request_id=crypto.randomUUID();
-            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,outcome:'pending',
+            payload.client_request_id=crypto.randomUUID();payload.resume_reply=true;receiptPass=0;
+            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,outcome:'pending',
               content:'Sending request · awaiting confirmation. The original receipt will be checked automatically.',submittedAt:Date.now(),recordedAt:Date.now()};
             history.push(savedPending);save();
           }
@@ -2364,7 +2369,7 @@
             if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
-              if(reviewHost)hostedReceipt=await verifyHostedReply(result,target);
+              if(reviewHost){hostedReceipt=await verifyHostedReply(result,target);hostedOutputHash=result.output_sha256;}
               recordReceipt(target,'complete',Date.now()-singleStarted);
               reply=result.output;break;
             }
@@ -2404,6 +2409,7 @@
         painter.finish(reply);
         const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,completed);else history.push(completed);save();
+        if(savedPending&&hostedOutputHash)void acknowledgeSavedReply(savedPending,hostedOutputHash);
         redraw(true);
         stateLabel.textContent=platform==='omniroute'?
           (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):

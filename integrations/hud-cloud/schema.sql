@@ -842,6 +842,14 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_access (
  job_id TEXT PRIMARY KEY, session_sha256 TEXT NOT NULL
 );
 
+-- Opt-in interrupted reply mailbox. Only completed, unacknowledged replies
+-- may survive the former ten-minute window, for a hard maximum of one day.
+-- No prompts or additional output copies; access stays on the original job.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_mailboxes (
+ job_id TEXT PRIMARY KEY REFERENCES hud_hosted_chat_jobs(id) ON DELETE CASCADE,
+ delivered_at INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_holds (
  connection_id TEXT PRIMARY KEY,route TEXT NOT NULL,provider TEXT NOT NULL,cooldown_until INTEGER NOT NULL
 );
