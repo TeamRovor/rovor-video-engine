@@ -127,7 +127,7 @@ export async function verifyNormalBrowserWorkflows({token,send=fetch,clock=Date.
   state=hostedRouteEvidence(await reply.json(),clock());
   if(!state)throw Error('normal_key_route_catalog_invalid');
  }
- const labels=new Set(['groq','gemini','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+ const labels=new Set(['groq','gemini','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']);
  const providers=state.state==='selectable'?[...new Set(state.models.map(x=>x.split('/')[0]).filter(x=>labels.has(x)))].sort():[];
  return {normal_key_continuation_verified:true,normal_key_website_tools_verified:true,normal_key_project_ideas_verified:true,
   normal_key_catalog_state:state.state,normal_key_selectable_routes:state.state==='selectable'?state.models.length:state.state==='stopped'?0:null,

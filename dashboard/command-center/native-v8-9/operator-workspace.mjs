@@ -173,7 +173,7 @@ const activityId=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const activityHash=/^[a-f0-9]{64}$/;
 const observedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+5000;
 const activityStates=new Set(['queued','running','uncertain','failed','needs_review']);
-const exactHostedProviders=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+const exactHostedProviders=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']);
 // The hosted usage view joins on the persisted job output digest and actual
 // model. Its underlying hosted receipt table enforces cost_usd = 0; a provider
 // catalog or mere worker heartbeat cannot qualify.
@@ -404,7 +404,7 @@ export function conceptPage(d,now=Date.now()){
  if(d.next!==null&&(!last||d.items.length!==24||d.next?.before_at!==last.started_at||d.next?.before_id!==last.id))return null;
  return d;
 }
-const SEARCH_PROVIDERS=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface']);
+const SEARCH_PROVIDERS=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface','bazaarlink']);
 export function workspaceSearchIssue(data,query,now=Date.now(),allowLegacy=false){
  if(data?.source!=='private_d1_workspace_search'||data.query!==query)return 'envelope';
  if(!observedTime(data.observed_at,now)||now-data.observed_at>120000)return 'observed_time';
@@ -764,7 +764,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(armed)actions.append(button(doc,'Cancel',()=>{providerPauseArmed=null;providerPauseStatus.hidden=true;paintAdmission(admissionView);},'rw-button'));
     row.append(actions);
    }
-   const inspect=button(doc,'View models',()=>{directory.open=true;atlas.select(r.id);inspector.scrollIntoView({block:'start'});},'rw-button rw-inspect');
+   const inspect=button(doc,r.provider==='bazaarlink'?'Open Ask AI':'View models',()=>{if(r.provider==='bazaarlink'){navigate('ai');return;}directory.open=true;atlas.select(r.id);inspector.scrollIntoView({block:'start'});},'rw-button rw-inspect');
    inspect.setAttribute('aria-label','View models for '+providerNames[r.provider]);
    const actions=row.querySelector('.rw-provider-actions')||make(doc,'div','rw-provider-actions');
    actions.prepend(inspect);row.append(actions);

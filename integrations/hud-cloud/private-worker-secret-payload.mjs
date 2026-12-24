@@ -55,6 +55,15 @@ export function buildHudSecretPayload(env) {
   // protected production config, not a model catalog or checked-in route list.
   // An explicit disable or bad optional policy removes static eligibility,
   // retaining the independent dynamic bootstrap; absent settings are unchanged.
+  // The raw BazaarLink credential never leaves the private VPS. Exact
+  // connection and masked-key marker must be explicitly configured before
+  // the Cloudflare admission gate can open. Missing input stays disabled.
+  payload.ROVOR_BAZAARLINK_FREE_ENABLED='0';
+  if(env.ROVOR_BAZAARLINK_FREE_ENABLED==='1'&&/^[A-Za-z0-9_-]{1,128}$/.test(env.ROVOR_BAZAARLINK_CONNECTION_ID||'')&&/^[a-f0-9]{64}$/.test(env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256||'')){
+    payload.ROVOR_BAZAARLINK_FREE_ENABLED='1';
+    payload.ROVOR_BAZAARLINK_CONNECTION_ID=env.ROVOR_BAZAARLINK_CONNECTION_ID;
+    payload.ROVOR_BAZAARLINK_KEY_MARKER_SHA256=env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256;
+  }
   if(env.ROVOR_HOSTED_WORKFORCE){
     const rows=env.ROVOR_HOSTED_WORKFORCE==='1'&&typeof env.ROVOR_HOSTED_ROUTE_POLICY==='string'&&env.ROVOR_HOSTED_ROUTE_POLICY.length<=4500?routePolicies(env):[];
     const policy=JSON.stringify(rows.map(r=>({...r,hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true})));

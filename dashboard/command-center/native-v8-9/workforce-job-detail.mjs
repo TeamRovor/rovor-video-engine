@@ -5,7 +5,7 @@ const validAt=(value,now)=>Number.isSafeInteger(value)&&value>0&&value<=now+5000
 const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=1000000000;
 function authorizedAttempt(raw,now){
  const a=raw?.hosted_attempt;
- if(a?.source!=='authorized_hosted_claim'||!['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].includes(a.provider)||
+ if(a?.source!=='authorized_hosted_claim'||!['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink'].includes(a.provider)||
    typeof a.requested_route!=='string'||!a.requested_route.startsWith(a.provider+'/')||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(a.requested_route.slice(a.provider.length+1))||
    !validAt(a.authorized_at,now)||!Number.isSafeInteger(a.lease_expires_at)||a.lease_expires_at<=a.authorized_at||a.lease_expires_at-a.authorized_at>120000||
    typeof a.lease_expired!=='boolean')return null;
@@ -100,7 +100,7 @@ export function savedResultProof(d,selected,now=Date.now()){
   source={label:'Open applied source commit',href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+d.applied_commit,note:'The ledger records this exact output as applied on main.'};
  else if(!d.applied_commit&&['independent_header_repair','independent_functional_repair'].includes(d.superseded_reason)&&typeof d.superseded_commit==='string'&&commit.test(d.superseded_commit)&&validAt(d.superseded_at,now)&&d.superseded_at>=d.finished_at)
   source={label:'Open independent fix',href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+d.superseded_commit,note:'Independent fix applied; the model output itself was not applied.'};
- const providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
+ const providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink'];
  let usage=null;
  if(d.transport==='hosted_omniroute'&&providers.includes(d.provider)&&typeof d.requested_model==='string'&&d.requested_model.startsWith(d.provider+'/')&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(d.requested_model)&&count(d.tokens_input)&&count(d.tokens_output)&&d.tokens_input>0&&d.tokens_output>0)
   usage={label:d.requested_model,input:d.tokens_input,output:d.tokens_output};

@@ -30,6 +30,8 @@ on:
       - 'integrations/hud-cloud/verify-cloudflare-free-account.mjs'
       - 'tests/test_hud_cloudflare_free_account.mjs'
       - 'tests/test_hud_hosted_cloudflare.mjs'
+      - 'tests/test_hud_hosted_bazaarlink.mjs'
+      - 'tests/test_hosted_bazaarlink_proof.mjs'
       - 'tests/test_hud_hosted_chat.mjs'
       - 'tests/test_hud_hosted_bootstrap.mjs'
       - 'tests/test_hud_hosted_workforce.mjs'
@@ -85,6 +87,8 @@ on:
       - 'integrations/hud-cloud/verify-cloudflare-free-account.mjs'
       - 'tests/test_hud_cloudflare_free_account.mjs'
       - 'tests/test_hud_hosted_cloudflare.mjs'
+      - 'tests/test_hud_hosted_bazaarlink.mjs'
+      - 'tests/test_hosted_bazaarlink_proof.mjs'
       - 'tests/test_hud_hosted_chat.mjs'
       - 'tests/test_hud_hosted_bootstrap.mjs'
       - 'tests/test_hud_hosted_workforce.mjs'
@@ -158,7 +162,7 @@ jobs:
           node --check integrations/hud-cloud/cloud-gemini-chat.mjs
           node --check integrations/hud-cloud/verify-cloud-gemini.mjs
           node --check integrations/hud-cloud/verify-cloudflare-free-account.mjs
-          node --test tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_chat.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs
+          node --test tests/test_hud_cloudflare_free_account.mjs tests/test_hud_hosted_bazaarlink.mjs tests/test_hosted_bazaarlink_proof.mjs tests/test_hud_hosted_cloudflare.mjs tests/test_hud_hosted_chat.mjs tests/test_hud_hosted_bootstrap.mjs tests/test_hud_hosted_workforce.mjs
           node --check integrations/hud-cloud/verify-live-gemini-catalog.mjs
           node --check integrations/hud-cloud/private-worker-secret-payload.mjs
           node --check integrations/hud-cloud/prepare-github-deploy.mjs
@@ -235,6 +239,9 @@ jobs:
       # Never pass provider credentials or policy values to PR jobs or logs.
       ROVOR_HOSTED_WORKFORCE: ${{ vars.ROVOR_HOSTED_WORKFORCE }}
       ROVOR_HOSTED_ROUTE_POLICY: ${{ secrets.ROVOR_HOSTED_ROUTE_POLICY }}
+      ROVOR_BAZAARLINK_FREE_ENABLED: ${{ vars.ROVOR_BAZAARLINK_FREE_ENABLED }}
+      ROVOR_BAZAARLINK_CONNECTION_ID: ${{ secrets.ROVOR_BAZAARLINK_CONNECTION_ID }}
+      ROVOR_BAZAARLINK_KEY_MARKER_SHA256: ${{ secrets.ROVOR_BAZAARLINK_KEY_MARKER_SHA256 }}
       GROQ_HUD_API_KEY: ${{ secrets.ROVOR_HUD_GROQ_API_KEY }}
       GROQ_HUD_CHAT_ENABLED: ${{ vars.ROVOR_HUD_GROQ_CHAT_ENABLED }}
       GROQ_HUD_FREE_TIER_VERIFIED: ${{ vars.ROVOR_HUD_GROQ_FREE_TIER_VERIFIED }}
@@ -308,6 +315,9 @@ jobs:
         run: node verify-private-review-page.mjs
       - name: Confirm real mobile scroll fixes and CSS are deployed on private HUD
         run: node verify-mobile-hud.mjs
+      - name: Read latest private production receipts without inference or writes
+        continue-on-error: true
+        run: node ../../tools/rovor-private-live-readback.mjs
       - name: Prove one real Gemini answer and an advancing private D1 receipt (owner-approved, no replay)
         if: env.GEMINI_ACTIVATE_ONCE == 'true'
         run: node verify-cloud-gemini.mjs

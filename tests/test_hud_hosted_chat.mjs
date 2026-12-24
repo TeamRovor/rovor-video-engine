@@ -608,7 +608,8 @@ test('hosted Ask AI gives useful accurate workspace guidance and bounds verbose 
  const normal=validatedRequest(job('Help me write a short message.'));
  assert.equal(normal.max_tokens,1024);
  assert.match(normal.messages[0].content,/show me my projects/);
- assert.match(normal.messages[0].content,/edit my HUD/);
+ assert.match(normal.messages[0].content,/fix the HUD project list/);
+ assert.match(normal.messages[0].content,/do not instruct the owner to use an edit selector or second sign-in/);
  assert.match(normal.messages[0].content,/no direct system, repository, network, credential or background authority/);
  assert.equal(normal.messages[0].role,'system');
  assert.deepEqual(normal.messages[1],{role:'user',content:'Help me write a short message.'});

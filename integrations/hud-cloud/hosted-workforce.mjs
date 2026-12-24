@@ -8,6 +8,8 @@ import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} fr
 import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
+import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
+import {BAZAAR_EVIDENCE,bazaarConfigured,bazaarPolicy,bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
 import {hostedChatDemand,hostedChatCatalog} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
@@ -17,10 +19,11 @@ const TOKEN=/^[a-f0-9]{64}$/;
 const DAY=86400000, MAX_DAILY=HOSTED_BACKGROUND_DAILY, PRIORITY_DAILY=HOSTED_PRIORITY_DAILY, LEASE=120000;
 // Permanent hard-free account policy, not a quota API. A catalog or 429
 // alone cannot attest a free account or production terms.
-const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+const ORIGINAL_PROVIDERS=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
+const PROVIDERS=new Set([...ORIGINAL_PROVIDERS,BAZAAR_PROVIDER]);
 const COOLDOWN_MS=120000;
 async function pausedProviders(db){
- const rows=(await db.prepare('SELECT provider,paused_at FROM hud_hosted_provider_pauses').all()).results||[];
+ const rows=(await db.prepare('SELECT provider,paused_at FROM hud_hosted_provider_pause_state').all()).results||[];
  if(rows.length>PROVIDERS.size||rows.some(r=>!PROVIDERS.has(r.provider)||!Number.isSafeInteger(r.paused_at)||r.paused_at<1))throw Error('provider_pause_invalid');
  return new Map(rows.map(r=>[r.provider,r.paused_at]));
 }
@@ -37,16 +40,18 @@ export async function changeHostedProviderPause(env,body,now=Date.now()){
   return value(400,{error:'explicit_provider_pause_required'});
  try{
   const db=env.DB;if(!await bootstrapMode(db))return value(404,{error:'hosted_admission_unavailable'});
+  if(body.provider===BAZAAR_PROVIDER&&!bazaarConfigured(env)&&!(await db.prepare('SELECT provider FROM hud_hosted_bazaarlink_pause WHERE provider=?').bind(BAZAAR_PROVIDER).first()))return value(404,{error:'hosted_admission_unavailable'});
+  const pauseTable=body.provider===BAZAAR_PROVIDER?'hud_hosted_bazaarlink_pause':'hud_hosted_provider_pauses';
   let r;
   if(body.action==='pause'){
-   r=await db.prepare(`INSERT INTO hud_hosted_provider_pauses(provider,paused_at)
-    SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
+   r=await db.prepare(`INSERT INTO ${pauseTable}(provider,paused_at)
+    SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
       WHERE c.provider=? AND j.state IN ('running','uncertain'))
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state IN ('queued','running')
       AND (provider=? OR substr(model,1,instr(model,'/')-1)=?)) ON CONFLICT DO NOTHING`)
     .bind(body.provider,now,body.provider,body.provider,body.provider,body.provider).run();
-  }else r=await db.prepare('DELETE FROM hud_hosted_provider_pauses WHERE provider=? AND paused_at=?')
+  }else r=await db.prepare(`DELETE FROM ${pauseTable} WHERE provider=? AND paused_at=?`)
    .bind(body.provider,body.expected_paused_at).run();
   if(r.meta?.changes!==1)return value(409,{error:'provider_busy_or_state_changed'});
   const current=(await pausedProviders(db)).get(body.provider)??null;
@@ -68,7 +73,7 @@ export function routePolicies(env){
  for(const r of rows){
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
-    !PROVIDERS.has(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
+    !PROVIDERS.has(r.provider)||r.provider===BAZAAR_PROVIDER||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
     r.hard_zero_cost!==true||r.production_terms_verified!==true||r.restricted_connection!==true||r.no_fallback!==true||seen.has(r.route))return [];
   seen.add(r.route);out.push({route:r.route,provider:r.provider,actual_model:r.actual_model,
    connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256});
@@ -79,7 +84,8 @@ function proofRoute(p,proof,now){
  return p&&proof&&proof.route===p.route&&proof.connection_id===p.connection_id&&proof.connection_key_marker_sha256===p.connection_key_marker_sha256&&
   n(proof.observed_at)&&proof.observed_at<=now+5000&&now-proof.observed_at<=90000&&
   (p.route!==GEMINI_ROUTE||!p.project_sha256||(proof.evidence===GEMINI_EVIDENCE&&proof.project_sha256===p.project_sha256&&proof.observed_at===p.verified_at))&&
-  (p.route!==CF_ROUTE||!p.account_sha256||(proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at));
+  (p.route!==CF_ROUTE||!p.account_sha256||(proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at))&&
+  (p.route!==BAZAAR_ROUTE||(p.evidence===BAZAAR_EVIDENCE&&proof.evidence===BAZAAR_EVIDENCE&&proof.observed_at===p.verified_at));
 }
 export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
  if(!Array.isArray(proofs)||proofs.length>100)return [];
@@ -91,8 +97,8 @@ async function effectivePolicies(env,now){
  const dynamic=await bootstrapPolicy(env.DB,now),active=await bootstrapMode(env.DB);
  const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
  const groq=active&&!other.some(r=>r.provider==='groq')?await groqBinding(env):null;
- const gemini=active?await geminiBinding(env,now):null;
- return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...other];
+ const gemini=active?await geminiBinding(env,now):null,bazaar=active?await bazaarPolicy(env,now):[];
+ return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...bazaar,...other];
 }
 // Exact, already verified route capabilities match the native Smart selector.
 // The worker's rotated order remains the tie-breaker; no extra model, proof,
@@ -267,7 +273,8 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    gemini:geminiSetup.last_binding_state==='verified'?geminiSetup.last_binding_checked_at:null,
    openrouter:previous(orHistory),'cloudflare-ai':previous(cfHistory)
   };
-  const providers=[...PROVIDERS].map(provider=>{
+  const providerList=bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[...ORIGINAL_PROVIDERS,BAZAAR_PROVIDER]:ORIGINAL_PROVIDERS;
+  const providers=providerList.map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
     outputs:(a?.outputs??0)+r.outputs,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
     input_tokens:(a?.input_tokens??0)+r.input_tokens,output_tokens:(a?.output_tokens??0)+r.output_tokens
@@ -343,7 +350,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)
-     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE (r.cooldown_until>? OR r.job_id=?)
        AND (r.connection_id=? OR r.route=? OR (r.job_id=? AND r.provider=?)))`)
@@ -382,14 +389,15 @@ export async function authorizeHosted(env,body,now=Date.now()){
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL AND expires_at>?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
-    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses p WHERE p.provider=hud_hosted_workforce_claims.provider)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state p WHERE p.provider=hud_hosted_workforce_claims.provider)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND ((job_id NOT LIKE 'gc-rec-%' AND job_id NOT LIKE 'gc-chat-task-%') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
     AND (job_id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_hosted_workforce_claims.job_id))
     ${geminiAuthorizeSql}
-    ${cloudflareAuthorizeSql}`)
-    .bind(now,now+LEASE,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now)).run();
+    ${cloudflareAuthorizeSql}
+    ${bazaarAuthorizeSql}`)
+    .bind(now,now+LEASE,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now)).run();
   if(r.meta?.changes===1)return value(200,{authorized:true});
   // An expired standing window must fail an unstarted claim without making
   // it look like an uncertain provider call. Never touch a newer lease.
@@ -432,7 +440,7 @@ export async function retryHosted(env,body,now=Date.now()){
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND changes()=1
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
-    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`)
     .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,jobDaily,next.provider,next.connection_id,now,c.job_id):null;
@@ -468,7 +476,7 @@ export async function finishHosted(env,body,now=Date.now()){
   if(body.provider!==c.provider||body.actual_model!==c.actual_model||body.requested_model!==c.route||
     !n(body.tokens_input)||body.tokens_input<1||!n(body.tokens_output)||body.tokens_output<1||
     body.cost_usd!==0||typeof body.request_id!=='string'||! /^[a-zA-Z0-9._:-]{1,160}$/.test(body.request_id)||
-    typeof body.output!=='string'||!body.output.trim()||body.output.length>12000)return value(400,{error:'invalid_exact_receipt'});
+    typeof body.output!=='string'||!body.output.trim()||body.output.length>12000||!validBazaarResult(body,c.authorized_at,now))return value(400,{error:'invalid_exact_receipt'});
   const digest=await hash(body.output);
   const error=c.job_id.startsWith('wr-')?walterVerdict(body.output):null;
   // The lease may rotate while the output is being hashed or reviewed.
@@ -476,15 +484,20 @@ export async function finishHosted(env,body,now=Date.now()){
   // not merely to a still-running job with the same ID.
   const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='needs_review',finished_at=?,actual_model=?,output=?,output_sha256=?,error_code=?
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
-     WHERE job_id=? AND lease_digest=? AND authorized_at=? AND expires_at>?)`)
-    .bind(now,c.actual_model,body.output,digest,error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now);
+     WHERE job_id=? AND lease_digest=? AND authorized_at=? AND expires_at>?)
+    ${bazaarReceiptUnusedSql}`)
+    .bind(now,c.actual_model,body.output,digest,error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now,...bazaarReceiptUnusedArgs(body));
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd)
    SELECT id,output_sha256,?,?,?,?,?,?,?,0 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review' AND output_sha256=? AND finished_at=? AND changes()=1`)
    .bind(c.provider,c.route,c.actual_model,body.tokens_input,body.tokens_output,now,body.request_id,c.job_id,digest,now);
+  const bazaarWrite=c.provider===BAZAAR_PROVIDER?db.prepare(`INSERT INTO hud_hosted_bazaarlink_receipts(receipt_sha256,kind,job_id,output_sha256,tokens_input,tokens_output,cost_usd,observed_at,recorded_at)
+   SELECT ?,'employee',job_id,output_sha256,tokens_input,tokens_output,0,?,? FROM hud_hosted_workforce_usage
+    WHERE job_id=? AND output_sha256=? AND recorded_at=? AND changes()=1`)
+    .bind(body.bazaar_receipt.receipt_sha256,body.bazaar_receipt.observed_at,now,c.job_id,digest,now):null;
   let review=null;try{review=await prepareWalterReview(env,c.job_id,body.output,digest,now);}catch{}
-  const r=await db.batch(review?[a,b,review]:[a,b]);
+  const writes=[a,b,...(bazaarWrite?[bazaarWrite]:[])],r=await db.batch([...writes,...(review?[review]:[])]);
   if(r[0].meta?.changes===0)return value(409,{accepted:false,error:'lease_changed_before_result'});
-  return value(r.slice(0,2).every(x=>x.meta?.changes===1)?200:503,{accepted:r.slice(0,2).every(x=>x.meta?.changes===1)});
+  return value(r.slice(0,writes.length).every(x=>x.meta?.changes===1)?200:503,{accepted:r.slice(0,writes.length).every(x=>x.meta?.changes===1)});
  }catch{return value(503,{error:'result_unconfirmed'});}
 }
 

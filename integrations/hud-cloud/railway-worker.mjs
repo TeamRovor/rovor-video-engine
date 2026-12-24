@@ -1,6 +1,8 @@
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
+import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
+import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
  * PRIVATE_HUD_ORIGIN, HUD_WRITER_TOKEN, OMNIROUTE_API_KEY (restricted),
@@ -25,7 +27,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JOB=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const CONNECTION=/^[A-Za-z0-9_-]{1,128}$/;
 const TOKEN=/^[a-f0-9]{64}$/;
-const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+const PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface',BAZAAR_PROVIDER]);
 const count=x=>Number.isSafeInteger(x)&&x>=0;
 const secret=s=>typeof s==='string'&&s.length>=32&&s.length<=2048&&/^[!-~]+$/.test(s);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -42,7 +44,7 @@ export function employeeInferenceBudget(start,now){
 const SYSTEM=[
  'You are Ask ROVOR, the conversational intelligence inside the owner’s ROVOR workspace. Be practical, direct and specific. Answer the requested task with a usable deliverable, not a generic promise or a request to restate what is already in the conversation.',
  'The workspace has real local navigation and reviewed workflows for projects, files, website and creative tools, provider management, workforce reports, task assignments and scoped HUD editing. Only the interface executes those actions. You have no direct system, repository, network, credential or background authority in this model request. Never claim an action was executed, a live status is known, or a file was read unless provided in the conversation.',
- 'If the owner wants a real workspace action, point to the exact applicable natural-language command: “show me my projects”, “open my files”, “view my website”, “what are my employees working on?”, “assign a task”, or “edit my HUD: [specific improvement]”. The interface opens the real tool or review flow; it does not automatically publish or change permissions. If the owner wants a plan or code, provide it now. Never ask them to paste API keys, passwords or secrets.'
+ 'If the owner wants a real workspace action, point to the exact applicable natural-language command: “show me my projects”, “open my files”, “view my website”, “what are my employees working on?”, “have Mike fix the mobile navigation”, or “fix the HUD project list”. The interface uses the real cloud assignment or source-change workflow; do not instruct the owner to use an edit selector or second sign-in, and do not claim publication unless the exact receipt is given. If the owner wants a plan or code, provide it now. Never ask them to paste API keys, passwords or secrets.'
 ].join('\n');
 export function readConfig(env) {
  const u=new URL(env.PRIVATE_HUD_ORIGIN||HUD);
@@ -60,11 +62,15 @@ export function readConfig(env) {
  if(!bootstrap&&!CONNECTION.test(env.OMNIROUTE_API_KEY_ID||''))throw Error('restricted_key_id_required');
  const usePolicy=env.ALLOWED_ROUTES==='policy';
  const routes=usePolicy?[]:(env.ALLOWED_ROUTES||'').split(',').map(s=>s.trim()).filter(Boolean);
- if(!usePolicy&&(!routes.length||routes.length>100||new Set(routes).size!==routes.length||routes.some(r=>!ID.test(r)||!PROVIDERS.has(r.split('/')[0])||!r.includes('/')||/(?:^|\/)auto(?:\/|$)/i.test(r))))throw Error('exact_allowed_routes_required');
+ if(!usePolicy&&(!routes.length||routes.length>100||new Set(routes).size!==routes.length||routes.some(r=>!ID.test(r)||!PROVIDERS.has(r.split('/')[0])||r.startsWith(BAZAAR_PROVIDER+'/')&&(!bootstrap||r!==BAZAAR_ROUTE)||!r.includes('/')||/(?:^|\/)auto(?:\/|$)/i.test(r))))throw Error('exact_allowed_routes_required');
  if(!['0','1',undefined].includes(env.AUTO_FALLBACK))throw Error('invalid_fallback_setting');
  const cfAccount=env.ROVOR_CF_ACCOUNT_ID,cfBilling=env.ROVOR_CF_BILLING_READ_TOKEN;
  if((cfAccount!==undefined||cfBilling!==undefined)&&(!bootstrap||! /^[a-f0-9]{32}$/i.test(cfAccount||'')||! /^[A-Za-z0-9_-]{20,512}$/.test(cfBilling||'')))throw Error('invalid_cloudflare_billing_config');
- return {cfAccount,cfBilling,hud:u.origin,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
+ const bazaar=bootstrap&&portable&&env.ROVOR_BAZAARLINK_FREE_ENABLED==='1'&&/^sk-bl-[A-Za-z0-9_-]{20,180}$/.test(env.ROVOR_BAZAARLINK_API_KEY||'')&&
+  typeof env.ROVOR_BAZAARLINK_KEY_LABEL==='string'&&env.ROVOR_BAZAARLINK_KEY_LABEL.trim()&&env.ROVOR_BAZAARLINK_KEY_LABEL.length<=120&&
+  CONNECTION.test(env.ROVOR_BAZAARLINK_CONNECTION_ID||'')&&TOKEN.test(env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256||'')?{
+  key:env.ROVOR_BAZAARLINK_API_KEY,label:env.ROVOR_BAZAARLINK_KEY_LABEL,connectionId:env.ROVOR_BAZAARLINK_CONNECTION_ID,marker:env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256}:null;
+ return {bazaar,cfAccount,cfBilling,hud:u.origin,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
 }
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');
@@ -107,7 +113,7 @@ const numericHeader=(h,name)=>{const s=h.get(name);return /^[1-9][0-9]{0,10}$/.t
 // fallback and raw token equality check; emit only fixed rejection reasons.
 export function completionReceiptProblem(doc,headers,route){
  const provider=headers.get('X-OmniRoute-Provider');
- if(provider!==route.provider&&!(route.provider==='cloudflare-ai'&&provider==='cf'))return 'provider_identity_mismatch';
+ if(provider!==route.provider&&!(route.provider==='cloudflare-ai'&&provider==='cf')&&!(route.provider===BAZAAR_PROVIDER&&provider==='bzl'))return 'provider_identity_mismatch';
  if(headers.get('X-OmniRoute-Model')!==route.actual_model)return 'resolved_model_mismatch';
  if(doc?.model!==route.actual_model&&doc?.model!==route.route)return 'body_model_mismatch';
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
@@ -200,6 +206,30 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    cfProofCache={...p,observed_at:r.verified_at};return cfProofCache;
   }catch{return null;}
  }
+ async function freshBazaar(connections=null){
+  const c=config.bazaar;if(!c||!config.bootstrap)return null;
+  const revoke=async()=>{try{await rpc(PRIVATE+'bazaar-revoke',{route:BAZAAR_ROUTE,connection_id:c.connectionId,connection_key_marker_sha256:c.marker});}catch{}};
+  try{
+   const nativeRows=connections??(await management('/api/providers')).connections;
+   const models=await management('/api/provider-models?provider=bazaarlink');
+   // Direct native provider resolution is required; no alternate proxy,
+   // credential rotation or unverified custom endpoint.
+   const proxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(c.connectionId));
+   if(proxy?.level!=='direct'||proxy.proxy!==null){await revoke();return null;}
+   const proof=await bazaarReadOnlyProof({key:c.key,expectedLabel:c.label,connections:nativeRows,models,send,clock});
+   if(proof.state!=='candidate_proof_verified'||proof.connection_enabled!==true||proof.connection_id!==c.connectionId||proof.connection_key_marker_sha256!==c.marker){await revoke();return null;}
+   // Re-read the exact native headers after the external account proof. Do
+   // not bind to a connection that changed while the network reads ran.
+   const after=(await management('/api/providers')).connections,afterModels=await management('/api/provider-models?provider=bazaarlink');
+   const binding=exactBazaarNativeBinding({key:c.key,connections:after,models:afterModels});
+   const afterProxy=await management('/api/settings/proxy?resolve='+encodeURIComponent(c.connectionId));
+   if(!binding?.enabled||binding.connection_id!==c.connectionId||!await boundConnection(proof,after)||afterProxy?.level!=='direct'||afterProxy.proxy!==null){await revoke();return null;}
+   const result=await rpc(PRIVATE+'bazaar-bootstrap',{...proof,evidence:BAZAAR_EVIDENCE}),r=result?.route;
+   if(r?.route!==BAZAAR_ROUTE||r.provider!==BAZAAR_PROVIDER||r.actual_model!==BAZAAR_MODEL||r.connection_id!==c.connectionId||
+      r.connection_key_marker_sha256!==c.marker||r.evidence!==BAZAAR_EVIDENCE||!count(r.verified_at)||r.verified_at>proof.observed_at||proof.observed_at-r.verified_at>5000){await revoke();return null;}
+   return r;
+  }catch{await revoke();return null;}
+ }
  async function nativeGeminiCandidate(connectionId=null){
   const blocked=reason=>{log({event:'gemini_candidate_blocked',reason});return null;};
   const rows=(await management('/api/providers')).connections;
@@ -284,6 +314,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256)return null;
    return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:p.observed_at,account_sha256:p.account_sha256,evidence:CF_EVIDENCE};
   }
+  if(route.route===BAZAAR_ROUTE){
+   if(!config.bootstrap||!config.bazaar)return null;
+   if(connections&&route.evidence===BAZAAR_EVIDENCE&&count(route.verified_at)&&clock()-route.verified_at<=60000&&route.verified_at<=clock()&&await boundConnection(route,connections))
+    return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:route.verified_at,evidence:BAZAAR_EVIDENCE};
+   const p=await freshBazaar();if(!p||p.connection_key_marker_sha256!==route.connection_key_marker_sha256)return null;
+   const current=await rpc(PREFIX+'policy',{});if(!Array.isArray(current.routes)||!current.routes.some(x=>x.route===BAZAAR_ROUTE&&x.connection_id===p.connection_id))return null;
+   const restriction=await keyPolicy(current.routes);if(!restriction?.allowedModels.includes(BAZAAR_ROUTE)||!restriction.allowedConnections.includes(p.connection_id))return null;
+   return {route:p.route,connection_id:p.connection_id,connection_key_marker_sha256:p.connection_key_marker_sha256,observed_at:p.verified_at,evidence:BAZAAR_EVIDENCE};
+  }
   if(!await boundConnection(route,connections))return null;
   return {route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:clock()};
  }
@@ -313,7 +352,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const now=clock();
   if(!config.bootstrap)return;
   if(lastBootstrapAttempt&&now-lastBootstrapAttempt<60000&&(!config.key||now-bootstrapAt>=240000))throw Error('bootstrap_backoff');
-  if(config.key&&now-bootstrapAt<(config.cfAccount?60000:240000)&&now<keyExpires-600000)return;
+  if(config.key&&now-bootstrapAt<(config.cfAccount||config.bazaar?60000:240000)&&now<keyExpires-600000)return;
   lastBootstrapAttempt=now;safeLog('bootstrap_begin');
   const {connections}=await management('/api/providers');
   if(!Array.isArray(connections))throw Error('invalid_inventory');
@@ -341,10 +380,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    safeLog(cfPrepared?'cloudflare_account_bound_free':'cloudflare_account_not_verified');
   }
   const policy=await rpc(PREFIX+'policy',{});
+  const bazaarPrepared=config.bazaar&&policy.stop_open===true&&!policy.paused_providers?.includes(BAZAAR_PROVIDER)?await freshBazaar(connections):null;
   if(!Array.isArray(policy.routes)||policy.routes.length>100)throw Error('invalid_inventory');
   // This private companion is public-task-only. For OpenRouter it may send
   // only the specific independently price-checked, upstream-pinned alias.
-  const proposed=[...(prepared?[prepared]:[]),...(cfPrepared?[cfPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE):[])];
+  const proposed=[...(prepared?[prepared]:[]),...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&r?.route!==BAZAAR_ROUTE):[])];
   const pool=[],seen=new Set();
   for(const r of proposed){
    if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
@@ -387,6 +427,21 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('cloudflare_activation_unconfirmed');
    cfBootstrapVerified=true;safeLog('cloudflare_route_activated');
   }
+  if(bazaarPrepared&&seen.has(BAZAAR_ROUTE)){
+   let admitted=false;
+   try{const activated=await rpc(PRIVATE+'bazaar-activate',{route:BAZAAR_ROUTE,connection_id:bazaarPrepared.connection_id,connection_key_marker_sha256:bazaarPrepared.connection_key_marker_sha256,verified_at:bazaarPrepared.verified_at,key_id:config.keyId,restricted_key_verified:true});admitted=activated.activated===true&&activated.stop_unchanged===true;}catch{}
+   if(!admitted){
+    // An optional candidate must never keep the already-working routes
+    // unavailable: remove only its model/connection from the same key and
+    // independently verify the reduced exact restriction. No inference.
+    const remaining=pool.filter(x=>x.route!==BAZAAR_ROUTE);
+    try{await rpc(PRIVATE+'bazaar-revoke',{route:BAZAAR_ROUTE,connection_id:bazaarPrepared.connection_id,connection_key_marker_sha256:bazaarPrepared.connection_key_marker_sha256});}catch{}
+    if(!remaining.length)throw Error('bazaar_activation_unconfirmed');
+    await management('/api/keys/'+encodeURIComponent(config.keyId),'PATCH',{modelAccessMode:'restricted',allowedModels:remaining.map(x=>x.route),connectionAccessMode:'restricted',allowedConnections:[...new Set(remaining.map(x=>x.connection_id))],allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
+    if(!await keyPolicy(remaining,true))throw Error('restricted_key_policy_unverified');
+    safeLog('bazaar_candidate_not_activated');
+   }
+  }
   bootstrapAt=clock();safeLog('bootstrap_restricted_key_verified');
  }
  async function publish(){
@@ -426,7 +481,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }else safeLog('admission_unavailable');}
  }
  async function execute(route,request,timeout=75000){
-  let r,phase='request_or_headers';
+  let r,phase='request_or_headers';const requestStarted=clock();
   try{
    const adjusted=providerRequest(route,request);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
@@ -443,6 +498,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     await r.body?.cancel();return failure('chat_upstream_failed');
    }
    const doc=await json(r,512*1024),answer=completionReceipt(doc,r.headers,route);
+   if(route.route===BAZAAR_ROUTE&&answer.state==='complete'){
+    const receiptId=doc?.id;
+    const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock}):null;
+    if(!receipt){
+     log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_actual_zero_cost_receipt_unconfirmed'});
+     return failure('invalid_receipt');
+    }
+    answer.bazaar_receipt=receipt;
+   }
    if(answer.error==='invalid_receipt'){
     const reason=completionReceiptProblem(doc,r.headers,route),choice=doc?.choices?.[0];
     const finish=['stop','length','content_filter','tool_calls'].includes(choice?.finish_reason)?choice.finish_reason:'unknown';

@@ -265,6 +265,11 @@ test('native Smart is strictly one exact hosted route, does not mistake provider
  assert.equal(plan('Compare Groq and Gemini in my provider setup',routes,auto,{hosted:true}).routes.length,1);
  assert.equal(plan('Use Groq to improve the HUD',routes,auto,{hosted:true}).routes[0],routes[0]);
  assert.match(plan('Use Gemini to fix the code',routes,auto,{hosted:true}).error,/gemini.*no advertised/i);
+ const bazaar='bazaarlink/qwen/qwen3.7-flash:free';
+ assert.equal(plan('Use BazaarLink to review this', [...routes,bazaar],auto,{hosted:true}).routes[0],bazaar);
+ assert.equal(plan('Use '+bazaar+' to review this', [...routes,bazaar],auto,{hosted:true}).routes[0],bazaar);
+ assert.match(plan('Use BazaarLink to review this',routes,auto,{hosted:true}).error,/bazaarlink.*no advertised/i);
+ assert.match(plan('Use bazaarlink/qwen/paid to review this',[...routes,bazaar],auto,{hosted:true}).error,/requested exact model/i);
  assert.equal(plan('Ask Groq and OpenRouter',routes,auto,{hosted:true,allowTeam:true}).routes.length,0);
  assert.equal(plan('Use all nine providers',routes,auto,{hosted:true}).routes.length,0);
  assert.equal(plan('Fix the code',routes,routes[2],{hosted:true}).routes[0],routes[2]);

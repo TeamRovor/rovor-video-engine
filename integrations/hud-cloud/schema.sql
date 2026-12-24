@@ -490,6 +490,39 @@ CREATE TABLE IF NOT EXISTS hud_hosted_provider_pauses (
  paused_at INTEGER NOT NULL CHECK(paused_at>0)
 );
 
+-- Optional exact free provider binding and separate pause row. Existing nine
+-- provider holds remain immutable; the view supplies a single read boundary.
+CREATE TABLE IF NOT EXISTS hud_hosted_bazaarlink_binding (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ verified_at INTEGER NOT NULL CHECK(verified_at>=0),
+ activated_at INTEGER,
+ key_id TEXT
+);
+-- One actual settled direct provider receipt digest per generation. Chat
+-- rows deliberately contain no job/session/content association, only
+-- aggregate token cost evidence and the opaque generation digest.
+CREATE TABLE IF NOT EXISTS hud_hosted_bazaarlink_receipts (
+ receipt_sha256 TEXT PRIMARY KEY CHECK(length(receipt_sha256)=64),
+ kind TEXT NOT NULL CHECK(kind IN ('employee','chat')),
+ job_id TEXT,
+ output_sha256 TEXT,
+ tokens_input INTEGER NOT NULL CHECK(tokens_input>0),
+ tokens_output INTEGER NOT NULL CHECK(tokens_output>0),
+ cost_usd REAL NOT NULL CHECK(cost_usd=0),
+ observed_at INTEGER NOT NULL,
+ recorded_at INTEGER NOT NULL,
+ CHECK((kind='employee' AND job_id IS NOT NULL AND length(output_sha256)=64) OR (kind='chat' AND job_id IS NULL AND output_sha256 IS NULL))
+);
+CREATE TABLE IF NOT EXISTS hud_hosted_bazaarlink_pause (
+ provider TEXT PRIMARY KEY CHECK(provider='bazaarlink'),
+ paused_at INTEGER NOT NULL CHECK(paused_at>0)
+);
+CREATE VIEW IF NOT EXISTS hud_hosted_provider_pause_state AS
+ SELECT provider,paused_at FROM hud_hosted_provider_pauses
+ UNION ALL SELECT provider,paused_at FROM hud_hosted_bazaarlink_pause;
+
 -- Private Railway claims use the canonical employee job ID, and never reset it.
 CREATE TABLE IF NOT EXISTS hud_hosted_workforce_claims (
  job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),

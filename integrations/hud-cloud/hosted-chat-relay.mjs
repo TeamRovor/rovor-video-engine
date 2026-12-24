@@ -1,5 +1,6 @@
 import {geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
+import {bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
 // Explicit private-browser-submitted conversations only. Never imports historical Mac
 // queued requests, files, telemetry, private projects, or employee prompts.
 // Registered Railway worker receives one selected-model job under an expiring
@@ -46,7 +47,7 @@ export function hostedChatIntakeStage(result){
 const gate=async db=>(await sql(db,'SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;
 const distinct=x=>[...new Set(x)];
 const pausedModels=async(db,models)=>{
- const paused=(await sql(db,'SELECT provider FROM hud_hosted_provider_pauses').all()).results||[];
+ const paused=(await sql(db,'SELECT provider FROM hud_hosted_provider_pause_state').all()).results||[];
  return models.filter(model=>!paused.some(p=>model.startsWith(p.provider+'/')));
 };
 
@@ -111,7 +112,7 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
  // Only the explicitly supplied text is saved. No attached private data.
  const job=sql(db,`INSERT INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at)
   SELECT ?,'queued',?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
-  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))<?
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE created_at>=?)<12`,
   id,request.model,JSON.stringify(request),now,request.model.split('/')[0],MAX_QUEUE,now-60000);
@@ -135,7 +136,7 @@ export async function claimHostedChat(db,routes,now){
  const row=await sql(db,`UPDATE hud_hosted_chat_jobs SET state='running',started_at=?,lease_digest=?,lease_expires_at=?,provider=?,actual_model=?,connection_id=?
   WHERE id=? AND state='queued' AND created_at>=? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state='running')
-  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider=?)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
   RETURNING id,model,request_body`,now,hash,expires,p.provider,p.actual_model,p.connection_id,j.id,now-TTL,p.provider,p.connection_id,now,p.connection_id,now).first();
@@ -165,12 +166,13 @@ export async function authorizeHostedChat(db,b,routes,now){
  // of an already authorized lease and no extension of a stale claim.
  const r=await sql(db,`UPDATE hud_hosted_chat_jobs SET authorized_at=?,lease_expires_at=? WHERE id=? AND lease_digest=? AND lease_expires_at>? AND authorized_at IS NULL AND state='running'
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
-  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses p WHERE p.provider=hud_hosted_chat_jobs.provider)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state p WHERE p.provider=hud_hosted_chat_jobs.provider)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
   ${geminiAuthorizeSql}
-  ${cloudflareAuthorizeSql}`,
-  now,now+LEASE,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now)).run();
+  ${cloudflareAuthorizeSql}
+  ${bazaarAuthorizeSql}`,
+  now,now+LEASE,j.id,j.lease_digest,now,j.connection_id,now,j.connection_id,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now)).run();
  const authorized=r.meta?.changes===1;
  // A rejected final gate never sent an inference. Clear the exact unstarted
  // chat immediately, but do not change another request's authorized lease.
@@ -187,10 +189,13 @@ export async function finishHostedChat(db,b,now){
  if(b.state==='complete'){
   if(b.requested_model!==j.model||b.provider!==j.provider||b.actual_model!==j.actual_model||
      !Number.isSafeInteger(b.tokens_input)||b.tokens_input<1||!Number.isSafeInteger(b.tokens_output)||b.tokens_output<1||
-     b.cost_usd!==0||!RECEIPT.test(b.request_id||'')||typeof b.output!=='string'||!b.output.trim()||b.output.length>12000)
+     b.cost_usd!==0||!RECEIPT.test(b.request_id||'')||typeof b.output!=='string'||!b.output.trim()||b.output.length>12000||!validBazaarResult(b,j.authorized_at,now))
     {await recordHostedChatTransition(db,now,'result_unconfirmed');return ret(400,{error:'invalid_exact_receipt'});}
   statements.push(sql(db,`UPDATE hud_hosted_chat_jobs SET state='complete',output=?,output_sha256=?,tokens_input=?,tokens_output=?,cost_usd=0,request_id=?,finished_at=?,request_body=NULL
-   WHERE id=? AND lease_digest=? AND authorized_at=? AND lease_expires_at>? AND state='running'`,b.output,await digest(b.output),b.tokens_input,b.tokens_output,b.request_id,now,j.id,j.lease_digest,j.authorized_at,now));
+   WHERE id=? AND lease_digest=? AND authorized_at=? AND lease_expires_at>? AND state='running'
+   ${bazaarReceiptUnusedSql}`,b.output,await digest(b.output),b.tokens_input,b.tokens_output,b.request_id,now,j.id,j.lease_digest,j.authorized_at,now,...bazaarReceiptUnusedArgs(b)));
+  if(b.provider==='bazaarlink')statements.push(sql(db,`INSERT INTO hud_hosted_bazaarlink_receipts(receipt_sha256,kind,tokens_input,tokens_output,cost_usd,observed_at,recorded_at)
+   SELECT ?,'chat',?,?,0,?,? WHERE changes()=1`,b.bazaar_receipt.receipt_sha256,b.tokens_input,b.tokens_output,b.bazaar_receipt.observed_at,now));
  }else{
   const error=allowedError.has(b.error)?b.error:'chat_upstream_unavailable';
   statements.push(sql(db,"UPDATE hud_hosted_chat_jobs SET state='failed',error=?,finished_at=?,request_body=NULL WHERE id=? AND lease_digest=? AND authorized_at=? AND lease_expires_at>? AND state='running'",error,now,j.id,j.lease_digest,j.authorized_at,now));
@@ -200,7 +205,7 @@ export async function finishHostedChat(db,b,now){
     SELECT ?,?,?,? WHERE changes()=1 ON CONFLICT(connection_id) DO UPDATE SET cooldown_until=MAX(cooldown_until,excluded.cooldown_until)`,j.connection_id,j.model,j.provider,until));
   }
  }
- const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1;
+ const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1&&(b.provider!=='bazaarlink'||b.state!=='complete'||result[1]?.meta?.changes===1);
  await recordHostedChatTransition(db,now,accepted?(b.state==='complete'?'result_complete':'result_failed'):'result_unconfirmed');
  return accepted?ret(200,{accepted:true}):ret(409,{error:'chat_lease_changed'});
 }
