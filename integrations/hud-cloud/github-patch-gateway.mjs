@@ -1012,6 +1012,15 @@ async function markNativeReady(token,pr,send){
  if(r.errors?.length||p?.id!==pr.node_id||p.number!==pr.number||p.isDraft!==false||p.headRefOid!==pr.head.sha||p.baseRefName!=='main')
   throw Error('native_release_ready_unconfirmed');
 }
+// Unrelated main commits must not strand an independently reviewed patch.
+// Only advance along verified Git ancestry and still require identical
+// current blob bytes, a sole-file PR and exact head/CI/main checks.
+async function nativeBaseAncestor(read,pinned,current){
+ if(!SHA.test(pinned||'')||!SHA.test(current||''))return false;
+ if(pinned===current)return true;
+ const compared=await read('/compare/'+pinned+'...'+current+'?per_page=1');
+ return compared.status==='ahead'&&compared.base_commit?.sha===pinned&&compared.merge_base_commit?.sha===pinned;
+}
 function exactNativePr(pr,row){
  return pr?.number===row.pr_number&&pr.state==='open'&&pr.merged===false&&typeof pr.draft==='boolean'&&pr.mergeable===true&&
   pr.changed_files===1&&pr.commits===1&&pr.head?.sha===row.commit_sha&&pr.head?.ref===row.branch&&pr.head?.repo?.full_name===REPO&&
@@ -1073,7 +1082,8 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   // replacement of the current public main file. The PR file list must be
   // exactly one modified file, never an executable or alternate path.
   const source=await readScopedSource(env,NATIVE,row.start_line,row.end_line,now,send,{includeContent:true});
-  if(source.base_commit!==pr.base.sha||source.blob_sha!==c.blob_sha||source.snippet!==c.before)return {state:'source_changed'};
+  if(source.blob_sha!==c.blob_sha||source.snippet!==c.before||!await nativeBaseAncestor(read,pr.base.sha,source.base_commit))return {state:'source_changed'};
+  const baseStillCompatible=p=>p.base.sha===pr.base.sha||p.base.sha===source.base_commit;
   const files=await read('/pulls/'+row.pr_number+'/files?per_page=2');
   if(!Array.isArray(files)||files.length!==1||files[0].filename!==NATIVE||files[0].status!=='modified'||files[0].previous_filename||!SHA.test(files[0].sha||''))return {state:'pr_file_scope_invalid'};
   const expected=replaceExact(source.content,c.before,c.after,NATIVE),blob=await read('/git/blobs/'+files[0].sha);
@@ -1081,7 +1091,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   const b=Uint8Array.from(atob(blob.content.replace(/\s/g,'')),v=>v.charCodeAt(0));
   if(b.length!==blob.size||new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b)!==expected)return {state:'pr_blob_mismatch'};
   const head=await read('/git/commits/'+row.commit_sha);
-  if(head.sha!==row.commit_sha||!SHA.test(head.tree?.sha)||head.parents?.length!==1||!SHA.test(head.parents[0].sha||''))return {state:'pr_head_invalid'};
+  if(head.sha!==row.commit_sha||!SHA.test(head.tree?.sha)||head.parents?.length!==1||!SHA.test(head.parents[0].sha||'')||!await nativeBaseAncestor(read,head.parents[0].sha,source.base_commit))return {state:'pr_head_invalid'};
   const tree=await read('/git/trees/'+head.tree.sha+'?recursive=1');
   if(tree.sha!==head.tree.sha||tree.truncated!==false||!Array.isArray(tree.tree)||!tree.tree.some(x=>x.path===NATIVE&&x.mode==='100644'&&x.type==='blob'&&x.sha===files[0].sha))return {state:'pr_tree_invalid'};
   if(!await active()||!await requestActive())return {state:'stopped_or_expired'};
@@ -1095,11 +1105,11 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   claimed=true;
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const latest=await read('/pulls/'+row.pr_number);
-  if(!exactNativePr(latest,row)||latest.base.sha!==source.base_commit)throw Error('native_release_pr_changed');
+  if(!exactNativePr(latest,row)||!baseStillCompatible(latest))throw Error('native_release_pr_changed');
   if(latest.draft){wrote=true;await markNativeReady(writeToken,latest,send);}
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   const final=await read('/pulls/'+row.pr_number),main=await read('/git/ref/heads/main');
-  if(!exactNativePr(final,row)||final.draft!==false||final.base.sha!==source.base_commit||main.object?.sha!==source.base_commit)throw Error('native_release_pr_changed');
+  if(!exactNativePr(final,row)||final.draft!==false||!baseStillCompatible(final)||main.object?.sha!==source.base_commit)throw Error('native_release_pr_changed');
   if(!await active()||!await requestActive())throw Error('native_release_stopped');
   wrote=true;
   const merged=await write('/pulls/'+row.pr_number+'/merge','PUT',{sha:row.commit_sha,merge_method:'squash',commit_title:'ROVOR scoped native HUD improvement (#'+row.pr_number+')'});
