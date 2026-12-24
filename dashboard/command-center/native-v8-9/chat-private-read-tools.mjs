@@ -262,8 +262,10 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
    if(raw.byteLength!==first.bytes||raw.byteLength>120000)throw Error('artifact_preview_unverified');
    const digest=Array.from(new Uint8Array(await crypt.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
    if(digest!==first.output_sha256)throw Error('artifact_preview_unverified');
-   const chars=Array.from(new TextDecoder('utf-8',{fatal:true}).decode(raw)),excerpt=chars.slice(0,1200).join('');
-   lines.push('Verified original excerpt — '+fileText(first.title)+':\n'+excerpt+(chars.length>1200?'\n[Preview ends; open the original for the full deliverable.]':''));
+   const original=new TextDecoder('utf-8',{fatal:true}).decode(raw),limit=intent.full===true?9000:1200;
+   const excerpt=original.slice(0,limit).replace(/[\uD800-\uDBFF]$/,'');
+   const complete=intent.full===true&&excerpt.length===original.length;
+   lines.push((complete?'Verified original — ':'Verified original excerpt — ')+fileText(first.title)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
   }catch{lines.push('The saved file preview could not be independently verified. No output text was guessed or rerun.');}
  }
  lines.push('Read from the private file index at '+new Date(data.observed_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'.');
@@ -422,7 +424,45 @@ export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fet
  setTimeout(read,500);
 }
 
-export function watchSourceRequest(id,container,statusLine,visible,validate,job=null,prefix=''){
+export function sourceStatusReceipt(r,id){
+    if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||r.github_written!==false||
+      !['queued','waiting','blocked','expired'].includes(r.state))return null;
+    const job=/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')?r.job_id:null;
+    if(r.state==='queued'&&!job)return null;
+    const pr=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0?r.pr_number:null;
+    const live=r.state==='queued'&&r.deployment_verified===true&&(r.release_state==='merged'||r.main_applied===true);
+    let text,terminal=false;
+    if(live){text='HUD change deployed · production verified';terminal=true;}
+    else if(r.state==='blocked'||r.state==='expired'){
+      text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
+    }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
+    else if(r.release_state==='merged'||r.main_applied===true)text='Merged · waiting for production verification';
+    else if(r.patch_state==='opened')text='GitHub change saved · release not yet verified';
+    else if(r.job_state==='failed'||r.job_state==='cancelled')text='Source attempt '+r.job_state+' · no confirmed change';
+    else if(r.job_state==='uncertain')text='Source attempt outcome uncertain · no blind retry';
+    else if(r.job_state==='running')text='Mike is editing the pinned source';
+    else if(r.job_state==='needs_review')text='Source proposal saved · independent review/release';
+    else if(r.job_state==='succeeded')text='Source task finished · release not verified';
+    else text='Assigned to Mike · exact source pinned';
+    return {text,job:r.state==='waiting'?null:job,pr,live,terminal};
+  }
+
+// All-or-none same-origin read of existing exact source receipts.
+export async function readSourceStatuses(ids,fetcher=fetch){
+ if(!Array.isArray(ids)||ids.length<1||ids.length>3||new Set(ids).size!==ids.length||!ids.every(id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id)))throw Error('request_status_unavailable');
+ const rows=await Promise.all(ids.map(async id=>{
+  const response=await fetcher('/api/hud/chat/source-request/'+id,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+  return response.ok?sourceStatusReceipt(await response.json(),id):null;
+ }));
+ if(rows.some(r=>!r))throw Error('request_status_unavailable');
+ const links=[];
+ for(const r of rows){
+  if(r.job)links.push({label:'Open assignment',href:'/workforce-review.html#job-'+r.job});
+  if(r.pr)links.push({label:'Open GitHub change #'+r.pr,href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr});
+ }
+ return {text:rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n'),links};
+}
+export function watchSourceRequest(id,container,statusLine,visible,job=null,prefix=''){
  let attempts=0,jobLink=null,prLink=null;
  const link=(label,href)=>{const a=container.ownerDocument.createElement('a');a.className='rvc-copy';a.textContent=label;a.href=href;container.append(a);return a;};
  if(/^gc-patch-src-[a-f0-9]{40}$/.test(job||''))jobLink=link('Follow this assignment','/workforce-review.html#job-'+job);
@@ -432,7 +472,7 @@ export function watchSourceRequest(id,container,statusLine,visible,validate,job=
   attempts++;
   try{
    const r=await fetch('/api/hud/chat/source-request/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-   const evidence=r.ok?validate(await r.json(),id):null;
+   const evidence=r.ok?sourceStatusReceipt(await r.json(),id):null;
    if(!evidence)throw Error('request_status_unavailable');
    statusLine.textContent=prefix+evidence.text;
    if(evidence.job){if(!jobLink)jobLink=link('Follow this assignment','/workforce-review.html#job-'+evidence.job);jobLink.href='/workforce-review.html#job-'+evidence.job;}

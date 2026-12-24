@@ -295,29 +295,6 @@
     const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&(/^[a-f0-9]{64}$/.test(m.source_request||'')||batch(m))):latest;
     return batch(entry)?entry.source_requests:/^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
   }
-  function sourceStatusReceipt(r,id){
-    if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||r.github_written!==false||
-      !['queued','waiting','blocked','expired'].includes(r.state))return null;
-    const job=/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')?r.job_id:null;
-    if(r.state==='queued'&&!job)return null;
-    const pr=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0?r.pr_number:null;
-    const live=r.state==='queued'&&r.deployment_verified===true&&(r.release_state==='merged'||r.main_applied===true);
-    let text,terminal=false;
-    if(live){text='HUD change deployed · production verified';terminal=true;}
-    else if(r.state==='blocked'||r.state==='expired'){
-      text=r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists; no duplicate was started.':r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';terminal=true;
-    }else if(r.state==='waiting')text=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
-    else if(r.release_state==='merged'||r.main_applied===true)text='Merged · waiting for production verification';
-    else if(r.patch_state==='opened')text='GitHub change saved · release not yet verified';
-    else if(r.job_state==='failed'||r.job_state==='cancelled')text='Source attempt '+r.job_state+' · no confirmed change';
-    else if(r.job_state==='uncertain')text='Source attempt outcome uncertain · no blind retry';
-    else if(r.job_state==='running')text='Mike is editing the pinned source';
-    else if(r.job_state==='needs_review')text='Source proposal saved · independent review/release';
-    else if(r.job_state==='succeeded')text='Source task finished · release not verified';
-    else text='Assigned to Mike · exact source pinned';
-    return {text,job:r.state==='waiting'?null:job,pr,live,terminal};
-  }
-
   // Explicit image commands use the existing Cloudflare artwork lane. No
   // regular chat inference, model fan-out, payment or selection dialog.
   function naturalArtworkIntent(text){
@@ -470,7 +447,8 @@
     // Restrict these to questions or read/list requests about real HUD data.
     // Generic coding/educational prompts (e.g. "how do I build a queue?")
     // remain regular chat.
-    const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q);
+    const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q)||
+      /^read (?:(?:my |our |the )?(?:(?:full|entire) )?(?:latest|last|most recent) (?:(?:saved|workforce|employee) )?|(?:walter|mike|jane|jesse|gale|gus|saul|hank)(?:['’]s)? (?:(?:full|entire) )?(?:latest |last )?)(?:result|output|deliverable|artifact|work|file)$/.test(q);
     const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q);
     const bareCapacity=/^(?:(?:gemini|groq|openrouter|cloudflare(?: ai)?|mistral|nvidia|cohere|sambanova|hugging ?face|bazaarlink) )?(?:usage|quotas?|allowances?|capacity|rate limits?)$/.test(q);
     const artTopic=/\b(?:artworks?|brand concepts?|concept images?|generated images?|generated art|image reviews?|image generation status)\b/.test(q)||/\bimages?\b.*\b(?:generated|made|created|saved|reviewed|shortlisted)\b/.test(q);
@@ -493,9 +471,13 @@
     // A named employee's saved deliverables are actual private files, not a
     // generic workforce status or a new task. Follow-up names keep the file context.
     const resultEmployee=q.match(/\b(walter|mike|jane|jesse|gale|gus|saul|hank)\b/)?.[1];
-    if(resultEmployee&&(/\b(?:files?|documents?|deliverables?|artifacts?|outputs?|results?|receipts?|produced|delivered|completed)\b/.test(q)||
+    const fullResult=/^(?:show|read|give me)\b/.test(q)&&/\b(?:full|entire)\b/.test(q);
+    if(/^(?:show(?: me)?|read|give me|what (?:is|was)|what's) (?:my |our |the )?(?:(?:full|entire) )?(?:latest|last|most recent) (?:(?:saved|workforce|employee) )?(?:result|output|deliverable|artifact|work)$/.test(q))
+      return {kind:'files',preview:true,full:fullResult};
+    const finishedQuestion=/^what (?:did|has) (?:walter|mike|jane|jesse|gale|gus|saul|hank) (?:finish(?:ed)?|complete(?:d)?|produce(?:d)?|deliver(?:ed)?)$/.test(q);
+    if(resultEmployee&&(finishedQuestion||/\b(?:files?|documents?|deliverables?|artifacts?|outputs?|results?|receipts?|produced|delivered|completed)\b/.test(q)||
        /^(?:show|list|read|give me)\b.*\bwork\b/.test(q)||previous==='files'&&/^(?:and|what about)\b/.test(q))){
-      return {kind:'files',employee:resultEmployee[0].toUpperCase()+resultEmployee.slice(1),preview:/\b(?:latest|last|show|read|what did|what has)\b/.test(q)};
+      return {kind:'files',employee:resultEmployee[0].toUpperCase()+resultEmployee.slice(1),preview:/\b(?:latest|last|show|read|what did|what has)\b/.test(q)||fullResult,full:fullResult};
     }
     if(/\b(?:projects?|milestones?|deadlines?)\b/.test(q))return {kind:'projects'};
     if(/\b(?:employees?|workers?|workforce|tasks?|jobs?|reviews?|queue)\b/.test(q)||/\b(?:walter|mike|jane|jesse|gale|gus|saul|hank)\b/.test(q)){
@@ -1432,7 +1414,7 @@
         n.classList.add('rvc-work-message');
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
         n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
-        for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,5):[]){
+        for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
           else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
@@ -1456,7 +1438,7 @@
           const ids=meta.source_requests||[meta.source_request];
           if(ids.length<=3&&ids.every(id=>/^[a-f0-9]{64}$/.test(id)))ids.forEach((id,i)=>{
             const row=el('div',{}),prefix=ids.length>1?'Change '+(i+1)+' · ':'',line=el('div',{className:'rvc-receipt',textContent:prefix+'Saved request · checking cloud queue…'});row.append(line);n.append(row);
-            void import('/chat-private-read-tools.mjs').then(tools=>tools.watchSourceRequest(id,row,line,()=>panel.dataset.open==='true'&&!document.hidden,sourceStatusReceipt,ids.length===1?meta.work_id:null,prefix)).catch(()=>{});
+            void import('/chat-private-read-tools.mjs').then(tools=>tools.watchSourceRequest(id,row,line,()=>panel.dataset.open==='true'&&!document.hidden,ids.length===1?meta.work_id:null,prefix)).catch(()=>{});
           });
         }else if(artworkRequestId(meta.artwork_request)){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Checking saved Cloudflare artwork request…'});n.append(statusLine);
@@ -2662,15 +2644,8 @@
     async function submitSourceStatus(text,id){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Reading the exact saved source request…';
       try{
-        const ids=Array.isArray(id)?id:[id],rows=await Promise.all(ids.map(async key=>{const response=await fetch('/api/hud/chat/source-request/'+key,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});return response.ok?sourceStatusReceipt(await response.json(),key):null;}));
-        if(rows.some(r=>!r))throw Error('request_status_unavailable');
-        const links=[];
-        for(const r of rows){
-          if(r.job)links.push({label:'Open assignment',href:'/workforce-review.html#job-'+r.job});
-          if(r.pr)links.push({label:'Open GitHub change #'+r.pr,href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr});
-        }
-        const content=rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n');
-        recordPrivateRead(text,{text:content,links},'source-status',ids.length>1?{source_requests:ids}:{source_request:id});
+        const ids=Array.isArray(id)?id:[id],result=await (await import('/chat-private-read-tools.mjs')).readSourceStatuses(ids);
+        recordPrivateRead(text,result,'source-status',ids.length>1?{source_requests:ids}:{source_request:id});
         stateLabel.textContent='Saved source status verified · no new assignment or model call.';
       }catch{stateLabel.textContent='Current source status unavailable. No new work was submitted; your question is preserved.';}
       finally{setBusy(false);updatePlan();}

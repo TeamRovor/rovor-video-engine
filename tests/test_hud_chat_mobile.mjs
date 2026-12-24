@@ -701,6 +701,12 @@ test('conversational progress and read questions select live private reads, not 
  for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity'],['Show me the latest artwork','artwork'],['How many images have they generated?','artwork'],['Why were our artworks rejected?','artwork']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
  assert.equal(decide('Show me Mike’s latest result').kind,'files');assert.equal(decide('Show me Mike’s latest result').employee,'Mike');
+ assert.equal(decide('What did Hank finish?').employee,'Hank');assert.equal(decide('What did Hank finish?').preview,true);
+ assert.equal(decide('Read the full latest result').kind,'files');assert.equal(decide('Read the full latest result').full,true);
+ assert.equal(decide("Read Mike's entire latest result").full,true);assert.equal(decide("Read Mike's entire latest result").employee,'Mike');
+ assert.equal(decide('Show me our latest output').preview,true);
+ assert.equal(decide('Read a tutorial about models'),null);
+
  assert.equal(decide('And Hank?','files').employee,'Hank');
  assert.equal(decide('what about providers','overview').kind,'providers');
  assert.equal(decide('Why were they rejected?','artwork').kind,'artwork');
@@ -837,6 +843,18 @@ test('employee-specific result query reads and rehashes the exact saved output p
  assert.equal(result.links[0].href,path);assert.deepEqual(calls.map(([url])=>url),['/api/hud/workforce/artifacts?q=Mike',path]);assert(calls.every(([,o])=>o.method==='GET'&&o.credentials==='same-origin'));
  const bad=await privateReadTools.groundedFiles(data,{employee:'Mike',preview:true},now,async()=>new Response('tampered',{headers:{'Content-Type':'text/plain','X-ROVOR-Output-SHA256':hash}}),webcrypto);
  assert.match(bad.text,/could not be independently verified/);assert.doesNotMatch(bad.text,/tampered/);
+ const long='A'.repeat(1800)+' actual end of the saved output',longRaw=new TextEncoder().encode(long),longHash=createHash('sha256').update(longRaw).digest('hex');
+ const index={...data,items:[{...data.items[0],bytes:longRaw.length,output_sha256:longHash}]};
+ const getter=async()=>new Response(longRaw,{headers:{'Content-Type':'text/plain','X-ROVOR-Output-SHA256':longHash}});
+ const preview=await privateReadTools.groundedFiles(index,{employee:'Mike',preview:true},now,getter,webcrypto);
+ assert.doesNotMatch(preview.text,/actual end of the saved output/);assert.match(preview.text,/Preview ends/);
+ const full=await privateReadTools.groundedFiles(index,{employee:'Mike',preview:true,full:true},now,getter,webcrypto);
+ assert.match(full.text,/Verified original —/);assert.match(full.text,/actual end of the saved output/);assert.doesNotMatch(full.text,/Preview ends/);
+ const huge='x'.repeat(8999)+'🎬'+' hidden tail',hugeRaw=new TextEncoder().encode(huge),hugeHash=createHash('sha256').update(hugeRaw).digest('hex');
+ const bounded=await privateReadTools.groundedFiles({...index,items:[{...index.items[0],bytes:hugeRaw.length,output_sha256:hugeHash}]},{employee:'Mike',preview:true,full:true},now,async()=>new Response(hugeRaw,{headers:{'Content-Type':'text/plain','X-ROVOR-Output-SHA256':hugeHash}}),webcrypto);
+ assert.match(bounded.text,/Preview ends/);assert.doesNotMatch(bounded.text,/hidden tail|[\uD800-\uDBFF]\n/);assert(bounded.text.length<12000);
+
+
 });
 test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
@@ -908,7 +926,7 @@ test('natural source repair and local follow-up recognize complaints but not ord
 
 test('consecutive natural repair follow-ups retain the last substantive instruction and status reads use only its exact receipt',()=>{
  const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
- const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.previous=previousSourceUser;this.status=sourceStatusIntent;this.receipt=sourceStatusReceipt;this.repair=naturalSourceIntent;',c);
+ const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.previous=previousSourceUser;this.status=sourceStatusIntent;this.repair=naturalSourceIntent;',c);
  const id='e'.repeat(64),job='gc-patch-src-'+'d'.repeat(40),q='Fix the HUD edit selector',history=[{role:'user',content:q,work_request:true},{role:'assistant',source_request:id},{role:'user',content:'Fix it then',work_request:true},{role:'assistant',source_request:id},{role:'user',content:'Is it done?',work_request:true},{role:'assistant',source_request:id}];
  assert.equal(c.previous(history),q);assert.equal(c.repair('Fix it then',c.previous(history))[2],q);
  assert.equal(c.status('Did you fix it?',history),id);assert.equal(c.status('What is the status of my last HUD edit?',history),id);
@@ -916,13 +934,23 @@ test('consecutive natural repair follow-ups retain the last substantive instruct
  assert.equal(c.status('Is it done?',unrelated),null);assert.equal(c.status('Check the status of my last HUD edit',unrelated),id);
  assert.equal(c.repair('Fix it',c.previous(unrelated)),null);
  const base={request_id:id,job_id:job,employee:'Mike',deliverable:'source_patch',github_written:false,state:'queued'};
- assert.equal(c.receipt({...base,job_state:'failed'},id).text,'Source attempt failed · no confirmed change');
- assert.equal(c.receipt({...base,job_state:'uncertain'},id).live,false);
- assert.equal(c.receipt({...base,patch_state:'opened',draft_exists:true,pr_number:899},id).pr,899);
- assert.equal(c.receipt({...base,deployment_verified:true},id).live,false);
- assert.equal(c.receipt({...base,deployment_verified:true,release_state:'merged'},id).live,true);
- assert.equal(c.receipt({...base,request_id:'f'.repeat(64)},id),null);
- assert.equal(c.receipt({...base,job_id:'other'},id),null);
+ assert.equal(privateReadTools.sourceStatusReceipt({...base,job_state:'failed'},id).text,'Source attempt failed · no confirmed change');
+ assert.equal(privateReadTools.sourceStatusReceipt({...base,job_state:'uncertain'},id).live,false);
+ assert.equal(privateReadTools.sourceStatusReceipt({...base,patch_state:'opened',draft_exists:true,pr_number:899},id).pr,899);
+ assert.equal(privateReadTools.sourceStatusReceipt({...base,deployment_verified:true},id).live,false);
+ assert.equal(privateReadTools.sourceStatusReceipt({...base,deployment_verified:true,release_state:'merged'},id).live,true);
+ assert.equal(privateReadTools.sourceStatusReceipt({...base,request_id:'f'.repeat(64)},id),null);
+ assert.equal(privateReadTools.sourceStatusReceipt({...base,job_id:'other'},id),null);
+});
+test('lazy source receipt read checks all exact IDs in parallel without mutation or partial success',async()=>{
+ const ids=['a'.repeat(64),'b'.repeat(64)],calls=[];
+ const items=ids.map((id,i)=>({request_id:id,job_id:'gc-patch-src-'+String(i+1).repeat(40),employee:'Mike',deliverable:'source_patch',github_written:false,state:'queued',...(i?{}:{draft_exists:true,patch_state:'opened',pr_number:901,deployment_verified:true,release_state:'merged'})}));
+ const getter=async(path,o)=>{calls.push([path,o]);return Response.json(items.find(row=>path.endsWith(row.request_id)));};
+ const result=await privateReadTools.readSourceStatuses(ids,getter);
+ assert.match(result.text,/Change 1: HUD change deployed/);assert.match(result.text,/Change 2: Assigned to Mike/);
+ assert.equal(result.links.length,3);assert.equal(calls.length,2);assert(calls.every(([p,o])=>p.startsWith('/api/hud/chat/source-request/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ await assert.rejects(()=>privateReadTools.readSourceStatuses([ids[0],ids[0]],getter),/request_status_unavailable/);assert.equal(calls.length,2);
+ await assert.rejects(()=>privateReadTools.readSourceStatuses(ids,async path=>path.endsWith(ids[1])?Response.json({error:'denied'},{status:403}):Response.json(items[0])),/request_status_unavailable/);
 });
 test('explicit provider usage refresh performs one existing normal-key refresh and verifies the new saved observation',async()=>{
  const start=src.indexOf('  function capacityProviderIds('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
