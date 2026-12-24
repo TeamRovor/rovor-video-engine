@@ -937,3 +937,13 @@ test('website history comparison never treats equal sample prefixes as full-site
  assert.equal(compareWebsiteObservations({...current,final_url:'https://www.rovordigital.com/'},previous).content,'uncomparable');
  assert.equal(compareWebsiteObservations(current,{...previous,observed_at:NOW}),null);
 });
+
+test('release marker belongs to the authenticated deployed HUD, never the anonymous browser',async()=>{
+ const env=environment(),sha='b'.repeat(40);
+ env.ROVOR_HUD_RELEASE_SHA=sha;
+ assert.equal((await handle(request('/api/hud/release',{token:null}),env,NOW)).status,401);
+ const good=await handle(request('/api/hud/release'),env,NOW);
+ assert.equal(good.status,200);assert.deepEqual(await good.json(),{source:'private_hud_release',release_sha:sha});
+ assert.match(good.headers.get('Cache-Control'),/no-store/);
+ env.ROVOR_HUD_RELEASE_SHA='not-a-release';assert.equal((await handle(request('/api/hud/release'),env,NOW)).status,503);
+});

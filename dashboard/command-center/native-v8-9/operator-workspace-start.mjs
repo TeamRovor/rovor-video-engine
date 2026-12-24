@@ -17,6 +17,42 @@ async function readExactText(path,digest,signal,maxBytes,mime='text/plain'){
  if(actual!==digest)throw Error('original digest mismatch');
  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
+// Installed release changes should not leave an old client running forever
+// on iOS's restored tab. Check the exact protected marker quietly; reload
+// only ordinary chat/overview when safe, never while a draft/request is active.
+export function watchHudRelease(doc,win,baseline,workspace,{readRelease=signal=>read('/api/hud/release',signal),chat=()=>win.ROVOR_HUD_CHAT,clock=Date.now}={}){
+ if(!/^[a-f0-9]{40}$/.test(baseline||'')||!workspace)return ()=>{};
+ let stopped=false,checking=false,last=0,pending=null,controller=null;
+ const safe=()=>!doc.hidden&&['overview','ai'].includes(workspace.getView())&&!doc.querySelector('dialog[open]')&&
+  !doc.querySelector('#screen:not([hidden])')&&
+  !['INPUT','TEXTAREA','SELECT'].includes(doc.activeElement?.tagName)&&
+  chat()?.canReloadForUpdate?.()===true;
+ const apply=()=>{
+  if(!pending||!safe()||stopped)return;
+  try{
+   const key='rovor-hud-release-reload',old=JSON.parse(win.sessionStorage.getItem(key)||'null');
+   if(old?.target===pending&&Number.isSafeInteger(old.at)&&clock()-old.at<90000)return;
+   win.sessionStorage.setItem(key,JSON.stringify({target:pending,at:clock()}));
+  }catch{return;} // If persistence unavailable, avoid an update loop.
+  stopped=true;win.location.reload();
+ };
+ const check=async(force=false)=>{
+  if(stopped||doc.hidden||checking)return;
+  if(pending){apply();if(stopped)return;}
+  const now=clock();if(!force&&now-last<30000)return;
+  checking=true;last=now;controller=new AbortController();
+  const timer=win.setTimeout(()=>controller?.abort(),8000);
+  try{const result=await readRelease(controller.signal);
+   if(result?.source==='private_hud_release'&&/^[a-f0-9]{40}$/.test(result.release_sha||'')){
+    pending=result.release_sha===baseline?null:result.release_sha;apply();
+   }
+  }catch{}finally{win.clearTimeout(timer);controller=null;checking=false;}
+ };
+ const visible=()=>{if(!doc.hidden)void check(true);};
+ doc.addEventListener('visibilitychange',visible);win.addEventListener('pageshow',visible);win.addEventListener('focus',visible);
+ const poll=win.setInterval(()=>void check(),30000);void check(true);
+ return ()=>{stopped=true;controller?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('pageshow',visible);win.removeEventListener('focus',visible);};
+}
 function start(){
  if(location.hostname!==PRIVATE||!['/','/index.html'].includes(location.pathname))return;
  const host=document.getElementById('rovor-workspace-host'),chat=document.getElementById('rvc-fab'),native=window.ROVOR_NATIVE;
@@ -189,6 +225,8 @@ function start(){
   if(panel)restoreFocus?.observe(panel,{attributes:true,attributeFilter:['data-open']});
   host.hidden=false;document.body.classList.add('rw-active','motion-off');
   window.ROVOR_OPERATOR_WORKSPACE=controller;
+  const release=document.querySelector('script[src="/operator-workspace-start.mjs"]')?.dataset.rovorRelease;
+  watchHudRelease(document,window,release,controller);
   if(controller.getView()==='ai')winLatest();
   function winLatest(){requestAnimationFrame(()=>{const log=panel?.querySelector('#rvc-log');if(log)log.scrollTop=log.scrollHeight;});}
  }catch{

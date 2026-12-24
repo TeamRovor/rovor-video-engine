@@ -1256,6 +1256,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     // Standalone Cloudflare host: map the original Site quota URL to the
     // *tracked* GitHub asset. The owner-private ChatGPT Site adapter still
     // owns this same URL separately, so neither hosting path breaks.
+    if(request.method==='GET'&&url.pathname==='/api/hud/release'){
+      const sha=env.ROVOR_HUD_RELEASE_SHA;
+      return /^[a-f0-9]{40}$/.test(sha||'')?response(200,{source:'private_hud_release',release_sha:sha}):response(503,{error:'release_marker_unavailable'});
+    }
     if (request.method === 'GET' && url.pathname === '/hud-quota.js' && env.ASSETS) {
       return privateAsset(await env.ASSETS.fetch(new Request(new URL('/live-quota-board.js', url.origin), request)));
     }
@@ -1763,7 +1767,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'){
           try{shell=privateWorkspaceShell(html);}catch{return response(503,{error:'private_shell_unavailable'});}
         }
-        return new Response(shell.replace('</body>', CLOUD_START + '</body>'), {status: asset.status,
+        const start=/^[a-f0-9]{40}$/.test(env.ROVOR_HUD_RELEASE_SHA||'')?CLOUD_START.replace('src="/operator-workspace-start.mjs"','src="/operator-workspace-start.mjs" data-rovor-release="'+env.ROVOR_HUD_RELEASE_SHA+'"'):CLOUD_START;
+        return new Response(shell.replace('</body>', start + '</body>'), {status: asset.status,
           headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
       }
       return privateAsset(asset);

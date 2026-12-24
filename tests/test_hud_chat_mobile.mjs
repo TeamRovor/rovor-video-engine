@@ -757,3 +757,18 @@ test('ordinary exact provider and workforce commands use verified existing contr
  assert.match(await context.execute(context.decide('Start workforce'),fetcher,()=>now),/Workforce enabled/);assert.equal(enabled,true);
  assert(!calls.some(c=>c.path.includes('/chat/submit')||c.path.includes('/login')));
 });
+
+test('new live HUD release refreshes after a safe return, never during an unsent or running request',async()=>{
+ const startSource=readFileSync(new URL('../dashboard/command-center/native-v8-9/operator-workspace-start.mjs',import.meta.url),'utf8');
+ const begin=startSource.indexOf('export function watchHudRelease('),end=startSource.indexOf('function start(){',begin);
+ const ctx={AbortController,Date};vm.runInNewContext(startSource.slice(begin,end).replace('export function','function')+'\nthis.watch=watchHudRelease;',ctx);
+ const callbacks={},stored=new Map(),doc={hidden:false,activeElement:{tagName:'BODY'},querySelector:()=>null,addEventListener:(n,f)=>callbacks[n]=f,removeEventListener:()=>{}};
+ let safe=false,reloads=0,now=Date.now(),reads=0;
+ const win={sessionStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v)},location:{reload:()=>reloads++},
+  setTimeout:()=>1,clearTimeout:()=>{},setInterval:f=>{callbacks.interval=f;return 1;},clearInterval:()=>{},addEventListener:(n,f)=>callbacks[n]=f,removeEventListener:()=>{}};
+ const stop=ctx.watch(doc,win,'a'.repeat(40),{getView:()=> 'ai'},{readRelease:async()=>{reads++;return {source:'private_hud_release',release_sha:'b'.repeat(40)};},chat:()=>({canReloadForUpdate:()=>safe}),clock:()=>now});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0);assert.equal(reads,1);
+ safe=true;doc.activeElement={tagName:'TEXTAREA'};callbacks.focus();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,0);
+ doc.activeElement={tagName:'BODY'};callbacks.visibilitychange();await new Promise(resolve=>setImmediate(resolve));assert.equal(reloads,1);assert.equal(JSON.parse(stored.get('rovor-hud-release-reload')).target,'b'.repeat(40));
+ stop();
+});
