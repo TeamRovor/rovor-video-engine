@@ -612,8 +612,10 @@ async function main(){
 
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
     assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'omniroute');
-    assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),width===320?'':'openrouter/example:free');
-    assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),width===320);
+    if(width===320)assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'__rovor_smart_route__','first conversation defaults to Smart');
+    await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&!document.querySelector("#rvc form button[type=submit]").disabled'),'new conversation defaults to Smart regardless of last manual model');
+    assert.equal(submits,0,'opening a new conversation does not invoke inference');
     assert(await evaluate('return !document.querySelector("#rvc .rvc-state").textContent.includes("Mac")'));
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
     assert(await evaluate('return !document.querySelector("#rvc .rvc-model-sheet").hidden'));
@@ -622,7 +624,7 @@ async function main(){
     assert(await evaluate('return document.querySelector("#rvc .rvc-library-count").textContent.includes("2 selectable models")'));
     assert(await evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("free-route check on send")'));
 
-    await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("Smart · choose one eligible model"));route.click();return true');
+    await evaluate('const route=[...document.querySelectorAll("#rvc .rvc-model-option")].find(b=>b.textContent.startsWith("Smart · automatic by task"));route.click();return true');
     assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'__rovor_smart_route__');
     await evaluate('const input=document.querySelector("#rvc textarea");input.value="Use OpenRouter to review the HUD";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
     assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("openrouter/example:free")'));

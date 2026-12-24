@@ -531,3 +531,20 @@ test('rate limit after slow response refreshes an older alternate before rotatio
  const saved=f.sqlite.prepare('SELECT provider FROM hud_hosted_workforce_usage WHERE job_id=?').get(id);
  assert.equal(saved.provider,rule2.provider);
 });
+
+test('live Gemini setup metadata preserves strict provider admission across UI and release checks',async()=>{
+ const {hostedAdmissionEvidence}=await import('../dashboard/command-center/native-v8-9/mission-atlas.mjs');
+ const f=setup();await control(f.DB,true,null,NOW);
+ f.sqlite.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('bootstrap-connection','b'.repeat(64),NOW,NOW,'key-id');
+ const {hostedRouteAdmissionSummary}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const response=await hostedRouteAdmissionSummary(f.env,NOW,true);
+ assert.equal(response.status,200);
+ const actual=response.body,gemini=actual.providers.find(p=>p.provider==='gemini');
+ assert.equal(gemini.setup.configuration,'model_not_enabled');
+ assert(hostedAdmissionEvidence(actual,NOW));
+ assert.equal(hostedAdmissionEvidence(actual,NOW).rows.find(p=>p.provider==='gemini').policy,0);
+ const changed=structuredClone(actual);changed.providers.find(p=>p.provider==='gemini').setup.configuration='unknown-secret';
+ assert.equal(hostedAdmissionEvidence(changed,NOW),null);
+ const other=structuredClone(actual);other.providers.find(p=>p.provider==='groq').setup=gemini.setup;
+ assert.equal(hostedAdmissionEvidence(other,NOW),null);
+});
