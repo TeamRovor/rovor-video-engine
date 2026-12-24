@@ -259,12 +259,13 @@
 
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
-    if(/^(?:fix|repair|change|do) (?:it|that|this)[.!]?$/i.test(q)&&previous&&naturalSourceIntent(previous))return ['work-source','Repair HUD',previous];
+    if(/^(?:please\s+)?(?:fix|repair|change|do) (?:it|that|this)(?: (?:now|then|please))?[.!]?$/i.test(q)&&previous&&naturalSourceIntent(previous))return ['work-source','Send',previous];
     if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(q))return null;
-    if(/^(?:what|how|why|when|where|which|who|explain|describe)\b/i.test(q)&&! /\b(?:broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck)\b/i.test(q))return null;
-    const subject=/\b(?:hud|css|keyboard|typing|viewport|iphone zoom|input focus|software keyboard|scroll(?:ing)?|jump to latest|jump button|latest message|composer|send button|return key|enter key|message input|model (?:selector|picker|dropdown)|chat (?:messages?|text|controls?|layout)|conversation text|message bubbles?|workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?|overview (?:heading|title|layout)|dashboard heading|job details?|task details?|workforce (?:job|task) (?:details?|inspector)|runtime (?:meter|display)|worker resource (?:meter|display))\b/i.test(q);
+    if(/^(?:what|how|why|when|where|which|who|explain|describe)\b/i.test(q)&&! /\b(?:broken|doesn.t work|not working|can.t type|cannot type|can.t edit|cannot edit|won.t edit|edit selector|restricted actions|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck)\b/i.test(q))return null;
+    const subject=/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing|chat welcome|welcome heading|ask ai welcome|chat suggestions|suggested actions|prompt chips|connection status|ask ai status|chat status|tool status badges?|app status badges?|network metric values?|ai network metrics?|hud|css|keyboard|typing|viewport|iphone zoom|input focus|software keyboard|scroll(?:ing)?|jump to latest|jump button|latest message|composer|send button|return key|enter key|message input|model (?:selector|picker|dropdown)|chat (?:messages?|text|controls?|layout)|conversation text|message bubbles?|workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?|overview (?:heading|title|layout)|dashboard heading|job details?|task details?|workforce (?:job|task) (?:details?|inspector)|runtime (?:meter|display)|worker resource (?:meter|display))\b/i.test(q);
     const action=/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large))\b/i.test(q);
-    return subject&&action?['work-source','Repair HUD',q]:null;
+    const obstructed=/\b(?:please use|told me to use|asks me to use|keeps asking|requires?|cannot|can't|won't|should not have to|shouldn't have to)\b/i.test(q)&&/\b(?:edit selector|edit picker|task selector|choose a category|select a category|sign in as owner|restricted actions|chat editing access)\b/i.test(q);
+    return subject&&(action||obstructed)?['work-source','Send',q]:null;
   }
 
   function naturalWorkIntent(text){
@@ -1297,7 +1298,27 @@
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
         n.classList.add('rvc-work-message');
-        if(/^gc-(?:patch-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
+        if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
+          const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved request · checking cloud queue…'});n.append(statusLine);
+          let attempts=0;
+          const read=async()=>{
+            if(!n.isConnected&&attempts>0)return;
+            attempts++;
+            try{
+              const response=await fetch('/api/hud/chat/source-request/'+meta.source_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+              if(!response.ok)throw Error('request_status_unavailable');
+              const r=await response.json();
+              if(r.request_id!==meta.source_request)throw Error('request_status_mismatch');
+              if(r.state==='queued'&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')){
+                statusLine.textContent='Assigned to Mike · exact source pinned';n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+r.job_id,textContent:'Follow this assignment'}));return;
+              }
+              if(r.state==='blocked'||r.state==='expired'){statusLine.textContent=r.state==='blocked'?'The saved request could not safely match the current source.':'The saved request’s work authorization window expired.';return;}
+              if(r.state!=='waiting')throw Error('request_status_invalid');
+              statusLine.textContent='Saved in cloud queue · starts when source lane is free';
+            }catch{statusLine.textContent='Saved request · current status unavailable';}
+            if(n.isConnected&&attempts<60)setTimeout(read,15000);
+          };void read();
+        }else if(/^gc-(?:patch-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
           n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'}));
         }
       }else if(meta&&meta.role==='assistant'&&meta.outcome){
@@ -1860,7 +1881,7 @@
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
-      const previousUser=history.at(-2)?.role==='user'?history.at(-2).content:'';
+      const previousUser=[...history].reverse().find(m=>m.role==='user'&&naturalSourceIntent(m.content))?.content||'';
       const repair=naturalSourceIntent(text,previousUser);
       if(repair)return repair;
       if(explicit)return explicit;
@@ -2378,10 +2399,10 @@
       if(text.length>500){promptNotice.hidden=false;promptNotice.dataset.error='true';promptNotice.textContent='Keep the full draft here. Shorten the source-change objective to 500 characters before opening GitHub edits.';return false;}
       return window.ROVOR_OPERATOR_WORKSPACE.chatAction('github-edit',text);
     }
-    function recordWorkExchange(text,result,jobId=null){
+    function recordWorkExchange(text,result,jobId=null,sourceRequest=null){
       const thread=sessions.find(s=>s.id===currentId);
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:jobId?'work_queued':'work_notice',...(jobId?{work_id:jobId}:{}),recordedAt:Date.now()});
+      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:jobId?'work_queued':'work_notice',...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),recordedAt:Date.now()});
       input.value='';save();drawSessions();redraw();
     }
     async function submitGroundedRead(text,intent){
@@ -2413,9 +2434,15 @@
         let r;
         if(sourceRepair){
           r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_hud_source_v1'});
-          if(r.state!=='queued'||r.employee!=='Mike'||r.deliverable!=='source_patch'||!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')||
-             !/^[a-f0-9]{40}$/.test(r.source_commit||'')||! /^[a-f0-9]{64}$/.test(r.snippet_sha256||'')||r.github_written!==false)throw Error('work_unconfirmed');
-          recordWorkExchange(text,'Assigned to Mike. The exact current HUD source is pinned for a code patch, not a written suggestion. The patch must pass independent review and protected release checks before it is live.',r.job_id);
+          if(r.employee!=='Mike'||r.deliverable!=='source_patch'||! /^[a-f0-9]{64}$/.test(r.request_id||'')||r.github_written!==false)throw Error('work_unconfirmed');
+          if(r.state==='queued'){
+            if(!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||''))throw Error('work_unconfirmed');
+            recordWorkExchange(text,'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id);
+          }else if(r.state==='waiting'){
+            recordWorkExchange(text,'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,r.request_id);
+          }else if(r.state==='blocked'||r.state==='expired'){
+            recordWorkExchange(text,'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,r.request_id);
+          }else throw Error('work_unconfirmed');
         }else if(edit){
           const area=intent[2],p=await rpc('edit-preview',{area});
           if(p.area!==area||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false||
@@ -2439,8 +2466,7 @@
       if(intent){
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
-        if(intent[0]==='edit'){editHud.click();return;}
-        if(intent[0]==='github-edit'){openGithubEdit(text);return;}
+        if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
         return;
       }

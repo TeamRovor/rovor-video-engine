@@ -18,7 +18,7 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudRequestStatus,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork}
@@ -1294,6 +1294,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_hud_edit'});}
         const edit=url.pathname.endsWith('edit-preview')?await previewHudChatEdit(env,data,now,fetcher):await queueHudChatEdit(env,data,now,fetcher,session);
         return response(edit.status,edit.body);
+      }
+      if(url.pathname.startsWith('/api/hud/chat/source-request/')&&request.method==='GET'){
+        const receipt=await directHudRequestStatus(env,url.pathname.slice('/api/hud/chat/source-request/'.length),session);return response(receipt.status,receipt.body);
       }
       if(url.pathname==='/api/hud/chat/work-queue'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_typed_work'});}
