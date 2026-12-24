@@ -537,11 +537,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const customize=button(doc,'Customize HUD',()=>{navigate('system');appearance.open=true;appearance.scrollIntoView({block:'start'});appearanceSummary.focus({preventScroll:true});});
  const accessRow=make(doc,'div','rw-actions');
  accessRow.append(accessState,customize);views.get('overview').append(accessRow);
- function ownerLink(view){
-  const link=linked(doc,'Unlock restricted actions','/login#workspace='+view,'rw-button rw-primary');
-  link.target='_blank';link.rel='noopener noreferrer';link.title='Opens sign-in in a new tab. Return here after signing in.';
-  return link;
- }
 
  // Keep common owner actions inside the workspace. The original links remain
  // usable through modified clicks or when the native result reader is unavailable.
@@ -573,28 +568,28 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   controlSurfaces.push({box,start,stop,cancel,note});return box;
  }
  function canStartWorkforce(){
-  return controlsOwner&&latestLedger?.enabled===false&&Math.abs(now()-latestLedger.observedAt)<=300000&&latestLedger.readiness&&
+  return latestLedger?.enabled===false&&Math.abs(now()-latestLedger.observedAt)<=300000&&latestLedger.readiness&&
    ['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>latestLedger.readiness[k]===true);
  }
  function paintControls(){
   accessState.textContent='Signed in';
-  if(controlsOwner&&assignDialog.open&&!assignRecovery.hidden&&!assignBusy)void loadAssignments();
+  
   gatewaySettingsLink.hidden=!controlsOwner;
   const canStart=canStartWorkforce();
   if(!canStart&&controlArmed){controlArmed=false;controlNote='';}
   for(const {start,stop,cancel,note} of controlSurfaces){
    start.hidden=latestLedger?.enabled===true;start.disabled=controlBusy||!canStart;
-   stop.hidden=latestLedger?.enabled===false;stop.disabled=controlBusy||!controlsOwner||latestLedger?.enabled!==true;
+   stop.hidden=latestLedger?.enabled===false;stop.disabled=controlBusy||latestLedger?.enabled!==true;
    start.textContent=controlArmed?'Confirm seven-day authorization':'Start workforce';cancel.hidden=!controlArmed;cancel.disabled=controlBusy;
-   note.textContent=controlNote||(controlsOwner?
+   note.textContent=controlNote||(latestLedger?
     latestLedger?.enabled===true?'STOP prevents new claims; requests already submitted may finish.':
     canStart?'Ready to authorize a seven-day bounded work window.':
     'Start requires verified readiness. Open the review desk for details.':
-    'Existing owner access is required to change dispatch.');
+    'Workforce status is unavailable. Refresh to confirm.');
   }
  }
  async function changeWorkforce(action){
-  if(controlBusy||!controlsOwner||typeof writeWorkforceControl!=='function')return;
+  if(controlBusy||typeof writeWorkforceControl!=='function')return;
   if(action==='start'){
    if(!canStartWorkforce())return;
    if(!controlArmed){controlArmed=true;controlNote='Authorize bounded public-source work for seven days? Free-route checks still apply.';paintControls();return;}
@@ -609,7 +604,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    controlConfirmed=action==='start';controlNote=action==='stop'?'STOP confirmed · no new job claims.':'Authorized through '+time(saved.expires_at)+' · route and task checks apply.';
    updateLedger(workforceEvidence(check,now()));renderRuntime(runtimeEvidence(check,now()));updateTimeline(workforceTimeline(check,now()));
   }catch(error){
-   if(!destroyed){if(error?.message==='owner_access_required')controlsOwner=false;
+   if(!destroyed){
     controlNote='Control not confirmed. Refresh current state before trying again.';updateLedger(null);}
   }finally{win.clearTimeout(timer);controlCtl=null;controlBusy=false;if(!destroyed){paintControls();void refresh();}}
  }
@@ -2104,7 +2099,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  systemCard.append(linked(doc,'OmniRoute management →','/api/hud/owner/omniroute'),linked(doc,'Provider usage & limits →','/usage?view=cloud'),button(doc,'System diagnostics →',()=>openNative('systems')),button(doc,'Repository API capacity →',()=>openNative('quota')));
  system.append(launch,modeStrip,management,devSection);showSystem('management');
  const {assignDialog,assignTitle,assignClose,assignIntro,assignProjectNote,assignStatus,assignList,assignDetail,assignName,assignMeta,assignPrompt,assignConsent,assignConsentText,assignSubmit,assignAddBatch,assignBatch,assignBatchTitle,assignBatchRows,assignBatchConsent,assignBatchSubmit,assignReview,assignReload,assignRecovery,recoverOwnerAccess}=
-  buildAssignmentDialog({doc,make,button,linked,root,closeAssignment,submitAssignment,addReviewedTask,submitAssignmentBatch,loadAssignments,ownerLink,mountChat,navigate,openAsk,customize,loginUnavailable:()=>ownerSessionKnown&&!ownerAccessConfigured});
+  buildAssignmentDialog({doc,make,button,linked,root,closeAssignment,submitAssignment,addReviewedTask,submitAssignmentBatch,loadAssignments,mountChat,navigate,openAsk,customize});
  let assignCtrl=null,assignBusy=false,assignSubmitting=false,assignModel=null,assignSelected=null,assignReturn=null,assignRole='',assignProject=null,assignPreferred=null;const reviewedBatch=new Map();
  function assignmentControls(){
   const projectValid=!assignProject||projectCurrent?.id===assignProject.id&&projectCurrent?.revision===assignProject.revision&&projectCurrent.stage!=='closed'&&!projectDirty&&!knowledgeDirty;
@@ -2163,7 +2158,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }catch(err){
    if(!destroyed&&assignDialog.open&&assignCtrl===ctl){
     if(['owner_access_required','owner_session_required'].includes(err?.message)){
-     controlsOwner=false;paintControls();recoverOwnerAccess();
+     recoverOwnerAccess();
     }else assignStatus.textContent='Tasks could not be verified. None were queued.';
    }
   }
@@ -2254,9 +2249,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   assignConsentText.textContent=assignProject?'I reviewed this exact public task. Queue it and link it to this saved project.':'I reviewed this exact public task. Queue it through the free hosted workforce.';
   assignSubmit.textContent=assignProject?'Queue and link task':'Queue task';
   assignReturn=doc.activeElement;assignDialog.showModal();
-  if(ownerSessionKnown&&!controlsOwner){
-   assignReload.disabled=false;assignClose.disabled=false;assignList.replaceChildren();assignReview.hidden=true;recoverOwnerAccess();void refresh();
-  }else void loadAssignments();
+  void loadAssignments();
  }
  function closeAssignment(){
   if(assignSubmitting)return;assignCtrl?.abort();assignCtrl=null;assignBusy=false;assignModel=null;reviewedBatch.clear();assignBatchConsent.checked=false;paintReviewedBatch();selectAssignment(null);
@@ -2282,8 +2275,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultEdit,resultSource,resultDesk);
  resultDialog.append(resultHeader,resultMeta,resultUsage,resultBody,resultNote,resultActions);root.append(resultDialog);
  let resultJob=null,resultLoaded=false,resultBusy=false,resultWriting=false,resultArmed=null,resultCtrl=null,resultReturn=null;
- const resultCanDecide=()=>resultLoaded&&!resultBusy&&controlsOwner&&typeof saveWorkforceDecision==='function'&&resultJob?.category==='review';
- const resultCanCancel=()=>resultLoaded&&!resultBusy&&controlsOwner&&typeof writeWorkforceControl==='function'&&resultJob?.queueCancellable===true;
+ const resultCanDecide=()=>resultLoaded&&!resultBusy&&typeof saveWorkforceDecision==='function'&&resultJob?.category==='review';
+ const resultCanCancel=()=>resultLoaded&&!resultBusy&&typeof writeWorkforceControl==='function'&&resultJob?.queueCancellable===true;
  function resultControls(){
   const can=resultCanDecide();
   resultKeep.hidden=resultReject.hidden=!resultJob||resultJob.category!=='review';
