@@ -263,6 +263,8 @@ export async function verifyGithubPatchWorker(env,send=fetch,{attempts=16,pause=
       objective:x.title,source_state:['queued','running','needs_review','failed','uncertain'].includes(x.source_state)?x.source_state:'unverified',
       draft_state:['queued','running','opened','failed','uncertain'].includes(x.draft_state)?x.draft_state:null,
       error:['patch_stopped_or_expired','patch_proposal_invalid','patch_base_stale','patch_blob_mismatch','patch_anchor_not_unique','patch_file_invalid','reviewed_patch_required','github_operation_denied','github_write_receipt_unconfirmed','patch_source_scope_mismatch','patch_execution_unconfirmed'].includes(x.error_code)?x.error_code:null,
+      source_rejection:['unsupported_proposal','unsafe_metadata'].includes(x.source_rejection)?x.source_rejection:null,
+      correction_queued:x.correction_queued===1,
       pr_number:Number.isSafeInteger(x.pr_number)&&x.pr_number>0?x.pr_number:null})),
     functional_public_draft_prs:data.items.filter(x=>x.state==='opened'&&Number.isSafeInteger(x.pr_number)&&x.pr_number>0&&['dashboard/command-center/native-v8-9/hud-chat.js','dashboard/command-center/native-v8-9/operator-workspace.mjs','dashboard/command-center/native-v8-9/workforce-job-detail.mjs'].includes(x.path)).map(x=>({pr_number:x.pr_number,commit_sha:/^[a-f0-9]{40}$/.test(x.commit_sha||'')?x.commit_sha:null})),
     repository_written_by_verifier:false};

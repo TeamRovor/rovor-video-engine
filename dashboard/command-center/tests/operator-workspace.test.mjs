@@ -561,3 +561,14 @@ test('hosted authorized work with full review tray still reports true queue or r
  assert.notEqual(workforceNext(workforceEvidence(active,now)).title,'Review queue full');
  assert.equal(workforceNext(workforceEvidence({...active,admission:{...active.admission,queued_jobs:2}},now)).title,'Tasks queued');
 });
+
+test('nonconforming functional output is retained but never shown as applied or awaiting owner decision',()=>{
+ const exact={...draftJob,provider:'groq',transport:'hosted_omniroute',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b',
+  functional_rejection:'unsupported_proposal',functional_rejected_at:now-300,functional_corrective_job_id:'gc-patch-src-'+'d'.repeat(40)};
+ const t=workforceTimeline(timelineDoc([exact]),now);
+ assert.equal(t.hostedOutputs.count,1);assert.equal(t.hostedOutputs.applied,0);assert.equal(t.rows[0].category,'problem');
+ assert.equal(t.rows[0].label,'Source proposal rejected · correction queued');assert.equal(t.rows[0].saved,true);
+ assert.equal(workforceTimeline(timelineDoc([{...exact,functional_rejected_at:now-1200}]),now).rows[0].label,'Needs your decision');
+ const proof=savedResultProof(exact,{...t.rows[0],digest:exact.output_sha256},now);
+ assert.equal(proof.source,null);assert.match(proof.rejected,/single fresh corrective assignment/);
+});

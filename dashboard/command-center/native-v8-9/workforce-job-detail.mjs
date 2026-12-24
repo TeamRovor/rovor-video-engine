@@ -95,7 +95,9 @@ export function savedResultProof(d,selected,now=Date.now()){
  let usage=null;
  if(d.transport==='hosted_omniroute'&&providers.includes(d.provider)&&typeof d.requested_model==='string'&&d.requested_model.startsWith(d.provider+'/')&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(d.requested_model)&&count(d.tokens_input)&&count(d.tokens_output)&&d.tokens_input>0&&d.tokens_output>0)
   usage={label:d.requested_model,input:d.tokens_input,output:d.tokens_output};
- return {source,usage};
+ const rejected=!d.applied_commit&&!d.superseded_commit&&['unsupported_proposal','unsafe_metadata'].includes(d.functional_rejection)&&validAt(d.functional_rejected_at,now)&&d.functional_rejected_at>=d.finished_at?
+  (/^gc-patch-src-[a-f0-9]{40}$/.test(d.functional_corrective_job_id||'')?'Exact source gate rejected this proposal. A single fresh corrective assignment was queued; the original receipt remains unchanged.':'Exact source gate rejected this proposal. No GitHub write or owner approval is available for it.'):null;
+ return {source,usage,...(rejected?{rejected}:{})};
 }
 
 // Authoritative workforce state and owner control readback, shared with the native workspace.

@@ -244,7 +244,9 @@ export function workforceTimeline(doc,now=Date.now()){
    observedTime(x.finished_at,now)&&x.superseded_at>=x.finished_at;
   const verifiedHosted=verifiedHostedWorkforceReceipt(x,now);
   if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
-  const needsDecision=saved&&!sourceApplied&&!sourceSuperseded&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
+  const functionalRejected=verifiedHosted&&saved&&['unsupported_proposal','unsafe_metadata'].includes(x.functional_rejection)&&observedTime(x.functional_rejected_at,now)&&x.functional_rejected_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
+  const correction=functionalRejected&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.functional_corrective_job_id||'')?x.functional_corrective_job_id:null;
+  const needsDecision=saved&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
   const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
   let category='problem',label='Not completed';
@@ -253,6 +255,7 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(x.state==='running'){category='active';label='In progress';}
   else if(sourceApplied){category='result';label='Applied on main';}
   else if(sourceSuperseded){category='result';label='Independent fix · model output not applied';}
+  else if(functionalRejected){category='problem';label=correction?'Source proposal rejected · correction queued':'Source proposal rejected · no release';}
   else if(needsDecision){category='review';label='Needs your decision';}
   else if(saved&&ownerVerdict){category='result';label=x.human_review==='passed'?'Owner accepted':'Owner rejected';}
   else if(saved&&x.walter_verdict==='walter_accepted'){category='result';label='Walter reviewed';}
@@ -265,7 +268,7 @@ export function workforceTimeline(doc,now=Date.now()){
   const usage=saved&&typeof x.actual_model==='string'&&x.actual_model.length<=200&&typeof x.provider==='string'&&x.provider.length<=60&&
    numeric(x.tokens_input)&&x.tokens_input>0&&numeric(x.tokens_output)&&x.tokens_output>0?
    {model:x.actual_model,provider:x.provider,input:x.tokens_input,output:x.tokens_output}:null;
-  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,verifiedHosted,digest:saved?x.output_sha256:null,queueCancellable:x.state==='queued'&&x.owner_queue_cancel_ready===1,
+  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,verifiedHosted,...(functionalRejected?{functionalRejected:true,correction}:{}),digest:saved?x.output_sha256:null,queueCancellable:x.state==='queued'&&x.owner_queue_cancel_ready===1,
    at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
  }
  return {observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
@@ -2400,11 +2403,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     const d=await verifiedResult(job,ctl.signal);
     if(destroyed||resultCtrl!==ctl||!resultDialog.open)return;
     resultBody.textContent=d.output;resultLoaded=true;
-    if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit)resultJob={...job,category:'result'};
+    if(d.human_review!=='not_recorded'||d.applied_commit||d.superseded_commit||['unsupported_proposal','unsafe_metadata'].includes(d.functional_rejection))resultJob={...job,category:'result'};
     const proof=savedResultProof(d,job,now());
     if(proof?.usage){const u=proof.usage;resultUsage.textContent=u.label+' · '+u.input.toLocaleString()+' input / '+u.output.toLocaleString()+' output tokens · recorded hosted receipt';resultUsage.hidden=false;}
     if(proof?.source){resultSource.href=proof.source.href;resultSource.textContent=proof.source.label;resultSource.hidden=false;}
-    resultNote.textContent=proof?.source?.note||'Exact saved AI output verified. Claims and proposed changes still require independent review.';
+    resultNote.textContent=proof?.rejected||proof?.source?.note||'Exact saved AI output verified. Claims and proposed changes still require independent review.';
    }
   }catch{if(!destroyed&&resultCtrl===ctl)resultNote.textContent=job.queueCancellable?'This assignment is no longer confirmed queued. Close and refresh to inspect its current state.':'The saved result could not be verified. No decision is available.';}
   finally{win.clearTimeout(timer);if(resultCtrl===ctl){resultCtrl=null;resultBusy=false;resultControls();}}
