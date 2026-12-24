@@ -924,7 +924,7 @@
       if(meta&&meta.role==='assistant'&&meta.outcome){
         const receipt=el('div',{className:'rvc-receipt'});
         const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='pending'?'REQUEST RECEIVED · RESULT NOT YET VERIFIED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
-        const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':'CLOUDFLARE AI';
+        const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':meta.platform==='gemini'?'GOOGLE GEMINI':meta.platform==='groq'?'GROQ':meta.platform==='cloudflare'?'CLOUDFLARE AI':'SOURCE UNVERIFIED';
         const route=typeof meta.model==='string'?meta.model.slice(0,80):'Unknown route';
         const verified=meta.hosted_receipt;
         if(meta.outcome==='archived'||meta.outcome==='archived_status')receipt.textContent=meta.outcome==='archived'?'RESTORED TEXT · original model receipt not verified':'RESTORED REQUEST STATUS · no verified reply';
@@ -1942,7 +1942,7 @@
     // Touch keyboards use Return for a newline. Sending always needs an
     // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
-    input.placeholder=touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
+    input.placeholder=reviewHost?'Message, or type work, report, models…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
     input.onkeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!window.matchMedia('(pointer:coarse)').matches){
         e.preventDefault();form.requestSubmit();
