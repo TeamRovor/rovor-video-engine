@@ -235,7 +235,7 @@ async function expireUncertain(db,now){
 const FEEDBACK=Object.freeze({
  logo_fidelity:'Keep the reference mark flat, crisp, unwarped and geometrically identical. Isolate it from lighting, texture and perspective.',
  unwanted_text:'Use only the exact logo mark; remove lettering, simulated typography and stray symbols.',
- composition:'Use one strong focal point, uncluttered forms and generous unlit negative space around the mark.',
+ composition:'Keep all blue accents away from the mark. No competing shapes, decorative frames or busy textures.',
  contrast:'Keep the white mark on deep charcoal with no glow over its edges; blue accents stay in the background.',
  sharpness:'Use clean hard edges and refined surfaces; avoid motion blur, soft focus and distortion.'
 });
@@ -257,14 +257,18 @@ async function feedbackForNextArt(db,now){
  if(last?.review_state!=='rejected'||!UUID.test(last.concept_id||'')||!HASH.test(last.review_sha256||'')||!Number.isSafeInteger(last.score)||last.score<0||last.score>=80)return null;
  return {concept_id:last.concept_id,review_sha256:last.review_sha256,category:artworkFeedbackCategory(last.reason)};
 }
-// A fidelity rejection calls for a simpler composition, not a contradictory
-// 3D plaque or light-trail instruction plus a demand for an unchanged mark.
-// The desired format/purpose remains the same fixed recipe. Never inject
-// raw reviewer prose into future prompts or add an extra inference.
+// A rejected composition must replace, not contradict, busy recipe-specific
+// backgrounds. Fixed aspect-aware layouts create useful room for real copy,
+// retain the original mark and never inject raw reviewer prose.
+const CLEAN_LAYOUT=Object.freeze({
+ landscape:'one isolated flat white reference mark in the left third, uninterrupted empty graphite space across the right half, faint remote ice-blue light.',
+ portrait:'one isolated flat white reference mark in the upper third, uninterrupted empty graphite lower half, faint remote ice-blue light.',
+ square:'one isolated centered flat white reference mark, broad uninterrupted graphite margins, faint remote ice-blue light.'
+});
 const brandedPrompt=(recipe,feedback)=>{
  const concept=feedback?.category==='logo_fidelity'?
   'A premium '+recipe.key.replaceAll('-',' ')+' with graphite backdrop, ice-blue light behind a clearly isolated flat white reference mark and empty space.':
-  recipe.prompt;
+  feedback?.category==='composition'?'A premium '+recipe.key.replaceAll('-',' ')+': '+CLEAN_LAYOUT[recipe.aspect]:recipe.prompt;
  return concept+' Use input image 0 as the exact logo reference. Preserve the mark proportions and details; do not redesign it. No other text, people, third-party brands or private information.'+(feedback?' '+FEEDBACK[feedback.category]:'');
 };
 export function scheduledArtworkPrompt(slot,category=null){
