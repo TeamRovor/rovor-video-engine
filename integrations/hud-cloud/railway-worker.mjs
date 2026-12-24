@@ -118,6 +118,14 @@ export function completionReceipt(doc,headers,route){
 }
 // Fixed, sanitized diagnostics for native Gemini's pre-cloud proof gate.
 // No key fragment, connection ID, account or raw provider error is emitted.
+// The pinned native Gemini discovery route calls Google's model-list GET
+// and persists a successful non-empty listing. Never infer from a local
+// catalog or a manually added model in this refresh step.
+export function geminiDiscoveryHasExactModel(doc,connectionId){
+ return !!doc&&doc.provider==='gemini'&&doc.connectionId===connectionId&&doc.source==='api'&&!doc.discoveryFailure&&
+  Array.isArray(doc.models)&&doc.models.filter(m=>m?.id===GEMINI_MODEL&&Array.isArray(m.supportedEndpoints)&&m.supportedEndpoints.includes('chat')&&
+    Array.isArray(m.supportedGenerationMethods)&&m.supportedGenerationMethods.includes('generateContent')).length===1;
+}
 export function geminiCandidateIssue(c,connectionId=null){
  const p=c?.providerSpecificData||{},empty=v=>v===undefined||v===null||v===''||(Array.isArray(v)&&v.length===0)||(typeof v==='object'&&Object.keys(v).length===0);
  if(!CONNECTION.test(c?.id||'')||(connectionId!==null&&connectionId!==c.id))return 'connection_identity_mismatch';
@@ -192,6 +200,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(proxy?.level!=='direct'||proxy.proxy!==null||proxy.levelId!==null)return blocked('direct_proxy_unconfirmed');
   return {connection_id:c.id,connection_key_marker_sha256:await sha(c.apiKey)};
  }
+ let lastGeminiDiscoveryAt=0;
  async function freshGemini(connectionId=null){
   if(!config.bootstrap)return null;
   let stage='connection_read';
@@ -200,8 +209,23 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const first=await nativeGeminiCandidate(connectionId);
    if(!first)return null;
    stage='catalog_read';
-   const models=(await management('/api/models/catalog?configuredOnly=1&prefix=canonical'))?.catalog?.gemini?.models;
-   if(!Array.isArray(models)||models.filter(m=>m?.id===GEMINI_ROUTE&&m.type==='chat').length!==1)return blocked('exact_chat_model_unlisted');
+   const catalogPath='/api/models/catalog?configuredOnly=1&prefix=canonical';
+   const listed=doc=>Array.isArray(doc?.catalog?.gemini?.models)&&doc.catalog.gemini.models.filter(m=>m?.id===GEMINI_ROUTE&&m.type==='chat').length===1;
+   let catalog=await management(catalogPath);
+   if(!listed(catalog)){
+    // Refresh the existing connection through its native provider model-list
+    // endpoint, not inference or a manual custom-model add. Keep this bounded
+    // even if the global catalog/connection rules still refuse the exact ID.
+    const now=clock();
+    if(lastGeminiDiscoveryAt&&now-lastGeminiDiscoveryAt<600000)return blocked('exact_chat_model_unlisted');
+    lastGeminiDiscoveryAt=now;stage='native_model_discovery';
+    const discovery=await management('/api/providers/'+encodeURIComponent(first.connection_id)+'/models?refresh=true&excludeCustom=true&excludeHidden=true&chatOnly=true');
+    if(!geminiDiscoveryHasExactModel(discovery,first.connection_id))return blocked('native_exact_chat_model_unlisted');
+    stage='catalog_read';
+    catalog=await management(catalogPath);
+    if(!listed(catalog))return blocked('native_discovery_listed_but_global_unlisted');
+    safeLog('gemini_model_catalog_refreshed');
+   }
    stage='cloud_binding';
    const result=await rpc(PRIVATE+'bootstrap',{route:GEMINI_ROUTE,...first,catalog_listed:true}),r=result?.route;
    if(r?.route!==GEMINI_ROUTE||r.provider!=='gemini'||r.actual_model!==GEMINI_MODEL||r.connection_id!==first.connection_id||
