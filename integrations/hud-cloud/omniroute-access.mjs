@@ -183,9 +183,9 @@ export async function requestCounts(request,db,owner,now,send=fetch){
 }
 const USAGE_ACTIVE_INTERVAL=10*60_000,USAGE_ACTIVE_FRESH=9*60_000,
  USAGE_IDLE_INTERVAL=30*60_000,USAGE_IDLE_FRESH=29*60_000,USAGE_BACKOFF=20*60_000;
-// Only actual completed hosted inference after the last saved reading can
-// accelerate the idle cadence. A model catalog, heartbeat, failed request or
-// permanently queued job is not activity and cannot keep the gateway awake.
+// Actual completed hosted inference can accelerate legacy idle readings.
+// The registered VPS maintains current allowances independent of inference;
+// a browser heartbeat, failed job, or catalog alone cannot imply usage.
 async function hasNewHostedUsage(db,now){
  const row=await db.prepare(`SELECT
   EXISTS(SELECT 1 FROM hud_hosted_workforce_usage
@@ -206,6 +206,10 @@ export async function scheduledHostedUsage(db,now,send=fetch){
  const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
  if(!trusted(row?.origin))return {state:'unregistered'};
  const newUsage=await hasNewHostedUsage(db,now);
+ // The production VPS is already always-on. Keep its read-only account
+ // snapshot inside the existing 15-minute allowance freshness boundary.
+ // The established failure backoff, atomic lease and STOP remain unchanged.
+ const currentReadingNeeded=newUsage||row.origin==='https://omni.rovordigital.com';
  const claim=await db.prepare(`INSERT INTO hud_omni_usage_refresh(id,attempted_at,next_attempt_at)
  SELECT 1,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
  AND EXISTS(SELECT 1 FROM hud_omni_console WHERE id=1 AND origin=?)
@@ -214,16 +218,16 @@ export async function scheduledHostedUsage(db,now,send=fetch){
  WHERE hud_omni_usage_refresh.next_attempt_at<=excluded.attempted_at
  OR (?=1 AND hud_omni_usage_refresh.next_attempt_at=hud_omni_usage_refresh.attempted_at+?
     AND hud_omni_usage_refresh.attempted_at<=excluded.attempted_at-?)`)
- .bind(now,now+USAGE_BACKOFF,row.origin,now-(newUsage?USAGE_ACTIVE_FRESH:USAGE_IDLE_FRESH),
-    Number(newUsage),USAGE_IDLE_INTERVAL,USAGE_ACTIVE_INTERVAL).run();
+ .bind(now,now+USAGE_BACKOFF,row.origin,now-(currentReadingNeeded?USAGE_ACTIVE_FRESH:USAGE_IDLE_FRESH),
+    Number(currentReadingNeeded),USAGE_IDLE_INTERVAL,USAGE_ACTIVE_INTERVAL).run();
  if(claim.meta?.changes!==1)return {state:'not_due'};
  const accepted=await refreshCounts(db,row.origin,now,send);
  // The gateway may report success without a newly persisted reading (for
  // example, a concurrent manual refresh). Require actual recent D1 evidence.
  const current=await db.prepare('SELECT observed_at FROM hud_omni_hosted WHERE id=1').first();
  const verified=accepted&&Number.isSafeInteger(current?.observed_at)&&current.observed_at>=now-60000&&current.observed_at<=now+60000;
- // A verified success grants the longer idle window. Only a new completed
- // receipt can shorten it; the distinct 20-minute failure lease never can.
+ // A verified success grants the idle lease. The registered VPS or a new
+ // completed receipt may shorten it; the distinct failed-read lease cannot.
  if(verified)await db.prepare('UPDATE hud_omni_usage_refresh SET next_attempt_at=? WHERE id=1 AND attempted_at=?').bind(now+USAGE_IDLE_INTERVAL,now).run();
  return {state:verified?'refreshed':'unconfirmed'};
 }

@@ -79,6 +79,20 @@ test('nine exact providers rotate on independent clock and require both Site and
  assert(!body.includes(S),'service token must never reach browser');
  assert(!body.includes(R));
 });
+test('registered VPS retires obsolete Site fallback without deleting its historical receipts or calling inference',async()=>{
+ const s=setup(),first=reply(T);
+ await refreshCatalogBridge(s.env,T,first.send);assert.equal(first.calls.length,2);
+ const before=s.sql.prepare("SELECT * FROM hud_site_catalog_rows WHERE provider='gemini'").get();
+ s.sql.prepare('INSERT INTO hud_omni_console(id,origin,registered_at) VALUES(1,?,?)').run('https://omni.rovordigital.com',T);
+ const next=T+300000;let network=0;
+ const result=await refreshCatalogBridge(s.env,next,async()=>{network++;throw Error('obsolete Site request');});
+ assert.equal(result.state,'hosted_vps_authoritative');assert.equal(result.provider,'groq');assert.equal(network,0);
+ assert.deepEqual(s.sql.prepare("SELECT * FROM hud_site_catalog_rows WHERE provider='gemini'").get(),before);
+ const status=await catalogBridgeStatus(s.env,next);const historic=status.providers.find(p=>p.provider==='gemini');
+ assert.equal(historic.freshness,'stale_or_unavailable');assert.equal(historic.site_d1_verified,false);assert.deepEqual(historic.models,[]);
+ assert.equal(historic.checked_at,new Date(T).toISOString());assert.equal(status.site_d1_verified_count,0);
+ assert.equal(status.inference_online_verified_count,0);assert.equal(status.provider_count,9);
+});
 test('adjacent native five-minute slots advance despite cron jitter, without same-window duplicates',async()=>{
  const s=setup();
  const first=T+10000; // cron at 20:00:10

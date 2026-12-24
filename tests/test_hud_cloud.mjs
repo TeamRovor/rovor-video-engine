@@ -505,6 +505,25 @@ test('owner-only cloud usage keeps tickets separate and never exports key IDs or
  assert.equal(hostedReport({at:NOW,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[{key:'bad'}]}]},NOW),null);
 });
 
+test('registered VPS automatically maintains fresh allowance observations without a chat or employee job',async()=>{
+ const env=environment(),vps='https://omni.rovordigital.com';
+ const {scheduledHostedUsage,hostedUsageSnapshot}=await import('../integrations/hud-cloud/omniroute-access.mjs');
+ let now=NOW,calls=0,fail=false;
+ const report=at=>({at,rows:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[{key:'requests_per_day',used:1,total:20,left:19,reset:null,currency:null}]}]});
+ const publish=at=>env.DB.prepare('INSERT INTO hud_omni_hosted(id,observed_at,report) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,report=excluded.report').bind(at,JSON.stringify(report(at))).run();
+ await env.DB.prepare('INSERT INTO hud_omni_console(id,origin,registered_at) VALUES(1,?,?)').bind(vps,now).run();
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ const get=async(url,opt)=>{assert.equal(url,vps+'/usage-refresh');assert.equal(opt.redirect,'manual');calls++;if(fail)return new Response(null,{status:503});await publish(now);return new Response(null,{status:204});};
+ assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'refreshed');assert.equal(calls,1);
+ now+=5*60000;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'not_due');
+ now+=5*60000;assert.deepEqual((await Promise.all([scheduledHostedUsage(env.DB,now,get),scheduledHostedUsage(env.DB,now,get)])).map(x=>x.state).sort(),['not_due','refreshed']);assert.equal(calls,2);
+ assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,now);const saved=now;
+ now+=10*60000;fail=true;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'unconfirmed');assert.equal(calls,3);
+ now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'not_due');assert.equal((await hostedUsageSnapshot(env.DB,now)).observed_at,saved);
+ now+=10*60000;fail=false;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'refreshed');assert.equal(calls,4);
+ await env.DB.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ now+=10*60000;assert.equal((await scheduledHostedUsage(env.DB,now,get)).state,'not_due');assert.equal(calls,4);
+});
 test('existing cloud cron reads pinned hosted usage automatically, deduplicates, respects STOP and preserves stale truth on failure',async()=>{
  const env=environment(),domain='test-private.up.railway.app',origin='https://hud.private.workers.dev';
  const {scheduledHostedUsage,hostedUsageSnapshot,requestCounts}=await import('../integrations/hud-cloud/omniroute-access.mjs');

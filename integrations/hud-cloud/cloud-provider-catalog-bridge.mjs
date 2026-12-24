@@ -20,6 +20,13 @@ const validOpenRouterRequests=q=>q&&typeof q==='object'&&!Array.isArray(q)&&
  Number.isSafeInteger(q.remaining)&&q.limit>0&&q.limit<=10000000&&
  q.used>=0&&q.remaining>=0&&q.used+q.remaining===q.limit;
 const validTime=n=>Number.isSafeInteger(n)&&n>0;
+// The real VPS registration is an independent authority for its own saved
+// connection catalog. Do not consult the separate historical Site when the
+// registered VPS is the controller, even when its reading is temporarily old.
+async function vpsController(db){
+ const row=await db.prepare('SELECT origin FROM hud_omni_console WHERE id=1').first();
+ return row?.origin==='https://omni.rovordigital.com';
+}
 const secret=env=>{
  const v=env?.GHOST_SITE_SERVICE_TOKEN;
  return typeof v==='string'&&/^[!-~]{32,1024}$/.test(v)&&
@@ -188,6 +195,10 @@ export async function refreshCatalogBridge(env,now=Date.now(),send=fetch){
  // This safe category carries no credential values and never enables inference.
  const directSetupBlocker=direct.status==='unconfigured'?
   (direct.error_category==='missing_account'?'missing_account':'no_provider_key'):null;
+ // Preserve historical Site records but do not refresh them as if they
+ // were the live VPS. Existing independent direct account checks still run.
+ if(direct.status==='unconfigured'&&await vpsController(db))
+   return {source:'cloudflare_site_catalog_bridge',provider,state:'hosted_vps_authoritative',network_calls:0,inference_online_verified:false};
  const found=direct.status==='unconfigured'?
   {...await inspect(env,provider,now,send),source:'original_site',error_category:null}:
   {status:direct.status==='catalog_received'?'catalog_received':'upstream_unavailable',
@@ -228,6 +239,7 @@ export async function catalogBridgeStatus(env,now=Date.now()){
  const rows=(await env.DB.prepare(`SELECT provider,checked_at,status,
   site_d1_verified,models_json FROM hud_site_catalog_rows`).all()).results||[];
  const known=new Map(rows.map(r=>[r.provider,r]));
+ const hostedVps=await vpsController(env.DB);
  const currentTag=known.has('openrouter')&&!directCatalogSetupBlocker(env,'openrouter')?
   await quotaCredentialTag(env.OPENROUTER_API_KEY):null;
  const providers=CATALOG_PROVIDERS.map(provider=>{
@@ -258,6 +270,9 @@ export async function catalogBridgeStatus(env,now=Date.now()){
   // never promoted to authentication or inference when a key is newly added.
   directSetupBlocker=directCatalogSetupBlocker(env,provider);
   const checked=validTime(row?.checked_at)?row.checked_at:null;
+  // Old Site checks remain in D1 for historical use, not current VPS proof.
+  const supersededSite=hostedVps&&catalogSource==='original_site';
+  if(supersededSite)models=[];
   // Fail closed after 15 minutes or a UTC-day boundary. This is a private
   // D1-backed quota observation only; Site fleet admission remains unchanged.
   const freshOpenRouterRequests=provider==='openrouter'&&
@@ -269,13 +284,13 @@ export async function catalogBridgeStatus(env,now=Date.now()){
     resets_at:(Math.floor(checked/86400000)+1)*86400000,
     source:'authenticated_openrouter_key_free_model_daily_requests',
     scope:'provider_account'}:null;
-  return {provider,status:row?.status||'never_checked',
+  return {provider,status:supersededSite?'bridge_unconfigured':row?.status||'never_checked',
    catalog_source:catalogSource,direct_error_category:directErrorCategory,
    direct_setup_blocker:directSetupBlocker,
    checked_at:checked===null?null:new Date(checked).toISOString(),
-   freshness:checked!==null&&checked<=now&&now-checked<=FRESH?'fresh':'stale_or_unavailable',
+   freshness:!supersededSite&&checked!==null&&checked<=now&&now-checked<=FRESH?'fresh':'stale_or_unavailable',
    model_count:models.length,models,
-   site_d1_verified:row?.site_d1_verified===1,
+   site_d1_verified:!supersededSite&&row?.site_d1_verified===1,
    free_model_daily_requests:freshOpenRouterRequests,
    // This endpoint is intentionally NOT an inference admission source.
    free_billing_verified:false,quota_verified:false,canary_verified:false,
