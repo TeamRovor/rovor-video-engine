@@ -1407,6 +1407,20 @@ test('natural visual change waits durably and retains the exact curated CSS scop
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
 });
 
+test('every exact natural code repair span is still present and bounded in current public source',async()=>{
+ const {directHudRepairTarget}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ for(const q of ['Fix provider quota levels','Fix the chat history not saving','Fix HUD edit selector','Fix the mobile keyboard','Fix chat scrolling','Fix the composer','Fix workforce job details','Fix worker resource meter']){
+  const t=directHudRepairTarget(q);assert(t?.start&&t.end,q);
+  const lines=readFileSync(new URL('../'+t.path,import.meta.url),'utf8').split('\n'),starts=lines.flatMap((x,i)=>x===t.start?[i]:[]);
+  assert.equal(starts.length,1,t.id);
+  const end=lines.findIndex((x,i)=>i>starts[0]&&x===t.end);
+  assert(end>starts[0]&&end-starts[0]<60,t.id);
+  const snippet=lines.slice(starts[0],end+1).join('\n');
+  assert(Buffer.byteLength(snippet)<=2000,t.id);
+  if(t.id==='provider_usage')assert(snippet.includes('rw-measured-meter')&&snippet.includes('allowanceMeta.textContent'),t.id);
+ }
+});
+
 test('natural keyboard complaint pins real source, checks standing and STOP, and queues only a code patch',async()=>{
  const {queueDirectHudRepair,directHudRepairTarget,directHudRequestStatus,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n',snippet=source.split('\n').slice(1,5).join('\n');
@@ -1417,6 +1431,10 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal(directHudRepairTarget('Fix the workforce job details').id,'job');
  assert.equal(directHudRepairTarget('It just said please use the HUD edit selector').id,'chat_actions');
  assert.equal(directHudRepairTarget('Improve the worker resource meter').id,'runtime');
+ assert.equal(directHudRepairTarget('Why is the send button missing?').id,'search');
+ assert.equal(directHudRepairTarget("The gallery image preview won't load").id,'search');
+ assert.equal(directHudRepairTarget('The sidebar filter is missing').id,'search');
+ assert.equal(directHudRepairTarget('Fix the button layout').id,'search');
  assert.equal(directHudRepairTarget('Do not fix the keyboard'),null);
  assert.equal(directHudRepairTarget('Fix keyboard and model selector'),null);
  const s=setup(),db=s.sqlite,calls=[];s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([codePath]);

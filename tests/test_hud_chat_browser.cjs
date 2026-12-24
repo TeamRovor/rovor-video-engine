@@ -1799,6 +1799,7 @@ async function main(){
   const naturalRepair='When I type on my iPhone the keyboard covers the composer. Fix it.';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(naturalRepair)+';box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").textContent'),'Send');
+  assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("independently of chat-model readiness")&&document.querySelector("#rvc .rvc-routing-note").dataset.error==="false"'));
   await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("exact current HUD source is pinned for a code patch")'),'natural keyboard complaint routes to real source repair');
   assert.equal(typedWorkPayload.confirm,'assign_public_hud_source_v1');assert.equal(typedWorkPayload.text,naturalRepair);
