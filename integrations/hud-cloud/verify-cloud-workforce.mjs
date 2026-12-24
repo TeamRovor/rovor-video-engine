@@ -385,6 +385,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
       review_state:['queued','running','uncertain','needs_review','failed','succeeded'].includes(x.walter_state)?x.walter_state:null,
       review_format:preservedReviewFormat(x),
       review_failure:['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','response_too_large','invalid_receipt','lease_expired','owner_closed_unknown_result'].includes(x.walter_verdict)?x.walter_verdict:null,
+      independently_repaired_commit:x.superseded_reason==='independent_functional_repair'&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')?x.superseded_commit:null,
       applied_commit:/^[a-f0-9]{40}$/.test(x.applied_commit||'')?x.applied_commit:null}))),
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,

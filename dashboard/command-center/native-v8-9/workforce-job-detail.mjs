@@ -89,7 +89,7 @@ export function savedResultProof(d,selected,now=Date.now()){
  let source=null;
  if(!d.superseded_commit&&typeof d.applied_commit==='string'&&commit.test(d.applied_commit)&&validAt(d.applied_at,now)&&d.applied_at>=d.finished_at)
   source={label:'Open applied source commit',href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+d.applied_commit,note:'The ledger records this exact output as applied on main.'};
- else if(!d.applied_commit&&d.superseded_reason==='independent_header_repair'&&typeof d.superseded_commit==='string'&&commit.test(d.superseded_commit)&&validAt(d.superseded_at,now)&&d.superseded_at>=d.finished_at)
+ else if(!d.applied_commit&&['independent_header_repair','independent_functional_repair'].includes(d.superseded_reason)&&typeof d.superseded_commit==='string'&&commit.test(d.superseded_commit)&&validAt(d.superseded_at,now)&&d.superseded_at>=d.finished_at)
   source={label:'Open independent fix',href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+d.superseded_commit,note:'Independent fix applied; the model output itself was not applied.'};
  const providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
  let usage=null;

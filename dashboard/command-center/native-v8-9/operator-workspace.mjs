@@ -240,7 +240,7 @@ export function workforceTimeline(doc,now=Date.now()){
   const saved=x.state==='needs_review'&&typeof x.output_sha256==='string'&&activityHash.test(x.output_sha256);
   const sourceApplied=saved&&/^[a-f0-9]{40}$/.test(x.applied_commit||'')&&observedTime(x.applied_at,now)&&
    observedTime(x.finished_at,now)&&x.applied_at>=x.finished_at;
-  const sourceSuperseded=saved&&x.superseded_reason==='independent_header_repair'&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')&&observedTime(x.superseded_at,now)&&
+  const sourceSuperseded=saved&&['independent_header_repair','independent_functional_repair'].includes(x.superseded_reason)&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')&&observedTime(x.superseded_at,now)&&
    observedTime(x.finished_at,now)&&x.superseded_at>=x.finished_at;
   const verifiedHosted=verifiedHostedWorkforceReceipt(x,now);
   if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}

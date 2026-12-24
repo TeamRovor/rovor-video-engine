@@ -538,7 +538,7 @@ export async function status(db,now=Date.now(),hosted=false){
     LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
     LEFT JOIN hud_workforce_all_usage wu ON wu.job_id=w.id AND wu.output_sha256=w.output_sha256
     LEFT JOIN hud_github_patch_applied_sources ap ON ap.job_id=j.id AND ap.output_sha256=j.output_sha256
-    LEFT JOIN hud_github_patch_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
+    LEFT JOIN hud_github_all_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
@@ -602,7 +602,7 @@ export async function draft(db,id){
     FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
     LEFT JOIN hud_github_patch_applied_sources ap ON ap.job_id=j.id AND ap.output_sha256=j.output_sha256
-    LEFT JOIN hud_github_patch_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
+    LEFT JOIN hud_github_all_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
@@ -622,6 +622,7 @@ export async function review(db,body,now=Date.now()){
     WHERE id=? AND state='needs_review' AND human_review='not_recorded'
       AND output_sha256=? AND LENGTH(output_sha256)=64
       AND NOT EXISTS(SELECT 1 FROM hud_functional_repair_rejections fr WHERE fr.job_id=hud_cloud_workforce_jobs.id AND fr.output_sha256=hud_cloud_workforce_jobs.output_sha256)
+      AND NOT EXISTS(SELECT 1 FROM hud_github_functional_superseded_sources sr WHERE sr.job_id=hud_cloud_workforce_jobs.id AND sr.output_sha256=hud_cloud_workforce_jobs.output_sha256)
     RETURNING id,human_review,output_sha256,reviewed_at`)
    .bind(body.verdict,now,body.job_id,body.output_sha256).first();
   if(!result)return {status:409,body:{error:'already_reviewed_or_not_reviewable'}};
