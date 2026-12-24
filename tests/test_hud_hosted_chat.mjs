@@ -744,3 +744,49 @@ test('unacknowledged mailbox has a hard one-day expiry, failed and old-client re
  assert.equal((await statusHostedChat(f.DB,id,NOW+86400001,session)).status,404);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_mailboxes').get().n,0);
 });
+
+
+test('Smart fallback queues exactly one preauthorized distinct free route only after a definitive 429, and recovers it overnight',async()=>{
+ const f=await enrolled(),alt={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-fixture'};
+ const routes=[route,alt];await publishHostedChat(f.DB,routes,NOW);
+ const body={...prompt,client_request_id:'51a70516-c65e-4222-aaf5-229ec251c98a',resume_reply:true,smart_alternate:alt.route};
+ const accepted=await enqueueHostedChat(f.DB,body,NOW,session);assert.equal(accepted.status,202);const id=accepted.body.job_id;
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1);
+ const first=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(first.id,id);
+ const lease={job_id:id,lease_token:first.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease,routes,NOW)).body.authorized,true);
+ const refusal={...lease,state:'failed',error:'chat_rate_limited',http_status:429};
+ assert.equal((await finishHostedChat(f.DB,refusal,NOW)).status,200);
+ assert.equal((await finishHostedChat(f.DB,refusal,NOW)).status,409);
+ const redirected=await statusHostedChat(f.DB,id,NOW,session);
+ assert.equal(redirected.body.state,'redirected');assert.equal(redirected.body.alternate_model,alt.route);
+ const nextId=redirected.body.alternate_job_id;assert.notEqual(nextId,id);
+ assert.equal((await statusHostedChat(f.DB,id,NOW,'f'.repeat(64))).status,404);
+ assert.equal((await statusHostedChat(f.DB,nextId,NOW,'f'.repeat(64))).status,404);
+ assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ const second=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(second.id,nextId);assert.equal(second.model,alt.route);
+ assert.deepEqual(second.request.messages,prompt.messages);
+ const lease2={job_id:nextId,lease_token:second.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease2,routes,NOW)).body.authorized,true);
+ assert.equal((await finishHostedChat(f.DB,{...lease2,state:'complete',requested_model:alt.route,provider:alt.provider,actual_model:alt.actual_model,tokens_input:8,tokens_output:9,cost_usd:0,request_id:'smart-alternate-fixture',output:'The actual alternate response'},NOW)).status,200);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,2);
+ const later=NOW+8*3600000;await expireHostedChat(f.DB,later);
+ assert.equal((await statusHostedChat(f.DB,id,later,session)).body.alternate_job_id,nextId);
+ const reply=(await statusHostedChat(f.DB,nextId,later,session)).body;assert.equal(reply.output,'The actual alternate response');
+ assert.equal((await acknowledgeHostedReply(f.DB,nextId,{output_sha256:reply.output_sha256},later,session)).status,200);
+ await expireHostedChat(f.DB,later+1);
+ assert.equal((await statusHostedChat(f.DB,id,later+1,session)).status,404);
+ assert.equal((await statusHostedChat(f.DB,nextId,later+1,session)).status,404);
+});
+test('Smart alternate never runs for an unknown refusal, a paused provider or STOP',async()=>{
+ for(const mode of ['unknown','paused','stopped']){
+  const f=await enrolled(),alt={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-fixture'};
+  const routes=[route,alt];await publishHostedChat(f.DB,routes,NOW);
+  const req={...prompt,client_request_id:'52a70516-c65e-4222-aaf5-229ec251c98a',resume_reply:true,smart_alternate:alt.route};
+  const a=await enqueueHostedChat(f.DB,req,NOW,session),id=a.body.job_id,job=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+  const lease={job_id:id,lease_token:job.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease,routes,NOW)).body.authorized,true);
+  if(mode==='paused')f.sqlite.prepare("INSERT INTO hud_hosted_provider_pauses(provider,paused_at) VALUES('groq',?)").run(NOW);
+  if(mode==='stopped')await control(f.DB,false,null,NOW+1);
+  assert.equal((await finishHostedChat(f.DB,{...lease,state:'failed',error:mode==='unknown'?'chat_upstream_unavailable':'chat_rate_limited',http_status:mode==='unknown'?503:429},NOW+2)).status,200);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1,mode);
+  assert.equal((await statusHostedChat(f.DB,id,NOW+2,session)).body.state,'failed');
+ }
+});

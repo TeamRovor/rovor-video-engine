@@ -383,7 +383,7 @@ async function main(){
       submittedPayload=JSON.parse(raw);
       const id=submittedPayload.client_request_id||'051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
       const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
-      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,output});
+      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output});
       // Simulate an intermediary dropping the success acknowledgement after acceptance.
       if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){return respond(res,{error:'transport_unconfirmed'},502);}
       return respond(res,{job_id:id},202);}
@@ -391,6 +391,10 @@ async function main(){
       const id=route.slice('/api/hud/chat/status/'.length),job=submittedJobs.get(id);
       if(!job)return respond(res,{error:'not_found'},404);
       polls++;job.polls++;
+      if(job.polls>=3&&job.rateLimited&&job.smartAlternate){
+        if(!job.childId){job.childId=crypto.randomUUID();submittedJobs.set(job.childId,{model:job.smartAlternate,polls:0,rateLimited:false,output:'Confirmed mocked backend response. '+job.smartAlternate});}
+        return respond(res,{state:'redirected',requested_model:job.model,alternate_model:job.smartAlternate,alternate_job_id:job.childId,error:'chat_rate_limited'});
+      }
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
         job.rateLimited?{state:'failed',requested_model:job.model,error:'chat_rate_limited'}:
@@ -1832,10 +1836,13 @@ async function main(){
   await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-model").value==="__rovor_smart_route__"&&!document.querySelector("#rvc form button[type=submit]").disabled'),'new Smart retry conversation');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(smartRetryPrompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc textarea").value==='+JSON.stringify(smartRetryPrompt)+'&&document.querySelector("#rvc .rvc-prompt-notice").textContent.includes("Press Send")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'Smart terminal 429 automatically prepares a ready alternate',400);
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("after rate limit on")&&document.querySelector("#rvc-log").textContent.includes("REPLY RECEIVED")'),'confirmed Smart-only 429 follows its server-reserved alternate without a second browser Send',400);
   const rejectedSmartModel=submittedPayload.model;
-  assert.equal(submits,smartRetryStart+1,'automatic draft preparation never sends another model call');
-  assert(!(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent')).includes(rejectedSmartModel),'automatic draft excludes the definitively rejected route');
+  assert.equal(submits,smartRetryStart+1,'the alternate is executed by the server, not a second browser submission');
+  assert(submittedPayload.smart_alternate&&submittedPayload.smart_alternate!==rejectedSmartModel,'one explicitly preselected distinct free route');
+  assert.equal(submittedJobs.get(submittedPayload.client_request_id).smartAlternate,submittedPayload.smart_alternate);
+  assert(submittedJobs.get(submittedPayload.client_request_id).childId);
+  assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes('+JSON.stringify('Confirmed mocked backend response. '+submittedPayload.smart_alternate)+')'),'real alternate reply is visible');
   terminalRateLimit=false;
   
   const beforeProposal=submits,beforeEditProposal=editQueues;

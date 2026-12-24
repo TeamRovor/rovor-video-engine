@@ -88,7 +88,7 @@ const containsCredential=s=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-
 // A completed reply requested by the resumable browser is retained for up
 // to one day only until the original browser confirms its durable local save.
 // All other jobs (including old clients and failures) keep the old window.
-const receiptExpiredSql="finished_at IS NOT NULL AND finished_at < CASE WHEN state='complete' AND EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) THEN ? ELSE ? END";
+const receiptExpiredSql="finished_at IS NOT NULL AND finished_at < CASE WHEN (state='complete' OR EXISTS(SELECT 1 FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id WHERE a.parent_job_id=hud_hosted_chat_jobs.id)) AND EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) THEN ? ELSE ? END";
 const receiptExpiryArgs=now=>[now-MAILBOX_RETAIN,now-RETAIN];
 export async function expireHostedChat(db,now){
  await sql(db,`UPDATE hud_hosted_chat_jobs SET state='failed',error='relay_timeout',request_body=NULL,finished_at=?
@@ -135,15 +135,22 @@ export async function publishHostedChat(db,routes,now){
 }
 export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.randomUUID()){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
- if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model,resume_reply'].includes(Object.keys(b).sort().join(','))||
+ if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model,resume_reply','client_request_id,confirm_send,context,messages,model,resume_reply,smart_alternate'].includes(Object.keys(b).sort().join(','))||
     (Object.hasOwn(b,'client_request_id')&&!ID.test(b.client_request_id||''))||
-    (Object.hasOwn(b,'resume_reply')&&b.resume_reply!==true)||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
+    (Object.hasOwn(b,'resume_reply')&&b.resume_reply!==true)||
+    (Object.hasOwn(b,'smart_alternate')&&(!ROUTE.test(b.smart_alternate||'')||b.resume_reply!==true))||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
  await expireHostedChat(db,now);
  const cat=await hostedChatCatalog(db,now);
  if(!cat.online)return ret(503,{error:cat.stopped?'workforce_stopped':'omniroute_offline'});
  let request;try{request=parseHostedChatRequest(JSON.stringify({model:b.model,messages:b.messages,context:false}),cat.models);}
  catch(e){return ret(400,{error:e.message==='model_not_available'?'model_not_available':'invalid_chat'});}
  if(request.messages.some(m=>containsCredential(m.content)))return ret(400,{error:'credential_in_prompt'});
+ // An optional alternate is a separate, explicit Smart routing choice.
+ // Never accept a combo/auto direction, a duplicate provider or an
+ // alternative not currently admitted by the same hosted catalog.
+ if(b.smart_alternate&&(b.smart_alternate===request.model||b.smart_alternate.split('/')[0]===request.model.split('/')[0]))return ret(400,{error:'smart_alternate_unavailable'});
+ const alternate=cat.models.includes(b.smart_alternate)?b.smart_alternate:null;
+
  const id=b.client_request_id||newId();
  if(!ID.test(id))throw Error('invalid_hosted_chat_id');
  // Only the explicitly supplied text is saved. No attached private data.
@@ -155,14 +162,15 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
   id,request.model,JSON.stringify(request),now,request.model.split('/')[0],MAX_QUEUE,now-60000);
  const access=sql(db,`INSERT INTO hud_hosted_chat_access(job_id,session_sha256) SELECT ?,? WHERE changes()=1`,id,session);
  const mailbox=b.resume_reply===true?sql(db,'INSERT INTO hud_hosted_chat_mailboxes(job_id) SELECT ? WHERE changes()=1',id):null;
- const [r,a,m]=await db.batch([job,access,...mailbox?[mailbox]:[]]);
+ const alt=alternate?sql(db,'INSERT INTO hud_hosted_chat_alternates(parent_job_id,child_job_id,alternate_model) SELECT ?,?,? WHERE changes()=1',id,crypto.randomUUID(),alternate):null;
+ const [r,a,m,z]=await db.batch([job,access,...mailbox?[mailbox]:[],...alt?[alt]:[]]);
  if(r.meta?.changes!==1){
   // A client-generated ID is the receipt handle, recorded before transport.
   // A repeated ID must never create a second job or reveal another browser.
   if(b.client_request_id&&await sql(db,'SELECT job_id FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?',id,session).first())return ret(409,{error:'chat_request_id_already_used'});
   return ret(429,{error:'chat_busy'});
  }
- if(a.meta?.changes!==1||mailbox&&m?.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
+ if(a.meta?.changes!==1||mailbox&&m?.meta?.changes!==1||alt&&z?.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
  return ret(202,{job_id:id,state:'queued',requested_model:request.model});
 }
 export async function claimHostedChat(db,routes,now){
@@ -246,6 +254,29 @@ export async function finishHostedChat(db,b,now){
    const evidence=normalizeHostedRateLimit(b.rate_limit,j.provider,now),until=Math.max(now+120000,evidence.retry_not_before||0);
    statements.push(sql(db,`INSERT INTO hud_hosted_chat_holds(connection_id,route,provider,cooldown_until)
     SELECT ?,?,?,? WHERE changes()=1 ON CONFLICT(connection_id) DO UPDATE SET cooldown_until=MAX(cooldown_until,excluded.cooldown_until)`,j.connection_id,j.model,j.provider,until));
+   const a=await sql(db,`SELECT a.* FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_mailboxes m ON m.job_id=a.parent_job_id
+    JOIN hud_hosted_chat_access s ON s.job_id=a.parent_job_id WHERE a.parent_job_id=? AND m.delivered_at IS NULL`,j.id).first();
+   if(a&&ID.test(a.child_job_id||'')&&ROUTE.test(a.alternate_model||'')&&a.alternate_model.split('/')[0]!==j.provider){
+    const cat=await hostedChatCatalog(db,now);
+    let request=null;try{const raw=JSON.parse(j.request_body);if(cat.online&&cat.models.includes(a.alternate_model))request=parseHostedChatRequest(JSON.stringify({model:a.alternate_model,messages:raw.messages,context:false}),cat.models);}catch{}
+    if(request){
+     // The parent has now received a verified terminal refusal and its body
+     // is cleared by the first statement. The one preauthorized alternate
+     // becomes an ordinary new job under the same browser and queue caps.
+     statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at)
+      SELECT ?,'queued',?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+      AND EXISTS(SELECT 1 FROM hud_hosted_chat_jobs p JOIN hud_hosted_chat_alternates a ON a.parent_job_id=p.id
+       JOIN hud_hosted_chat_access s ON s.job_id=p.id JOIN hud_hosted_chat_mailboxes m ON m.job_id=p.id
+       WHERE p.id=? AND p.state='failed' AND p.error='chat_rate_limited' AND p.finished_at=? AND a.child_job_id=? AND a.alternate_model=? AND m.delivered_at IS NULL)
+      AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
+      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route=? AND cooldown_until>?)
+      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE route=? AND cooldown_until>?)
+      AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))<?
+      AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE created_at>=?)<12`,a.child_job_id,request.model,JSON.stringify(request),now,j.id,now,a.child_job_id,request.model,request.model.split('/')[0],request.model,now,request.model,now,MAX_QUEUE,now-60000));
+     statements.push(sql(db,`INSERT INTO hud_hosted_chat_access(job_id,session_sha256) SELECT ?,session_sha256 FROM hud_hosted_chat_access WHERE job_id=? AND changes()=1`,a.child_job_id,j.id));
+     statements.push(sql(db,`INSERT INTO hud_hosted_chat_mailboxes(job_id) SELECT ? WHERE changes()=1`,a.child_job_id));
+    }
+   }
   }
  }
  const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1&&(b.provider!=='bazaarlink'||b.state!=='complete'||result[1]?.meta?.changes===1);
@@ -258,7 +289,7 @@ export async function statusHostedChat(db,id,now,session){
  if(!ID.test(id))return ret(400,{error:'invalid_job_id'});
  // Polling is frequent. Read the exact session-bound row first, without
  // global maintenance writes. Scheduled/claim/intake cleanup still runs.
- const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,lease_expires_at,finished_at,EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) AS mailbox_pending FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
+ const read=()=>sql(db,'SELECT state,model,provider,actual_model,output,output_sha256,tokens_input,tokens_output,cost_usd,request_id,error,created_at,lease_expires_at,finished_at,EXISTS(SELECT 1 FROM hud_hosted_chat_mailboxes m WHERE m.job_id=hud_hosted_chat_jobs.id AND m.delivered_at IS NULL) AS mailbox_pending,EXISTS(SELECT 1 FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id WHERE a.parent_job_id=hud_hosted_chat_jobs.id) AS has_alternate FROM hud_hosted_chat_jobs WHERE id=? AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)',id,id,session).first();
  let j=await read();if(!j)return ret(404,{error:'job_not_found'});
  if((j.state==='queued'&&j.created_at<now-TTL)||(j.state==='running'&&Number.isSafeInteger(j.lease_expires_at)&&j.lease_expires_at<now)){
   // An authorization or completion may race this read. Only expire the
@@ -268,11 +299,16 @@ export async function statusHostedChat(db,id,now,session){
    AND ((state='queued' AND created_at<?) OR (state='running' AND lease_expires_at<?))`,now,id,id,session,now-TTL,now).run();
   j=await read();if(!j)return ret(404,{error:'job_not_found'});
  }
- if(Number.isSafeInteger(j.finished_at)&&j.finished_at<now-(j.state==='complete'&&j.mailbox_pending===1?MAILBOX_RETAIN:RETAIN)){
+ if(Number.isSafeInteger(j.finished_at)&&j.finished_at<now-((j.state==='complete'||j.has_alternate===1)&&j.mailbox_pending===1?MAILBOX_RETAIN:RETAIN)){
   await db.batch([
    sql(db,`DELETE FROM hud_hosted_chat_jobs WHERE id=? AND ${receiptExpiredSql} AND EXISTS(SELECT 1 FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?)`,id,...receiptExpiryArgs(now),id,session),
    sql(db,`DELETE FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=? AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE id=?)`,id,session,id)]);
   return ret(404,{error:'job_not_found'});
+ }
+ if(j.state==='failed'&&j.error==='chat_rate_limited'){
+  const next=await sql(db,`SELECT a.child_job_id,a.alternate_model FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_jobs c ON c.id=a.child_job_id AND c.model=a.alternate_model
+   JOIN hud_hosted_chat_access s ON s.job_id=c.id WHERE a.parent_job_id=? AND s.session_sha256=?`,id,session).first();
+  if(next)return ret(200,{state:'redirected',requested_model:j.model,alternate_model:next.alternate_model,alternate_job_id:next.child_job_id,error:'chat_rate_limited'});
  }
  const completed=j.state==='complete';
  return ret(200,{state:j.state,requested_model:j.model,output:completed?j.output:null,error:j.error??null,
@@ -291,7 +327,13 @@ export async function acknowledgeHostedReply(db,id,body,now,session){
   WHERE job_id=? AND delivered_at IS NULL AND EXISTS(SELECT 1 FROM hud_hosted_chat_jobs j JOIN hud_hosted_chat_access a ON a.job_id=j.id
   WHERE j.id=? AND a.session_sha256=? AND j.state='complete' AND j.output_sha256=? AND j.finished_at>=?)`,now,id,id,session,body.output_sha256,now-MAILBOX_RETAIN).run();
  const confirmed=await match();
- return Number.isSafeInteger(confirmed?.delivered_at)?ret(200,{acknowledged:true,model_call_started:false}):ret(409,{error:'reply_ack_unconfirmed'});
+ if(Number.isSafeInteger(confirmed?.delivered_at)){
+  await sql(db,`UPDATE hud_hosted_chat_mailboxes SET delivered_at=COALESCE(delivered_at,?)
+    WHERE job_id IN(SELECT a.parent_job_id FROM hud_hosted_chat_alternates a JOIN hud_hosted_chat_access s ON s.job_id=a.parent_job_id
+    WHERE a.child_job_id=? AND s.session_sha256=?)`,now,id,session).run();
+  return ret(200,{acknowledged:true,model_call_started:false});
+ }
+ return ret(409,{error:'reply_ack_unconfirmed'});
 }
 export async function cancelHostedChat(db,id,now,session){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
