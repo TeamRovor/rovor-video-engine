@@ -421,6 +421,12 @@ export function appendEmployeeUsage(doc,make,row,r,time,expanded){
 }
 
 const ADMISSION_PROVIDERS=Object.freeze(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+const GEMINI_CONFIG_STATES=new Set(['model_not_enabled','inference_key_format_unconfirmed','monitor_project_unconfigured','monitor_identity_unconfirmed','monitor_credential_unconfigured','configured']);
+const GEMINI_BINDING_STATES=new Set(['connection_identity_mismatch','metadata_token_unavailable','free_status_token_unavailable','key_lookup_unavailable','key_lookup_mismatch','free_status_unavailable','project_identity_unavailable','project_identity_mismatch','project_not_unbilled','catalog_unavailable','model_not_listed','proof_unconfirmed','verified']);
+function validGeminiSetup(s,observedAt){
+ return s&&Object.keys(s).sort().join(',')==='configuration,last_binding_checked_at,last_binding_state'&&GEMINI_CONFIG_STATES.has(s.configuration)&&
+  (s.last_binding_state===null?s.last_binding_checked_at===null:GEMINI_BINDING_STATES.has(s.last_binding_state)&&Number.isSafeInteger(s.last_binding_checked_at)&&s.last_binding_checked_at>0&&s.last_binding_checked_at<=observedAt);
+}
 export function hostedAdmissionEvidence(doc,now=Date.now()){
  if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>k!=='model_receipts_30d').sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
   !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
@@ -430,7 +436,9 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
  const seen=new Set(),rows=[];
  for(const r of doc.providers){
   const n=r?.verified_policy_routes,h=r?.held_routes,q=r?.selectable_routes,retry=r?.cooldown_retry_at,pausedAt=r?.owner_paused_at;
-  const keys=Object.keys(r||{}).sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
+  const setupPresent=Object.hasOwn(r||{},'setup');
+  if(setupPresent&&(r.provider!=='gemini'||!validGeminiSetup(r.setup,doc.observed_at)))return null;
+  const keys=Object.keys(r||{}).filter(k=>k!=='setup').sort().join(','),receiptTokens=Object.hasOwn(r||{},'tokens_input_30d')||Object.hasOwn(r||{},'tokens_output_30d');
   if(!ADMISSION_PROVIDERS.includes(r?.provider)||keys!==(receiptTokens?'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,tokens_input_30d,tokens_output_30d,verified_policy_routes':'cooldown_retry_at,held_routes,last_output_at,output_count_30d,owner_paused_at,provider,selectable_routes,state,verified_policy_routes')||seen.has(r.provider)||!validCount(n)||n>100||!validCount(h)||h>n||
    (at===null?q!==null:!validCount(q)||q>n-h||(pausedAt!==null&&q!==0))||
    (pausedAt!==null&&(!Number.isSafeInteger(pausedAt)||pausedAt<1||pausedAt>doc.observed_at))||
