@@ -206,6 +206,31 @@ test('recover an exact completed long rejection locally without spending another
  assert.equal(parseArtworkReview('SCORE: 90\nREASON: '+reason),null,'no recovered shortlist without an actual positive use');
 });
 
+test('recover an earlier exact completed review when the later alternate definitively returned no text',async()=>{
+ const s=setup(),created=await s.run(),id=created.concept_id;
+ const first='VERDICT: reject\nSCORE: 48\nREASON: The mark is distorted.\nThe composition needs a cleaner silhouette.\nUSE: none',hash=sha(Buffer.from(first));
+ const priorAt=NOW+1000,lastAt=NOW+62000;
+ s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_model=?,review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(ART_REVIEWER_ALT,lastAt-100,lastAt,id);
+ const insert=s.sqlite.prepare("INSERT INTO hud_artwork_review_attempts(concept_id,attempt_no,started_at,finished_at,reserved,state,response_sha256,response_text) VALUES(?,?,?,?,120,'format_unconfirmed',?,?)");
+ insert.run(id,1,priorAt-100,priorAt,hash,first);
+ insert.run(id,2,lastAt-100,lastAt,null,null);
+ const engine=s.sqlite.prepare('INSERT INTO hud_artwork_review_engines(concept_id,attempt_no,review_model) VALUES(?,?,?)');engine.run(id,1,ART_REVIEWER);engine.run(id,2,ART_REVIEWER_ALT);
+ const now=NOW+100000;
+ // Any later content-bearing response, even invalid, is not silently ignored.
+ s.sqlite.prepare("UPDATE hud_artwork_review_attempts SET response_text='conflicting review',response_sha256=? WHERE concept_id=? AND attempt_no=2").run(sha(Buffer.from('conflicting review')),id);
+ assert.equal((await s.run(now)).state,'artwork_entitlement_or_stop_hold');
+ s.sqlite.prepare("UPDATE hud_artwork_review_attempts SET response_text=NULL,response_sha256=NULL,state='unknown' WHERE concept_id=? AND attempt_no=2").run(id);
+ assert.equal((await s.run(now+1)).state,'artwork_entitlement_or_stop_hold');
+ s.sqlite.prepare("UPDATE hud_artwork_review_attempts SET state='format_unconfirmed' WHERE concept_id=? AND attempt_no=2").run(id);
+ const r=await s.run(now+2);assert.equal(r.state,'review_recovered');assert.equal(r.provider_call_started,false);
+ const rec=s.sqlite.prepare('SELECT * FROM hud_artwork_review_recoveries WHERE concept_id=?').get(id);assert.equal(rec.attempt_no,1);assert.equal(rec.response_sha256,hash);
+ const run=s.sqlite.prepare('SELECT review_model,review_finished_at,score FROM hud_artwork_runs WHERE concept_id=?').get(id);
+ assert.equal(run.review_model,ART_REVIEWER);assert.equal(run.review_finished_at,priorAt);assert.equal(run.score,48);
+ const history=s.sqlite.prepare('SELECT attempt_no,state,response_text FROM hud_artwork_review_attempts ORDER BY attempt_no').all();
+ assert.equal(history[0].response_text,first);assert.equal(history[1].response_text,null);assert(history.every(x=>x.state==='format_unconfirmed'));
+ assert.deepEqual(s.calls,[ART_GENERATOR]);
+});
+
 test('an older definitive format failure is eligible once, but an unknown vision call is never retried',async()=>{
  const s=setup(),generated=await s.run();
  s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(NOW+1,NOW+2,generated.concept_id);
