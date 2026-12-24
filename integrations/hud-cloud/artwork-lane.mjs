@@ -71,6 +71,36 @@ const budgetArgs=day=>[day,dayStart(day),dayStart(day+1)];
 const activeClaimsSql=`NOT EXISTS(SELECT 1 FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id
  WHERE (i.state='running' AND i.started_at>?) OR (a.review_state='running' AND a.review_started_at>?))`;
 const claimFresh=120000;
+// The VPS previously stopped refreshing billing evidence during idle time.
+// Artwork is actual scheduled work even though it is not a text job. Signal
+// pending demand only when a genuine generation or review is due. The old
+// VPS already refreshes exact free proofs for pending work; no new credential,
+// model call, queue item, safety exception or claim is created by this hint.
+export async function artworkProofDemand(env,now=Date.now()){
+ if(!allowedEnv(env)||!Number.isSafeInteger(now)||now<1)return false;
+ const db=env.DB,day=dayOf(now),slot=Math.floor(now/SLOT);
+ try{
+  const row=await db.prepare(`SELECT 1 ok WHERE
+   (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?)
+   AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider='cloudflare-ai')
+   AND EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND activated_at>0 AND key_id IS NOT NULL AND account_sha256=?)
+   AND ${activeClaimsSql}
+   AND (
+    (EXISTS(SELECT 1 FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id
+      WHERE a.review_state='pending' AND i.state='saved' AND a.generator=? AND a.review_model=? AND a.source_blob=? AND a.reference_sha256=?)
+      AND (${dayBudgetSql})+?<=?)
+    OR (NOT EXISTS(SELECT 1 FROM hud_artwork_runs WHERE slot=?)
+      AND NOT EXISTS(SELECT 1 FROM hud_concept_images WHERE cooldown_until>? OR (state='running' AND started_at>?))
+      AND (SELECT COUNT(*) FROM hud_concept_images WHERE started_at>=?)<12
+      AND (SELECT COUNT(*) FROM hud_concept_images WHERE state='saved')<100
+      AND (${dayBudgetSql})+?<=?)
+   )`).bind(now,now,env.ROVOR_ARTWORK_ACCOUNT_SHA256,now-claimFresh,now-claimFresh,
+   ART_GENERATOR,ART_REVIEWER,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256,...budgetArgs(day),REVIEW,ART_CAP,
+   slot,now,now-claimFresh,now-DAY,...budgetArgs(day),GEN,ART_CAP).first();
+  return row?.ok===1;
+ }catch{return false;}
+}
 async function expireUncertain(db,now){
  // An interrupted call is never automatically replayed. A stale result remains
  // recorded as unconfirmed; there is no inference or cost claim for it.
@@ -172,13 +202,29 @@ export async function artworkTick(env,now=Date.now(),clock=Date.now){
   return await generate(env,account,now,clock);
  }catch{return ret('artwork_storage_or_preflight_unavailable');}
 }
-export async function artworkIndex(db,now=Date.now()){
+// Read-only production diagnostics: expose only a safe reason enum, never
+// account ID, credential, key marker, provider response or private artwork.
+export async function artworkReadiness(env,now){
+ if(!allowedEnv(env))return 'disabled_or_binding_missing';
+ try{
+  const db=env.DB;
+  if((await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return 'stopped';
+  if(!await db.prepare('SELECT id FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first())return 'standing_window_inactive';
+  if(await db.prepare("SELECT provider FROM hud_hosted_provider_pauses WHERE provider='cloudflare-ai'").first())return 'provider_paused';
+  const proof=await db.prepare('SELECT activated_at,account_sha256,verified_at,key_id FROM hud_hosted_cf_bootstrap_route WHERE id=1').first();
+  if(!proof?.activated_at||!proof.key_id)return 'enrollment_unavailable';
+  if(proof.account_sha256!==env.ROVOR_ARTWORK_ACCOUNT_SHA256)return 'account_mismatch';
+  if(proof.verified_at>now||now-proof.verified_at>FRESH)return 'free_proof_stale';
+  return await artworkProofDemand(env,now)?'ready_work_due':'ready_idle_or_capacity_limited';
+ }catch{return 'readback_unavailable';}
+}
+export async function artworkIndex(db,now=Date.now(),env=null){
  // Authenticated worker route only, no raw BLOB or private credentials.
  try{
   const day=dayOf(now),counts=await db.prepare('SELECT COUNT(*) AS count,COUNT(CASE WHEN review_state=\'shortlisted\' THEN 1 END) AS shortlist,('+dayBudgetSql+') AS reserved FROM hud_artwork_runs').bind(...budgetArgs(day)).first();
   const {results}=await db.prepare(`SELECT a.concept_id AS id,a.recipe,a.generator,a.review_model,a.source_blob,a.reference_sha256,a.image_sha256,a.image_mime,a.review_state,a.review_sha256,a.review_finished_at,a.score,a.recommendation,a.reason,i.started_at,i.finished_at,i.state,i.width,i.height,i.size
    FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id ORDER BY a.slot DESC LIMIT 24`).all();
   const items=results.map(r=>({...r,href:r.state==='saved'&&UUID.test(r.id)&&HASH.test(r.image_sha256||'')?'/api/hud/tools/concept-image/'+r.id+'/'+r.image_sha256:null}));
-  return {status:200,body:{source:'private_d1_brand_artwork',observed_at:now,artwork_count:counts.count,shortlisted_count:counts.shortlist,reserved_neuron_estimate_today:counts.reserved,local_reservation_cap:ART_CAP,provider_usage_verified:false,items}};
+  return {status:200,body:{source:'private_d1_brand_artwork',observed_at:now,artwork_count:counts.count,shortlisted_count:counts.shortlist,reserved_neuron_estimate_today:counts.reserved,local_reservation_cap:ART_CAP,provider_usage_verified:false,...(env?{readiness:await artworkReadiness(env,now)}:{}),items}};
  }catch{return {status:503,body:{error:'artwork_library_unavailable'}};}
 }
