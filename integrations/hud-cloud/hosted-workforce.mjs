@@ -6,6 +6,7 @@ import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from '.
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
+import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {hostedChatDemand,hostedChatCatalog} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
@@ -288,8 +289,9 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND (job_id NOT LIKE 'gc-rec-%' OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
-    ${geminiAuthorizeSql}`)
-    .bind(now,now+LEASE,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,...geminiAuthorizeArgs(p,now)).run();
+    ${geminiAuthorizeSql}
+    ${cloudflareAuthorizeSql}`)
+    .bind(now,now+LEASE,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now)).run();
   if(r.meta?.changes===1)return value(200,{authorized:true});
   // An expired standing window must fail an unstarted claim without making
   // it look like an uncertain provider call. Never touch a newer lease.
@@ -299,6 +301,11 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND (EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
       OR (id LIKE 'gc-rec-%' AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)))`)
     .bind(now,c.job_id,c.job_id,c.lease_digest,now,now).run();
+  // No authorization was recorded. Release this exact unstarted claim now
+  // if its final gate changed, rather than holding all employees until expiry.
+  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='stopped_or_admission_revoked'
+   WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
+    WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)`).bind(now,c.job_id,c.job_id,c.lease_digest).run();
   return value(200,{authorized:false});
  }catch{return value(503,{authorized:false,error:'authorization_unconfirmed'});}
 }

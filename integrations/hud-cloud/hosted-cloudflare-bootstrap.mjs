@@ -35,3 +35,13 @@ export async function cloudflareMode(db){
  const r=await db.prepare('SELECT activated_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').first();
  return Number.isSafeInteger(r?.activated_at)&&r.activated_at>0;
 }
+
+// Match the exact fresh account proof in the authorization write itself.
+// A claim obtained before a concurrent refresh/revocation must not become
+// a paid or unverified Cloudflare request.
+export const cloudflareAuthorizeSql=`AND (?=0 OR EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route cf
+ WHERE cf.id=1 AND cf.activated_at>0 AND cf.connection_id=? AND cf.marker=? AND cf.account_sha256=?
+ AND cf.verified_at=? AND cf.verified_at>=? AND cf.verified_at<=?))`;
+export function cloudflareAuthorizeArgs(route,now){
+ return [route.route===CF_ROUTE&&route.account_sha256?1:0,route.connection_id,route.connection_key_marker_sha256||'',route.account_sha256||'',route.verified_at||0,now-CF_FRESH_MS,now];
+}
