@@ -53,7 +53,7 @@ async function main(){
   if(route==='/api/hud/workforce/status')return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:projectMode||!ownerMode,recurring_execution_authorized:!ownerMode,site_review_ledger_synced:false,items:records,
    standing_plan:{max_pending_reviews:3,expires_at:now+600000},native_schedule:{source:'cloudflare_scheduled_event',last_tick:null}});
   if(route==='/api/hud/owner/session')return respond(res,{configured:ownerMode,owner_authenticated:ownerMode});
-  if(route==='/api/hud/owner/canonical-assignments'&&ownerMode){
+  if(route==='/api/hud/owner/canonical-assignments'){
    if(req.method==='GET'){canonicalReads++;return respond(res,{source:'pinned_public_owner_assignments',source_commit:canonicalJob.source_commit,ready:true,candidates:canonicalQueues.length?[]:[canonicalJob],model_call_started:false,mac_required:false});}
    let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);canonicalQueues.push(body);
    assert.deepEqual(body,{confirm:'queue_one_public_canonical_assignment',task_id:canonicalJob.task_id,revision:'v2',source_commit:canonicalJob.source_commit,packet_sha256:canonicalJob.packet_sha256});
@@ -143,7 +143,7 @@ async function main(){
   await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:name!=='Windows/Mac desktop'});
   await cmd('Page.navigate',{url:origin+'/workforce-review.html?v='+encodeURIComponent(name)});
   await waitFor(()=>evaluate('return document.querySelectorAll("#jobs .draft").length===2'),name+' automatic verified drafts');
-  const info=await evaluate('return {overflow:document.documentElement.scrollWidth>innerWidth+3,buttons:Array.from(document.querySelectorAll("#jobs button")).map(b=>b.getBoundingClientRect().height),history:document.querySelector("#history-panel").open,summary:document.querySelector(".draft-summary").textContent,images:document.querySelectorAll("#jobs img").length,stop:document.querySelector("#stop-fallback").getBoundingClientRect().height,details:document.querySelector("#jobs .receipt-details").open}');
+  const info=await evaluate('return {overflow:document.documentElement.scrollWidth>innerWidth+3,buttons:Array.from(document.querySelectorAll("#jobs button")).map(b=>b.getBoundingClientRect().height),history:document.querySelector("#history-panel").open,summary:document.querySelector(".draft-summary").textContent,images:document.querySelectorAll("#jobs img").length,stop:document.querySelector("#owner-stop").getBoundingClientRect().height,details:document.querySelector("#jobs .receipt-details").open}');
   assert(!info.overflow,name+' horizontal overflow');
   assert(await evaluate('return document.querySelector(".review-layout .review-content #jobs")!==null && document.querySelector(".execution-panel #owner-stop")!==null'),'decision and control workspaces');
   assert(await evaluate(`return document.querySelector('.top a[href="#workforce-control"]')!==null`),'STOP navigation remains visible');
@@ -182,7 +182,7 @@ async function main(){
   await waitFor(()=>evaluate('return !!document.querySelector(".source-status[data-evidence-state=newer_check_passed]")'),name+' current evidence');
   assert(await evaluate('return document.querySelector(".source-status[data-evidence-state=newer_check_passed]").textContent.includes("may already be addressed")'));
   assert.equal(writes.length,0,'current GitHub evidence never makes a review decision');
-  assert(info.stop>0,'STOP fallback must stay visible outside advanced details');
+  assert(info.stop>0,'STOP control must stay visible outside advanced details');
   assert.equal(writes.length,0,'opening and verifying must not make decisions');
  }
  await evaluate('document.querySelector("#jobs .defer").click();return true');
@@ -260,8 +260,9 @@ async function main(){
  await waitFor(()=>evaluate('return document.querySelector("#patch-project-context").textContent.includes("Project changed")'),'stale project refused');
  assert(await evaluate('return document.querySelector("#patch-task-button").disabled'));assert.equal(projectQueues.length,1);
  assert.equal(canonicalReads,0,'owner candidate read is explicit, not automatic');
+ ownerMode=false;projectMode=false;
  await cmd('Page.navigate',{url:origin+'/workforce-review.html#canonical-assignment'});
- await waitFor(()=>evaluate('return !document.querySelector("#canonical-load").disabled'),'owner task picker available');
+ await waitFor(()=>evaluate('return !document.querySelector("#canonical-load").disabled'),'existing-key task picker available without owner activation');
  assert.equal(canonicalQueues.length,0);
  await evaluate('document.querySelector("#canonical-load").click();return true');
  await waitFor(()=>evaluate('return !document.querySelector("#canonical-chooser").hidden && document.querySelector("#canonical-prompt").textContent.includes("public FAQ")'),'exact canonical packet preview');
