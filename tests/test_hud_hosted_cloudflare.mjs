@@ -6,8 +6,9 @@ import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,exactDefaultFreeResponse,checkCloudflareFr
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap,cloudflarePolicy} from '../integrations/hud-cloud/hosted-cloudflare-bootstrap.mjs';
 import {bootstrapMode,bootstrapPolicy,hostedPresence,BOOTSTRAP_ROUTE,prepareBootstrap,activateBootstrap} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
-import {policyResponse,claimHosted,authorizeHosted,finishHosted,retryHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,finishHosted,retryHosted,verifiedHostedChatRoutes} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
+import {publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,statusHostedChat,HOSTED_CHAT_CONSENT} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 const NOW=Date.parse('2026-12-23T08:40Z'),account='a'.repeat(32),token='c'.repeat(40),mask='12345678****abcd',key='k'.repeat(48),id='fixture-key',cid='cf-fixture',oid='or-fixture',omask='87654321****dcba',omodel='google/gemma-4-31b-it:free';
 const empty={success:true,errors:[],messages:[],result:[],result_info:{page:1,per_page:50}};
 const connection={id:cid,provider:'cloudflare-ai',isActive:true,authType:'apikey',apiKey:mask,proxyEnabled:true,perKeyProxyEnabled:false,providerSpecificData:{accountId:account}};
@@ -105,4 +106,49 @@ test('real D1 integration: CF alone can bind exact restricted key; fresh proof i
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(blocked).state,'failed');
  now+=61000;
  assert.deepEqual(await w.listEligible(),[]);assert.equal(inferences,1);
+});
+
+async function enrolledCF(){
+ const f=db(),p=await proof();
+ assert.equal((await prepareCloudflareBootstrap(f.env,p,NOW)).status,200);
+ assert.equal((await activateCloudflareBootstrap(f.env,{...p,key_id:id,restricted_key_verified:true},NOW)).status,200);
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
+ return {f,p};
+}
+test('Cloudflare chat whose exact free proof changes after claim fails immediately and frees its slot',async()=>{
+ const {f,p}=await enrolledCF(),routes=await verifiedHostedChatRoutes(f.env,[p],NOW),session='e'.repeat(64);
+ assert.equal(routes.length,1);await publishHostedChat(f.DB,routes,NOW);
+ const body={model:CF_ROUTE,context:false,messages:[{role:'user',content:'Public example question.'}],confirm_send:HOSTED_CHAT_CONSENT};
+ const q=await enqueueHostedChat(f.DB,body,NOW,session);assert.equal(q.status,202);
+ const j=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(j.id,q.body.job_id);
+ // The previous binding was selected, but changed before authorization's atomic write.
+ f.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=0 WHERE id=1').run();
+ const auth=await authorizeHostedChat(f.DB,{job_id:j.id,lease_token:j.lease_token},routes,NOW);
+ assert.equal(auth.body.authorized,false);
+ const saved=f.sqlite.prepare('SELECT state,authorized_at,request_body FROM hud_hosted_chat_jobs WHERE id=?').get(j.id);
+ assert.equal(saved.state,'failed');assert.equal(saved.authorized_at,null);assert.equal(saved.request_body,null);
+ assert.equal((await statusHostedChat(f.DB,j.id,NOW,session)).body.error,'model_not_available');
+ assert.equal((await prepareCloudflareBootstrap(f.env,p,NOW)).status,200);
+ const recovered=await verifiedHostedChatRoutes(f.env,[p],NOW);await publishHostedChat(f.DB,recovered,NOW);
+ const q2=await enqueueHostedChat(f.DB,body,NOW,session);assert.equal(q2.status,202);
+ const j2=(await claimHostedChat(f.DB,recovered,NOW)).body.job;
+ assert.equal((await authorizeHostedChat(f.DB,{job_id:j2.id,lease_token:j2.lease_token},recovered,NOW)).body.authorized,true);
+});
+test('Cloudflare workforce proof changes during the final write: no authorized call and no stranded running job',async()=>{
+ const {f,p}=await enrolledCF(),job='gc-fixture-cloudflare-proof-race';
+ f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(job,'cf-race','Hank','research','Fixture public review','Draft fixture.','a'.repeat(40),'v2',NOW);
+ const claimed=(await claimHosted(f.env,{proofs:[p]},NOW)).body.job;
+ assert.equal(claimed.id,job);
+ const orig=f.DB.prepare.bind(f.DB);let changed=false;
+ f.DB.prepare=q=>{
+  if(!changed&&q.includes('UPDATE hud_hosted_workforce_claims SET authorized_at=')){
+   changed=true;f.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=0 WHERE id=1').run();
+  }
+  return orig(q);
+ };
+ const result=await authorizeHosted(f.env,{job_id:job,lease_token:claimed.lease_token,proof:p},NOW);
+ assert(changed);assert.equal(result.body.authorized,false);
+ assert.equal(f.sqlite.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(job).authorized_at,null);
+ const state=f.sqlite.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(job);
+ assert.equal(state.state,'failed');assert.equal(state.error_code,'stopped_or_admission_revoked');
 });
