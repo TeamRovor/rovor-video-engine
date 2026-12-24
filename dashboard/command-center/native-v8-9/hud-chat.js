@@ -987,8 +987,8 @@
     const context=el('input',{type:'checkbox',checked:true,id:'rvc-ctx'});
     const input=el('textarea',{placeholder:'Message… (Enter to send, Shift+Enter for a new line)'});input.setAttribute('aria-label','Message');
     const send=el('button',{type:'submit',textContent:'Send'});
-    const queueIdea=el('button',{type:'button',className:'rvc-queue-idea',textContent:reviewHost?'Save idea':'Queue idea',title:'Store this idea in the private cloud inbox for owner review. No model or GitHub job runs.'});
-    queueIdea.setAttribute('aria-label','Queue idea for owner review without starting a model');
+    const queueIdea=el('button',{type:'button',className:'rvc-queue-idea',textContent:reviewHost?'Save idea':'Queue idea',title:reviewHost?'Save this idea privately. No model or GitHub job runs.':'Store this idea in the private cloud inbox for owner review. No model or GitHub job runs.'});
+    queueIdea.setAttribute('aria-label',reviewHost?'Save idea without starting a model':'Queue idea for owner review without starting a model');
     const ideaFeedback=el('div',{className:'rvc-idea-feedback',textContent:'Ideas are private and need owner approval before any model or GitHub work. Do not include secrets.'});
     ideaFeedback.setAttribute('role','status');
     const ideaList=el('div',{className:'rvc-idea-list'});
@@ -2439,7 +2439,7 @@
         if(cursor){params.set('before_at',String(cursor.at));params.set('before_id',cursor.id);}
         const reply=await fetch('/api/hud/ideas'+(reviewHost?'?'+params.toString():''),{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10000)});
         if(epoch!==ideaEpoch||!ideaInbox.open)return;
-        if(reviewHost&&reply.status===403){ideaList.replaceChildren(el('a',{href:'/login#workspace=ai',textContent:'Use your existing owner access to read saved ideas.'}));return;}
+        if(reviewHost&&(reply.status===401||reply.status===403)){ideaList.replaceChildren(el('a',{href:'/login#workspace=ai',textContent:'Use your existing HUD access key to read saved ideas.'}));return;}
         if(!reply.ok)throw Error('not_available');
         const data=await reply.json();if(epoch!==ideaEpoch||!ideaInbox.open)return;
         const expected=reviewHost?(ideaArchived?'private_rovor_archived_ideas':'private_rovor_saved_ideas'):'private_rovor_idea_inbox';
@@ -2459,12 +2459,12 @@
           if(entry?.state!==expectedState||typeof entry.text!=='string')continue;
           const row=el('div',{className:'rvc-idea-row'},
             el('div',{textContent:entry.text.slice(0,1600)}),
-            el('small',{textContent:(entry.source==='autonomous_discovery'?'AUTOMATIC GITHUB FINDING':'USER-SUBMITTED IDEA')+(ideaArchived?' · ARCHIVED · ':' · PENDING OWNER REVIEW · ')+(entry.created_at?new Date(entry.created_at).toLocaleString():'time unknown')+' · no AI or GitHub job started'}));
+            el('small',{textContent:(entry.source==='autonomous_discovery'?'AUTOMATIC GITHUB FINDING':'USER-SUBMITTED IDEA')+(ideaArchived?' · ARCHIVED · ':' · SAVED · ')+(entry.created_at?new Date(entry.created_at).toLocaleString():'time unknown')+' · no AI or GitHub job started'}));
           if(reviewHost&&entry.source==='ask_rovor'){
             const actions=el('div',{className:'rvc-idea-pager'});
             const use=(action,label)=>el('button',{type:'button',textContent:label,onclick:()=>{
               if(busy||ideaChanging||!workspaceIdea)return;
-              if(!workspaceIdea(entry,action))ideaFeedback.textContent='Use existing owner access and finish unsaved project or file edits first. Your idea is unchanged.';
+              if(!workspaceIdea(entry,action))ideaFeedback.textContent='Finish any unsaved project or file edits first, or reopen the workspace. Your idea is unchanged.';
             }});
             if(!ideaArchived&&workspaceIdea){
               if(entry.text.length<=1200)actions.append(use('project','Create project'));
@@ -2508,7 +2508,7 @@
         ideaFeedback.textContent='Ideas must be 8–1,600 characters. No model call was made.';return;
       }
       queuingIdea=true;queueIdea.disabled=true;
-      ideaFeedback.textContent='Saving idea to private cloud review inbox…';
+      ideaFeedback.textContent='Saving idea to your private workspace…';
       try{
         const result=await fetch('/api/hud/ideas',{method:'POST',credentials:'same-origin',
           headers:{'Content-Type':'application/json'},body:JSON.stringify({text}),
@@ -2517,7 +2517,7 @@
         if(result.status!==202||receipt?.state!=='pending_review'||receipt.model_call_started!==false)
           throw Error(receipt?.error||'not_queued');
         input.value='';
-        ideaFeedback.textContent='IDEA QUEUED · pending owner review · no model, job or GitHub action started.';
+        ideaFeedback.textContent='IDEA SAVED · no model, job or GitHub action started.';
         await refreshIdeaInbox(true);
       }catch{
         ideaFeedback.textContent='Idea not confirmed in private queue. No model or GitHub job was started.';

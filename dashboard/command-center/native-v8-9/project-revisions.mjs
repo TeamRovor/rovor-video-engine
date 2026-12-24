@@ -31,12 +31,12 @@ export function mountProjectRevisions({doc,win,make,button,canStage,stagePlan}){
   try{
    const url='/api/hud/projects/revision?'+new URLSearchParams({id:p.id,revision:String(selected),current_revision:String(p.revision)});
    const result=await win.fetch(url,{credentials:'same-origin',cache:'no-store',signal:c.signal});
-   if(result.status===401||result.status===403)throw Error('owner_access_required');
+   if(result.status===401||result.status===403)throw Error('browser_access_required');
    if(!result.ok)throw Error('unconfirmed');const plan=projectRevisionSnapshot(await result.json(),p,selected);if(!plan)throw Error('invalid');
    if(controller!==c||current!==p)return;
    loaded={plan,revision:selected};preview.textContent=plan.title+'\n\nObjective: '+plan.objective+'\nNext action: '+(plan.next_action||'None')+'\nStage: '+plan.stage+' · Priority: '+plan.priority+'\n\n'+plan.milestones.map(m=>(m.done?'[Done] ':'[Open] ')+m.title+(m.due_date?' · Due '+m.due_date:'')).join('\n');
    preview.hidden=false;stage.disabled=false;notice.textContent='Read-only revision '+selected+'. No changes saved.';
-  }catch(e){if(controller===c)notice.textContent=e.message==='owner_access_required'?'Existing owner login is required.':'Earlier plan unavailable, or the current project changed. Reopen it.';}
+  }catch(e){if(controller===c)notice.textContent=e.message==='browser_access_required'?'Use your existing HUD access key to continue.':'Earlier plan unavailable, or the current project changed. Reopen it.';}
   finally{win.clearTimeout(timer);if(controller===c){controller=null;inspect.disabled=false;}}
  }
  function use(){

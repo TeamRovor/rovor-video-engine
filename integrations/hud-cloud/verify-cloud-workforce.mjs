@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // Read-only production proof for the EXISTING owner-private Cloudflare D1.
 // No model calls, task submissions, STOP changes or review decisions.
+// The ordinary-key check may renew the existing read-only readiness lease.
 import {walterReviewFormat} from './walter-review-format.mjs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {createHash} from 'node:crypto';
 import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea,approvedFootnoteSafeArea,functionalPatchProjection} from './github-patch-gateway.mjs';
-import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue,hostedAdmissionEvidence} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue,hostedAdmissionEvidence,hostedRouteEvidence} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 // A fixed, public-safe projection for the one pre-authorized CSS objective.
 // Never return arbitrary model text, titles, summary, prompt or job IDs.
@@ -64,7 +65,66 @@ async function inspectScopedArtifact(job,request,projection){
 }
 
 
-export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false,verifyAdmission=false,verifyManualArt=false}={}){
+// Exercise the actual ordinary browser login and action authorization, with
+// invalid-only action bodies. The single readiness request is the same
+// read-only metadata demand as opening Ask ROVOR (never a model call or job).
+// Report only fixed public-safe aggregates; no cookie, prompt or result body.
+export async function verifyNormalBrowserWorkflows({token,send=fetch,clock=Date.now,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),polls=4}){
+ if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('private_reader_secret_missing');
+ const post=(resource,body,headers={})=>send(ORIGIN+resource,{method:'POST',redirect:'manual',cache:'no-store',
+  headers:{Origin:ORIGIN,'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+ const get=(resource,headers)=>send(ORIGIN+resource,{method:'GET',redirect:'manual',cache:'no-store',headers,signal:AbortSignal.timeout(12000)});
+ const login=await post('/login',{token});
+ if(login.status!==204)throw Error('normal_key_login_not_verified');
+ const loginCookies=login.headers.getSetCookie?.()||[];
+ const reader=loginCookies.find(x=>x.startsWith('rovor_hud_reader=')&&!x.includes('Max-Age=0'))?.split(';')[0];
+ if(!reader||loginCookies.some(x=>/^rovor_hud_owner=/.test(x)&&!x.includes('Max-Age=0')))throw Error('normal_key_cookie_not_verified');
+ const base={'Cookie':reader,'Sec-Fetch-Site':'same-origin'};
+ // An invalid action must be rejected even before readiness, for anonymous
+ // and bearer service access. Never send a real confirm or source objective.
+ for(const [headers,status] of [[{},401],[{Authorization:'Bearer '+token},403]]){
+  const r=await post('/api/hud/chat/evolve',{},headers);if(r.status!==status)throw Error('normal_work_action_boundary_not_verified');await r.body?.cancel().catch(()=>{});
+ }
+ const ready=await post('/api/hud/chat/ready',{},base);
+ if(ready.status!==200)throw Error('normal_key_readiness_not_verified');
+ const chat=(ready.headers.getSetCookie?.()||[]).find(x=>x.startsWith('__Host-rovor_chat=')&&!x.includes('Max-Age=0'))?.split(';')[0];
+ if(!chat)throw Error('normal_key_chat_session_not_verified');
+ const signed={...base,Cookie:reader+'; '+chat};
+ const bad=await post('/api/hud/chat/evolve',{},signed);
+ if(bad.status!==400||(await bad.json()).error!=='explicit_autonomy_request_required')throw Error('normal_key_work_action_not_verified');
+ const invalidRoutes=[
+  ['/api/hud/owner/website-inspect',{invalid:true},'invalid_tool_request'],
+  ['/api/hud/owner/website-link-check',{},'invalid_tool_request'],
+  ['/api/hud/owner/search-discovery-audit',{invalid:true},'invalid_tool_request'],
+  ['/api/hud/projects',{},'invalid_project'],
+  ['/api/hud/ideas/archive',{},'invalid_idea']
+ ];
+ for(const [route,body,error] of invalidRoutes){
+  const r=await post(route,body,base);if(r.status!==400||(await r.json()).error!==error)throw Error('normal_key_workspace_action_not_verified');
+ }
+ const ideas=await get('/api/hud/ideas?view=saved&invalid=1',base);
+ if(ideas.status!==400||(await ideas.json()).error!=='invalid_idea')throw Error('normal_key_saved_ideas_not_verified');
+ let state=hostedRouteEvidence(await ready.json(),clock());
+ if(!state)throw Error('normal_key_route_catalog_invalid');
+ const currentProviders=()=>new Set(state.state==='selectable'?state.models.map(x=>x.split('/')[0]):[]);
+ // Allow a cold VPS proof cycle to add routes, even when one model is
+ // already selectable. Four is a historical observation, never a pass
+ // requirement; report the actual catalog at the end of this bounded read.
+ for(let i=0;i<Math.min(4,Math.max(0,polls))&&state.state!=='stopped'&&currentProviders().size<4;i++){
+  await pause(5000);
+  const reply=await get('/api/hud/chat/models',signed);
+  if(reply.status!==200)throw Error('normal_key_route_catalog_not_verified');
+  state=hostedRouteEvidence(await reply.json(),clock());
+  if(!state)throw Error('normal_key_route_catalog_invalid');
+ }
+ const labels=new Set(['groq','gemini','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+ const providers=state.state==='selectable'?[...new Set(state.models.map(x=>x.split('/')[0]).filter(x=>labels.has(x)))].sort():[];
+ return {normal_key_continuation_verified:true,normal_key_website_tools_verified:true,normal_key_project_ideas_verified:true,
+  normal_key_catalog_state:state.state,normal_key_selectable_routes:state.state==='selectable'?state.models.length:state.state==='stopped'?0:null,
+  normal_key_selectable_providers:providers,normal_key_catalog_observed_at:state.observedAt??null,normal_key_inference_sent:false};
+}
+
+export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArtifact=false,verifyProjects=false,verifyConcepts=false,verifySearch=false,verifyAdmission=false,verifyManualArt=false,verifyNormalBrowser=false}={}){
  const startedWall=Date.now();
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))
   throw Error('private_reader_secret_missing');
@@ -374,7 +434,8 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
  const footnotePatch=verifyArtifact&&footnoteReceipt?await inspectScopedArtifact(footnoteJob,request,scopedFootnotePatchProjection):null;
  const footnoteWalter=footnoteJob&&['walter_accepted','walter_escalated'].includes(footnoteJob.walter_verdict)?footnoteJob.walter_verdict:null;
 
- return {source:'existing_cloudflare_hud',private_auth_verified:true,
+ const normalBrowser=verifyNormalBrowser?await verifyNormalBrowserWorkflows({token,send}):{};
+ return {source:'existing_cloudflare_hud',private_auth_verified:true,...normalBrowser,
   writer_only_tick_verified:true,scoped_mobile_readability_task_state:scopedMobileTaskState,scoped_mobile_readability_429_receipts:scopedFailed,scoped_mobile_readability_requeues:scopedRequeues,scoped_mobile_readability_last_429_at:safe429At(mobileLabelJob?.hosted_latest_429_at),other_visible_last_429_at:latestOther429,other_visible_rate_limited_jobs:other429s.length,other_visible_429_receipts:other429Count,private_project_library_verified:projectLibraryVerified,private_project_report_boundary_verified:projectLibraryVerified,private_owner_document_boundary_verified:projectLibraryVerified,private_owner_canonical_assignment_boundary_verified:projectLibraryVerified,hosted_route_admission_verified:admissionVerified,hosted_policy_provider_count:policyProviders,hosted_selectable_provider_count:selectableProviders,hosted_cooldown_provider_count:cooldownProviders,hosted_output_provider_count_30d:outputProviders,hosted_output_count_30d:outputCount,hosted_owner_paused_provider_count:ownerPausedProviders,hosted_provider_route_states:providerRouteStates,gemini_current_setup:geminiSetup,private_project_count:projectCount,private_concept_library_verified:conceptLibraryVerified,manual_artwork_normal_key_verified:manualArtBrowserVerified,private_concept_saved_count:conceptCount,private_workspace_search_verified:workspaceSearchVerified,workspace_search_known_job_found:workspaceSearchKnownJob,private_saved_artifact_verified:artifactVerified,private_artifact_index_verified:artifactIndexVerified,private_artifact_index_page_count:artifactIndexPageCount,native_activity_readback_verified:timeline!==null,native_activity_rows:timeline?.rows.length??null,
   known_functional_source_repairs:await Promise.all(data.items.filter(x=>/^gc-patch-src-[a-f0-9]{40}$/.test(x.id||'')&&
     ['Keep real HUD controls available during model discovery','Refresh provider availability after a real conversational control'].includes(x.title)).map(async x=>({
@@ -420,7 +481,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   inference_proven_by_this_read:false,site_review_ledger_synced:false};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true,verifyProjects:true,verifyConcepts:true,verifySearch:true,verifyAdmission:true,verifyManualArt:true}).then(r=>{
+ verifyWorkforce({token:process.env.ROVOR_HUD_READER_TOKEN,verifyArtifact:true,verifyProjects:true,verifyConcepts:true,verifySearch:true,verifyAdmission:true,verifyManualArt:true,verifyNormalBrowser:true}).then(r=>{
   console.log(JSON.stringify(r));
   if(process.env.GITHUB_STEP_SUMMARY){
    import('node:fs').then(({appendFileSync})=>appendFileSync(process.env.GITHUB_STEP_SUMMARY,

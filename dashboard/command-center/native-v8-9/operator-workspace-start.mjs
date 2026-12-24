@@ -130,23 +130,23 @@ function start(){
    readProjects:(params,signal)=>read('/api/hud/projects'+(params.size?'?'+params.toString():''),signal),
    saveProject:async(data,signal)=>{
     const r=await fetch('/api/hud/projects',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'save_unconfirmed');return value;
    },
    changeProjectAssignment:async(data,signal)=>{
     const r=await fetch('/api/hud/projects/assignment',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'link_unconfirmed');return value;
    },
    readProjectReports:(id,revision,signal)=>read('/api/hud/projects/reports?'+new URLSearchParams({id,revision:String(revision)}),signal),
    changeProjectReport:async(data,signal)=>{
     const r=await fetch('/api/hud/projects/reports',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'report_link_unconfirmed');return value;
    },
    changeProjectKnowledge:async(data,signal)=>{
     const r=await fetch('/api/hud/projects/knowledge',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'knowledge_save_unconfirmed');return value;
    },
    readConcepts:(params,signal)=>read('/api/hud/tools/concept-images'+(params.size?'?'+params.toString():''),signal),
