@@ -612,7 +612,7 @@ async function main(){
 
     await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'hosted exact routes available');
     assert.equal(await evaluate('return document.querySelector("#rvc-source").value'),'omniroute');
-    assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),width===320?'__rovor_smart_route__':'openrouter/example:free');
+    assert.equal(await evaluate('return document.querySelector("#rvc-model").value'),'__rovor_smart_route__');
     assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),false);
     assert(await evaluate('return !document.querySelector("#rvc .rvc-state").textContent.includes("Mac")'));
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
