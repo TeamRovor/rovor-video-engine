@@ -130,18 +130,18 @@ export async function publishHostedChat(db,routes,now){
 }
 export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.randomUUID()){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
- if(!b||Array.isArray(b)||Object.keys(b).sort().join(',')!=='confirm_send,context,messages,model'||
-    b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
+ if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model'].includes(Object.keys(b).sort().join(','))||
+    (Object.hasOwn(b,'client_request_id')&&!ID.test(b.client_request_id||''))||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
  await expireHostedChat(db,now);
  const cat=await hostedChatCatalog(db,now);
  if(!cat.online)return ret(503,{error:cat.stopped?'workforce_stopped':'omniroute_offline'});
  let request;try{request=parseHostedChatRequest(JSON.stringify({model:b.model,messages:b.messages,context:false}),cat.models);}
  catch(e){return ret(400,{error:e.message==='model_not_available'?'model_not_available':'invalid_chat'});}
  if(request.messages.some(m=>containsCredential(m.content)))return ret(400,{error:'credential_in_prompt'});
- const id=newId();
+ const id=b.client_request_id||newId();
  if(!ID.test(id))throw Error('invalid_hosted_chat_id');
  // Only the explicitly supplied text is saved. No attached private data.
- const job=sql(db,`INSERT INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at)
+ const job=sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_jobs(id,state,model,request_body,created_at)
   SELECT ?,'queued',?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
   AND (SELECT COUNT(*) FROM hud_hosted_chat_jobs WHERE state IN ('queued','running'))<?
@@ -149,7 +149,12 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
   id,request.model,JSON.stringify(request),now,request.model.split('/')[0],MAX_QUEUE,now-60000);
  const access=sql(db,`INSERT INTO hud_hosted_chat_access(job_id,session_sha256) SELECT ?,? WHERE changes()=1`,id,session);
  const [r,a]=await db.batch([job,access]);
- if(r.meta?.changes!==1)return ret(429,{error:'chat_busy'});
+ if(r.meta?.changes!==1){
+  // A client-generated ID is the receipt handle, recorded before transport.
+  // A repeated ID must never create a second job or reveal another browser.
+  if(b.client_request_id&&await sql(db,'SELECT job_id FROM hud_hosted_chat_access WHERE job_id=? AND session_sha256=?',id,session).first())return ret(409,{error:'chat_request_id_already_used'});
+  return ret(429,{error:'chat_busy'});
+ }
  if(a.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
  return ret(202,{job_id:id,state:'queued',requested_model:request.model});
 }

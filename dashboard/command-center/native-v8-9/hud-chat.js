@@ -1563,7 +1563,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;save();retryDraft=null;currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();};
+        b.onclick=()=>{if(busy)return;save();retryDraft=null;currentId=s.id;history=s.history.slice();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();resumePendingReplies();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -1622,10 +1622,22 @@
     // The browser keeps only the already authorized job reference in its
     // existing local transcript. Read back the same session-bound receipt;
     // never POST, re-submit, attach context, wake a route or retry inference.
+    const receiptChecks=new Set();
+    let receiptTimer=null,receiptPass=0;
+    function resumePendingReplies(){
+      if(!reviewHost||busy||document.hidden||panel.dataset.open!=='true')return;
+      // The original local transcript contains only already-submitted receipt IDs.
+      // Read at most two visible pending receipts per pass; never submit again.
+      const now=Date.now(),items=history.filter(item=>item.outcome==='pending'&&hostedJobId(item.receipt)&&
+        exactRoute(item.model)&&Number.isSafeInteger(item.submittedAt||item.recordedAt)&&now-(item.submittedAt||item.recordedAt)<600000);
+      for(const item of items.slice(-2))void checkStoredReply(item,null);
+      if(!items.length){receiptPass=0;return;}
+      if(!receiptTimer)receiptTimer=setTimeout(()=>{receiptTimer=null;receiptPass++;resumePendingReplies();},receiptPass<4?2500:30000);
+    }
     async function checkStoredReply(item,button){
-      if(busy||button.disabled||!history.includes(item)||item.outcome!=='pending'||
+      if(busy||button?.disabled||receiptChecks.has(item.receipt)||!history.includes(item)||item.outcome!=='pending'||
          !hostedJobId(item.receipt)||!exactRoute(item.model))return;
-      const thread=currentId;button.disabled=true;button.textContent='Checking…';
+      const thread=currentId;receiptChecks.add(item.receipt);if(button){button.disabled=true;button.textContent='Checking…';}
       const same=()=>!busy&&thread===currentId&&history.includes(item);
       let updated=null;
       try{
@@ -1642,29 +1654,29 @@
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         }else if(result.state==='queued'||result.state==='running'){
-          updated={...item,content:result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. Check again for the exact result.'};
+          updated={...item,content:result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. The original result will appear automatically.'};
         }else throw Error('invalid_receipt');
       }catch(error){
         if(same()){
           const messages={receipt_session_unavailable:'This browser’s original private request session is unavailable. No new request was sent.',
-           receipt_unavailable:'The original receipt is no longer accessible in this session. No new request was sent.',
+           receipt_unavailable:'The server has not confirmed this original receipt. No new request was sent.',
            receipt_route_mismatch:'The receipt does not match the selected route. No response was accepted.',
            invalid_receipt:'The response could not be verified. No new request was sent.'};
-          item.content=messages[error.message]||'Could not check the existing receipt. No new request was sent.';save();redraw(true);
+          const next=messages[error.message]||'Could not check the existing receipt. No new request was sent.';if(item.content!==next){item.content=next;save();redraw(true);}
         }
       }finally{
         if(same()&&updated){
-          Object.assign(item,updated);save();redraw(true);
+          const changed=item.content!==updated.content||item.outcome!==updated.outcome;Object.assign(item,updated);if(changed){save();redraw(true);}
           stateLabel.textContent=updated.outcome==='complete'?'Recovered verified reply · '+item.model+' · $0 inference':updated.outcome==='failed'?'Existing request ended · no verified reply':'Existing request still pending · no new inference submitted';
         }
-        if(button.isConnected){button.disabled=false;button.textContent='Check response';}
+        receiptChecks.delete(item.receipt);if(button?.isConnected){button.disabled=false;button.textContent='Check response';}
       }
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
     const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
-      if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden&&(!ready||!currentHostedProof(lastHostedProof)))void load({background:true});
+      if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
     };
     const syncVisualViewport=()=>{
       // On iOS the keyboard resizes the visual rather than the layout viewport.
@@ -1743,12 +1755,12 @@
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
-      if(open){load();refreshProviderInventory();void refreshReviewShortcut();
+      if(open){load();refreshProviderInventory();void refreshReviewShortcut();resumePendingReplies();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
     // Recheck immediately when the owner returns to the open workspace.
-    const resumeVisibleChat=()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();}};
+    const resumeVisibleChat=()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();resumePendingReplies();}};
     window.addEventListener('focus',resumeVisibleChat);
     window.addEventListener('pageshow',resumeVisibleChat);
     document.addEventListener('visibilitychange',resumeVisibleChat);
@@ -2323,14 +2335,22 @@
               await refreshSelectedRoute();
             };
           }
-          const {status,ack}=await submitChatIntake(payload,signal,recoverSession);
-          if(status!==202||!ack.job_id||reviewHost&&!hostedJobId(ack.job_id))throw Error(ack.error||'request_not_accepted');
-          pendingJob={id:ack.job_id,phase:'queued'};
+          // Save the exact request handle before sending, so an interruption
+          // between server acceptance and HTTP acknowledgement is recoverable.
+          // It is never replayed after an ambiguous transport failure.
           if(reviewHost){
-            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:ack.job_id,outcome:'pending',
-              content:'Request accepted. After reloading, check this response within the hosted ten-minute retention window.',recordedAt:Date.now()};
+            payload.client_request_id=crypto.randomUUID();
+            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,outcome:'pending',
+              content:'Sending request · awaiting confirmation. The original receipt will be checked automatically.',submittedAt:Date.now(),recordedAt:Date.now()};
             history.push(savedPending);save();
           }
+          const {status,ack}=await submitChatIntake(payload,signal,recoverSession);
+          if(status!==202||!ack.job_id||reviewHost&&(!hostedJobId(ack.job_id)||ack.job_id!==payload.client_request_id)){
+            if(reviewHost&&([400,401,403,429].includes(status)||status===503&&['omniroute_offline','workforce_stopped'].includes(ack?.error)))terminalReceipt=true;
+            throw Error(ack?.error||'request_not_accepted');
+          }
+          pendingJob={id:ack.job_id,phase:'queued'};
+          if(savedPending){savedPending.content='Request accepted. The original response is recovered automatically while its private receipt is available.';save();}
           stop.textContent='Cancel queued request';
           renderText(bubble,'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
@@ -2401,13 +2421,13 @@
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
           chat_rate_limited:'The request limit has been reached.',
         };
-        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:('No confirmed model reply: '+(e.message||'unknown'))));
+        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'The connection was interrupted. Checking the original request automatically, without sending it again.':('No confirmed model reply: '+(e.message||'unknown'))));
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;
         // Keep failures in local conversation history, but never send their
         // text to the next model as if it were an assistant answer.
-        const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||null,
+        const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||savedPending?.receipt||null,
           outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
         prepareAfterFailure=wasSmart&&failed.retryable_reason==='chat_rate_limited';
