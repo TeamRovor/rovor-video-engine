@@ -2,7 +2,7 @@
 // The deployment pin is a SHA-256 verifier of a random registration secret.
 // It confers no authority on repository readers and is never used as a bearer.
 const verifier = '7b2dee337861257ea24d8f27b9ffa4f9a37adbbe1332114989f53f8cc2ca272b';
-const trusted = s => typeof s==='string' && /^https:\/\/[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.up\.railway\.app$/.test(s);
+const trusted = s => s==='https://omni.rovordigital.com' || typeof s==='string' && /^https:\/\/[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.up\.railway\.app$/.test(s);
 const hex = bytes => Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 const hash = async s=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))));
 const key = ()=>hex(crypto.getRandomValues(new Uint8Array(32)));
