@@ -34,7 +34,10 @@ const HUD_EDIT_AREAS=Object.freeze({
  workspace_navigation:{label:'Workspace · navigation buttons',path:NATIVE,anchor:'.rw-nav-button{'},
  workforce_state:{label:'Workforce · job status labels',path:NATIVE,anchor:'.rw .rw-job-state{'},
  app_status:{label:'Workspace · tool status badges',path:NATIVE,anchor:'.rw .rw-app-status{'},
- network_summary:{label:'AI network · metric values',path:NATIVE,anchor:'.rw-net-summary .rw-metric strong{'}
+ network_summary:{label:'AI network · metric values',path:NATIVE,anchor:'.rw-net-summary .rw-metric strong{'},
+ provider_allowance:{label:'Provider directory · available usage readings',path:NATIVE,anchor:'.rw .ma-row-allowance{'},
+ provider_model_metadata:{label:'Provider directory · model metadata',path:NATIVE,anchor:'.rw .ma-model-meta,.rw .ma-model-note{'},
+ file_metadata:{label:'Files · saved file metadata',path:NATIVE,anchor:'.rw-file-name small{'}
 });
 const areaPath=area=>HUD_EDIT_AREAS[area]?.path||MOBILE;
 // Standing discovery inspects these exact public, already authorized rules.
@@ -44,7 +47,10 @@ const areaPath=area=>HUD_EDIT_AREAS[area]?.path||MOBILE;
 const NATIVE_READABILITY=Object.freeze([
  {area:'app_status',minimum:13,label:'Improve tool connection status legibility'},
  {area:'chat_messages',minimum:16,label:'Make fallback conversation text match focused chat size'},
- {area:'chat_status',minimum:13,label:'Improve fallback chat connection status legibility'}
+ {area:'chat_status',minimum:13,label:'Improve fallback chat connection status legibility'},
+ {area:'provider_allowance',minimum:13,label:'Make provider allowance readings easier to read'},
+ {area:'provider_model_metadata',minimum:13,label:'Make provider model metadata easier to read'},
+ {area:'file_metadata',minimum:13,label:'Improve readability of saved file metadata'}
 ]);
 export function nativeStandingCandidate(snippet){
  if(typeof snippet!=='string'||/[\r\n]/.test(snippet)||!snippet.endsWith('}'))return null;
@@ -525,7 +531,10 @@ const DIRECT_VISUAL_AREAS=[
  ['workspace_navigation',/\b(?:workspace navigation|workspace nav|sidebar navigation)\b/i],
  ['workforce_state',/\b(?:job status labels?|workforce status labels?)\b/i],
  ['app_status',/\b(?:tool status badges?|app status badges?)\b/i],
- ['network_summary',/\b(?:network metric values?|ai network metrics?)\b/i]
+ ['network_summary',/\b(?:network metric values?|ai network metrics?)\b/i],
+ ['provider_allowance',/\b(?:provider allowance (?:text|labels?|readings?)|quota labels?|usage readings?)\b/i],
+ ['provider_model_metadata',/\b(?:model metadata|provider model notes?)\b/i],
+ ['file_metadata',/\b(?:file metadata|saved file details?)\b/i]
 ];
 function directVisualArea(text){
  if(!/\b(?:font|text size|readability|legibility|readable|padding|spacing|contrast|colour|color|font size|font-size|line height|alignment|border|rounded|size|layout|easier to tap)\b/i.test(text)||
