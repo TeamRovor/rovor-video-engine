@@ -1,5 +1,5 @@
 import {walterVerdict} from './walter-review-format.mjs';
-import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
+import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery} from './approved-workforce.mjs';
@@ -169,6 +169,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
     GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all()).results||[];
+  const geminiSetup=await geminiSetupSummary(env,now);
   const providers=[...PROVIDERS].map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
     outputs:(a?.outputs??0)+r.outputs,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
@@ -184,7 +185,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
    return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
+    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   // Model rows are available only to the existing owner session and only
   // when the exact same receipt query produced a bounded valid breakdown.
