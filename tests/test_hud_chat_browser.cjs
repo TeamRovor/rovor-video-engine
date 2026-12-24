@@ -57,7 +57,7 @@ async function main(){
       const inject='<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>';
       res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob: 'self'; media-src blob: 'self'; connect-src 'self'"});
       const mockGitHub='<script>const originalFetch=window.fetch.bind(window);window.fetch=(input,opts)=>{const u=String(input);if(u.includes("api.github.com/repos/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/commits/main")?"head":"feed"),opts);if(u.includes("raw.githubusercontent.com/TeamRovor/rovor-video-engine/"))return originalFetch("/fixture-github/"+(u.endsWith("/coordination/tasks.json")?"tasks":u.endsWith("/coordination/work-routing.json")?"routing":"source"),opts);return originalFetch(input,opts);};</script>';
-      return res.end(home.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
+      return res.end(home.replace('<head>','<head>'+mockGitHub+(req.url.includes('layout=classic')?'':'<script>document.documentElement.classList.add("private-workspace");</script>')).replace('</body>',inject+'</body>'));
     }
     if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
@@ -586,6 +586,15 @@ async function main(){
     assert.equal(submits,0,'history and tool navigation never sends inference');
     if(width===320){
       const before=canonicalSubmissions;
+      assert(await evaluate('return document.documentElement.classList.contains("private-workspace")&&getComputedStyle(document.querySelector("#hud")).display==="none"'));
+      const runAction=message=>evaluate('const input=document.querySelector("#rvc form textarea");input.value='+JSON.stringify(message)+';input.dispatchEvent(new Event("input"));input.form.requestSubmit();return true');
+      await runAction('last report');
+      await waitFor(()=>evaluate('return !!document.querySelector(".rw-local-report[open] .rw-ledger")'),'actual queue report inside AI');
+      await evaluate('document.querySelector(".rw-local-report").close();return true');
+      await runAction('work');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'work opens a reviewed assignment');
+      assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;[...document.querySelectorAll("#rvc .rw-ai-resources button")].find(b=>b.textContent==="Assign employee jobs").click();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'real task assignment available from Ask AI tools');
       assert.equal(canonicalSubmissions,before);assert.equal(submits,0);

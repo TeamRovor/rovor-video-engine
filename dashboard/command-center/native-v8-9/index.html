@@ -2010,8 +2010,17 @@ body{background:radial-gradient(ellipse at 50% 22%,#0d2837 0,#061019 28%,#03070c
 
 .rd-actions a.rd-secondary:not([hidden]){display:inline-flex;align-items:center;justify-content:center;text-decoration:none;min-height:44px}
 </style>
+<style>
+html.private-workspace{background:#18181b}
+.private-workspace #hud,.private-workspace #rvc-fab,.private-workspace body:not(.rw-active)>:not(#workspace-start):not(#rovor-workspace-host):not(script):not(style){display:none!important}
+#workspace-start{display:none}
+.private-workspace body:not(.rw-active) #workspace-start{display:grid;place-content:center;text-align:center;gap:16px;position:fixed;inset:0;background:#18181b;color:#fafafa;font:600 18px -apple-system,system-ui;letter-spacing:-.03em;z-index:2147483000}
+#workspace-start a{font:400 15px -apple-system,system-ui;color:#72b7ff}
+</style>
 </head>
 <body>
+<div id="workspace-start" role="status">ROVOR Digital<a hidden id="workspace-reload" href="">Reload workspace</a></div>
+
 <div class="hud" id="hud">
 <svg class="hud-chrome" viewBox="0 0 1536 1024" preserveAspectRatio="none" aria-hidden="true" focusable="false">
  <g class="trim-soft">
@@ -2452,10 +2461,10 @@ const safe=(x)=>String(x??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>
 const row=(k,v)=>`<div class="data-row"><span>${safe(k)}</span><strong>${safe(v)}</strong></div>`;
 const dateStr=x=>x?new Date(x).toLocaleString():'Not recorded';
 const counts=()=>Object.fromEntries(statusList.map(k=>[k,state.tasks.filter(t=>t.status===k).length]));
-function setClock(){const n=new Date();$('clock').textContent=n.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});$('date').textContent=n.toLocaleDateString([], {month:'short',day:'2-digit',year:'numeric'}).toUpperCase()};setClock();setInterval(setClock,30000);
+function setClock(){const n=new Date();$('clock').textContent=n.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});$('date').textContent=n.toLocaleDateString([], {month:'short',day:'2-digit',year:'numeric'}).toUpperCase()};if(!document.documentElement.classList.contains('private-workspace')){setClock();setInterval(setClock,30000);}
 function taskButton(t){const b=document.createElement('button');b.className='task-entry';b.type='button';b.dataset.id=t.id;const dot=document.createElement('i');dot.className='dot';if(t.status==='blocked')dot.style.background='#cbdff2';const main=document.createElement('span');main.style.minWidth='0';const title=document.createElement('span');title.className='name';title.textContent=t.title||t.id;const sub=document.createElement('small');sub.textContent=t.owner?String(t.owner).split(' / ')[0]:(t.priority?'Priority '+t.priority:'Unclaimed');main.append(title,sub);const badge=document.createElement('span');badge.className='status'+(t.status==='blocked'?' warn':'');badge.textContent=t.status==='active'?'CLAIMED':t.status==='ready'?'READY':t.status.toUpperCase();b.append(dot,main,badge);b.addEventListener('click',()=>openTask(t));return b}
 function textNode(c,text){c.replaceChildren();const p=document.createElement('div');p.className='tiny-label';p.textContent=text;c.append(p)}
-function render(){const previewPositions=Object.fromEntries(['tasksPanel','workloadPanel','activityPanel','systemsList','quotaPreview','sourcePreview'].map(id=>[id,$(id)?.scrollTop||0]));const ok=dataOK();$('connectionLabel').textContent=ok?'GITHUB VERIFIED':state.mode==='loading'?'CONNECTING…':'GITHUB OFFLINE';$('connectionLight').className='led'+(ok?'':state.mode==='error'?' warn':' dim');$('taskCount').textContent=ok?state.tasks.filter(x=>x.status!=='done').length:'—';const t=$('tasksPanel');t.replaceChildren();$('taskScopeButton').textContent=taskPreviewAll?'ALL':'OPEN';$('taskScopeButton').setAttribute('aria-pressed',String(taskPreviewAll));if(ok){state.tasks.filter(x=>taskPreviewAll||x.status!=='done').sort((a,b)=>(a.priority??99)-(b.priority??99)).slice(0,8).forEach(x=>t.append(taskButton(x)));if(!t.children.length)textNode(t,'No tasks in selected view')}else textNode(t,'GitHub queue not verified — no invented task states');
+function render(){if(document.documentElement.classList.contains('private-workspace'))return;const previewPositions=Object.fromEntries(['tasksPanel','workloadPanel','activityPanel','systemsList','quotaPreview','sourcePreview'].map(id=>[id,$(id)?.scrollTop||0]));const ok=dataOK();$('connectionLabel').textContent=ok?'GITHUB VERIFIED':state.mode==='loading'?'CONNECTING…':'GITHUB OFFLINE';$('connectionLight').className='led'+(ok?'':state.mode==='error'?' warn':' dim');$('taskCount').textContent=ok?state.tasks.filter(x=>x.status!=='done').length:'—';const t=$('tasksPanel');t.replaceChildren();$('taskScopeButton').textContent=taskPreviewAll?'ALL':'OPEN';$('taskScopeButton').setAttribute('aria-pressed',String(taskPreviewAll));if(ok){state.tasks.filter(x=>taskPreviewAll||x.status!=='done').sort((a,b)=>(a.priority??99)-(b.priority??99)).slice(0,8).forEach(x=>t.append(taskButton(x)));if(!t.children.length)textNode(t,'No tasks in selected view')}else textNode(t,'GitHub queue not verified — no invented task states');
 const w=$('workloadPanel');
 if(window.ROVOR_WORKLOAD && typeof window.ROVOR_WORKLOAD.mountPreview==='function'){
   // GitHub source refreshes must not replace the user's active Workload controls.
@@ -2646,7 +2655,7 @@ document.querySelectorAll('.preview-scroll').forEach(node=>{
 });
 window.addEventListener('resize',()=>requestAnimationFrame(updateAllPreviewCues),{passive:true});
 
-document.body.classList.toggle('motion-off',document.hidden||!state.motion);$('motionButton').textContent=state.motion?'Orbit moving':'Orbit paused';window.ROVOR_NATIVE={refresh,state,open};render();refresh();setInterval(()=>{if(Date.now()-state.updated>300000)refresh()},300000);
+document.body.classList.toggle('motion-off',document.hidden||!state.motion);$('motionButton').textContent=state.motion?'Orbit moving':'Orbit paused';window.ROVOR_NATIVE={refresh,state,open};if(document.documentElement.classList.contains('private-workspace')){document.body.classList.add('motion-off');$('hud').hidden=true;$('hud').inert=true;}else render();refresh();setInterval(()=>{if(Date.now()-state.updated>300000)refresh()},300000);
 })();
 
 /* Loaded only by the authenticated local HUD bridge, never the public Pages HUD. */
@@ -2786,7 +2795,7 @@ window.ROVOR_START_OMNIROUTE=()=>{
 (()=>{
  const $=id=>document.getElementById(id);
  let readAt=0,reading=false;
- async function refreshPrivateWorkforce(force=false){
+ async function refreshPrivateWorkforce(force=false){if(document.documentElement.classList.contains('private-workspace'))return;
    const e=$('rdWorkforce');if(document.body.classList.contains('rw-active')||!e||e.hidden||document.hidden||reading||(!force&&Date.now()-readAt<60000))return;
    reading=true;readAt=Date.now();$('rdRefreshWorkforce').disabled=true;
    const clear=()=>['rdQueued','rdRunning','rdReview'].forEach(id=>$(id).textContent='—');
@@ -2824,7 +2833,7 @@ window.ROVOR_START_OMNIROUTE=()=>{
   const n=window.ROVOR_NATIVE;if(!n)return;
   n.open(t.dataset.glOpen||'tasks',$('glance'));if(t.dataset.gl){const filter=$('taskStatusFilter');if(filter){filter.value=t.dataset.gl;filter.dispatchEvent(new Event('input',{bubbles:true}));}}
  });
- window.ROVOR_UPDATE_GLANCE=glance;glance();const mountObserver=new MutationObserver(()=>{if($('rvc-fab')){glance();mountObserver.disconnect();}});if(!$('rvc-fab'))mountObserver.observe(document.body,{childList:true});
+ if(document.documentElement.classList.contains('private-workspace'))return;window.ROVOR_UPDATE_GLANCE=glance;glance();const mountObserver=new MutationObserver(()=>{if($('rvc-fab')){glance();mountObserver.disconnect();}});if(!$('rvc-fab'))mountObserver.observe(document.body,{childList:true});
 })();
 </script>
 </body>

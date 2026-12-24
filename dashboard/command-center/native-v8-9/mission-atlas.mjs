@@ -447,3 +447,27 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
  const usage=employeeModelUsage(doc.model_receipts_30d,rows,doc.observed_at);if(usage)for(const r of rows)r.receiptModels=usage.get(r.provider);
  return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open};
 }
+
+// Inventory, recent account limits and route admission expire independently.
+export function providerCards(usage,admission,at){
+ const limits=measuredHostedLimits(usage,at);
+ const inventory=usage?.connectionInventory;
+ const valid=admission&&at-admission.observedAt<=120000&&
+  (admission.catalogAt===null||at-admission.catalogAt<=45000)&&
+  !admission.rows.some(r=>r.retry!==null&&r.retry<=at);
+ const rows=Object.keys(providerLabels).map(provider=>{
+  const id=provider==='cloudflare-ai'?'cloudflare':provider;
+  const saved=inventory?.map.get(id);
+  const connection=!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
+   saved.enabledCount===null?'Connected · enabled state unknown':saved.enabledCount===0?'Disabled':
+   saved.enabledCount===1&&saved.connectionCount===1?'Enabled':saved.enabledCount+' of '+saved.connectionCount+' enabled';
+  const route=valid&&admission.rows.find(r=>r.provider===provider);
+  return {provider,connection,id,limits:limits.filter(q=>q.provider===id),
+   ...(route||{state:'unknown',retry:null,pausedAt:null})};
+ });
+ return {rows,enabled:inventory?.enabledUnknown?null:inventory?.enabled??null,
+  selectable:!valid||admission.stopOpen&&admission.catalogAt===null?null:rows.filter(r=>r.state==='selectable').length,
+  outputs:valid?rows.reduce((sum,r)=>sum+r.outputCount,0):null,
+  measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
+}
+export const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face'});

@@ -918,13 +918,13 @@
       if(e.shiftKey&&document.activeElement===controls[0]){e.preventDefault();controls.at(-1).focus();}
       else if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0].focus();}
     });
-    const add=(cls,text,meta=null)=>{
+    const add=(cls,text,meta=null,target=log)=>{
       const n=el('div',{className:'rvc-msg '+cls});
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
       if(meta&&meta.role==='assistant'&&meta.outcome){
         const receipt=el('div',{className:'rvc-receipt'});
         const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='pending'?'REQUEST RECEIVED · RESULT NOT YET VERIFIED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
-        const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':'CLOUDFLARE AI';
+        const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':meta.platform==='gemini'?'GOOGLE GEMINI':meta.platform==='groq'?'GROQ':meta.platform==='cloudflare'?'CLOUDFLARE AI':'SOURCE UNVERIFIED';
         const route=typeof meta.model==='string'?meta.model.slice(0,80):'Unknown route';
         const verified=meta.hosted_receipt;
         if(meta.outcome==='archived'||meta.outcome==='archived_status')receipt.textContent=meta.outcome==='archived'?'RESTORED TEXT · original model receipt not verified':'RESTORED REQUEST STATUS · no verified reply';
@@ -962,7 +962,7 @@
           }
         }
       }
-      log.append(n);log.scrollTop=log.scrollHeight;return inner;
+      target.append(n);if(target===log)log.scrollTop=log.scrollHeight;return inner;
     };
     const drawSessions=()=>{
       sessionsList.textContent='';
@@ -982,8 +982,8 @@
         el('p',{},reviewHost?'Select a verified hosted model to chat, or write an idea and save it for review without inference.':'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
     };
     const redraw=(preserveScroll=false)=>{
-      const paint=()=>{log.textContent='';if(!history.length)welcome();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m));};
-      if(preserveScroll)paintChatLog(log,paint);else paint();
+      const paint=()=>{log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
+      if(preserveScroll)paintChatLog(log,paint);else{paint();log.scrollTop=log.scrollHeight;}
     };
     // The browser keeps only the already authorized job reference in its
     // existing local transcript. Read back the same session-bound receipt;
@@ -1419,7 +1419,19 @@
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
       return planRoutes(message,Array.from(select.options).map(o=>o.value),select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost});
     }
+    function localIntent(text){
+      if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
+      const q=text.trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ');
+      if(/^(?:\/?work|assign (?:a )?(?:task|job)|start work|make yourself useful)$/.test(q))return ['work','Assign task'];
+      if(/^(?:(?:last|latest|workforce|show|show me the latest) )?(?:\/?report|status|workforce status)$/.test(q))return ['report','View report'];
+      if(/^(?:or |open )?(?:github|repo|repository|https:\/\/github\.com\/teamrovor\/rovor-video-engine\/?)$/.test(q))return ['github','Open GitHub tools'];
+      if(/^(?:show |manage |open )?(?:providers|models|usage|quotas?)$/.test(q))return ['network','View providers'];
+      if(/^(?:can you |please )?(?:make changes to|edit|fix|change|redesign|update) (?:the |my )?(?:rovor )?hud(?:$| |:)/.test(q))return ['edit','Review edit'];
+      return null;
+    }
     function updatePlan(){
+      const action=localIntent(input.value);
+      send.textContent=action?.[1]||'Send';
       const plan=currentPlan();
       routingNote.dataset.error=String(!!plan.error);
       routingNote.textContent=plan.error
@@ -1427,7 +1439,7 @@
         :plan.routes.length
           ?(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason
           :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.';
-      if(!busy)send.disabled=!ready||!!plan.error||!plan.routes.length;
+      if(!busy)send.disabled=!action&&(!ready||!!plan.error||!plan.routes.length);
       return plan;
     }
     input.addEventListener('input',()=>{if(!busy)updatePlan();});
@@ -1919,11 +1931,18 @@
     };
     repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
     teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
-    form.onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text||busy||!ready||currentPlan(text).error||!currentPlan(text).routes.length)return;input.value='';ask(text);};
+    form.onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text||busy)return;
+      const intent=localIntent(text);
+      if(intent){
+        if(intent[0]==='edit'){editHud.click();return;}
+        if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0])){input.value='';updatePlan();}
+        return;
+      }
+      if(!ready||currentPlan(text).error||!currentPlan(text).routes.length)return;input.value='';updatePlan();ask(text);};
     // Touch keyboards use Return for a newline. Sending always needs an
     // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
-    input.placeholder=touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
+    input.placeholder=reviewHost?'Message, or type work, report, models…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
     input.onkeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!window.matchMedia('(pointer:coarse)').matches){
         e.preventDefault();form.requestSubmit();
@@ -2014,7 +2033,7 @@
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
       close.hidden=true;advanced.hidden=false;
       advanced.append(teamRow,repoRow,workforceDetails,ideaInbox);
-      toggle(true);if(!busy)redraw(true);return true;
+      toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot)log.scrollTop=log.scrollHeight;});}return true;
     };
     // The native Projects action stages a new conversation with the reviewed
     // public plan only. Never append an old/private transcript or overwrite

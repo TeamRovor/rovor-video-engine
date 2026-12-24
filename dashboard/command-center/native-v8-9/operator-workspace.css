@@ -597,3 +597,68 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-connection-admission button:focus-visible{outline:2px solid #86e6ff;outline-offset:2px}
 .rw .rw-employee-model-usage summary{cursor:pointer;padding:12px 0;font-size:14px}
 @media(max-width:700px){.rw .rw-fleet{grid-template-columns:1fr 1fr}.rw .rw-fleet .rw-metric{padding:11px}.rw .rw-filters{display:grid;grid-template-columns:1fr 1fr}.rw .rw-filters button{padding:6px}}
+
+/* Shared desktop and compact workspace surfaces */
+body.rw-active .rw{
+ --rw-bg:#19191b;--rw-sidebar:#242427;--rw-card:#252528;--rw-line:#ffffff1f;--rw-text:#f5f5f7;
+ --rw-sub:#b9b9c1;--rw-accent:#69b4ff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+ background:var(--rw-bg);color:var(--rw-text);letter-spacing:-.012em
+}
+.rw .rw-main{background:#19191b}
+.rw .rw-sidebar{background:linear-gradient(165deg,#303139,#232327 55%);border-color:#ffffff18}
+.rw .rw-brand{border-color:#ffffff16}
+.rw .rw-brand-text{letter-spacing:.015em;font-weight:650}
+.rw .rw-nav-group,.rw .rw-kicker{color:#aaaab3;letter-spacing:.01em;text-transform:none;font-size:12px}
+.rw .rw-nav-button{color:#e1e1e7;border:0;box-shadow:none;border-radius:10px}
+.rw .rw-nav-button svg{color:#60afff}
+.rw .rw-nav-button:hover:not(.selected){background:#ffffff10}
+.rw .rw-nav-button.selected,.rw .rw-nav-button.rw-dock-nested{background:#ffffff1c;box-shadow:none;color:white;border-color:transparent}
+.rw .rw-toolbar{background:#202023;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom-color:#ffffff12}
+.rw .rw-toolbar :is(button,a){background:#ffffff0b;border-color:transparent;box-shadow:none;border-radius:10px;color:#eeeef3}
+.rw .rw-toolbar .rw-review-mini{background:transparent;color:#c6c6cd}
+.rw .rw-heading h1{font-size:clamp(28px,3vw,36px);letter-spacing:-.036em}
+.rw .rw-card:not(.rw-command):not(.rw-secondary-apps),.rw .rw-app,.rw .rw-command .rw-quick,.rw .rw-connection-admission .rw-tool-row,.rw .rw-fleet .rw-metric{
+ background:var(--rw-card);border-color:var(--rw-line);box-shadow:none;border-radius:14px}
+.rw .rw-fleet{background:#303034;border-color:var(--rw-line)}
+.rw .rw-connection-admission .rw-tool-row[data-provider-state=selectable]{background:#1e312a;border-color:#48ce8244}
+.rw .rw-attention:before{display:none}
+.rw .rw-card.rw-attention:not(.rw-command){background:linear-gradient(125deg,#26334b,#23232b 75%);padding:clamp(16px,3vw,32px)}
+.rw .rw-priority-copy h2{font-size:clamp(28px,3.6vw,44px);letter-spacing:-.04em}
+.rw .rw-priority .rw-ledger,.rw .rw-metrics,.rw .rw-net-summary{background:#12121555;border-color:#ffffff18}
+.rw .rw-metric,.rw .rw-job-row,.rw .rw-tool-row{border-color:var(--rw-line)}
+.rw .rw-command .rw-quick:hover,.rw .rw-app:hover{background:#313136}
+.rw .rw-command .rw-quick svg{color:white;border-radius:9px;background:linear-gradient(#5abaff,#007aff);padding:6px;width:33px;height:33px}
+.rw .rw-command .rw-quick:nth-child(2) svg{background:linear-gradient(#62de87,#179850)}
+.rw .rw-command .rw-quick:nth-child(3) svg{background:linear-gradient(#bd8cf8,#7743db)}
+.rw .rw-command .rw-quick:nth-child(4) svg{background:linear-gradient(#ffb348,#ef6327)}
+.rw .rw-button{background:#38383d;border-color:#ffffff14;color:#f6f6fa;border-radius:10px;box-shadow:none}
+.rw .rw-button.rw-primary{background:#0874dc;color:white;border-color:transparent}
+.rw .rw-local-report{width:min(460px,94vw);max-height:85dvh;overflow:auto;border:1px solid #ffffff26;border-radius:20px;padding:22px;background:#252528;color:white;box-shadow:0 20px 60px #0007}
+.rw .rw-local-report::backdrop{background:#0007}
+.rw .rw-local-data{display:grid;gap:12px;margin:18px 0;line-height:1.45}
+@media(min-width:881px){.rw .rw-nav-button.selected{background:#096cdb}.rw .rw-nav-button.selected svg{color:white}}
+@media(max-width:880px){
+ .rw .rw-nav{background:#2b2b30;border-color:#ffffff1f;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 4px 18px #0003}
+ .rw .rw-nav-button:not(.selected) svg{color:#b5b5bf}
+ .rw .rw-nav-button.selected{color:#71b7ff;border-radius:14px}
+}
+body.rw-active #rvc[data-workspace=true].rw-chat-focused{
+ background:#19191b!important;border:0!important;box-shadow:none!important;border-radius:0!important;
+ font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif!important}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] :is(header,.rvc-connection-bar,.rvc-main,footer,#rvc-log,.rvc-log-shell){background:#19191b!important;border-color:transparent!important}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] :is(.rvc-mobile-menu,.rvc-model-browse,select,.rvc-copy,.rvc-edit-hud){background:#303034!important;border-color:transparent!important;border-radius:13px!important;color:#ebebf0!important}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:#096dd8!important;color:white!important;border:0!important;width:fit-content;max-width:88%;margin-left:auto;border-radius:19px 19px 5px 19px!important;padding:10px 15px!important;overflow-wrap:anywhere}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user{text-align:right}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{text-align:left}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-msg{letter-spacing:normal;font-size:16px;line-height:1.48}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-receipt{font-size:12px;letter-spacing:normal;text-transform:none;color:#acacb5}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{background:#29292e!important;border:1px solid #ffffff26!important;border-radius:21px;box-shadow:none}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]:not(:disabled){background:#0874dc!important;color:white!important;border:0!important;border-radius:15px}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-context-note{color:#aaaab2}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-workspace-options>summary{color:#b7bbc9}
+@media(min-width:480px) and (max-width:880px){
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:minmax(0,1fr) auto auto}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{grid-column:1;height:46px!important}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{grid-column:3}
+}
+@media(max-width:479px){body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:auto minmax(0,1fr)}}
