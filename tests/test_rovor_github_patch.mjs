@@ -1191,3 +1191,27 @@ test('natural source discovery selects a bounded relevant current public excerpt
  const pinned=db.prepare('SELECT path,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(queued.body.job_id);
  assert.equal(pinned.path,path);assert.equal(pinned.snippet,scope.snippet);assert(!pinned.snippet.includes('password'));assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
 });
+
+test('explicit local-code change gets a real draft after independent receipts without human approval, unsafe code never qualifies',async()=>{
+ const {safeDirectHudCodeDraft,queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',before='button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;',after=before.replace('80','120');
+ assert(safeDirectHudCodeDraft({path,before,after}));
+ for(const change of [before.replace('80','fetch("https://bad")'),before.replace('80','999999'),before.replace('hidden','disabled'),before.replace('log.scrollTop','document.cookie'),before+'eval("x");'])assert(!safeDirectHudCodeDraft({path,before,after:change}));
+ const source='function unrelated(){}\n  function bindLatestControl(log,button){\n    const update=()=>{'+before+'};\n  }\n';
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+ // The writer uses actual wall clock at final mutation; make the test standing window current.
+ const wall=Math.max(NOW,Date.now());
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),wall,wall,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,wall-1000,wall+3600000);
+ const send=upstream(s,[],{source,sourcePath:path,expectedSource:source.replace(before,after)});
+ const picked=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Improve the scroll jump button threshold'},'a'.repeat(64),wall,send);
+ assert.equal(picked.status,202,JSON.stringify(picked.body));const id=picked.body.job_id;
+ const output=JSON.stringify({...proposal,change:{path,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nThe local scroll threshold changes without new calls.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ await (await prepareWalterReview(s.env,id,output,hash,wall)).run();
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
+ const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");usage.run(id,hash,wall,'code-mike');usage.run('wr-'+id,whash,wall,'code-walter');
+ const result=await githubPatchTick(s.env,wall,send);assert.equal(result.state,'opened',JSON.stringify(result));
+ assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
+});
