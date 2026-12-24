@@ -203,6 +203,25 @@ CREATE TABLE IF NOT EXISTS hud_chat_work_assignments (
 );
 CREATE INDEX IF NOT EXISTS hud_chat_work_session ON hud_chat_work_assignments(session_sha256,approved_at);
 
+-- Durable natural-language work inbox. Waiting items are owner requests,
+-- not execution leases or jobs. Keep the original dispatch caps unchanged;
+-- clear the public-safe task text when promoted, stopped or expired.
+CREATE TABLE IF NOT EXISTS hud_pending_typed_work (
+ id TEXT PRIMARY KEY CHECK(length(id)=64),
+ job_id TEXT NOT NULL UNIQUE,
+ session_sha256 TEXT NOT NULL CHECK(length(session_sha256)=64),
+ request_text TEXT,
+ employee TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ series_approved_at INTEGER NOT NULL,
+ source_commit TEXT NOT NULL CHECK(length(source_commit)=40),
+ created_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('waiting','queued','blocked','expired')),
+ error_code TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_pending_typed_work_wait ON hud_pending_typed_work(state,created_at,id);
+
 -- Explicit, time-limited standing owner authorization for fresh discovery triage.
 -- Never inferred from a one-shot pilot. STOP disarms this independently.
 CREATE TABLE IF NOT EXISTS hud_cloud_workforce_series (

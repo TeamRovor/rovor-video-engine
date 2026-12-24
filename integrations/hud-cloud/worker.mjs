@@ -21,7 +21,7 @@ import {reviewEvidence} from './review-evidence.mjs';
 import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudRequestStatus,requestAutonomousHudWork,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
-  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork}
+  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork,typedWorkRequestStatus}
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
@@ -1381,6 +1381,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       }
       if(url.pathname.startsWith('/api/hud/chat/source-request/')&&request.method==='GET'){
         const receipt=await directHudRequestStatus(env,url.pathname.slice('/api/hud/chat/source-request/'.length),session);return response(receipt.status,receipt.body);
+      }
+      if(url.pathname.startsWith('/api/hud/chat/work-request/')&&request.method==='GET'){
+        const result=await typedWorkRequestStatus(env,url.pathname.slice('/api/hud/chat/work-request/'.length),session);return response(result.status,result.body);
       }
       if(url.pathname==='/api/hud/chat/evolve'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_autonomy_request'});}

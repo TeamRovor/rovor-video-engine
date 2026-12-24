@@ -158,10 +158,12 @@ export function workforceEvidence(doc,now=Date.now()){
  }
  const sourceWaiting=numeric(a.source_requests_waiting)&&a.source_requests_waiting<=12&&
   (a.source_requests_waiting===0?a.oldest_source_request_at===null:Number.isSafeInteger(a.oldest_source_request_at)&&a.oldest_source_request_at>0&&a.oldest_source_request_at<=a.observed_at)?a.source_requests_waiting:null;
+ const typedWaiting=numeric(a.typed_requests_waiting)&&a.typed_requests_waiting<=20&&
+  (a.typed_requests_waiting===0?a.oldest_typed_request_at===null:Number.isSafeInteger(a.oldest_typed_request_at)&&a.oldest_typed_request_at>0&&a.oldest_typed_request_at<=a.observed_at)?a.typed_requests_waiting:null;
  const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
   readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
  return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
-  unknownJobs,activeJobs,queuedJobs,sourceWaiting,nativeWriter,
+  unknownJobs,activeJobs,queuedJobs,sourceWaiting,typedWaiting,nativeWriter,
   reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
   recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
   transport,contact,contactAt,readiness,...(attempts?{attempts}:{}),
@@ -203,6 +205,7 @@ export function workforceNext(model){
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
  if(model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
  if(model.sourceWaiting>0&&model.queued===0)return {title:'Saved source edits waiting for the worker',detail:model.sourceWaiting+' requested change'+(model.sourceWaiting===1?' is':'s are')+' saved in the private queue. They will be picked up automatically when the source lane is available. No repeated instruction or selector is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
+ if(model.typedWaiting>0&&model.queued===0)return {title:'Saved assignments waiting for the worker',detail:model.typedWaiting+' written assignment'+(model.typedWaiting===1?' is':'s are')+' privately saved for automatic pickup. No repeated instruction is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.nativeWriter?.queued>0&&model.queued===0){
   const n=model.nativeWriter,detail=n.queued+' reviewed source change'+(n.queued===1?' is':'s are')+' saved for GitHub.'+
    (n.next_at!==null?' The next available writer slot is '+time(n.next_at)+'.':' Waiting for the independent writer and exact source checks.');
@@ -268,3 +271,5 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
  }
  return {chatAction,destroy:()=>reportRead?.abort()};
 }
+
+export function workforceAutonomyText(ledger,next=workforceNext(ledger)){return !ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0||ledger.queued>0?next.detail:(ledger.sourceWaiting>0||ledger.typedWaiting>0)?next.detail:ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is currently recorded in flight.':'Recurring work is authorized; current worker contact is not confirmed.';}

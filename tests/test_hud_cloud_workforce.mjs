@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {generateKeyPairSync} from 'node:crypto';
-import {intake,control,status,draft,review,tick,queueNaturalWork,naturalWorkRole,cancelQueuedWorkforce} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {intake,control,status,draft,review,tick,queueNaturalWork,naturalWorkRole,cancelQueuedWorkforce,typedWorkRequestStatus,maintainPendingTypedWork} from '../integrations/hud-cloud/approved-workforce.mjs';
 import worker,{handle} from '../integrations/hud-cloud/worker.mjs';
 import {verifyWorkforce,verifyNormalBrowserWorkflows} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
 import {queueHostedOnce,planOwnerSelectedPilot,checkOperatorContext} from '../tools/cloud_gemini_workforce_control.mjs';
@@ -1211,7 +1211,10 @@ test('typed work HTTP requires the existing signed-in same-origin hosted browser
  assert.equal((await send(route,body,{Cookie:cookies,Origin:'https://evil.invalid'})).status,403);
  const queued=await send(route,body,{Cookie:cookies});
  assert.equal(queued.status,201);
- assert.equal((await queued.json()).employee,'Saul');
+ const receipt=await queued.json();assert.equal(receipt.employee,'Saul');
+ const read=(headers)=>handle(new Request(host+'/api/hud/chat/work-request/'+receipt.request_id,{headers}),s.env,now,never);
+ assert.equal((await read({})).status,401);assert.equal((await read({Cookie:cookies})).status,200);
+ assert.equal((await read({Authorization:'Bearer '+reader})).status,403);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_chat_work_assignments').get().n,1);
 });
 
@@ -1240,4 +1243,37 @@ test('protected ordinary-key probe reaches real action validation and refreshes 
  const stopped=await verifyNormalBrowserWorkflows({token:reader,send,clock:()=>now,polls:1,pause:async()=>{throw Error('STOP must not poll');}});
  assert.equal(stopped.normal_key_catalog_state,'stopped');assert.equal(stopped.normal_key_selectable_routes,0);
  assert.equal(s.db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+});
+
+
+test('typed task is durably saved while VPS unavailable; the normal cloud tick promotes exactly once on recovery',async()=>{
+ const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Assign someone to write a public digital services brochure.'};
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now-180001);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const queued=await queueNaturalWork(s.env,request,session,now);
+ assert.equal(queued.status,202);assert.equal(queued.body.state,'waiting');assert.equal(queued.body.job_id,null);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ const id=queued.body.request_id;assert.equal((await typedWorkRequestStatus(s.env,id,'f'.repeat(64))).status,404);
+ assert.equal((await queueNaturalWork(s.env,request,session,now+1)).body.duplicate,true);
+ await maintainPendingTypedWork(s.env,now+2);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=? WHERE id=1').run(now+3);
+ const result=await tick(s.env,now+3,async()=>{throw Error('unexpected upstream call')});assert.equal(result.body.state,'hosted_worker_managed');
+ const after=await typedWorkRequestStatus(s.env,id,session);assert.equal(after.body.state,'queued');assert.equal(after.body.job_state,'queued');
+ const row=s.db.prepare('SELECT * FROM hud_pending_typed_work WHERE id=?').get(id);assert.equal(row.request_text,null);
+ assert.match(s.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(after.body.job_id).prompt,/public digital services brochure/);
+ await maintainPendingTypedWork(s.env,now+4);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+});
+test('typed backlog cannot bypass STOP; unstarted requests are retired without replay',async()=>{
+ const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Have Hank write a public release checklist.'};
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now-180001);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const queued=await queueNaturalWork(s.env,request,session,now);assert.equal(queued.body.state,'waiting');
+ await control(s.DB,false,null,now+1);assert.equal((await typedWorkRequestStatus(s.env,queued.body.request_id,session)).body.state,'blocked');
+ assert.equal(s.db.prepare('SELECT request_text FROM hud_pending_typed_work').get().request_text,null);
+ s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(now+2);
+ await maintainPendingTypedWork(s.env,now+2);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });

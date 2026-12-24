@@ -1449,7 +1449,10 @@
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
         n.classList.add('rvc-work-message');
-        if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
+        if(/^[a-f0-9]{64}$/.test(meta.typed_request||'')){
+          const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved assignment · checking cloud queue…'});n.append(statusLine);
+          void import('/chat-private-read-tools.mjs').then(tools=>tools.watchTypedWorkReceipt(meta.typed_request,n,statusLine,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{statusLine.textContent='Saved assignment · current status unavailable';});
+        }else if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved request · checking cloud queue…'});n.append(statusLine);
           let attempts=0,jobLink=null,prLink=null;
           if(/^gc-patch-src-[a-f0-9]{40}$/.test(meta.work_id||'')){jobLink=el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'});n.append(jobLink);}
@@ -2621,10 +2624,10 @@
       if(!input.value.trim()){input.value=kind==='github-edit'?'Edit GitHub: ':'Edit the HUD: ';input.dispatchEvent(new Event('input',{bubbles:true}));}
       input.focus({preventScroll:true});return true;
     }
-    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null){
+    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null){
       const thread=sessions.find(s=>s.id===currentId);
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),recordedAt:Date.now()});
+      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),recordedAt:Date.now()});
       input.value='';save();drawSessions();redraw();
     }
     async function submitGroundedRead(text,intent){
@@ -2770,8 +2773,14 @@
           }else throw Error('work_unconfirmed');
         }else{
           r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_typed_work_v1'});
-          if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee)||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work'||r.execution_started!==false)))throw Error('work_unconfirmed');
-          recordWorkExchange(text,r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce; no completion has been claimed.',r.job_id);
+          if(!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee))throw Error('work_unconfirmed');
+          const requestId=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
+          if(requestId&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&r.execution_started===false&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null){
+            recordWorkExchange(text,r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens. You can leave the HUD.':'This saved assignment ended before execution.',null,null,null,null,requestId);
+          }else{
+            if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work'||r.execution_started!==false)))throw Error('work_unconfirmed');
+            recordWorkExchange(text,r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce; no completion has been claimed.',r.job_id,null,null,null,requestId);
+          }
         }
       }catch(e){
         const messages={hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
