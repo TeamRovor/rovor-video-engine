@@ -762,3 +762,17 @@ CREATE TABLE IF NOT EXISTS hud_artwork_runs (
 );
 CREATE INDEX IF NOT EXISTS hud_artwork_generation_day ON hud_artwork_runs(utc_day,slot);
 CREATE INDEX IF NOT EXISTS hud_artwork_review_queue ON hud_artwork_runs(review_state,review_started_at,slot);
+
+-- Immutable per-attempt review reservations and response evidence. A second
+-- attempt is permitted only after a definitive format failure, never an
+-- interrupted/unknown provider call. Raw vision answers remain private.
+CREATE TABLE IF NOT EXISTS hud_artwork_review_attempts (
+ concept_id TEXT NOT NULL REFERENCES hud_artwork_runs(concept_id),
+ attempt_no INTEGER NOT NULL CHECK(attempt_no IN (1,2)),
+ started_at INTEGER NOT NULL,finished_at INTEGER,reserved INTEGER NOT NULL CHECK(reserved=120),
+ state TEXT NOT NULL CHECK(state IN ('running','shortlisted','rejected','format_unconfirmed','unknown','preflight_failed')),
+ response_sha256 TEXT,response_text TEXT,
+ PRIMARY KEY(concept_id,attempt_no)
+);
+CREATE INDEX IF NOT EXISTS hud_artwork_review_attempt_day ON hud_artwork_review_attempts(started_at);
+

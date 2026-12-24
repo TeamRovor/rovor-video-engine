@@ -152,3 +152,30 @@ test('periodic artwork observation records honest gate and actual generation sta
  assert.equal((await observeArtworkTick(s.env,NOW+1,()=>NOW+1)).state,'artwork_generated');
  status=await artworkIndex(s.DB,NOW+1,s.env);assert.equal(status.body.last_tick.state,'artwork_generated');assert.equal(status.body.artwork_count,1);
 });
+
+test('vision formatting recovery preserves original image and raw private evidence, and reserves both reviews',async()=>{
+ const s=setup(),generate=s.env.AI.run;let reviews=0;
+ s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return generate(model,input);
+  assert.equal(model,ART_REVIEWER);s.calls.push(model);reviews++;
+  return reviews===1?{answer:'The artwork is visually neat, but this is not a valid score.'}:{answer:'SCORE: 86\nREASON: Balanced graphite composition and intact mark.\nUSE: Website hero'};};
+ const created=await s.run();assert.equal(created.state,'artwork_generated');
+ const failed=await s.run(NOW+1000);assert.equal(failed.state,'unconfirmed');assert.equal(failed.attempt,1);
+ const first=s.sqlite.prepare('SELECT * FROM hud_artwork_review_attempts WHERE concept_id=? AND attempt_no=1').get(created.concept_id);
+ assert.equal(first.state,'format_unconfirmed');assert.equal(sha(Buffer.from(first.response_text)),first.response_sha256);
+ assert.equal((await s.run(NOW+2000)).state,'idle_or_safety_limited');assert.equal(reviews,1);
+ assert.equal(await artworkProofDemand(s.env,NOW+62000),true);
+ const retried=await s.run(NOW+62000);assert.equal(retried.state,'shortlisted');assert.equal(retried.attempt,2);
+ assert.equal(reviews,2);assert.equal((await s.run(NOW+63000)).state,'idle_or_safety_limited');
+ const after=await artworkIndex(s.DB,NOW+63000,s.env);assert.equal(after.body.artwork_count,1);assert.equal(after.body.shortlisted_count,1);assert.equal(after.body.reserved_neuron_estimate_today,370);assert.equal(after.body.review_attempt_count,2);assert.equal(after.body.review_format_failures,1);
+ const rows=s.sqlite.prepare('SELECT state,response_text FROM hud_artwork_review_attempts ORDER BY attempt_no').all();assert.equal(rows[0].response_text,first.response_text);assert.equal(rows[1].state,'shortlisted');assert(!Object.hasOwn(after.body.items[0],'response_text'));
+});
+test('an older definitive format failure is eligible once, but an unknown vision call is never retried',async()=>{
+ const s=setup(),generated=await s.run();
+ s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(NOW+1,NOW+2,generated.concept_id);
+ const retried=await s.run(NOW+62000);assert.equal(retried.state,'shortlisted');assert.equal(retried.attempt,2);
+ const history=s.sqlite.prepare('SELECT attempt_no,state,response_text FROM hud_artwork_review_attempts ORDER BY attempt_no').all();assert.equal(history[0].state,'format_unconfirmed');assert.equal(history[0].response_text,null);assert.equal(history[1].state,'shortlisted');
+ const unknown=setup(),g=unknown.env.AI.run;
+ unknown.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return g(model,input);unknown.calls.push(model);throw Error('transport lost');};
+ await unknown.run();assert.equal((await unknown.run(NOW+1000)).state,'unconfirmed');assert.equal(await artworkProofDemand(unknown.env,NOW+62000),false);
+ assert.equal((await unknown.run(NOW+62000)).state,'idle_or_safety_limited');assert.equal(unknown.calls.length,2);
+});
