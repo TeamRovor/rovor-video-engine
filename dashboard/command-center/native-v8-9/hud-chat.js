@@ -39,7 +39,7 @@
     const text=JSON.stringify({source:ARCHIVE_SOURCE,title,messages},null,2);
     return parseConversationArchive(text)?text:null;
   }
-  const conversationContext=m=>m.role==='user'||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
+  const conversationContext=m=>m.role==='user'&&m.work_request!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
   // Native hosted requests keep complete message boundaries. The composer
   // never cuts the current prompt or silently clips a previous message.
   // Keep room below Cloudflare's existing 32 KiB request limit.
@@ -253,6 +253,23 @@
     const found=patterns.filter(([,pattern])=>pattern.test(text)).map(([id])=>id);
     // Broad/multiple requests are not silently converted to one unrelated CSS rule.
     return found.length===1&&Array.isArray(available)&&available.includes(found[0])?found[0]:null;
+  }
+  // Only clear commands become employee work. Ordinary conversational
+  // questions, explanations, and negative requests stay regular chat.
+  function naturalWorkIntent(text){
+    const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    const intent=workspaceIntent(text);
+    const explicit=/^(?:task\s*:|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
+      intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|improve|update|audit|design|plan|test|compare|take) )/.test(q);
+    const edit=intent?.[0]==='edit'||intent?.[0]==='github-edit'||explicit||
+      /^(?:edit|fix|change|improve|update|redesign|make)\b/.test(q);
+    const areas=['drawer','header','workload','dashboard','navigation','chat_messages','chat_welcome','chat_suggestions','chat_model','chat_status','overview_heading','workspace_navigation','workforce_state','app_status','network_summary'];
+    const area=edit?suggestEditArea(q,areas):null;
+    const visual=/\b(?:font|text size|readability|legibility|readable|padding|spacing|contrast|colour|color|font size|font-size|line height|alignment|border|rounded|size|layout|easier to tap)\b/.test(q);
+    if(area&&visual&&/\b(?:edit|fix|change|improve|update|redesign|make|increase|reduce|adjust)\b/.test(q))return ['work-edit','Assign edit',area];
+    if(explicit)return ['work-text','Assign task'];
+    if(intent?.[0]==='edit'||intent?.[0]==='github-edit'||intent?.[0]==='work')return ['work-detail','Send'];
+    return null;
   }
   // Only currently advertised free-eligible routes can be selected.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
@@ -899,6 +916,10 @@
 #rvc .rvc-edit-consent input{width:20px;height:20px;flex:none;margin:3px 0}
 #rvc .rvc-edit-actions{display:flex;gap:8px;flex-wrap:wrap}
 #rvc .rvc-edit-dialog a{display:block;color:#a7dafa;min-height:36px;padding:8px 0}
+#rvc .rvc-work-message:before{content:'ROVOR · WORKFORCE'}
+#rvc .rvc-welcome-shortcuts{margin:26px auto 0;text-align:left;color:#a3b4c5}
+#rvc .rvc-welcome-shortcuts:not([open]) .rvc-quick-actions{display:none!important}
+#rvc .rvc-welcome-shortcuts summary{cursor:pointer;text-align:center;font-size:13px;padding:10px}
 #rvc .rvc-edit-history{margin-top:16px;border-top:1px solid #456778;padding-top:12px}
 #rvc .rvc-edit-history summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650;color:#dcebf3}
 #rvc .rvc-edit-history-status{display:block;color:#a8c3d1;margin:4px 0}
@@ -1117,7 +1138,12 @@
     const add=(cls,text,meta=null,target=log)=>{
       const n=el('div',{className:'rvc-msg '+cls});
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
-      if(meta&&meta.role==='assistant'&&meta.outcome){
+      if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
+        n.classList.add('rvc-work-message');
+        if(/^gc-(?:patch-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
+          n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'}));
+        }
+      }else if(meta&&meta.role==='assistant'&&meta.outcome){
         const receipt=el('div',{className:'rvc-receipt'});
         const state=meta.outcome==='complete'?'REPLY RECEIVED':meta.outcome==='pending'?'REQUEST RECEIVED · RESULT NOT YET VERIFIED':meta.outcome==='failed'?'NOT COMPLETED':'UNVERIFIED';
         const provider=meta.platform==='omniroute'?'OMNIROUTE REQUEST':meta.platform==='gemini'?'GOOGLE GEMINI':meta.platform==='groq'?'GROQ':meta.platform==='cloudflare'?'CLOUDFLARE AI':'SOURCE UNVERIFIED';
@@ -1202,9 +1228,10 @@
           };
           actions.append(action);
         }
+        const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'Optional workspace shortcuts'),actions);
         log.append(el('div',{className:'rvc-welcome rvc-action-welcome'},
-          el('h2',{},'What do you want to do?'),
-          el('p',{},'Ask anything, or go straight to your work.'),actions));
+          el('h2',{},'How can ROVOR help?'),
+          el('p',{},'Chat normally or describe what you want the team to do. ROVOR chooses the task and model.'),shortcuts));
         return;
       }
       const chips=el('div',{className:'rvc-chips'});
@@ -1667,11 +1694,13 @@
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
-      return workspaceIntent(text);
+      return naturalWorkIntent(text)||workspaceIntent(text);
     }
     function updatePlan(){
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
+      const note=panel.querySelector('.rvc-context-note');
+      if(reviewHost&&note)note.textContent=action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2177,9 +2206,49 @@
       if(text.length>500){promptNotice.hidden=false;promptNotice.dataset.error='true';promptNotice.textContent='Keep the full draft here. Shorten the source-change objective to 500 characters before opening GitHub edits.';return false;}
       return window.ROVOR_OPERATOR_WORKSPACE.chatAction('github-edit',text);
     }
+    function recordWorkExchange(text,result,jobId=null){
+      const thread=sessions.find(s=>s.id===currentId);
+      if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
+      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:jobId?'work_queued':'work_notice',...(jobId?{work_id:jobId}:{}),recordedAt:Date.now()});
+      input.value='';save();drawSessions();redraw();
+    }
+    async function submitNaturalWork(text,intent){
+      if(intent[0]==='work-detail'){
+        recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
+        updatePlan();return;
+      }
+      const edit=intent[0]==='work-edit',trimmed=text.trim();
+      if(edit&&trimmed.length>500){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
+      const rpc=async(path,data)=>{
+        const r=await fetch('/api/hud/chat/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+        const payload=await r.json().catch(()=>({}));if(!r.ok)throw Error(payload.error||'work_unconfirmed');return payload;
+      };
+      setBusy(true);stop.hidden=true;
+      try{
+        await rpc('ready',{});
+        let r;
+        if(edit){
+          const area=intent[2],p=await rpc('edit-preview',{area});
+          if(p.area!==area||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false||
+             !/^[a-f0-9]{40}$/.test(p.base_commit||'')||! /^[a-f0-9]{40}$/.test(p.blob_sha||'')||! /^[a-f0-9]{64}$/.test(p.snippet_sha256||''))throw Error('source_mismatch');
+          r=await rpc('edit-queue',{area,base_commit:p.base_commit,blob_sha:p.blob_sha,snippet_sha256:p.snippet_sha256,brief:trimmed,confirm:'authorize_public_hud_css_draft'});
+          if(r.state!=='queued'||!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')||r.snippet_sha256!==p.snippet_sha256||r.github_written!==false)throw Error('work_unconfirmed');
+          try{localStorage.setItem('rovor-last-hud-edit-v1',r.job_id);}catch{}
+          recordWorkExchange(text,'Assigned to Mike. The current public HUD source is pinned; the cloud worker will propose and independently review the change. Follow its actual progress below.',r.job_id);
+        }else{
+          r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_typed_work_v1'});
+          if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee)||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work'||r.execution_started!==false)))throw Error('work_unconfirmed');
+          recordWorkExchange(text,r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce; no completion has been claimed.',r.job_id);
+        }
+      }catch(e){
+        const messages={workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
+        stateLabel.textContent=messages[e.message]||'Assignment not confirmed. Your request is preserved.';
+      }finally{setBusy(false);updatePlan();}
+    }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy)return;
       const intent=localIntent(text);
       if(intent){
+        if(['work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'){editHud.click();return;}
         if(intent[0]==='github-edit'){openGithubEdit(text);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
@@ -2189,7 +2258,7 @@
     // Touch keyboards use Return for a newline. Sending always needs an
     // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
-    input.placeholder=reviewHost?'Message, or type work, report, models…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
+    input.placeholder=reviewHost?'Message ROVOR or describe a task…':touchCompose?'Message an available model…':'Message… Enter to send · Shift+Enter for newline';
     input.onkeydown=e=>{
       if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!window.matchMedia('(pointer:coarse)').matches){
         e.preventDefault();form.requestSubmit();
