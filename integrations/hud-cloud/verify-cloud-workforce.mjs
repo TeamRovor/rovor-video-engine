@@ -466,6 +466,12 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
       review_failure:['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','response_too_large','invalid_receipt','lease_expired','owner_closed_unknown_result'].includes(x.walter_verdict)?x.walter_verdict:null,
       independently_repaired_commit:x.superseded_reason==='independent_functional_repair'&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')?x.superseded_commit:null,
       applied_commit:/^[a-f0-9]{40}$/.test(x.applied_commit||'')?x.applied_commit:null}))),
+  native_writer_budget:(()=>{const w=data.native_writer_budget;
+   return w?.source==='read_only_native_writer'&&w.observed_at===admission.observed_at&&w.start_limit===4&&w.write_limit===3&&
+    [w.starts,w.writes,w.queued,w.pending_opened].every(x=>Number.isSafeInteger(x)&&x>=0)&&w.writes<=w.starts&&
+    (w.next_at===null||Number.isSafeInteger(w.next_at)&&w.next_at>w.observed_at&&w.next_at<=w.observed_at+86400001)&&
+    ((w.starts>=4||w.writes>=3)===(w.next_at!==null))?
+    {starts:w.starts,writes:w.writes,queued:w.queued,pending_opened:w.pending_opened,next_at:w.next_at}:null;})(),
   known_native_readability_repairs:await Promise.all(data.items.filter(x=>/^gc-patch-src-[a-f0-9]{40}$/.test(x.id||'')&&x.employee==='Mike'&&
     ['Improve tool connection status legibility','Make fallback conversation text match focused chat size','Improve fallback chat connection status legibility','Make provider allowance readings easier to read','Make provider model metadata easier to read','Improve readability of saved file metadata'].includes(x.title)).map(async x=>({
       objective:x.title,state:['queued','running','uncertain','needs_review','failed'].includes(x.state)?x.state:'unverified',

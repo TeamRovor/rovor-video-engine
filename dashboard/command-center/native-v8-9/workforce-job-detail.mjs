@@ -135,6 +135,11 @@ export function workforceEvidence(doc,now=Date.now()){
   queuedRows.every(x=>typeof x.id==='string'&&ID.test(x.id)&&typeof x.title==='string'&&x.title.trim()&&x.title.length<=180&&typeof x.employee==='string'&&x.employee.trim()&&x.employee.length<=50&&x.output_sha256==null);
  const queuedJobs=knownQueued?queuedRows.map(x=>({id:x.id,title:x.title,employee:x.employee})):null;
 
+ const nw=doc.native_writer_budget;
+ const nativeWriter=nw?.source==='read_only_native_writer'&&nw.observed_at===a.observed_at&&nw.start_limit===4&&nw.write_limit===3&&
+  [nw.starts,nw.writes,nw.queued,nw.pending_opened].every(numeric)&&nw.writes<=nw.starts&&
+  (nw.next_at===null||Number.isSafeInteger(nw.next_at)&&nw.next_at>nw.observed_at&&nw.next_at<=nw.observed_at+86400001)&&
+  ((nw.starts>=nw.start_limit||nw.writes>=nw.write_limit)===(nw.next_at!==null))?nw:null;
  const h=doc.hosted_presence,r=doc.start_readiness;
  const transport=['hosted_omniroute','direct_gemini'].includes(doc.execution_transport)?doc.execution_transport:null;
  const contactAt=transport==='hosted_omniroute'&&h?.source==='authenticated_private_hosted_policy'&&
@@ -155,7 +160,7 @@ export function workforceEvidence(doc,now=Date.now()){
  const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
   readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
  return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
-  unknownJobs,activeJobs,queuedJobs,sourceWaiting,
+  unknownJobs,activeJobs,queuedJobs,sourceWaiting,nativeWriter,
   reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
   recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
   transport,contact,contactAt,readiness,...(attempts?{attempts}:{}),
@@ -197,6 +202,11 @@ export function workforceNext(model){
   title:'Worker contact not current',detail:'The hosted worker has not reported fresh private policy contact. Do not assume it is executing.',action:'Check workforce'};
  if(model.attempts?.used>=model.attempts?.limit)return {title:'Workforce attempt limit reached',detail:'Earliest eligible slot '+time(model.attempts.nextAt)+'. Queued work is preserved; provider checks still apply.',action:model.queued>0?'Inspect queue':'Check workforce'};
  if(model.sourceWaiting>0&&model.queued===0)return {title:'Saved source edits waiting for the worker',detail:model.sourceWaiting+' requested change'+(model.sourceWaiting===1?' is':'s are')+' saved in the private queue. They will be picked up automatically when the source lane is available. No repeated instruction or selector is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
+ if(model.nativeWriter?.queued>0&&model.queued===0){
+  const n=model.nativeWriter,detail=n.queued+' reviewed source change'+(n.queued===1?' is':'s are')+' saved for GitHub.'+
+   (n.next_at!==null?' The next available writer slot is '+time(n.next_at)+'.':' Waiting for the independent writer and exact source checks.');
+  return {title:'Reviewed source waiting for publication',detail:detail+' No additional instruction is needed.',action:'Inspect recorded work',href:'#workspace=work'};
+ }
  if(model.attempts?.priorityReserve&&model.attempts.priorityQueued===0&&Number.isSafeInteger(model.attempts.backgroundNextAt))
   return {title:'Routine work waiting for its next slot',detail:'Background capacity renews '+time(model.attempts.backgroundNextAt)+'. The worker is connected; '+(model.attempts.limit-model.attempts.used)+' attempts remain reserved for explicitly requested work and source repairs, subject to free-route checks.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.queued>0){const first=model.queuedJobs?.[0];return {title:'Tasks queued',detail:first?first.employee+' · '+first.title+(model.queuedJobs.length>1?' · '+(model.queuedJobs.length-1)+' more queued jobs':'')+'. Waiting for the worker and free-route checks.':'Waiting for the worker and provider admission checks.',action:'Inspect queue'};}

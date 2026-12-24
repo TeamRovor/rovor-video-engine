@@ -38,7 +38,7 @@ test('phone shortcuts preserve stable home and more with exactly three distinct 
  const a=workspaceDockPreference(null);a[0]='bad';assert.equal(workspaceDockPreference(null)[0],'ai');
 });
 test('operator status uses actual D1 STOP, pending review and uncertain running count',()=>{
- assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,activeJobs:null,queuedJobs:null,sourceWaiting:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
+ assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,activeJobs:null,queuedJobs:null,sourceWaiting:null,nativeWriter:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
  for(const bad of [{...snapshot,mac_required:true},{...snapshot,source:'legacy'},{...snapshot,enabled:'false'},
   {...snapshot,admission:{...snapshot.admission,observed_at:now-300001}},
   {...snapshot,admission:{...snapshot.admission,pending_reviews:-1}}])assert.equal(workforceEvidence(bad,now),null);
@@ -62,6 +62,14 @@ test('home reports actual hosted contact and full review queue, not running infe
   assert.equal(workforceEvidence({...hosted,hosted_presence:v},now).contact,'stale');
  for(const v of [{...hosted.hosted_presence,last_contact_at:now+1},{...hosted.hosted_presence,inference_proven:true},{source:'unknown'}])
   assert.equal(workforceEvidence({...hosted,hosted_presence:v},now).contact,'unknown');
+});
+test('reviewed source waiting on actual native writer capacity takes precedence over routine background work',()=>{
+ const active={...hosted,enabled:true,recurring_execution_authorized:true,start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false},admission:{...hosted.admission,queued_jobs:0}};
+ const budget={source:'read_only_native_writer',observed_at:now,starts:4,writes:3,start_limit:4,write_limit:3,queued:1,pending_opened:0,next_at:now+3600000};
+ const state=workforceEvidence({...active,native_writer_budget:budget},now);
+ assert.equal(workforceNext(state).title,'Reviewed source waiting for publication');assert.match(workforceNext(state).detail,/next available writer slot/);assert.match(workforceNext(state).detail,/No additional instruction/);
+ for(const extra of [{observed_at:now-1},{next_at:null},{writes:5},{start_limit:99}])assert.equal(workforceEvidence({...active,native_writer_budget:{...budget,...extra}},now).nativeWriter,null);
+ assert.equal(workforceNext(workforceEvidence({...active,enabled:false,native_writer_budget:budget},now)).title,'Review queue full');
 });
 test('review or START guidance follows D1 readiness and never arms the worker',()=>{
  const reduced={...hosted,admission:{...hosted.admission,pending_reviews:2},start_readiness:{...hosted.start_readiness,review_slot_available:true}};

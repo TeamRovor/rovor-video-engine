@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {generateKeyPairSync,createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,maintainFunctionalIndependentApplied,functionalPatchProjection,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchTick,githubPatchStatus,parsePatch,replaceExact,previewGithubPatchSource,queueGithubPatchTask,queueOwnerPassedHostedPatch,maintainMobileDraft,maintainNativeDraft,maintainFunctionalDraft,maintainFunctionalIndependentApplied,functionalPatchProjection,nativeWriterBudget,nativeStandingCandidate,nativeVisualReleaseChange,releaseNativeHudDraft,previewHudChatEdit,queueHudChatEdit,hudChatEditOptions,hudChatEditStatus,hudChatEditHistory,safeChatCssChange,prepareWalterReview,maintainHudChatReview,maintainStandingHeaderApplied,maintainStandingDrawerApplied,maintainStandingFootnoteApplied} from '../integrations/hud-cloud/github-patch-gateway.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {tick,review,control,status as workforceStatus} from '../integrations/hud-cloud/approved-workforce.mjs';
 const NOW=Date.now(),R='r'.repeat(40),W='w'.repeat(40);
@@ -864,9 +864,14 @@ test('autonomous native HUD work advances from a current exact issue through Wal
  assert.equal((await githubPatchTick(s.env,NOW+3,send)).state,'opened');
  assert.equal(calls.filter(c=>c.method==='POST'&&c.url.endsWith('/pulls')).length,1);
  assert(!calls.some(c=>/merge|deploy/.test(c.url)));
- // Subsequent discovery does not replay the same rule even when unrelated
- // main changes; it advances to the next still actionable source rule.
- const step2=await maintainNativeDraft(s.env,NOW+4,send);assert.equal(step2.status,202);
+ // An opened draft still has a pinned stylesheet. No new candidate or
+ // provider demand until the exact earlier output is recorded on main.
+ const beforePublish=calls.length;
+ assert.equal(await maintainNativeDraft(s.env,NOW+4,send),undefined);assert.equal(calls.length,beforePublish);
+ assert.equal((await nativeWriterBudget(s.env.DB,NOW+4)).pending_opened,1);
+ db.prepare('INSERT INTO hud_github_patch_applied_sources VALUES(?,?,?,?,?)').run(id,hash,commit,'7'.repeat(40),NOW+4);
+ const nextSend=upstream(s,calls,{source:source.replace(before,after),sourcePath:nativePath});
+ const step2=await maintainNativeDraft(s.env,NOW+5,nextSend);assert.equal(step2.status,202);
  assert.notEqual(step2.body.job_id,id);
  const next=db.prepare('SELECT title FROM hud_cloud_workforce_jobs WHERE id=?').get(step2.body.job_id);
  assert.match(next.title,/fallback conversation/);
@@ -957,6 +962,29 @@ test('trusted native visual publication allows only bounded typography/spacing f
 
 });
 
+test('full native source writer budget prevents speculative provider inference, then resumes on the exact available slot',async()=>{
+ const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n';
+ const s=setup(),db=s.sqlite,calls=[];enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+2*86400000);
+ for(let i=0;i<3;i++){
+  const id='gc-old-native-'+i,started=NOW-1000*(3-i);
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
+  VALUES(?,?,'Mike','code_review','Old source','{"autonomous_native":true}',?,'v2',?,'failed')`).run(id,id,base,started);
+  db.prepare(`INSERT INTO hud_github_patch_jobs(job_id,output_sha256,base_commit,path,branch,authorized_at,expires_at,started_at,finished_at,state,error_code)
+  VALUES(?,?,?,?,?,?,?,?,?,'failed','patch_base_stale')`).run(id,'a'.repeat(64),base,nativePath,'old-'+i,started,started+86400000,started,started+1);
+ }
+ const budget=await nativeWriterBudget(s.env.DB,NOW);assert.equal(budget.writes,3);assert.equal(budget.next_at,NOW-3000+86400001);
+ const send=upstream(s,calls,{source,sourcePath:nativePath});
+ assert.equal(await maintainNativeDraft(s.env,NOW,send),undefined);assert.equal(calls.length,0);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
+ assert.equal((await nativeWriterBudget(s.env.DB,budget.next_at)).next_at,null);
+ const resumedSend=async(url,init)=>{
+  const response=await send(url,init);
+  if(!url.endsWith('/access_tokens'))return response;
+  const data=await response.json();data.expires_at=new Date(budget.next_at+3600000).toISOString();return Response.json(data,{status:201});
+ };
+ assert.equal((await maintainNativeDraft(s.env,budget.next_at,resumedSend)).status,202);
+});
 for(const variant of ['verified_prewrite','write_event','other_failure','four_prior'])test('native writer budget counts real external writes and permits only one bounded stale-blob preflight: '+variant,async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=nativeStandingCandidate(before).after;
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
@@ -978,6 +1006,10 @@ for(const variant of ['verified_prewrite','write_event','other_failure','four_pr
   const success=i<2;patch.run(old,hash,base,nativePath,'old-'+i,NOW-900,NOW+100000,NOW-800,NOW-700,success?'opened':'failed',success?null:variant==='other_failure'?'patch_base_stale':'patch_blob_mismatch',success?commit:null,success?90+i:null);
   if(!success&&variant==='write_event')db.prepare("INSERT INTO hud_github_patch_events VALUES(?, 'tree', ?, ?)").run(old,newTree,NOW-750);
  }
+ const budget=await nativeWriterBudget(s.env.DB,NOW+1);
+ assert.equal(budget.queued,1);assert.equal(budget.starts,variant==='four_prior'?4:3);
+ assert.equal(budget.writes,['verified_prewrite','four_prior'].includes(variant)?2:3);
+ assert.equal(budget.next_at,variant==='verified_prewrite'?null:NOW-800+86400001);
  const calls=[];const result=await githubPatchTick(s.env,NOW+1,upstream(s,calls,{source,sourcePath:nativePath,expectedSource:source.replace(before,after)}));
  assert.equal(result.state,variant==='verified_prewrite'?'opened':'idle_or_safety_limited');
  assert.equal(calls.some(x=>x.url.endsWith('/git/trees')&&x.method==='POST'),variant==='verified_prewrite');

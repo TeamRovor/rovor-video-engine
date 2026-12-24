@@ -1,6 +1,6 @@
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
-import {prepareWalterReview,patchResolvedSql} from './github-patch-gateway.mjs';
+import {prepareWalterReview,patchResolvedSql,nativeWriterBudget} from './github-patch-gateway.mjs';
 // Bounded, Mac-independent Gemini workforce lane in the existing Cloudflare HUD.
 // This does NOT replace the original private Site or its separate D1/reviews.
 // Only a trusted writer can submit GitHub-validated canonical public tasks.
@@ -574,6 +574,7 @@ export async function status(db,now=Date.now(),hosted=false){
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
     hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
     hosted_runtime:hosted?await readHostedRuntime(db,now).catch(()=>null):null,
+    native_writer_budget:hosted?await nativeWriterBudget(db,now).catch(()=>null):null,
     recurring_execution_authorized:recurring,
     start_readiness:{source:'read_only_private_D1',observed_at:now,
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
