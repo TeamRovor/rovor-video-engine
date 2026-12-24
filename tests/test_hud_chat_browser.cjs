@@ -814,8 +814,7 @@ async function main(){
     await waitFor(()=>evaluate('return !document.querySelector(".rw-direct-allowance").hidden&&document.querySelector(".rw-direct-allowance").textContent.includes("38 / 50 free requests left")'),'fresh direct account counter in same native HUD');
     assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.href.includes("chatgpt.site"))&&document.querySelector(".rw-direct-allowance").textContent.includes("not proof of hosted model access")'));
 
-    assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),false);
-    await evaluate('document.querySelector(".rw-connection-directory summary").click();return true');
+    assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),true,'provider list is visible without an extra click');
     await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
     await evaluate('document.querySelector(".ma-provider-guidance").open=true;return true');
