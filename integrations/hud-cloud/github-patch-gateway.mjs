@@ -306,6 +306,12 @@ const JOB_CODE='dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
 // Resolve a specific UI behavior to an already approved public source block.
 // Ambiguous generic requests fail closed rather than sending unrelated code.
 const DIRECT_HUD_TARGETS=[
+ {id:'chat_actions',pattern:/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing)\b/i,path:CHAT_CODE,start:'    function localIntent(text){',end:'    }'},
+ {id:'chat_welcome',pattern:/\b(?:chat welcome|welcome heading|ask ai welcome)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_welcome.anchor},
+ {id:'chat_suggestions',pattern:/\b(?:chat suggestions|suggested actions|prompt chips)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_suggestions.anchor},
+ {id:'chat_status',pattern:/\b(?:connection status|ask ai status|chat status)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.chat_status.anchor},
+ {id:'app_status',pattern:/\b(?:tool status badges?|app status badges?)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.app_status.anchor},
+ {id:'network',pattern:/\b(?:network metric values?|ai network metrics?)\b/i,path:NATIVE,anchor:HUD_EDIT_AREAS.network_summary.anchor},
  {id:'keyboard',pattern:/\b(?:keyboard|typing|viewport|iphone zoom|input focus|software keyboard)\b/i,path:CHAT_CODE,start:'    const syncVisualViewport=()=>{',end:'    };'},
  {id:'scroll',pattern:/\b(?:scroll(?:ing)?|jump to latest|jump button|latest message)\b/i,path:CHAT_CODE,start:'  function bindLatestControl(log,button){',end:'  }'},
  {id:'composer',pattern:/\b(?:composer|send button|return key|enter key|message input)\b/i,path:CHAT_CODE,start:'    input.onkeydown=e=>{',end:'    };'},
@@ -319,11 +325,37 @@ const DIRECT_HUD_TARGETS=[
 export function directHudRepairTarget(text){
  if(typeof text!=='string'||!safeText(text,500)||looksSensitive(text))return null;
  if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(text))return null;
- if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large))\b/i.test(text))return null;
+ if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|please use|told me to use|asks me to use|keeps asking|cannot|can.t|won.t|should not have to|shouldn.t have to)\b/i.test(text))return null;
  // Multiple related terms can describe the same underlying keyboard bug.
  const found=DIRECT_HUD_TARGETS.filter(x=>x.pattern.test(text));
+ if(found.some(x=>x.id==='chat_actions'))return found.find(x=>x.id==='chat_actions');
  if(found.some(x=>x.id==='keyboard')&&found.every(x=>['keyboard','composer','scroll'].includes(x.id)))return found.find(x=>x.id==='keyboard');
  return found.length===1?found[0]:null;
+}
+function validDirectRequestSeries(series,now){
+ return series?.active===1&&SHA.test(series.source_commit||'')&&Number.isSafeInteger(series.approved_at)&&series.approved_at<=now&&Number.isSafeInteger(series.expires_at)&&series.expires_at>now;
+}
+const directRequestReceipt=row=>({request_id:row.id,state:row.state,job_id:row.job_id??null,error_code:row.error_code??null,
+ employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',github_written:false});
+async function directSourceRequest(db,id,session){
+ return db.prepare('SELECT id,state,job_id,error_code FROM hud_direct_source_requests WHERE id=? AND session_sha256=?').bind(id,session).first();
+}
+export async function directHudRequestStatus(env,id,session){
+ if(!DIGEST.test(id||'')||!DIGEST.test(session||''))return result(400,{error:'invalid_source_request'});
+ try{const row=await directSourceRequest(env.DB,id,session);return row?result(200,directRequestReceipt(row)):result(404,{error:'source_request_not_found'});}
+ catch{return result(503,{error:'source_request_status_unavailable'});}
+}
+async function processDirectHudRequest(env,row,series,now,send){
+ const target=directHudRepairTarget(row.request_text);
+ if(!target||target.id!==row.target||!pathPolicy(env).includes(target.path))return result(409,{error:'hud_repair_target_unclear'});
+ try{
+  const scope=await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
+  const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
+  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id});
+  if(reply.status!==202)return reply;
+  const {model,...receipt}=reply.body;
+  return result(202,{...receipt,request_id:row.id,target:target.id,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free'});
+ }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe'].includes(e.message)?e.message:'patch_source_unavailable'});}
 }
 export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=fetch){
  if(!DIGEST.test(session||'')||!exact(body,'confirm,text')||body.confirm!=='assign_public_hud_source_v1'||
@@ -332,17 +364,47 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
  if(!target)return result(409,{error:'hud_repair_target_unclear'});
  if(!ready(env)||!pathPolicy(env).includes(target.path))return result(503,{error:'github_patch_not_enabled'});
  try{
-  if(!await bootstrapMode(env.DB))return result(409,{error:'hosted_workforce_unavailable'});
-  if(!await gate(env.DB))return result(409,{error:'workforce_stopped'});
-  const series=await env.DB.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
-  if(series?.active!==1||!SHA.test(series.source_commit||'')||!Number.isSafeInteger(series.approved_at)||series.approved_at>now||!Number.isSafeInteger(series.expires_at)||series.expires_at<=now)return result(409,{error:'standing_authorization_inactive'});
-  const scope=await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
-  const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
-  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:body.text.trim(),confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series});
-  if(reply.status!==202)return reply;
-  const {model,...receipt}=reply.body;
-  return result(202,{...receipt,target:target.id,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free'});
- }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe'].includes(e.message)?e.message:'patch_source_unavailable'});}
+  const db=env.DB;
+  if(!await bootstrapMode(db))return result(409,{error:'hosted_workforce_unavailable'});
+  if(!await gate(db))return result(409,{error:'workforce_stopped'});
+  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+  if(!validDirectRequestSeries(series,now))return result(409,{error:'standing_authorization_inactive'});
+  const request_text=body.text.trim(),id=await digest(JSON.stringify([session,series.approved_at,request_text]));
+  const existing=await directSourceRequest(db,id,session);
+  if(existing)return result(200,directRequestReceipt(existing));
+  const row={id,request_text,target:target.id};
+  const inserted=await db.prepare(`INSERT OR IGNORE INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state)
+   SELECT ?,?,?,?,?,?,?,'waiting' WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
+   AND (SELECT COUNT(*) FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?)<12`)
+   .bind(id,session,request_text,target.id,series.approved_at,now,series.expires_at,series.approved_at,now,now).run();
+  if(inserted.meta?.changes!==1){
+   const prior=await directSourceRequest(db,id,session);return prior?result(200,directRequestReceipt(prior)):result(409,{error:'source_request_capacity_unavailable'});
+  }
+  // Preserve order; a request is accepted even while an earlier source patch runs.
+  const first=await db.prepare("SELECT id FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? ORDER BY created_at,id LIMIT 1").bind(now).first();
+  if(first?.id!==id)return result(202,directRequestReceipt({id,state:'waiting'}));
+  const reply=await processDirectHudRequest(env,row,series,now,send);
+  if(reply.status===202)return reply;
+  if(['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large'].includes(reply.body.error)){
+   await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,id).run();
+   return result(202,directRequestReceipt({id,state:'blocked',error_code:reply.body.error}));
+  }
+  return result(202,directRequestReceipt({id,state:'waiting'}));
+ }catch{return result(409,{error:'patch_source_unavailable'});}
+}
+export async function maintainDirectHudRequests(env,now,send=fetch){
+ const db=env.DB;
+ if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return;
+ const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ await db.prepare("UPDATE hud_direct_source_requests SET state='expired',error_code='standing_authorization_inactive' WHERE state='waiting' AND expires_at<=?").bind(now).run();
+ if(!validDirectRequestSeries(series,now))return;
+ const row=await db.prepare("SELECT id,request_text,target FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? AND series_approved_at=? ORDER BY created_at,id LIMIT 1").bind(now,series.approved_at).first();
+ if(!row)return;
+ const reply=await processDirectHudRequest(env,row,series,now,send);
+ if(reply.status!==202&&['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear','patch_source_packet_too_large'].includes(reply.body.error))
+  await db.prepare("UPDATE hud_direct_source_requests SET state='blocked',error_code=? WHERE id=? AND state='waiting'").bind(reply.body.error,row.id).run();
+ return reply;
 }
 
 export async function previewGithubPatchSource(env,body,now=Date.now(),send=fetch){
@@ -411,7 +473,7 @@ export async function hudChatEditStatus(env,id,session){
  return result(200,{source:'rovor_hud_css_edit',...row,draft_only:true,
   draft_url:Number.isSafeInteger(row.pr_number)&&row.patch_state==='opened'?'https://github.com/'+REPO+'/pull/'+row.pr_number:null});
 }
-export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null}={}){
+export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null}={}){
  if(chatArea!==null&&(!Object.hasOwn(HUD_EDIT_AREAS,chatArea)||body?.path!==areaPath(chatArea)||!DIGEST.test(session||'')))return result(400,{error:'invalid_hud_edit_area'});
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  const withProject=Object.hasOwn(body||{},'project');
@@ -430,6 +492,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     !safeText(body.brief,500)||!body.brief.trim()||looksSensitive(body.brief))
   return result(400,{error:'explicit_public_safe_source_approval_required'});
  const activeSeries=directSeries??standingSeries;
+ if(directRequest!==null&&(!DIGEST.test(directRequest)||directSeries===null))return result(400,{error:'invalid_source_request'});
  if(directSeries!==null&&(standingSeries!==null||chatArea!==null||withProject||!HUD_BROWSER_PATHS.has(body.path)||
    directSeries.active!==1||!SHA.test(directSeries.source_commit||'')||!Number.isSafeInteger(directSeries.approved_at)||
    directSeries.approved_at>now||!Number.isSafeInteger(directSeries.expires_at)||directSeries.expires_at<=now))
@@ -481,9 +544,10 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
       AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
     AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits WHERE request_sha256=?))
+    AND (? IS NULL OR EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE id=? AND state='waiting' AND expires_at>?))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
      AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})))`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest),
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,now),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
     SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
@@ -497,6 +561,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   if(project)statements.push(db.prepare(`INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at)
    SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)`)
    .bind(project.id,job.id,now,job.id,now));
+  if(directRequest)statements.push(db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=? WHERE id=? AND state='waiting' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)").bind(job.id,directRequest,job.id,now));
   const writes=await db.batch(statements);
   if(writes.some(x=>x.meta?.changes!==1))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   return result(202,{job_id:job.id,state:'queued',model:scope.model,source_commit:scope.base_commit,
@@ -531,6 +596,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
+ if(await bootstrapMode(db)){try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}}
  if(pathPolicy(env).some(cssPath)&&await bootstrapMode(db)){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}

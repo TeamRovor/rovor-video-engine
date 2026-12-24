@@ -307,7 +307,7 @@ test('plain English workspace actions open real tools without forwarding the req
   const action=decide(request);assert.equal(action?.[0],'work',request);assert.equal(action?.[2],role,request);
  }
  for(const request of ['Who is Mike?','Write a story about Hank','Ask Mike what he is doing','Give Mike feedback','Compare Walter and Hank'])assert.equal(decide(request),null,request);
- assert.match(src,/if\(intent\[0\]==='github-edit'\)\{openGithubEdit\(text\);return;\}/);
+ assert.match(src,/if\(intent\[0\]==='edit'\|\|intent\[0\]==='github-edit'\)\{void submitNaturalWork/);
  assert.match(src,/auto\.textContent=route\?'Smart/);
 });
 test('documented exact profiles only influence currently callable routes, not route admission',()=>{
@@ -724,6 +724,8 @@ test('natural source repair and local follow-up recognize complaints but not ord
  assert.equal(c.repair('Fix the iPhone keyboard covering the composer')[0],'work-source');
  assert.equal(c.repair('The chat keyboard is broken')[0],'work-source');
  assert.equal(c.repair('fix it','The chat keyboard is broken')[2],'The chat keyboard is broken');
+ assert.equal(c.repair('Fix it then','It just said please use the HUD edit selector')[0],'work-source');
+ assert.equal(c.repair('It just said please use the HUD edit selector')[0],'work-source');
  assert.equal(c.repair('fix it','Tell me a story'),null);
  assert.equal(c.repair('How does the keyboard work?'),null);
  assert.equal(c.repair('Do not fix the keyboard'),null);

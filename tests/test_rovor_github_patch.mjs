@@ -946,13 +946,14 @@ test('trusted native publisher promotes only exact reviewed CSS after protected 
 });
 
 test('natural keyboard complaint pins real source, checks standing and STOP, and queues only a code patch',async()=>{
- const {queueDirectHudRepair,directHudRepairTarget}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {queueDirectHudRepair,directHudRepairTarget,directHudRequestStatus,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n      panel.style.setProperty("height",vv.height+"px");\n    };\nafter\n',snippet=source.split('\n').slice(1,5).join('\n');
  const text='Fix the mobile keyboard covering the chat composer.',req={confirm:'assign_public_hud_source_v1',text};
  assert.equal(directHudRepairTarget(text).id,'keyboard');
  assert.equal(directHudRepairTarget('Please fix the chat scrolling').id,'scroll');
  assert.equal(directHudRepairTarget('Improve the model selector').id,'model');
  assert.equal(directHudRepairTarget('Fix the workforce job details').id,'job');
+ assert.equal(directHudRepairTarget('It just said please use the HUD edit selector').id,'chat_actions');
  assert.equal(directHudRepairTarget('Improve the worker resource meter').id,'runtime');
  assert.equal(directHudRepairTarget('Do not fix the keyboard'),null);
  assert.equal(directHudRepairTarget('Fix keyboard and model selector'),null);
@@ -968,7 +969,8 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal((await queueDirectHudRepair(s.env,req,'invalid',NOW,send)).status,400);
  assert.equal(calls.length,0);
  const duplicateAnchor=upstream(s,[],{source:source+source,sourcePath:codePath});
- assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,duplicateAnchor)).body.error,'patch_source_scope_invalid');
+ const blocked=await queueDirectHudRepair(s.env,{...req,text:'Fix the broken keyboard viewport'},session,NOW,duplicateAnchor);
+ assert.equal(blocked.body.state,'blocked');assert.equal(blocked.body.error_code,'patch_source_scope_invalid');
  const queued=await queueDirectHudRepair(s.env,req,session,NOW,send);
  assert.equal(queued.status,202,JSON.stringify(queued.body));
  assert.equal(queued.body.deliverable,'source_patch');assert.equal(queued.body.github_written,false);
@@ -977,5 +979,13 @@ test('natural keyboard complaint pins real source, checks standing and STOP, and
  assert.equal(job.employee,'Mike');assert.equal(job.kind,'code_review');assert.equal(job.state,'queued');assert(job.prompt.includes(JSON.stringify(snippet)));assert(!job.prompt.includes('before\\n'));
  assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(queued.body.job_id).snippet,snippet);
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
- assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).body.error,'patch_task_duplicate_or_queue_busy');
+ const repeated=await queueDirectHudRepair(s.env,req,session,NOW,send);assert.equal(repeated.body.job_id,queued.body.job_id);
+ const second=await queueDirectHudRepair(s.env,{...req,text:'Improve keyboard input focus.'},session,NOW+1,send);
+ assert.equal(second.status,202);assert.equal(second.body.state,'waiting');assert.equal(second.body.job_id,null);
+ const pending=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(pending.body.state,'waiting');
+ assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'b'.repeat(64))).status,404);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(queued.body.job_id);
+ const next=await maintainDirectHudRequests(s.env,NOW+2,send);assert.equal(next.status,202,JSON.stringify(next.body));
+ const linked=await directHudRequestStatus(s.env,second.body.request_id,session);assert.equal(linked.body.state,'queued');assert.equal(linked.body.job_id,next.body.job_id);
+ assert.notEqual(linked.body.job_id,queued.body.job_id);
 });

@@ -305,6 +305,17 @@ CREATE TABLE IF NOT EXISTS hud_github_patch_task_sources (
  end_line INTEGER NOT NULL,authorized_at INTEGER NOT NULL
 );
 
+-- Durable natural-language HUD requests. A busy source lane never loses the
+-- user's request. The source job is linked atomically with its exact excerpt.
+CREATE TABLE IF NOT EXISTS hud_direct_source_requests (
+ id TEXT PRIMARY KEY CHECK(length(id)=64),session_sha256 TEXT NOT NULL CHECK(length(session_sha256)=64),
+ request_text TEXT NOT NULL,target TEXT NOT NULL,series_approved_at INTEGER NOT NULL,
+ created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('waiting','queued','blocked','expired')),
+ job_id TEXT REFERENCES hud_cloud_workforce_jobs(id),error_code TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_direct_source_wait ON hud_direct_source_requests(state,created_at);
+
 -- Explicit browser-directed, public-safe one-file visual edit authorizations.
 -- A draft still requires exact independent worker and review receipts.
 CREATE TABLE IF NOT EXISTS hud_github_patch_chat_edits (

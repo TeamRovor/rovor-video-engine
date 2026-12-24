@@ -535,6 +535,31 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
        if(!file.ok||file.headers.get('X-ROVOR-Output-SHA256')!==hash||hash!==savedReport.sha256||bytes.length!==savedReport.bytes||
           JSON.stringify(JSON.parse(new TextDecoder().decode(bytes)))!==JSON.stringify(tool.receipt.result))throw Error('tool_report_original_mismatch');
       }
+      // No inference: prove the real private artwork index and one saved image
+      // byte-for-byte when available. Publish only counts, never prompts/images.
+      const artPath=toolOrigin+'/api/hud/tools/artwork';
+      if((await fetch(artPath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_artwork_exposed');
+      const artRead=await fetch(artPath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
+      if(!artRead.ok)throw Error('artwork_index_unavailable');
+      const art=await artRead.json();
+      if(art.source!=='private_d1_brand_artwork'||!Array.isArray(art.items)||!Number.isSafeInteger(art.artwork_count)||
+         !Number.isSafeInteger(art.shortlisted_count)||art.shortlisted_count>art.artwork_count)throw Error('artwork_index_invalid');
+      const sample=art.items.find(x=>x.state==='saved'&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/.test(x.href||''));
+      let verifiedArtwork=false;
+      if(sample){
+       if(!sample.href.endsWith('/'+sample.image_sha256))throw Error('artwork_digest_mismatch');
+       const imagePath=toolOrigin+sample.href;
+       if((await fetch(imagePath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_artwork_file_exposed');
+       const image=await fetch(imagePath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)}),bytes=await image.arrayBuffer();
+       if(!image.ok||bytes.byteLength!==sample.size||createHash('sha256').update(Buffer.from(bytes)).digest('hex')!==sample.image_sha256)throw Error('artwork_original_mismatch');
+       verifiedArtwork=true;
+      }
+      const pendingPath=toolOrigin+'/api/hud/chat/source-request/'+'0'.repeat(64);
+      if((await fetch(pendingPath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_source_request_exposed');
+      if((await fetch(pendingPath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)})).status!==403)throw Error('source_request_session_boundary_missing');
+      console.log(JSON.stringify({artwork_private_index_verified:true,artwork_count:art.artwork_count,artwork_saved_sample_verified:verifiedArtwork,
+       artwork_recent_saved:art.items.filter(x=>x.state==='saved').length,artwork_recent_reviewed:art.items.filter(x=>['shortlisted','rejected'].includes(x.review_state)).length,
+       artwork_shortlisted:art.shortlisted_count,artwork_reservation_today:art.reserved_neuron_estimate_today,source_request_session_boundary_verified:true}));
       const deniedAudit=await fetch(toolOrigin+'/api/hud/owner/search-discovery-audit',{...opts,method:'POST',headers:{...toolHeaders,Origin:toolOrigin,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)});
       if(deniedAudit.status!==403)throw Error('search_discovery_reader_mutation_not_denied');
       const websiteTool=tool.receipt?.result,verifiedWebsite=!!(tool.receipt&&websiteTool?.source==='rovor_public_website_tool'&&websiteTool.tool==='website.inspect_home');
