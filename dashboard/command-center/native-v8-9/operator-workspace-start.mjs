@@ -151,10 +151,11 @@ function start(){
    },
    readConcepts:(params,signal)=>read('/api/hud/tools/concept-images'+(params.size?'?'+params.toString():''),signal),
    generateConcept:async(data,signal)=>{
-    const r=await fetch('/api/hud/owner/concept-image',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    const r=await fetch('/api/hud/tools/artwork-request',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
+    if(r.status===401||r.status===403)throw Error('browser_session_required');
     const value=await r.json();if(!r.ok)throw Error(value.error||'unconfirmed');return value;
    },
+   readArtworkRequest:(id,signal)=>read('/api/hud/tools/artwork-request/'+encodeURIComponent(id),signal),
    readConceptImage:async(path,digest,signal)=>{
     if(!/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid image reference');
     const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});

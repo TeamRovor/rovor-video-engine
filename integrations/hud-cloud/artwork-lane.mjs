@@ -6,7 +6,7 @@
 // Internal allowance reservations are estimates, not provider usage receipts.
 // Free-plan hard cap is independently enforced by Cloudflare; this lane
 // conservatively reserves at most 2,000 neurons/day and leaves text priority.
-import {conceptImageHeader} from './concept-image.mjs';
+import {conceptImageHeader,privateConceptRecord} from './concept-image.mjs';
 import {BRAND_REFERENCE_BASE64,BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from './artwork-brand-reference.mjs';
 
 export const ART_GENERATOR='@cf/black-forest-labs/flux-2-klein-4b';
@@ -16,6 +16,10 @@ export const ART_REVIEWER='@cf/moondream/moondream3.1-9B-A2B';
 export const ART_REVIEWER_ALT='@cf/google/gemma-4-26b-a4b-it';
 export const ART_MAX_BYTES=512000;
 const DAY=86400000,SLOT=3*3600000,FRESH=90000,HOLD=60000,ART_CAP=2000,GEN=130,REVIEW=120;
+const MANUAL_TTL=15*60000;
+const MANUAL_ASPECT=Object.freeze({square:[448,448],landscape:[512,384],portrait:[384,512]});
+const manualDueSql=`state='waiting' AND created_at<=? AND expires_at>? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=hud_artwork_manual_requests.series_approved_at)`;
+const manualDue=async(db,now)=>db.prepare('SELECT * FROM hud_artwork_manual_requests WHERE '+manualDueSql+' ORDER BY created_at,id LIMIT 1').bind(now,now).first();
 const HASH=/^[a-f0-9]{64}$/;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const recipes=Object.freeze([
@@ -139,14 +143,14 @@ export async function artworkProofDemand(env,now=Date.now()){
     (EXISTS(SELECT 1 FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id
       WHERE ${reviewDueSql} AND i.state='saved' AND a.generator=? AND a.review_model=? AND a.source_blob=? AND a.reference_sha256=?)
       AND (${dayBudgetSql})+?<=?)
-    OR (NOT EXISTS(SELECT 1 FROM hud_artwork_runs WHERE slot=?)
+    OR ((NOT EXISTS(SELECT 1 FROM hud_artwork_runs WHERE slot=?) OR EXISTS(SELECT 1 FROM hud_artwork_manual_requests WHERE ${manualDueSql}))
       AND NOT EXISTS(SELECT 1 FROM hud_concept_images WHERE cooldown_until>? OR (state='running' AND started_at>?))
       AND (SELECT COUNT(*) FROM hud_concept_images WHERE started_at>=?)<12
       AND (SELECT COUNT(*) FROM hud_concept_images WHERE state='saved')<100
       AND (${dayBudgetSql})+?<=?)
    )`).bind(now,now,env.ROVOR_ARTWORK_ACCOUNT_SHA256,now-claimFresh,now-claimFresh,
    now-HOLD,ART_GENERATOR,ART_REVIEWER,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256,...budgetArgs(day),REVIEW,ART_CAP,
-   slot,now,now-claimFresh,now-DAY,...budgetArgs(day),GEN,ART_CAP).first();
+   slot,now,now,now,now-claimFresh,now-DAY,...budgetArgs(day),GEN,ART_CAP).first();
   return row?.ok===1;
  }catch{return false;}
 }
@@ -154,6 +158,7 @@ async function expireUncertain(db,now){
  // An interrupted call is never automatically replayed. A stale result remains
  // recorded as unconfirmed; there is no inference or cost claim for it.
  await db.batch([
+  db.prepare("UPDATE hud_artwork_manual_requests SET state='expired' WHERE state='waiting' AND expires_at<=?").bind(now),
   db.prepare(`UPDATE hud_concept_images SET state='uncertain',reason='artwork_provider_result_unknown',finished_at=?
    WHERE state='running' AND started_at<=? AND id IN(SELECT concept_id FROM hud_artwork_runs)`).bind(now,now-claimFresh),
   db.prepare(`UPDATE hud_artwork_runs SET review_state='unconfirmed',review_finished_at=?,reason='review_result_unknown'
@@ -181,14 +186,17 @@ export function artworkFeedbackCategory(reason){
 async function feedbackForNextArt(db,now){
  const last=await db.prepare(`SELECT a.concept_id,a.review_sha256,a.review_state,a.score,a.reason FROM hud_artwork_runs a
   JOIN hud_concept_images i ON i.id=a.concept_id AND i.state='saved' AND i.sha256=a.image_sha256
-  WHERE a.review_state IN ('shortlisted','rejected') AND a.review_finished_at<=? AND a.generator=? AND a.review_model IN (?,?) AND a.source_blob=? AND a.reference_sha256=?
+  WHERE a.review_state IN ('shortlisted','rejected') AND a.review_finished_at<=? AND a.generator=? AND a.review_model IN (?,?) AND a.source_blob=? AND a.reference_sha256=? AND a.recipe NOT LIKE 'manual-%'
   ORDER BY a.review_finished_at DESC,a.slot DESC LIMIT 1`).bind(now,ART_GENERATOR,ART_REVIEWER,ART_REVIEWER_ALT,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256).first();
  if(last?.review_state!=='rejected'||!UUID.test(last.concept_id||'')||!HASH.test(last.review_sha256||'')||!Number.isSafeInteger(last.score)||last.score<0||last.score>=80)return null;
  return {concept_id:last.concept_id,review_sha256:last.review_sha256,category:artworkFeedbackCategory(last.reason)};
 }
 const brandedPrompt=(recipe,feedback)=> recipe.prompt+' Use input image 0 as the exact logo reference. This is exploratory artwork, not a replacement logo. No other text, people, third-party brands or private information. Preserve the original mark proportions and all details.'+(feedback?' '+FEEDBACK[feedback.category]:'');
-async function generate(env,account,now,clock){
- const db=env.DB,day=dayOf(now),slot=Math.floor(now/SLOT),recipe=recipes[slot%recipes.length],id=crypto.randomUUID(),feedback=await feedbackForNextArt(db,now),prompt=brandedPrompt(recipe,feedback);
+async function generate(env,account,now,clock,manual=null){
+ const db=env.DB,day=dayOf(now),slot=manual?-now:Math.floor(now/SLOT),id=manual?.id??crypto.randomUUID();
+ const dimensions=manual&&MANUAL_ASPECT[manual.aspect],recipe=manual?{key:'manual-'+manual.aspect,aspect:manual.aspect,w:dimensions?.[0],h:dimensions?.[1],prompt:manual.prompt}:recipes[slot%recipes.length];
+ const feedback=manual?null:await feedbackForNextArt(db,now),prompt=brandedPrompt(recipe,feedback);
+ if(manual&&(!dimensions||!UUID.test(id)||typeof manual.prompt!=='string'))return ret('recipe_invalid');
  if(prompt.length>480)return ret('recipe_invalid');
  const reference=fromBase64(BRAND_REFERENCE_BASE64);
  if(!reference||await digest(reference)!==BRAND_REFERENCE_SHA256)return ret('brand_reference_invalid');
@@ -198,14 +206,16 @@ async function generate(env,account,now,clock){
  SELECT ?,?,?,?,'running',? WHERE ${proofSql}
  AND ${activeClaimsSql}
  AND NOT EXISTS(SELECT 1 FROM hud_artwork_runs WHERE slot=?)
+ AND (?=0 OR EXISTS(SELECT 1 FROM hud_artwork_manual_requests WHERE id=? AND ${manualDueSql}))
  AND NOT EXISTS(SELECT 1 FROM hud_concept_images WHERE cooldown_until>? OR (state='running' AND started_at>?))
  AND (SELECT COUNT(*) FROM hud_concept_images WHERE started_at>=?)<12
  AND (SELECT COUNT(*) FROM hud_concept_images WHERE state='saved')<100
  AND (${dayBudgetSql})+?<=?`)
- .bind(id,prompt,recipe.aspect,now,now+HOLD,...proofArgs(account,now),now-claimFresh,now-claimFresh,slot,now,now-claimFresh,now-DAY,...budgetArgs(day),GEN,ART_CAP);
+ .bind(id,prompt,recipe.aspect,now,now+HOLD,...proofArgs(account,now),now-claimFresh,now-claimFresh,slot,manual?1:0,id,now,now,now,now-claimFresh,now-DAY,...budgetArgs(day),GEN,ART_CAP);
  const b=db.prepare(`INSERT INTO hud_artwork_runs(concept_id,slot,utc_day,recipe,source_blob,reference_sha256,generator,generation_reserved,review_model)
  SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(id,slot,day,recipe.key,BRAND_SOURCE_BLOB,BRAND_REFERENCE_SHA256,ART_GENERATOR,GEN,ART_REVIEWER);
  const claims=[a,b];
+ if(manual)claims.push(db.prepare("UPDATE hud_artwork_manual_requests SET state='claimed' WHERE id=? AND state='waiting' AND changes()=1").bind(id));
  if(feedback)claims.push(db.prepare(`INSERT INTO hud_artwork_feedback(concept_id,prior_concept_id,prior_review_sha256,category,recorded_at)
   SELECT ?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_artwork_runs WHERE concept_id=? AND review_sha256=? AND review_state='rejected')`)
   .bind(id,feedback.concept_id,feedback.review_sha256,feedback.category,now,feedback.concept_id,feedback.review_sha256));
@@ -214,7 +224,7 @@ async function generate(env,account,now,clock){
  let started=false,state='failed',reason='stopped_before_fetch',image=null,sha=null,mime=null;
  try{
   const form=new FormData();form.append('prompt',prompt);form.append('width',String(recipe.w));form.append('height',String(recipe.h));
-  form.append('seed',String(slot%2147483647));form.append('input_image_0',new Blob([reference],{type:'image/png'}),'rovor-mark.png');
+  form.append('seed',String(Math.abs(slot)%2147483647));form.append('input_image_0',new Blob([reference],{type:'image/png'}),'rovor-mark.png');
   const encoded=new Response(form);
   if(await gate(db,account,clock())){
    started=true;
@@ -299,8 +309,48 @@ export async function artworkTick(env,now=Date.now(),clock=Date.now){
   await expireUncertain(env.DB,now);
   const prior=await review(env,account,now,clock);
   if(prior)return prior;
-  return await generate(env,account,now,clock);
+  return await generate(env,account,now,clock,await manualDue(env.DB,now));
  }catch{return ret('artwork_storage_or_preflight_unavailable');}
+}
+const manualPromptOk=value=>typeof value==='string'&&value===value.trim()&&value.length>=8&&value.length<=260&&
+ !/[\x00-\x1f\x7f]/.test(value)&&!/(?:\b(?:api.?key|password|bearer|secret|private key)\s*[:=]|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\bsk-[A-Za-z0-9_-]{20,})/i.test(value);
+export async function manualArtworkStatus(env,id,now=Date.now()){
+ if(!UUID.test(id||''))return {status:400,body:{error:'invalid_artwork_request'}};
+ try{
+  const r=await env.DB.prepare('SELECT id,state,expires_at FROM hud_artwork_manual_requests WHERE id=?').bind(id).first();
+  if(!r)return {status:404,body:{error:'artwork_request_not_found'}};
+  const item=r.state==='claimed'?await privateConceptRecord(env.DB,id,now):null;
+  const state=item?.state??(r.state==='waiting'&&r.expires_at<=now?'expired':r.state);
+  return {status:200,body:{source:'private_d1_cloudflare_artwork_request',id,state,item}};
+ }catch{return {status:503,body:{error:'artwork_request_unavailable'}};}
+}
+export async function queueManualArtwork(env,b,now=Date.now(),clock=Date.now){
+ if(!b||Array.isArray(b)||Object.keys(b).sort().join(',')!=='aspect,confirm_public_prompt,id,prompt'||
+  !UUID.test(b.id||'')||!Object.hasOwn(MANUAL_ASPECT,b.aspect)||b.confirm_public_prompt!=='cloudflare_free_brand_artwork_v1'||!manualPromptOk(b.prompt))
+  return {status:400,body:{error:'invalid_or_sensitive_public_prompt'}};
+ if(!allowedEnv(env))return {status:503,body:{error:'artwork_unavailable'}};
+ const db=env.DB,account=env.ROVOR_ARTWORK_ACCOUNT_SHA256,day=dayOf(now);
+ try{
+  const existing=await db.prepare('SELECT id,prompt,aspect FROM hud_artwork_manual_requests WHERE id=?').bind(b.id).first();
+  if(existing)return existing.prompt===b.prompt&&existing.aspect===b.aspect?manualArtworkStatus(env,b.id,now):{status:409,body:{error:'request_id_conflict'}};
+  const row=await db.prepare(`INSERT OR IGNORE INTO hud_artwork_manual_requests(id,prompt,aspect,created_at,expires_at,series_approved_at,state)
+   SELECT ?,?,?,?,?,z.approved_at,'waiting' FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at<=? AND z.expires_at>?
+   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pauses WHERE provider='cloudflare-ai')
+   AND EXISTS(SELECT 1 FROM hud_hosted_cf_bootstrap_route WHERE id=1 AND activated_at>0 AND key_id IS NOT NULL AND account_sha256=?)
+   AND (SELECT COUNT(*) FROM hud_artwork_manual_requests WHERE state='waiting' AND expires_at>?)<2
+   AND NOT EXISTS(SELECT 1 FROM hud_artwork_manual_requests WHERE created_at>=?)
+   AND (SELECT COUNT(*) FROM hud_concept_images WHERE started_at>=?)<12
+   AND (SELECT COUNT(*) FROM hud_concept_images WHERE state='saved')<100
+   AND (${dayBudgetSql})+?<=?`).bind(b.id,b.prompt,b.aspect,now,now+MANUAL_TTL,now,now,account,now,now-HOLD,now-DAY,...budgetArgs(day),GEN,ART_CAP).run();
+  if(row.meta?.changes!==1)return {status:409,body:{error:'concept_hold_or_limit'}};
+  // An expired proof does not authorize inference. Existing demand polling
+  // refreshes it, and the next native cron picks up the durable request.
+  if(await gate(db,account,clock())){
+   const queued=await manualDue(db,now);
+   if(queued?.id===b.id)await generate(env,account,now,clock,queued);
+  }
+  return manualArtworkStatus(env,b.id,Math.max(now,clock()));
+ }catch{return {status:503,body:{error:'artwork_request_unavailable'}};}
 }
 // Read-only production diagnostics: expose only a safe reason enum, never
 // account ID, credential, key marker, provider response or private artwork.
@@ -338,7 +388,7 @@ export async function artworkIndex(db,now=Date.now(),env=null){
  try{
   const day=dayOf(now),counts=await db.prepare('SELECT COUNT(*) AS count,COUNT(CASE WHEN review_state=\'shortlisted\' THEN 1 END) AS shortlist,('+dayBudgetSql+') AS reserved FROM hud_artwork_runs').bind(...budgetArgs(day)).first();
   const {results}=await db.prepare(`SELECT a.concept_id AS id,a.recipe,a.generator,a.review_model,a.source_blob,a.reference_sha256,a.image_sha256,a.image_mime,a.review_state,a.review_sha256,a.review_finished_at,a.score,a.recommendation,a.reason,i.started_at,i.finished_at,i.state,i.width,i.height,i.size,f.category AS feedback_category
-   FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id LEFT JOIN hud_artwork_feedback f ON f.concept_id=a.concept_id ORDER BY a.slot DESC LIMIT 24`).all();
+   FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id LEFT JOIN hud_artwork_feedback f ON f.concept_id=a.concept_id ORDER BY i.started_at DESC,a.concept_id DESC LIMIT 24`).all();
   const items=results.map(r=>({...r,href:r.state==='saved'&&UUID.test(r.id)&&HASH.test(r.image_sha256||'')?'/api/hud/tools/concept-image/'+r.id+'/'+r.image_sha256:null}));
   const attempts=await db.prepare("SELECT COUNT(*) AS count,COUNT(CASE WHEN state='format_unconfirmed' THEN 1 END) AS format_failures FROM hud_artwork_review_attempts").first();
   const recentAnswer=await db.prepare("SELECT response_text FROM hud_artwork_review_attempts WHERE state='format_unconfirmed' ORDER BY started_at DESC LIMIT 1").first();
