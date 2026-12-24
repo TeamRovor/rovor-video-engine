@@ -315,6 +315,9 @@ jobs:
         run: node verify-private-review-page.mjs
       - name: Confirm real mobile scroll fixes and CSS are deployed on private HUD
         run: node verify-mobile-hud.mjs
+      - name: Read latest private production receipts without inference or writes
+        continue-on-error: true
+        run: node ../../tools/rovor-private-live-readback.mjs
       - name: Prove one real Gemini answer and an advancing private D1 receipt (owner-approved, no replay)
         if: env.GEMINI_ACTIVATE_ONCE == 'true'
         run: node verify-cloud-gemini.mjs
