@@ -813,6 +813,103 @@
       };
     }
 
+    // Personal display settings never take CSS or selectors from a model.
+    let editOutput;
+    if(reviewHost){
+      const btn=(label,fn,cls='')=>el('button',{type:'button',textContent:label,onclick:fn,className:cls});
+      const modal=(title)=>{
+        const box=el('dialog',{className:'rvc-sheet'});
+        box.setAttribute('aria-label',title);
+        box.append(el('div',{className:'rvc-sheet-head'},el('h2',{textContent:title}),btn('Close',()=>box.close())));
+        panel.append(box);return box;
+      };
+      const actions=el('div',{className:'rvc-direct'});
+      advanced.before(actions);actions.append(advanced);
+      const task=modal('Create with a model');
+      const kind=el('select',{});kind.setAttribute('aria-label','Deliverable');
+      const formats=[
+        ['Video script','Write a shoot-ready short video script with timestamps, on-screen action, spoken lines and a closing call to action.'],
+        ['Website copy','Write final website copy with a headline, supporting copy, key benefits and a call to action.'],
+        ['Code change','Produce a minimal code change for the supplied snippet and a focused test. State any assumptions. Do not claim changes were applied.'],
+        ['Project plan','Create an ordered implementation checklist with dependencies, deliverables and acceptance tests.'],
+        ['Custom document','Create the requested finished document.']
+      ];
+      formats.forEach(([label],i)=>kind.append(el('option',{value:String(i),textContent:label})));
+      const notes=el('textarea',{placeholder:'What do you need? Include the audience, requirements or a short source excerpt.',maxLength:3200});
+      notes.setAttribute('aria-label','Task brief');
+      const status=el('p',{});status.setAttribute('role','status');
+      const instruction=()=>formats[Number(kind.value)][1]+' Return the deliverable in Markdown. Use only the supplied facts.\n\n'+notes.value.trim();
+      const preview=el('details',{}),promptText=el('pre',{});
+      preview.append(el('summary',{textContent:'Review exact prompt'}),promptText);
+      let selected='';
+      const run=btn('Create draft',()=>{
+        const plan=currentPlan(instruction());
+        if(!selected||plan.routes.length!==1||plan.routes[0]!==selected||plan.error){refreshTask();return;}
+        if(busy||!notes.value.trim()||input.value.trim()){refreshTask();return;}
+        const text=instruction();
+        task.close();newChat.click();void ask(text);
+      },'rvc-go');
+      function refreshTask(){
+        const plan=currentPlan(instruction());
+        selected=ready&&sourceSelect.value==='omniroute'&&!plan.error&&plan.routes.length===1?plan.routes[0]:'';
+        status.textContent=busy?'Wait for the current request to finish.':input.value.trim()?'Finish or clear your unsent message first.':selected?'Send this brief only to '+selected+' in a new chat. Free routes only. No files or earlier messages included.':'Select an available model in chat first.';
+        promptText.textContent=instruction();
+        run.disabled=busy||!!input.value.trim()||!selected||!notes.value.trim();
+      }
+      notes.oninput=kind.onchange=refreshTask;
+      task.append(kind,notes,preview,status,run);
+      const create=btn('Create',()=>{refreshTask();task.showModal();notes.focus();},'rvc-create');
+      const report=btn('Report',()=>window.ROVOR_OPERATOR_WORKSPACE?.chatAction('report'),'rvc-report');
+      actions.append(create,report);
+      const output=modal('Edit and download');
+      const body=el('textarea',{className:'rvc-output'});body.setAttribute('aria-label','Editable response');
+      const info=el('p',{textContent:'Edit a local copy. The original reply stays in chat. Download before leaving this page.'});
+      const drafts=new WeakMap();let active=null;
+      body.oninput=()=>{if(active)drafts.set(active,body.value);};
+      function download(ext){
+        const url=URL.createObjectURL(new Blob([body.value],{type:'text/plain;charset=utf-8'}));
+        const link=el('a',{href:url,download:'rovor-'+Date.now()+'.'+ext});
+        output.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+      }
+      output.append(body,info,el('div',{className:'rvc-sheet-head'},btn('Download .txt',()=>download('txt')),btn('Download .md',()=>download('md'),'rvc-go')));
+      editOutput=meta=>{active=meta;body.value=drafts.get(meta)??meta.content;output.showModal();};
+      document.head.append(el('style',{textContent:`
+#rvc .rvc-direct{display:contents}#rvc:not([data-workspace=true]) .rvc-direct>button{display:none}
+#rvc[data-workspace=true] .rvc-direct{display:flex;align-items:center;flex-wrap:wrap;gap:6px;order:1}
+#rvc .rvc-direct>details{flex:1;min-width:125px}
+#rvc .rvc-direct>details[open]{flex-basis:100%}
+#rvc .rvc-direct>button,#rvc .rvc-sheet button,#rvc .rvc-look button{min-height:44px;border:1px solid #ffffff21;border-radius:12px;padding:7px 12px;color:#e8f3ff;background:#1a304a;font:600 14px system-ui}
+#rvc .rvc-direct .rvc-create,#rvc .rvc-sheet .rvc-go{background:#93ddff;color:#082238}
+#rvc .rvc-sheet{margin:auto;box-sizing:border-box;width:min(590px,94vw);max-height:90dvh;overflow:auto;padding:20px;border:1px solid #ffffff30;border-radius:21px;background:#101f32;color:#eff7ff;font:15px/1.45 system-ui}
+#rvc .rvc-sheet::backdrop{background:#030c19bf}
+#rvc .rvc-sheet[open]{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#rvc .rvc-sheet:not([open]){display:none!important}
+#rvc .rvc-sheet-head,#rvc .rvc-look{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#rvc .rvc-sheet h2{font-size:21px;margin:0;letter-spacing:-.03em}
+#rvc .rvc-sheet p,#rvc .rvc-sheet pre{color:#bdd2e7;overflow-wrap:anywhere;white-space:pre-wrap;margin:0;font-size:14px}
+#rvc .rvc-sheet summary{cursor:pointer}
+#rvc .rvc-sheet :is(textarea,select){display:block;width:100%!important;box-sizing:border-box;border:1px solid #ffffff30;border-radius:12px;padding:12px;color:white;background:#091626;font:16px/1.45 system-ui}
+#rvc .rvc-sheet textarea{height:24dvh!important;max-height:none!important}
+#rvc .rvc-sheet textarea.rvc-output{height:48dvh!important}
+#rvc .rvc-look button[aria-pressed=true]{color:#071b28;background:#9ce3ff}
+html[data-rovor-look=graphite] .rw{--rw-accent:#e1ddff;--rw-card:#22232a}
+html[data-rovor-look=graphite] .rw :is(.rw-main,.rw-sidebar,.rw-attention,.rw-readout,.rw-priority,.rw-toolbar),html[data-rovor-look=graphite] body.rw-active #rvc.rw-chat-focused[data-workspace=true] :is(header,.rvc-connection-bar,.rvc-main,footer,#rvc-log,.rvc-log-shell){background:#18191f!important;border-color:#383941!important}
+html[data-rovor-look=graphite] #rvc .rvc-user,html[data-rovor-look=graphite] .rw .rw-nav-button.selected{background:#453d75!important;color:white!important}
+html[data-rovor-look=large] #rvc .rvc-msg .rvc-message-body,html[data-rovor-look=large] .rw :is(.rw-muted,.rw-source,.rw-ledger,.rw-nav-button,.rw-button){font:500 18px/1.55 system-ui!important}
+`}));
+      const look=el('div',{className:'rvc-look'}),lookNote=el('small',{});
+      const styles=['Default','Graphite','Large text'],ids=['default','graphite','large'];
+      function paintLook(id,persist){
+        if(!ids.includes(id))id='default';
+        document.documentElement.dataset.rovorLook=id;
+        Array.from(look.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(ids[i]===id)));
+        lookNote.textContent='Applies instantly in this browser.';
+        if(persist)try{localStorage.setItem('rovor.display.v1',id);lookNote.textContent='Saved in this browser.';}catch{lookNote.textContent='Applied for this session.';}
+      }
+      styles.forEach((name,i)=>look.append(btn(name,()=>paintLook(ids[i],true))));
+      let initial;try{initial=localStorage.getItem('rovor.display.v1');}catch{}paintLook(initial,false);
+      panel.querySelector('.rvc-edit-heading').after(el('strong',{textContent:'Personal appearance'}),look,lookNote,el('hr',{}),el('strong',{textContent:'Request a shared CSS change'}));
+    }
     sideBackdrop.onclick=()=>{panel.dataset.sideOpen='false';};
     document.body.append(fab,panel);
     bindLatestControl(log,jumpLatest);
@@ -969,6 +1066,10 @@
             catch{copy.textContent='Copy unavailable';}
           };
           n.append(copy);
+          if(editOutput&&typeof meta.content==='string'){
+            const edit=el('button',{type:'button',className:'rvc-copy rvc-export-reply',textContent:'Edit & download'});
+            edit.onclick=()=>editOutput(meta);n.append(edit);
+          }
           if(reviewHost&&workspaceDraft&&typeof meta.content==='string'){
             const saveText=el('button',{className:'rvc-copy rvc-save-text',type:'button',textContent:'Save to Files'});
             saveText.setAttribute('aria-label','Save this response as private text');
