@@ -32,7 +32,7 @@ function start(){
    readDirectCatalog:signal=>read('/api/hud/provider-catalogs',signal),
    refreshHostedUsage:async signal=>{
     const r=await fetch('/api/hud/owner/omniroute-usage',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'manual',headers:{Accept:'application/json','Content-Type':'application/json'},body:'{}',signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     if(!r.ok)throw Error('hosted_reading_unconfirmed');return r.json();
    },
    readWorkforce:signal=>read('/api/hud/workforce/status',signal),
@@ -65,7 +65,7 @@ function start(){
    readRouteAdmission:signal=>read('/api/hud/omniroute/route-admission',signal),
    changeProviderPause:async(data,signal)=>{
     const r=await fetch('/api/hud/owner/omniroute-provider',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});
-    if(r.status===401||r.status===403)throw Error('owner_access_required');
+    if(r.status===401||r.status===403)throw Error('browser_access_required');
     const v=await r.json();if(!r.ok)throw Error(v.error||'provider_state_unconfirmed');return v;
    },
    requestChatRoutes:async signal=>{
