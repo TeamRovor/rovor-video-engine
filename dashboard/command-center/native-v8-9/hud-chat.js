@@ -1748,6 +1748,8 @@
       }
       if(platform==='omniroute'&&plan.routes.length>1)return askBoth(text,plan);
       retryDraft=null;
+      const wasSmart=reviewHost&&select.value===AUTO_ROUTE;
+      let prepareAfterFailure=false;
       const target=plan.routes[0],attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
       const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value===AUTO_ROUTE?AUTO_ROUTE:target;}
@@ -1904,8 +1906,11 @@
         const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||null,
           outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
+        prepareAfterFailure=wasSmart&&failed.retryable_reason==='chat_rate_limited';
         redraw(true);
-      }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();if(platform==='gemini'&&panel.dataset.open==='true'){refreshProviderInventory();load();}}
+      }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();
+        if(prepareAfterFailure&&!input.value.trim())prepareRateLimitRetry(history.at(-1));
+        if(platform==='gemini'&&panel.dataset.open==='true'){refreshProviderInventory();load();}}
     }
 
     // The review API requires the separate signed owner session. A reader
