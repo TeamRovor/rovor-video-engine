@@ -311,6 +311,21 @@ test('editing suggests exactly one available area without hiding ambiguous or un
  assert.equal(choose('Edit my HUD model selector',areas),null,'not an approved editing area');
  assert.equal(choose('Edit my HUD model selector',[...areas,'chat_model']),'chat_model');
 });
+test('hosted context keeps complete recent messages and the exact full current request',()=>{
+ const start=src.indexOf('  const conversationContext='),end=src.indexOf('  // Group only by explicit route prefixes',start);
+ const pack=vm.runInNewContext(src.slice(start,end)+'\npackHostedConversation',{TextEncoder});
+ const model='groq/openai/gpt-oss-20b',current='  '+'a'.repeat(13999)+'Z\n';
+ const prior=[{role:'user',content:'older '.repeat(3000)},{role:'assistant',outcome:'complete',content:'previous whole answer'},{role:'assistant',outcome:'failed',content:'private failure'},{role:'user',content:'recent whole question'}];
+ const p=pack(prior,current,model);
+ assert.equal(p.messages.at(-1).content,current);
+ assert(p.messages.some(m=>m.content==='recent whole question'));
+ assert(p.messages.some(m=>m.content==='previous whole answer'));
+ assert(!p.messages.some(m=>m.content.includes('private failure')));
+ assert.equal(p.omitted,1);
+ assert.match(pack([], 'x'.repeat(20001),model).error,/20,000/);
+ assert.match(pack([], '😀'.repeat(8000),model).error,/request size/);
+ assert(pack([], 'x'.repeat(20000),model).messages[0].content.endsWith('x'));
+});
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
   assert.equal(plan('Ask Groq',[]).routes.length,0);
