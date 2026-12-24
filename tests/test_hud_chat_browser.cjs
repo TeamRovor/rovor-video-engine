@@ -857,7 +857,13 @@ async function main(){
       assert.equal(providerPauseWrites,2);assert.equal(submits,0);
       ownerSessionValid=false;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/login#workspace=network"&&!a.hidden)'),'viewer can use existing owner sign-in with exact return');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/api/hud/owner/omniroute"&&a.hidden)&&document.querySelector("[data-provider-pause=mistral]")?.textContent==="Pause"'),'ordinary signed-in browser retains provider controls without credential editor');
+      assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/login#workspace=network")'),'network never offers second sign-in');
+      await evaluate('document.querySelector("[data-provider-pause=mistral]").click();document.querySelector("[data-provider-pause=mistral]").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[data-provider-pause=mistral]")?.textContent==="Resume"&&!document.querySelector("[data-provider-pause=mistral]").disabled'),'normal access browser pauses provider');
+      await evaluate('document.querySelector("[data-provider-pause=mistral]").click();document.querySelector("[data-provider-pause=mistral]").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector("[data-provider-pause=mistral]")?.textContent==="Pause"&&!document.querySelector("[data-provider-pause=mistral]").disabled'),'normal access browser resumes provider');
+      assert.equal(providerPauseWrites,4);assert.equal(submits,0);
       // A deliberate slow owner read captures the viewer state. Request
       // another refresh while it is outstanding, then observe the real owner.
       ownerSessionDelay=500;const beforeOwnerReads=ownerSessionReads;
@@ -866,7 +872,7 @@ async function main(){
       ownerSessionValid=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>ownerSessionReads>=beforeOwnerReads+2,'explicit refresh while busy was coalesced');
-      await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/login#workspace=network"&&a.hidden)'),'owner does not see redundant sign-in');
+      await waitFor(()=>evaluate('return [...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.getAttribute("href")==="/api/hud/owner/omniroute"&&!a.hidden)'),'restricted gateway credentials remain available only in authorized session');
 
 
       await evaluate('document.querySelector(".rw-connection-admission").open=false;return true');
