@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT,recordHostedChatTransition,pruneHostedChatTransitions,pruneHostedChatUsage,hostedChatUsageSummary} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
+import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,expireHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT,recordHostedChatTransition,pruneHostedChatTransitions,pruneHostedChatUsage,hostedChatUsageSummary} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {prepareBootstrap,activateBootstrap,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {verifiedHostedChatRoutes,policyResponse,claimHosted,authorizeHosted,finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {control,intake} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -704,4 +704,43 @@ test('client records a receipt handle before transport; duplicate ID never dispa
  assert.equal((await statusHostedChat(f.DB,id,NOW,'a'.repeat(64))).status,404);
  const job=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(job.id,id);
  assert.equal((await claimHostedChat(f.DB,routes,NOW)).body.job,null);
+});
+
+
+test('overnight mailbox returns only the original private browser reply; acknowledgement retires the content without another call',async()=>{
+ const f=await enrolled(),login=await loginCookie(f),cookie=await connectBrowser(f,login),other=await connectBrowser(f,await loginCookie(f));
+ const routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);await publishHostedChat(f.DB,routes,NOW);
+ const request={...prompt,client_request_id:'41a70516-c65e-4222-aaf5-229ec251c98a',resume_reply:true};
+ const accepted=await browserReq(f,'submit','POST',{Cookie:cookie,Origin:origin},request);assert.equal(accepted.status,202);
+ const {job_id:id}=await accepted.json(),job=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+ const lease={job_id:id,lease_token:job.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease,routes,NOW)).body.authorized,true);
+ const reply={...lease,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:3,tokens_output:7,cost_usd:0,request_id:'overnight-receipt',output:'Existing saved response after overnight sleep'};
+ assert.equal((await finishHostedChat(f.DB,reply,NOW)).status,200);
+ assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ const morning=NOW+8*3600000;await expireHostedChat(f.DB,morning);
+ const recovered=await browserReq(f,'status/'+id,'GET',{Cookie:cookie},{},morning);assert.equal(recovered.status,200);
+ const body=await recovered.json();assert.equal(body.output,reply.output);
+ assert.equal((await browserReq(f,'status/'+id,'GET',{Cookie:other},{},morning)).status,404);
+ const ack={output_sha256:body.output_sha256};
+ assert.equal((await browserReq(f,'ack/'+id,'POST',{Cookie:other,Origin:origin},ack,morning)).status,404);
+ assert.equal((await browserReq(f,'ack/'+id,'POST',{Cookie:cookie,Origin:'https://other.invalid'},ack,morning)).status,403);
+ assert.equal((await browserReq(f,'ack/'+id,'POST',{Cookie:cookie,Origin:origin},{output_sha256:'f'.repeat(64)},morning)).status,404);
+ assert.equal(f.sqlite.prepare('SELECT delivered_at FROM hud_hosted_chat_mailboxes WHERE job_id=?').get(id).delivered_at,null);
+ const confirmed=await browserReq(f,'ack/'+id,'POST',{Cookie:cookie,Origin:origin},ack,morning);assert.equal(confirmed.status,200);
+ assert.deepEqual(await confirmed.json(),{acknowledged:true,model_call_started:false});
+ assert.equal((await browserReq(f,'ack/'+id,'POST',{Cookie:cookie,Origin:origin},ack,morning+1)).status,200);
+ await expireHostedChat(f.DB,morning+2);
+ assert.equal((await browserReq(f,'status/'+id,'GET',{Cookie:cookie},{},morning+2)).status,404);
+ assert.equal((await hostedChatUsageSummary(f.DB,morning+2)).rows[0].replies,1);
+});
+test('unacknowledged mailbox has a hard one-day expiry, failed and old-client replies keep existing limits',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);await publishHostedChat(f.DB,routes,NOW);
+ const req={...prompt,client_request_id:'42a70516-c65e-4222-aaf5-229ec251c98a',resume_reply:true};
+ const a=await enqueueHostedChat(f.DB,req,NOW,session),id=a.body.job_id,j=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+ const lease={job_id:id,lease_token:j.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease,routes,NOW)).body.authorized,true);
+ assert.equal((await finishHostedChat(f.DB,{...lease,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:5,tokens_output:2,cost_usd:0,request_id:'one-day-receipt',output:'Unacknowledged response'},NOW)).status,200);
+ assert.equal((await statusHostedChat(f.DB,id,NOW+86399999,session)).status,200);
+ await expireHostedChat(f.DB,NOW+86400001);
+ assert.equal((await statusHostedChat(f.DB,id,NOW+86400001,session)).status,404);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_mailboxes').get().n,0);
 });

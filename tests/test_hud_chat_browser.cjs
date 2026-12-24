@@ -394,6 +394,12 @@ async function main(){
         job.polls===2?{state:'running',requested_model:job.model}:
         job.rateLimited?{state:'failed',requested_model:job.model,error:'chat_rate_limited'}:
         {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output});}
+    if(route.startsWith('/api/hud/chat/ack/')){
+      const id=route.split('/').at(-1),job=submittedJobs.get(id);
+      let raw='';for await(const part of req)raw+=part.toString();
+      if(!job||JSON.parse(raw).output_sha256!==createHash('sha256').update(job.output).digest('hex'))return respond(res,{error:'not_found'},404);
+      job.acknowledged=true;return respond(res,{acknowledged:true,model_call_started:false});
+    }
     if(route.startsWith('/api/hud/chat/cancel/'))return respond(res,{cancelled:false,error:'request_already_running'},409);
     if(route==='/api/chat'){res.writeHead(200,{'Content-Type':'text/event-stream'});
       return res.end('data: {"choices":[{"delta":{"content":"Cloud reply"}}]}\n\ndata: [DONE]\n\n');}
@@ -1713,17 +1719,20 @@ async function main(){
   await waitFor(()=>submits>=4,'server accepted original receipt handle');
   assert.equal(submits,4);
   assert.equal(readinessRequests,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
-  // Reload after acceptance with a deliberately lost acknowledgement. Only status GETs may recover it.
+  // Emulate an overnight browser sleep after the lost acknowledgement.
+  // The fixture server retains the original receipt; browser must still check it.
+  assert(await evaluate('const s=JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"));const item=s[0].history.find(x=>x.outcome==="pending"&&x.resume_reply);if(item){item.submittedAt=Date.now()-8*3600000;item.recordedAt=item.submittedAt;localStorage.setItem("rovor_chat_sessions_v2",JSON.stringify(s));}return !!item;'),'pending mailbox survives simulated overnight sleep');
   await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1'});
   await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'restored native workspace');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
   // Reopening automatically reads the original receipt; no manual button or second Send.
   await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("REPLY RECEIVED"))'),'native recovered exact hosted receipt',200);
   assert.equal(submits,4,'recovery must not submit a second model request');
+  await waitFor(()=>submittedJobs.get(submittedPayload.client_request_id)?.acknowledged===true,'browser acknowledges only its saved verified reply');
   assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
   assert.match(submittedPayload.client_request_id,/^[a-f0-9-]{36}$/);
-  assert.deepEqual(submittedPayload,{client_request_id:submittedPayload.client_request_id,model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'},'actual intake uses the typed provider, not the older Mistral picker');
+  assert.deepEqual(submittedPayload,{client_request_id:submittedPayload.client_request_id,resume_reply:true,model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'},'actual intake uses the typed provider, not the older Mistral picker');
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');
   await evaluate('document.querySelector("#rvc .rvc-save-text").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-owner-create").hidden'),'model response staged in private Files');
