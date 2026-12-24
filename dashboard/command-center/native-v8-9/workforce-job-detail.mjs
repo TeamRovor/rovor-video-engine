@@ -153,7 +153,7 @@ export function confirmedWorkforceControl(action,saved,check,now=Date.now()){
   check.standing_plan?.expires_at===saved.expires_at;
 }
 
-export function mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment,active}){
+export function mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment,active,roles=[]}){
  // Workspace actions never enter the conversation or a provider request.
  const report=make(doc,'dialog','rw-local-report'),reportBody=make(doc,'div','rw-local-data');
  report.setAttribute('aria-label','Workforce report');reportBody.setAttribute('role','status');
@@ -179,10 +179,10 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
   }catch{if(reportRead===ctl)reportBody.textContent='Could not verify the queue. Open Workforce to check access and retry.';}
   finally{win.clearTimeout(deadline);if(reportRead===ctl)reportRead=null;}
  }
- function chatAction(action){
+ function chatAction(action,role=''){
   if(!active())return false;
   if(action==='report')void openReport();
-  else if(action==='work')openAssignment();
+  else if(action==='work'){if(role&&!roles.includes(role))return false;openAssignment(role);}
   else if(action==='github'){navigate('system');showSystem('developer');}
   else if(action==='network')navigate('network');
   else if(['projects','files','website','creative','activity'].includes(action))navigate(action);

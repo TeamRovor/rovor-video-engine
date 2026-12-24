@@ -302,6 +302,11 @@ test('plain English workspace actions open real tools without forwarding the req
   assert.equal(decide(request)?.[0],action,request);
  }
  for(const request of ['Explain how to open my files in JavaScript','Write a story about my projects','Compare Gemini and Groq','Do not edit my HUD'])assert.equal(decide(request),null,request);
+ for(const [request,role] of [['Assign Mike to review the HUD','Mike'],['Please assign a task to Hank','Hank'],['Give Gus a job','Gus'],['Have Walter audit the changes','Walter'],['Ask Jane to research the issue','Jane'],['Tell Saul to write a plan','Saul']]){
+  const action=decide(request);assert.equal(action?.[0],'work',request);assert.equal(action?.[2],role,request);
+ }
+ for(const request of ['Who is Mike?','Write a story about Hank','Ask Mike what he is doing','Give Mike feedback','Compare Walter and Hank'])assert.equal(decide(request),null,request);
+ assert.match(src,/chatAction\(intent\[0\],intent\[2\]\|\|''\)\)\{if\(!intent\[2\]\)input\.value=''/);
  assert.match(src,/auto\.textContent=route\?'Smart/);
 });
 test('documented exact profiles only influence currently callable routes, not route admission',()=>{
