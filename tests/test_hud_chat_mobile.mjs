@@ -688,6 +688,12 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
  const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now);
  assert.match(reserve.text,/Routine discovery next eligible/);assert.match(reserve.text,/19 attempts remain reserved/);
+ Object.assign(fixtures['/api/hud/workforce/status'].admission,{source_requests_waiting:1,oldest_source_request_at:now-1000});
+ const waiting=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now);
+ assert.match(waiting.text,/source edit request is saved and waiting for automatic pickup/);assert.doesNotMatch(waiting.text,/Routine discovery next eligible/);
+ fixtures['/api/hud/workforce/status'].admission.source_requests_waiting=0;
+ fixtures['/api/hud/workforce/status'].admission.oldest_source_request_at=null;
+
  fixtures['/api/hud/workforce/status'].admission.earliest_background_slot_at=now-1;
  assert.doesNotMatch((await api.readGroundedWorkspace({kind:'workforce'},fetcher,now)).text,/Routine discovery next eligible/);
  const files=await api.readGroundedWorkspace({kind:'files'},fetcher,now);

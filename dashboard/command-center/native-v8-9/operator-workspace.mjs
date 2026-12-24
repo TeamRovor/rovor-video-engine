@@ -2578,6 +2578,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const m=metric(doc,label);m.value.textContent=showCount(model?.[key]??null);values.append(m.root);
   }
   box.append(values);
+  if(model?.sourceWaiting>0)box.append(make(doc,'p','rw-source',model.sourceWaiting+' saved source requests waiting automatically.'));
   if(model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+(a.backgroundLimit?' · '+a.backgroundLimit+' background limit; additional reserve for real requested/source work':'')+' · separate from provider quota.'));}
   if(model?.transport==='hosted_omniroute'){
    const contact=make(doc,'p','rw-contact',model.contact==='fresh'?'Hosted worker connected':
@@ -2592,7 +2593,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
   renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
-  autonomousState.textContent=!ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0?'The ledger reports '+ledger.running+' running or uncertain jobs.':ledger.queued>0?'The ledger reports '+ledger.queued+' queued jobs.':ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is currently recorded in flight.':'Recurring work is authorized; current worker contact is not confirmed.';
+  autonomousState.textContent=!ledger?'Current worker state unavailable. No activity is assumed.':!ledger.enabled?'STOP is active. You can draft instructions, but work cannot be queued until dispatch is authorized.':ledger.recurring!==true?'Dispatch is enabled, but current recurring authorization is not confirmed.':ledger.running>0?'The ledger reports '+ledger.running+' running or uncertain jobs.':ledger.queued>0?'The ledger reports '+ledger.queued+' queued jobs.':ledger.sourceWaiting>0?'Saved source requests are waiting for automatic pickup.':ledger.contact==='fresh'?'Recurring work is authorized and worker contact is current. No task is currently recorded in flight.':'Recurring work is authorized; current worker contact is not confirmed.';
   overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
   statusPill.textContent=ledger?(ledger.enabled?'Dispatch enabled':'STOP active'):'Status unavailable';
   statusPill.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
