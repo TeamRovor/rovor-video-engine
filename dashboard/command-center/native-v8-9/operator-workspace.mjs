@@ -904,7 +904,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      return;
     }
     if(routeView?.state==='selectable')paintLiveRoutes(null);
-    if(doc.hidden||doc.hasFocus?.()===false)return;
+    // Explicit entry to a visible provider view is readiness demand even on
+    // mobile browsers that report no document focus. Background timers and
+    // focus renewal remain separately guarded.
+    if(doc.hidden)return;
     if(latestLedger?.enabled===false){paintLiveRoutes({state:'stopped',models:[]});void loadAdmission(false);return;}
     routeStatus.textContent='Checking live models…';setDeadline(55000);
    }
