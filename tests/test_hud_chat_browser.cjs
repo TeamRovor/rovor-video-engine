@@ -1719,6 +1719,7 @@ async function main(){
   await waitFor(()=>submits>=4,'server accepted original receipt handle');
   assert.equal(submits,4);
   assert.equal(readinessRequests,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'original network attempt settled before sleep');
   // Emulate an overnight browser sleep after the lost acknowledgement.
   // The fixture server retains the original receipt; browser must still check it.
   assert(await evaluate('const s=JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"));const item=s[0].history.find(x=>x.outcome==="pending"&&x.resume_reply);if(item){item.submittedAt=Date.now()-8*3600000;item.recordedAt=item.submittedAt;localStorage.setItem("rovor_chat_sessions_v2",JSON.stringify(s));}return !!item;'),'pending mailbox survives simulated overnight sleep');
