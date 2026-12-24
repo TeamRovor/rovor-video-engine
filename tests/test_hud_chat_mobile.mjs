@@ -1058,3 +1058,16 @@ test('Smart compares actual verified short reply medians only among equal-fit au
  assert.equal(taskPlanner(null,{[a]:samples(9000),[b]:samples(3000).slice(0,2)})('Quick answer',[a,b],'__rovor_smart_route__',{hosted:true}).routes[0],a,'insufficient data never creates a new ranking');
  assert.equal(plan('Use groq/fast-a to summarize',[a,b],'__rovor_smart_route__',{hosted:true}).routes[0],a,'qualified route takes precedence');
 });
+
+
+test('written chat result requires exact same job, positive free metering, and verified immutable bytes',async()=>{
+ const {verifiedTypedWorkResult}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const id='a'.repeat(64),text='Written public brief <script>inert</script>',output_sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
+ const result={text,output_sha256,provider:'groq',actual_model:'openai/gpt-oss-20b',tokens_input:10,tokens_output:4,cost_usd:0,human_review:'not_recorded'};
+ const r={source:'private_typed_work_request',request_id:id,job_id:'gc-chat-task-'+id.slice(0,40),state:'queued',job_state:'needs_review',result};
+ assert.equal((await verifiedTypedWorkResult(r,id)).text,text);
+ assert.equal(await verifiedTypedWorkResult({...r,result:{...result,text:'changed'}},id),null);
+ assert.equal(await verifiedTypedWorkResult({...r,result:{...result,cost_usd:1}},id),null);
+ assert.equal(await verifiedTypedWorkResult({...r,result:{...result,tokens_output:0}},id),null);
+ assert.equal(await verifiedTypedWorkResult({...r,job_id:'gc-chat-task-'+'b'.repeat(40)},id),null);
+});
