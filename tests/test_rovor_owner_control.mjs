@@ -185,3 +185,28 @@ test('owner cancels only a currently queued scoped job, preserves STOP and immut
  // Cancelling a standing discovery also does not change its identity for refill.
  assert.equal((await act(discovery)).status,200);assert.equal(s.sql.prepare('SELECT task_id FROM hud_cloud_workforce_jobs WHERE id=?').get(discovery).task_id,'cloud-discovery-issue-12');
 });
+
+test('one-use access link restores a currently signed-in browser without another login',async()=>{
+ const s=setup(),viewer=await login(s,R),origin='https://rovor-hud-telemetry.rovordigital.workers.dev';
+ const token='a'.repeat(64),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
+ s.sql.prepare('INSERT INTO hud_owner_access_links(digest,issued_at,expires_at) VALUES(?,?,?)').run(digest,now,now+900000);
+ const send=(cookie=viewer.cookie,value=token,headers={},at=now)=>handle(new Request(origin+'/api/hud/access/continue',{method:'POST',headers:{Cookie:cookie,Origin:origin,'Sec-Fetch-Site':'same-origin',...headers},body:JSON.stringify({token:value})}),s.env,at);
+ const page=await handle(new Request(origin+'/access/continue'),s.env,now);
+ assert.equal(page.status,200);assert.match(await page.text(),/location.hash.slice/);assert.equal(page.headers.get('Cache-Control'),'no-store');
+ assert.equal((await send('')).status,403);
+ assert.equal((await send(viewer.cookie,token,{Origin:'https://evil.test'})).status,403);
+ assert.equal((await send(viewer.cookie,token,{'Sec-Fetch-Site':'cross-site'})).status,403);
+ assert.equal((await send(viewer.cookie,token,{Authorization:'Bearer '+R})).status,403);
+ assert.equal((await send(viewer.cookie,'b'.repeat(64))).status,410);
+ assert.equal((await send(viewer.cookie,[token])).status,400);
+ assert.equal((await send(viewer.cookie,token,{},now+900000)).status,410);
+ assert.equal(s.sql.prepare('SELECT consumed_at FROM hud_owner_access_links').get().consumed_at,null);
+ const [a,b]=await Promise.all([send(),send()]);
+ assert.deepEqual([a.status,b.status].sort(),[204,410]);
+ const result=a.status===204?a:b;
+ const fresh=result.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ assert(!fresh.includes(token));assert(!fresh.includes(O));assert(!fresh.includes(W));
+ const check=await handle(new Request(origin+'/api/hud/owner/session',{headers:{Cookie:fresh}}),s.env,now);
+ assert.equal((await check.json()).owner_authenticated,true);
+ assert.equal((await send()).status,410);
+});
