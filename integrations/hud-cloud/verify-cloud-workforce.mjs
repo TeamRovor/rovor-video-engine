@@ -146,7 +146,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   !data.recurring_execution_authorized?'standing_authorization_inactive':null,
   admission.running_or_uncertain>0?'running_or_uncertain_claim':null,
   admission.rolling_day_attempts>=admission.rolling_day_limit?'rolling_day_attempt_limit':null,
-  admission.pending_reviews>=admission.pending_review_limit?'pending_review_limit':null,
+  data.execution_transport!=='hosted_omniroute'&&admission.pending_reviews>=admission.pending_review_limit?'pending_review_limit':null,
   admission.queued_jobs===0?'no_queued_job':null,
   admission.fresh_unattempted_discoveries===0?'no_fresh_unattempted_discovery':null
  ].filter(Boolean);
