@@ -1172,3 +1172,22 @@ test('a malformed positive-receipt employee edit and an escalated correction can
  assert.equal((await queueGithubPatch(s.env,{job_id:rid,output_sha256:ohash},NOW+3)).body.error,'reviewed_patch_required');
  const next=await queueDirectHudRepair(s.env,{...req,text:'Improve the keyboard input focus.'},session,NOW+4,send);assert.equal(next.status,202);assert.equal(next.body.state,'queued');
 });
+
+test('natural source discovery selects a bounded relevant current public excerpt for previously unmapped HUD requests',async()=>{
+ const {directHudRepairTarget,rankHudRepairSource,queueDirectHudRepair}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/operator-workspace.mjs';
+ const source='// public HUD source\nfunction renderOther(){\n  return "unrelated";\n}\nfunction renderGalleryImagePreview(gallery,image){\n  const preview=image.preview;\n  gallery.imagePreview.textContent=preview ?? "unknown";\n  gallery.previewLabel.hidden=false;\n}\nfunction authenticateSession(password){\n  return password;\n}\n';
+ const target=directHudRepairTarget('Fix the gallery image preview');
+ assert.equal(target.id,'search');assert.equal(directHudRepairTarget('Build a project plan'),null);assert.equal(directHudRepairTarget('Add a document to my project'),null);
+ const scope=rankHudRepairSource('Fix the gallery image preview',[{path,content:source}]);
+ assert.equal(scope.path,path);assert.match(scope.snippet,/image|preview/);assert(!/password|authenticateSession/.test(scope.snippet));
+ assert.equal(rankHudRepairSource('Fix the gallery image preview',[{path:'.github/workflows/deploy.yml',content:source}]),null);
+ const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const calls=[],send=upstream(s,calls,{source,sourcePath:path});
+ const queued=await queueDirectHudRepair(s.env,{confirm:'assign_public_hud_source_v1',text:'Fix the gallery image preview'},'a'.repeat(64),NOW,send);
+ assert.equal(queued.status,202,JSON.stringify(queued.body));assert.equal(queued.body.state,'queued',JSON.stringify(queued.body));
+ const pinned=db.prepare('SELECT path,snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(queued.body.job_id);
+ assert.equal(pinned.path,path);assert.equal(pinned.snippet,scope.snippet);assert(!pinned.snippet.includes('password'));assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
+});

@@ -729,4 +729,7 @@ test('natural source repair and local follow-up recognize complaints but not ord
  assert.equal(c.repair('fix it','Tell me a story'),null);
  assert.equal(c.repair('How does the keyboard work?'),null);
  assert.equal(c.repair('Do not fix the keyboard'),null);
+ assert.equal(c.repair('Build a project plan'),null);
+ assert.equal(c.repair('Add a document to my project'),null);
+ assert.equal(c.repair('Improve the HUD provider usage quota displays')[0],'work-source');
 });

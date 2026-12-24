@@ -218,6 +218,16 @@ export async function artworkReadiness(env,now){
   return await artworkProofDemand(env,now)?'ready_work_due':'ready_idle_or_capacity_limited';
  }catch{return 'readback_unavailable';}
 }
+const ARTWORK_TICK_STATES=new Set(['artwork_disabled_or_account_unbound','artwork_entitlement_or_stop_hold','artwork_storage_or_preflight_unavailable',
+ 'recipe_invalid','brand_reference_invalid','idle_or_safety_limited','artwork_claim_unconfirmed','artwork_generated','failed','uncertain','artwork_result_unconfirmed',
+ 'review_image_unconfirmed','review_safety_limited','shortlisted','rejected','unconfirmed','review_result_unconfirmed']);
+export async function observeArtworkTick(env,now=Date.now(),clock=Date.now){
+ const result=await artworkTick(env,now,clock),state=ARTWORK_TICK_STATES.has(result?.state)?result.state:'artwork_tick_unconfirmed';
+ try{await env.DB.prepare(`INSERT INTO hud_autonomous_lane_observations(lane,observed_at,state) VALUES('artwork',?,?)
+  ON CONFLICT(lane) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state
+  WHERE hud_autonomous_lane_observations.observed_at<=excluded.observed_at`).bind(now,state).run();}catch{}
+ return result;
+}
 export async function artworkIndex(db,now=Date.now(),env=null){
  // Authenticated worker route only, no raw BLOB or private credentials.
  try{
@@ -225,6 +235,6 @@ export async function artworkIndex(db,now=Date.now(),env=null){
   const {results}=await db.prepare(`SELECT a.concept_id AS id,a.recipe,a.generator,a.review_model,a.source_blob,a.reference_sha256,a.image_sha256,a.image_mime,a.review_state,a.review_sha256,a.review_finished_at,a.score,a.recommendation,a.reason,i.started_at,i.finished_at,i.state,i.width,i.height,i.size
    FROM hud_artwork_runs a JOIN hud_concept_images i ON i.id=a.concept_id ORDER BY a.slot DESC LIMIT 24`).all();
   const items=results.map(r=>({...r,href:r.state==='saved'&&UUID.test(r.id)&&HASH.test(r.image_sha256||'')?'/api/hud/tools/concept-image/'+r.id+'/'+r.image_sha256:null}));
-  return {status:200,body:{source:'private_d1_brand_artwork',observed_at:now,artwork_count:counts.count,shortlisted_count:counts.shortlist,reserved_neuron_estimate_today:counts.reserved,local_reservation_cap:ART_CAP,provider_usage_verified:false,...(env?{readiness:await artworkReadiness(env,now)}:{}),items}};
+  return {status:200,body:{source:'private_d1_brand_artwork',observed_at:now,artwork_count:counts.count,shortlisted_count:counts.shortlist,reserved_neuron_estimate_today:counts.reserved,local_reservation_cap:ART_CAP,provider_usage_verified:false,...(env?{readiness:await artworkReadiness(env,now),last_tick:await db.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='artwork'").first()}:{}),items}};
  }catch{return {status:503,body:{error:'artwork_library_unavailable'}};}
 }

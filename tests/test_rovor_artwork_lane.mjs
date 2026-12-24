@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {deflateSync} from 'node:zlib';
-import {ART_GENERATOR,ART_REVIEWER,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {ART_GENERATOR,ART_REVIEWER,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex,artworkProofDemand,artworkReadiness,observeArtworkTick} from '../integrations/hud-cloud/artwork-lane.mjs';
 import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
 import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
 import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
@@ -139,4 +139,16 @@ test('artwork proof demand respects STOP, pause, enrollment, account and exhaust
   if(state==='binding')s.sqlite.exec('DELETE FROM hud_hosted_cf_bootstrap_route');
   assert.equal(await artworkProofDemand(s.env,NOW),false,state);assert.equal(s.calls.length,0);
  }
+});
+
+test('periodic artwork observation records honest gate and actual generation state without image or credentials',async()=>{
+ const s=setup();
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-90001);
+ assert.equal((await observeArtworkTick(s.env,NOW)).state,'artwork_entitlement_or_stop_hold');
+ let status=await artworkIndex(s.DB,NOW,s.env);
+ assert.deepEqual({...status.body.last_tick},{observed_at:NOW,state:'artwork_entitlement_or_stop_hold'});assert.equal(s.calls.length,0);
+ s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW+1);
+ assert.equal(status.body.readiness,'free_proof_stale');
+ assert.equal((await observeArtworkTick(s.env,NOW+1,()=>NOW+1)).state,'artwork_generated');
+ status=await artworkIndex(s.DB,NOW+1,s.env);assert.equal(status.body.last_tick.state,'artwork_generated');assert.equal(status.body.artwork_count,1);
 });
