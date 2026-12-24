@@ -211,7 +211,7 @@ const validRange=(start,end)=>Number.isSafeInteger(start)&&Number.isSafeInteger(
  start>=1&&end>=start&&end<=10000&&end-start<60;
 // Heuristic defense only: the owner must explicitly classify the exact
 // excerpt and brief as public-safe before any external model receives it.
-const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
+const looksSensitive=value=>/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|AQ\.[A-Za-z0-9._-]{21,}|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*['"][^'"\s]{12,})/i.test(value);
 async function readScopedSource(env,path,start,end,now,send,{clampReadOnlyEnd=false,anchor=null,includeContent=false}={}){
  if(!ready(env)||!pathPolicy(env).includes(path)||!validRange(start,end))
   throw Error('patch_source_scope_invalid');
