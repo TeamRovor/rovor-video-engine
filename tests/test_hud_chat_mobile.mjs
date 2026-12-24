@@ -1029,3 +1029,17 @@ test('explicit website actions route only the company homepage or fixed search d
  for(const [q,path,mode] of [['Check /services','/services','head'],['Inspect https://rovordigital.com/OurWork.html','/OurWork.html','html'],['Check https://www.rovordigital.com/about','/about','head'],['Can you check website page /about?','/about','head'],['Audit public link /gallery','/gallery','html']]){const intent=c.web(q);assert.equal(intent?.kind,'website-link',q);assert.equal(intent.path,path);assert.equal(intent.mode,mode);}
  for(const q of ['Check https://example.com','Fix my website','Open my website','How do I inspect my website?','Do not audit search discovery','Compare website hosting','Check /admin','Inspect /api/private','Check /about?next=https://outside.example','Check https://rovordigital.com.evil/about','Check /../about'])assert.equal(c.web(q),null,q);
 });
+
+test('lost work acknowledgement normalization uses the same validated receipt shape, without fabricating a task',async()=>{
+ const {workSubmissionReceipt}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const id='b'.repeat(64),job='gc-chat-task-'+'b'.repeat(40);
+ const base={source:'private_typed_work_request',request_id:id,job_id:null,employee:'Hank',state:'waiting',execution_started:false,deliverable:'written_work'};
+ assert.equal(workSubmissionReceipt(base,false).typed_request,id);
+ assert.equal(workSubmissionReceipt({...base,state:'queued',job_id:job},false).work_id,job);
+ assert.equal(workSubmissionReceipt({...base,job_id:'invented'},false),null);
+ assert.equal(workSubmissionReceipt({...base,execution_started:true},false),null);
+ const patch={request_id:id,employee:'Mike',deliverable:'source_patch',github_written:false,state:'waiting',job_id:null};
+ assert.equal(workSubmissionReceipt(patch,true).source_request,id);
+ assert.equal(workSubmissionReceipt({...patch,github_written:true},true),null);
+ assert.equal(workSubmissionReceipt({...patch,state:'queued',job_id:job},true),null);
+});

@@ -1087,6 +1087,39 @@ async function changeProjectReport(db,b,now){
 }
 
 
+// Read the exact previously submitted source/written work receipt only.
+// No queue insertion, GitHub request, model call or retry of work happens.
+async function recoverWorkSubmission(env,b,session,now){
+ const bad=(status,error)=>({status,body:{error}});
+ const source=b?.confirm==='assign_public_hud_source_v1',typed=b?.confirm==='assign_public_typed_work_v1';
+ if(!/^[a-f0-9]{64}$/.test(session||'')||!b||Object.keys(b).sort().join(',')!=='confirm,submitted_at,text'||(!source&&!typed)||
+  typeof b.text!=='string'||!b.text.trim()||new TextEncoder().encode(b.text).length>(source?500:1800)||
+  !Number.isSafeInteger(b.submitted_at)||b.submitted_at>now+300000||b.submitted_at<now-86400000-300000)
+  return bad(400,'invalid_work_lookup');
+ try{
+  const table=source?'hud_direct_source_requests':'hud_pending_typed_work';
+  const rows=(await env.DB.prepare(`SELECT DISTINCT series_approved_at AS approved_at FROM ${table}
+   WHERE session_sha256=? AND series_approved_at<=? AND expires_at>=?
+   UNION SELECT approved_at FROM hud_cloud_workforce_series WHERE id=1 AND approved_at<=? AND expires_at>=?
+   ORDER BY approved_at DESC LIMIT 5`).bind(session,b.submitted_at+300000,b.submitted_at-300000,b.submitted_at+300000,b.submitted_at-300000).all()).results||[];
+  if(rows.length>4)return bad(409,'work_lookup_ambiguous');
+  const found=[];
+  for(const row of rows){
+   if(!Number.isSafeInteger(row.approved_at)||row.approved_at<=0)continue;
+   const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([session,row.approved_at,b.text.trim()])))),x=>x.toString(16).padStart(2,'0')).join('');
+   const receipt=source?await directHudRequestStatus(env,id,session):await typedWorkRequestStatus(env,id,session);
+   if(receipt.status===200)found.push(receipt);
+   else if(receipt.status!==404)return bad(503,'work_lookup_unconfirmed');
+   else if(typed){
+    const previous=await env.DB.prepare(`SELECT j.id,j.employee,j.state FROM hud_chat_work_assignments a
+     JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id WHERE a.session_sha256=? AND a.request_sha256=? AND j.id=?`).bind(session,id,'gc-chat-task-'+id.slice(0,40)).first();
+    if(previous)found.push({status:200,body:{job_id:previous.id,employee:previous.employee,state:previous.state,duplicate:true,execution_started:false}});
+   }
+  }
+  return found.length===1?found[0]:found.length?bad(409,'work_lookup_ambiguous'):bad(404,'work_request_not_found');
+ }catch{return bad(503,'work_lookup_unconfirmed');}
+}
+
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms))) {
   const url = new URL(request.url);
   if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&url.pathname==='/access/continue'&&request.method==='GET')
@@ -1190,7 +1223,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/tools/artwork-request' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || url.pathname === '/api/hud/chat/work-queue' || url.pathname === '/api/hud/chat/evolve' || /^\/api\/hud\/chat\/(?:cancel|ack)\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/tools/artwork-request' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || url.pathname === '/api/hud/chat/work-queue' || url.pathname === '/api/hud/chat/work-lookup' || url.pathname === '/api/hud/chat/evolve' || /^\/api\/hud\/chat\/(?:cancel|ack)\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -1388,6 +1421,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(url.pathname==='/api/hud/chat/evolve'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_autonomy_request'});}
         const work=await requestAutonomousHudWork(env,data,now,fetcher);return response(work.status,work.body);
+      }
+      if(url.pathname==='/api/hud/chat/work-lookup'&&request.method==='POST'){
+        let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_work_lookup'});}
+        const found=await recoverWorkSubmission(env,data,session,now);return response(found.status,found.body);
       }
       if(url.pathname==='/api/hud/chat/work-queue'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_typed_work'});}

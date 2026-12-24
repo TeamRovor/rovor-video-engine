@@ -349,3 +349,45 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     return {text:results.map(r=>r.text).join('\n\n'),links:results.flatMap(r=>r.links||[]),
       unavailable:results.every(r=>r.unavailable===true)};
   }
+
+
+// Normalize confirmed intake and recovered receipts through the same gate.
+export function workSubmissionReceipt(r,source){
+ if(!r)return null;
+ const out=(content,job=null,request=null)=>({content,outcome:job?'work_queued':'work_notice',...(job?{work_id:job}:{}),...(request?{[source?'source_request':'typed_request']:request}:{})});
+ const request=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
+ if(source){
+  if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false)return null;
+  if(r.state==='queued'&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')){
+   const draft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
+   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,request);
+  }
+  if(r.state==='waiting'&&r.job_id===null)return out(r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,request);
+  if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')))return out(r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists. No new model request or duplicate edit was started.':'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,request);
+  return null;
+ }
+ if(!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee)||r.execution_started!==false)return null;
+ if(request&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null)
+  return out(r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens. You can leave the HUD.':'This saved assignment ended before execution.',null,request);
+ if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work')))return null;
+ return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce; no completion has been claimed.',r.job_id,request);
+}
+export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fetcher=fetch){
+ let attempts=0;
+ const read=async()=>{
+  if(!container.isConnected)return;
+  if(!visible()){setTimeout(read,5000);return;}
+  if(!Number.isSafeInteger(lookup?.submitted_at)||Date.now()-lookup.submitted_at>86400000){line.textContent='Original assignment receipt not confirmed within 24 hours. No repeat was sent.';return;}
+  try{
+   const r=await fetcher('/api/hud/chat/work-lookup',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify(lookup)});
+   if(r.ok){
+    const result=workSubmissionReceipt(await r.json(),lookup.confirm==='assign_public_hud_source_v1');
+    if(result&&container.isConnected){confirmed(result);return;}
+   }
+  }catch{}
+  line.textContent='Checking the original assignment receipt · no duplicate submission';
+  if(container.isConnected&&++attempts<16)setTimeout(read,attempts<4?3000:30000);
+ };
+ // The caller appends the fragment before this first deferred read.
+ setTimeout(read,500);
+}
