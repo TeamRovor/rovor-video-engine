@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE,recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {status} from '../integrations/hud-cloud/approved-workforce.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,hostedDemand} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,hostedDemand,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {publishHostedChat,hostedChatCatalog,claimHostedChat} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.parse('2026-12-22T08:26Z'),MODEL='google/gemma-4-31b-it:free',connection='fixture-connection',mask='sk-or-v1****1234';
@@ -144,6 +145,8 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
    if(op==='bootstrap')r=await prepareBootstrap(f.env,body,now,priceAvailable?price():async()=>{throw Error('price unavailable');});
    else if(op==='activate')r=await activateBootstrap(f.env,body,now);
    else if(op==='policy'){policyReads++;r=await policyResponse(f.env,now);if(omitDemand)delete r.body.work_demand;}
+   else if(op==='chat-bridge')r=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
+   else if(op==='chat-claim')r=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='claim')r=await claimHosted(f.env,body,now);
    else if(op==='authorize')r=await authorizeHosted(f.env,body,now);
    else if(op==='retry')r=await retryHosted(f.env,body,now);
@@ -183,16 +186,17 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  assert.deepEqual(created,[[BOOTSTRAP_ROUTE,second.route]]);assert.equal(posts.length,0);
  f.sqlite.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
  const reads=nativeReads,polls=policyReads;
- assert.equal((await worker.runOnce()).state,'idle_no_demand');
- now+=10000;
- assert.equal((await worker.runOnce()).state,'idle_no_demand');
- assert.equal(nativeReads,reads);assert.equal(policyReads,polls+2);
- // Older servers without a hint keep the original refresh behaviour.
- omitDemand=true;
- assert.equal((await worker.runOnce()).state,'idle');assert(nativeReads>reads);
- omitDemand=false;
- now+=10000;
- assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ assert.equal((await worker.runOnce()).state,'idle');
+ now+=30000;assert.equal((await worker.runOnce()).state,'idle');
+ assert(nativeReads>reads);assert(policyReads>=polls+2);
+ assert.equal((await hostedChatCatalog(f.DB,now)).online,true);
+ // No browser heartbeat has ever been sent. Keep the metadata catalogue
+ // available over the full old 100-second browser expiry without inference.
+ for(let i=0;i<4;i++){now+=30000;assert.equal((await worker.runOnce()).state,'idle');assert.equal((await hostedChatCatalog(f.DB,now)).online,true);}
+ assert.equal(posts.length,0);
+ assert.equal((await hostedRouteAdmissionSummary(f.env,now)).body.catalog_readiness.independent_current,true,'actual registered catalogue advanced beyond any browser demand without inference');
+ // Older servers without a hint retain the conservative refresh path.
+ omitDemand=true;now+=10000;assert.equal((await worker.runOnce()).state,'idle');omitDemand=false;
  const idleReads=nativeReads;
  const job='gc-multi-bootstrap-test';f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(job,'test','Hank','research','Public test','Draft a public engineering brief.','a'.repeat(40),'v2',NOW);
  // A full rolling budget previously woke the gateway repeatedly even though
@@ -200,9 +204,10 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  const seed=f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,'failed',?,?)");
  for(let i=0;i<24;i++)seed.run('gc-budget-'+i,'budget-'+i,'a'.repeat(40),NOW,NOW,NOW);
  assert.equal((await policyResponse(f.env,now)).body.work_demand,'idle');
- assert.equal((await worker.runOnce()).state,'idle_no_demand');
- assert.equal(nativeReads,idleReads);assert.equal(posts.length,0);
- now+=30000;assert.equal((await worker.runOnce()).state,'idle_no_demand');assert.equal(nativeReads,idleReads);
+ assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts.length,0);
+ now+=30000;assert.equal((await worker.runOnce()).state,'idle');assert(nativeReads>=idleReads);assert.equal(posts.length,0);
+ assert.equal((await hostedChatCatalog(f.DB,now)).online,true);
+
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job).state,'queued');
  // Aging out recorded attempts reopens the same exact queued job without a
  // restart or model/key permission change. Leave room for real 429 rotation.
@@ -281,7 +286,7 @@ test('idle demand is read-only, wakes for fresh discovery or queued work, reconc
  await prepareBootstrap(f.env,proof,NOW,price());
  await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
- assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'idle');
+ assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'idle');assert.equal((await policyResponse(f.env,NOW)).body.chat_demand,true);
  db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES('old','issue-1',1,?,'{}',1),('new','issue-2',1,?,'{}',1)").run(NOW-37*3600000,NOW);
  assert.equal(await hostedDemand(f.DB,NOW),'idle');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),NOW-1000,NOW+3600000);
@@ -350,7 +355,7 @@ test('protected Groq connection binds once while idle and survives OpenRouter ex
   assert(url.endsWith('/bootstrap'));assert.deepEqual(JSON.parse(opt.body),candidate);
   const r=await prepareBootstrap(env,candidate,now,catalog);return Response.json(r.body,{status:r.status});
  }});
- assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ assert.equal((await worker.runOnce()).state,'idle');
  assert(log.some(r=>r.event==='groq_binding_confirmed'));
  assert(!JSON.stringify(log).includes(mask));
  const policy=(await policyResponse(env,now)).body;

@@ -193,7 +193,8 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
   }
   throw Error('unexpected native operation');
  };
- const worker=createWorker(cfg,{send,clock:()=>now});assert.equal((await worker.runOnce()).state,'idle_no_demand');
+ const worker=createWorker(cfg,{send,clock:()=>now});assert.equal((await worker.runOnce()).state,'idle');
+ assert.equal((await hostedChatCatalog(f.DB,now)).online,true,'fresh verified models without browser demand');
  await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);
  assert.equal((await hostedChatCatalog(f.DB,now)).online,true);const a=await enqueueHostedChat(f.DB,prompt,now,session);assert.equal(a.status,202);
  assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);

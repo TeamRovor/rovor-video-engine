@@ -387,6 +387,13 @@
     if(raw.endsWith('?')&&!/^(?:can|could|would) you\b/.test(raw))return null;
     const q=raw.replace(/[.!?]+$/,'').replace(/\s+/g,' ')
      .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    const choose=/^(?:use|switch to|select) (?:the )?(.{1,200}?)(?: model)?$/.exec(q);
+    if(choose){
+      const name=choose[1],id=['cloudflare','cloudflare ai','cloudflare workers ai'].includes(name)?'cloudflare-ai':name==='google gemini'?'gemini':name.replaceAll(' ','');
+      if(name==='smart'||name==='automatic')return {kind:'model-choice',model:AUTO_ROUTE};
+      if((!name.includes(' ')||['google gemini','open router','cloudflare workers ai','cloudflare ai','samba nova','hugging face','bazaar link'].includes(name))&&
+       exactRoute(id)&&(PROVIDERS.some(([p])=>p===id.split('/')[0])||id.split('/')[0]==='bazaarlink'))return {kind:'model-choice',model:id};
+    }
     const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: now| please)?$/.exec(q);
     if(wf)return {kind:'workforce',action:wf[1]==='stop'?'stop':'start'};
     const p=/^(pause|resume|stop using) (?:the |my |our )?(google gemini|gemini|groq|openrouter|open router|cloudflare(?: workers ai| ai)?|nvidia|mistral|cohere|sambanova|samba nova|hugging face|huggingface|bazaarlink|bazaar link)(?: provider)?(?: for (?:hosted |future )?(?:jobs|workforce|chat))?(?: now| please)?$/.exec(q);
@@ -503,106 +510,10 @@
     if(/\b(?:status|progress)\b/.test(q)&&/\b(?:hud|rovor|workflow|project)\b/.test(q))return {kind:'overview'};
     return null;
   }
-  const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,limit):'';
-  const groundedCount=v=>Number.isSafeInteger(v)&&v>=0?v:null;
-  const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
-  const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
-  const groundedStamp=v=>new Date(v).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
-  function groundedWork(data,intent,now){
-    const a=data?.admission;
-    if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||
-       a?.source!=='read_only_private_D1'||!groundedRecent(a.observed_at,now)||
-       !['queued_jobs','running_or_uncertain','pending_reviews','rolling_day_attempts','rolling_day_limit'].every(k=>groundedCount(a[k])!==null)||!Array.isArray(data.items))
-      throw Error('workforce_snapshot_unavailable');
-    const h=data.hosted_presence;
-    const online=h?.source==='authenticated_private_hosted_policy'&&h.contact_fresh===true&&groundedRecent(h.last_contact_at,now,120000);
-    const rows=data.items.filter(r=>r&&groundedText(r.title)&&groundedText(r.employee)&&(!intent.employee||r.employee===intent.employee));
-    const labels={queued:'Queued',running:'Running',uncertain:'Outcome uncertain',needs_review:'Needs review',succeeded:'Succeeded',failed:'Failed',cancelled:'Cancelled'};
-    const order=r=>r.state==='running'?0:r.state==='queued'?1:2;
-    const shown=rows.slice().sort((a,b)=>order(a)-order(b)||(Number(b.created_at)||0)-(Number(a.created_at)||0)).slice(0,5);
-    const summary=[data.enabled?'Workforce dispatch is enabled.':'Workforce dispatch is stopped.',
-      online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
-      'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
-      'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
-    if(data.enabled&&Number.isSafeInteger(a.source_requests_waiting)&&a.source_requests_waiting>0&&a.source_requests_waiting<=12&&
-       Number.isSafeInteger(a.oldest_source_request_at)&&a.oldest_source_request_at>0&&a.oldest_source_request_at<=a.observed_at)
-      summary.push(a.source_requests_waiting+' source edit request'+(a.source_requests_waiting===1?' is':'s are')+' saved and waiting for automatic pickup. No repeated instruction is needed.');
-
-    if(data.enabled&&online&&a.priority_reserve_active===true&&Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&
-       a.rolling_day_attempts>=a.background_attempt_limit&&a.rolling_day_attempts<a.rolling_day_limit&&a.priority_queued_jobs===0&&
-       !(a.source_requests_waiting>0)&&Number.isSafeInteger(a.earliest_background_slot_at)&&a.earliest_background_slot_at>a.observed_at&&a.earliest_background_slot_at<=a.observed_at+86400001)
-      summary.push('Routine discovery next eligible '+new Date(a.earliest_background_slot_at).toLocaleString()+'. '+(a.rolling_day_limit-a.rolling_day_attempts)+' attempts remain reserved for requested work and source repairs; actual free-route checks still apply.');
-
-    if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
-    else if(shown.length)summary.push('Recent recorded work:');
-    for(const r of shown){
-      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
-      summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
-    }
-    summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
-    return summary.join('\n');
-  }
-  function groundedProjects(data,now){
-    if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
-    const rows=data.items.filter(p=>p&&groundedText(p.title));
-    if(!rows.length)return 'No projects are recorded in the private project library as of '+groundedStamp(data.observed_at)+'.';
-    const lines=[rows.length+' recorded project'+(rows.length===1?'':'s')+'.'];
-    for(const p of rows.slice(0,6)){
-      const done=groundedCount(p.milestones_done),total=groundedCount(p.milestones_total);
-      lines.push('• '+groundedText(p.title)+' — '+(groundedText(p.stage)||'stage unverified')+(done!==null&&total!==null&&done<=total?' · '+done+'/'+total+' milestones recorded complete':'')+'.');
-    }
-    if(rows.length>6)lines.push('Showing the first six returned projects.');
-    const deadlines=data.deadline_agenda;
-    if(groundedCount(deadlines?.total)!==null&&deadlines.total)lines.push(deadlines.total+' open milestone deadline'+(deadlines.total===1?'':'s')+' recorded.');
-    lines.push('Read from the private project library at '+groundedStamp(data.observed_at)+'.');
-    return lines.join('\n');
-  }
   // The normal-key chat catalog is the actual selectable-model surface.
   // It is already filtered against STOP, owner pauses and durable 429 holds.
   // Do not report "zero providers" from an idle admission snapshot when the
   // signed-in browser has current exact registered routes.
-  function groundedLiveCatalog(c,now){
-    if(c?.source!=='registered_private_railway_chat'||c.transport!=='hosted_omniroute'||c.mac_required!==false||
-      !Array.isArray(c.models)||c.models.length>100||typeof c.online!=='boolean'||new Set(c.models).size!==c.models.length)return null;
-    if(c.stopped===true)return c.online===false&&c.models.length===0?{stopped:true}:null;
-    if(c.online!==true||!c.models.length||!Number.isSafeInteger(c.last_seen_at)||c.last_seen_at>now+5000||now-c.last_seen_at>45000)return null;
-    const counts=new Map();
-    for(const model of c.models){
-      if(typeof model!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(model))return null;
-      const provider=model.split('/')[0];if(!model.includes('/')||model.endsWith('/')||!(provider==='bazaarlink'&&model==='bazaarlink/qwen/qwen3.7-flash:free')&&!PROVIDERS.some(p=>p[0]===provider))return null;
-      counts.set(provider,(counts.get(provider)||0)+1);
-    }
-    return {stopped:false,counts,models:c.models.length,at:c.last_seen_at};
-  }
-  function groundedProviders(data,usage,now,catalog=null){
-    const live=groundedLiveCatalog(catalog,now);
-    const valid=data?.source==='private_hosted_route_admission'&&data.mac_required===false&&groundedRecent(data.observed_at,now)&&Array.isArray(data.providers);
-    if(!valid&&!live)throw Error('provider_snapshot_unavailable');
-    const rows=valid?data.providers.filter(p=>p&&groundedText(p.provider)&&(p.selectable_routes===null||groundedCount(p.selectable_routes)!==null)):PROVIDERS.map(([provider])=>({provider,selectable_routes:null}));
-    if(valid&&(rows.length!==data.providers.length||new Set(rows.map(p=>p.provider)).size!==rows.length))throw Error('provider_snapshot_invalid');
-    if(live&&!live.stopped&&rows.some(p=>live.counts.has(p.provider)&&['owner_paused','cooldown','stopped'].includes(p.state)))throw Error('provider_snapshots_conflict');
-    const selected=rows.filter(p=>p.selectable_routes>0),unknown=rows.filter(p=>p.selectable_routes===null).length;
-    const lines=live?.stopped?['STOP is active. No model submission is currently allowed.']:
-      live? [live.counts.size+' providers have '+live.models+' selectable free model'+(live.models===1?'':'s')+' in Ask ROVOR’s current catalog.',
-        'Confirmed selectable models: '+live.models+'.']:
-      selected.length?[unknown?selected.length+' providers have confirmed selectable free routes; '+unknown+' provider readings are not yet verified.':selected.length+' of '+rows.length+' reported providers currently have selectable free routes.',
-        'Confirmed selectable models: '+selected.reduce((n,p)=>n+p.selectable_routes,0)+'.']:
-      ['No current selectable route is confirmed by this reading. That is not a count of saved OmniRoute connections.'];
-    if(usage?.source==='hosted_omniroute_saved_usage'&&groundedTime(usage.observed_at,now)&&Array.isArray(usage.connection_inventory)){
-      const known=usage.connection_inventory.filter(p=>groundedCount(p.connection_count)!==null&&groundedCount(p.enabled_count)!==null);
-      if(known.length===usage.connection_inventory.length)lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
-    }
-    const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[])].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
-    for(const p of display){
-      const name=p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
-      const n=live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
-      const state=live?.stopped?'dispatch stopped':p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':
-        n>0?n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':n===null?'selectability unverified':'no verified selectable route';
-      lines.push('• '+name+': '+state+'.');
-    }
-    lines.push((live?.stopped?'Read from the authenticated chat STOP state.':live?'Read from the authenticated live chat catalog at '+groundedStamp(live.at)+'.':'Read from private route admission at '+groundedStamp(data.observed_at)+'.')+' A selectable route is not proof of current quota or successful inference.');
-    return lines.join('\n');
-  }
   async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs')){
     const suppliedNow=now;now=now??Date.now();
     const get=async path=>{
@@ -613,11 +524,13 @@
     const kinds=intent.kind==='overview'?['workforce','projects','providers']:[intent.kind];
     const results=await Promise.all(kinds.map(async kind=>{
       try{
-        if(kind==='workforce')return {text:groundedWork(await get('/api/hud/workforce/status'),intent,now)};
-        if(kind==='projects')return {text:groundedProjects(await get('/api/hud/projects'),now)};
+        if(kind==='workforce'||kind==='projects'){
+          const [data,tools]=await Promise.all([get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects'),loadTools()]);
+          return {text:kind==='workforce'?tools.groundedWork(data,intent,suppliedNow??Date.now()):tools.groundedProjects(data,suppliedNow??Date.now())};
+        }
         if(kind==='providers'){
-          const [d,u,c]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/chat/models').catch(()=>null)]);
-          return {text:groundedProviders(d,u,now,c)};
+          const [d,u,c,tools]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/chat/models').catch(()=>null),loadTools()]);
+          return {text:tools.groundedProviders(d,u,suppliedNow??Date.now(),c,PROVIDERS)};
         }
         if(kind==='capacity'){
           const [u,d,tools,a]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadTools(),get('/api/hud/omniroute/route-admission').catch(()=>null)]);
@@ -636,14 +549,12 @@
   }
   // Only currently advertised free-eligible routes can be selected.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
-    const routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
+    let routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
       id=>exactRoute(id)&&id!==AUTO_ROUTE))].slice(0,100);
     if(!routes.length)return {routes:[],reason:'No eligible OmniRoute routes reported',error:hosted?'No currently selectable hosted model. Check live routes.':'No currently advertised routes. Check the Mac bridge.'};
-    const text=String(prompt||'').toLowerCase();
-    if(selection&&selection!==AUTO_ROUTE){
-      if(!routes.includes(selection))return {routes:[],reason:'Manual route unavailable',error:'Selected model is no longer available.'};
-      return {routes:[selection],reason:'Manual route · explicitly selected',mode:'manual'};
-    }
+    const text=String(prompt||'').toLowerCase(),manual=selection&&selection!==AUTO_ROUTE;
+    const manualPlan=()=>routes.includes(selection)?{routes:[selection],reason:'Manual route · explicitly selected',mode:'manual'}:{routes:[],reason:'Manual route unavailable',error:'Selected model is no longer available.'};
+    if(manual&&!hosted)return manualPlan();
     const providerPattern=[
       ['gemini',/\b(?:gemini|google ai)\b/i],['mistral',/\bmistral\b/i],
       ['nvidia',/\b(?:nvidia|nemotron)\b/i],['cohere',/\bcohere\b/i],
@@ -652,36 +563,6 @@
       ['openrouter',/\bopenrouter\b|\bopen router\b/i],
       ['huggingface',/\bhugging\s*face\b|\bhuggingface\b/i],['bazaarlink',/\bbazaar\s*link\b/i]
     ];
-    // In native one-model Smart mode a provider mentioned as a subject
-    // (e.g. compare Groq and Gemini) is not a request to send to that account.
-    // Honor an explicit provider direction; never silently switch it.
-    const named=providerPattern.filter(([,re])=>hosted?
-      new RegExp('\\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\\s+(?:the\\s+)?(?:'+re.source+')','i').test(text):
-      re.test(text)).map(([p])=>p);
-    if(hosted&&named.length>0){
-      for(const [provider,re] of providerPattern)
-       if(!named.includes(provider)&&new RegExp('\\b(?:and|plus)\\s+(?:the\\s+)?(?:'+re.source+')','i').test(text))named.push(provider);
-    }
-    if((hosted&&/\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text))||
-       !hosted&&(named.length>2||/\b(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text)))
-      return {routes:[],reason:'Request exceeds per-message safeguard',error:hosted?'Smart sends to one selected hosted model. Choose a single provider. Nothing was sent.':'At most two distinct model routes per request. Please split this into smaller requests.'};
-    // Qualified model names in a direct instruction are stronger than a
-    // provider preference or task-fit ranking. A catalog miss must never
-    // quietly send the conversation to a different model on that provider.
-    if(hosted){
-      const exactRequests=[...text.matchAll(/\b(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf|bazaarlink)\/[a-z0-9._:/+@-]{1,180})/g)]
-        .map(match=>match[1]);
-      if(exactRequests.length){
-        for(const match of text.matchAll(/\b(?:and|plus)\s+(?:the\s+)?[`"']?((?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf|bazaarlink)\/[a-z0-9._:/+@-]{1,180})/g))exactRequests.push(match[1]);
-      }
-      const requested=[...new Set(exactRequests)];
-      if(requested.length>1||requested.length&&named.length>1)return {routes:[],reason:'Multiple models requested',error:'Smart sends to one hosted model. Choose a single model; nothing was sent.'};
-      if(requested.length===1){
-        const match=routes.filter(id=>id.toLowerCase()===requested[0]||id.toLowerCase()===requested[0].replace(/[.]$/,''));
-        if(match.length!==1)return {routes:[],reason:'Exact requested model unavailable',error:'The requested exact model is not currently selectable. Nothing was sent; choose an available model.'};
-        return {routes:match,reason:'Explicit exact model · requested in your message',mode:'smart'};
-      }
-    }
     const providerOf=id=>{
       const prefix=id.split('/')[0].toLowerCase();
       if(['gemini','google'].includes(prefix))return 'gemini';
@@ -689,6 +570,43 @@
       if(['hf','huggingface'].includes(prefix))return 'huggingface';
       return prefix;
     };
+    // A directed prefix is the user's routing choice, rather than provider
+    // names in a question, code sample or content to be translated. Stop the
+    // route clause before the task, so a subject named later is not fanout.
+    const prefix=text.trimStart().replace(/^(?:(?:please|can you|could you|would you|i want you to|i need you to)\s+)+/,'');
+    const directed= /^(?:avoid|exclude|without using|do not|don['’]t|never)\b/.test(prefix)?prefix.split(/[,;]\s*(?:instead\s+)?(?=(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+)/,2).at(-1):prefix;
+    const clause=hosted?(/^(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(.+)/s.exec(directed)?.[1]||'').split(/\s+(?:to|for)\s+|:\s+|[,;\n]/,1)[0]:text;
+    const qualified=/\b(?:gemini|google|mistral|nvidia|cohere|sambanova|cloudflare(?:-ai)?|groq|openrouter|huggingface|hf|bazaarlink|openai|anthropic|xai|deepseek|cerebras|perplexity|pollinations|together|fireworks)\/[a-z0-9._:/+@-]{1,180}/g;
+    const requested=hosted?[...new Set(clause.match(qualified)||[])]:[];
+    const names=hosted?clause.replace(qualified,' '):text;
+    const named=providerPattern.filter(([,re])=>re.test(names)).map(([p])=>p);
+    if(hosted&&(/\b(?:do not|don['’]t|never)\s+(?:(?:send|share)(?:\s+(?:this|it|my prompt))?\s+(?:to|with)\s+|(?:use|ask|query)\s+)(?:any|every|all)\s+(?:model|provider)s?\b/i.test(text)||/\b(?:do not|don['’]t|never)\s+(?:send|share)(?:\s+(?:this|it|my prompt))?(?:\s+to\s+(?:any|every|all)\s+(?:model|provider)s?)?\s*[.!?]*$/i.test(text)))
+      return {routes:[],reason:'No provider sharing requested',error:'Your message says not to send. Nothing was sent.'};
+    if(hosted){
+      // Negative directions are a safety boundary even with a stale manual
+      // selection. Do not guess another provider for a pinned conversation.
+      const excludedClauses=[...text.matchAll(/\b(?:avoid|exclude|without using|(?:do not|don['’]t|never)\s+(?:use|ask|query|run through|send (?:this|it|my prompt)?\s*to|share (?:this|it|my prompt)?\s*with))\s+([^;\n!?]+)/gi)]
+        .map(m=>m[1].split(/\s+(?:to|for)\s+|[,;]|\.\s+/,1)[0]);
+      const excluded=[...new Set([...providerPattern.filter(([,re])=>excludedClauses.some(q=>re.test(q))).map(([p])=>p),...excludedClauses.flatMap(q=>(q.match(qualified)||[]).map(providerOf))])];
+      if(manual&&excluded.includes(providerOf(selection))&&!named.length&&!requested.length)
+        return {routes:[],reason:'Selected provider excluded',error:'Your message excludes the selected provider. Choose Smart or another model; nothing was sent.'};
+      routes=routes.filter(id=>!excluded.includes(providerOf(id)));
+      if(!routes.length)return {routes:[],reason:'All routes excluded',error:'No available free route remains after your provider exclusions. Nothing was sent.'};
+    }
+    if((hosted&&/\b(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(clause))||
+       !hosted&&(named.length>2||/\b(?:all (?:nine|9|providers|models)|every (?:provider|model))\b/i.test(text)))
+      return {routes:[],reason:'Request exceeds per-message safeguard',error:hosted?'Smart sends to one selected hosted model. Choose a single provider. Nothing was sent.':'At most two distinct model routes per request. Please split this into smaller requests.'};
+    if(hosted&&!requested.length&&!named.length&&/^[`"']?(?:claude|anthropic|grok|xai|openai|chatgpt|deepseek|cerebras|perplexity|pollinations|together ai|fireworks)\b/i.test(clause))
+      return {routes:[],reason:'Requested provider unavailable',error:'That provider is not currently a selectable hosted route. Nothing was sent to another provider.'};
+    if(hosted&&requested.length){
+      if(requested.length>1||named.some(p=>p!==providerOf(requested[0])))return {routes:[],reason:'Multiple models requested',error:'Smart sends to one hosted model. Choose a single model; nothing was sent.'};
+      const match=routes.filter(id=>id.toLowerCase()===requested[0]||id.toLowerCase()===requested[0].replace(/[.]$/,''));
+      if(match.length!==1)return {routes:[],reason:'Exact requested model unavailable',error:'The requested exact model is not currently selectable. Nothing was sent; choose an available model.'};
+      return {routes:match,reason:'Explicit exact model · requested in your message',mode:'smart'};
+    }
+    // An affirmative typed selection takes precedence over a previous
+    // picker preference. Without a direction the manual choice is retained.
+    if(manual&&(!named.length||named.length===1&&named[0]===providerOf(selection)&&routes.includes(selection)))return manualPlan();
     const category=taskIntent(text,previousPrompt);
     const score=id=>{
       const value=id.toLowerCase(),provider=providerOf(id);
@@ -741,7 +659,7 @@
     }
     if(!chosen.length)return {routes:[],reason:'No eligible route',error:'No eligible models were available for this request.'};
     return {routes:chosen,mode:'smart',category,
-      reason:named.length?'Named provider preference · heuristic route choice'
+      reason:named.length?(hosted?'Explicit provider direction · selected free route':'Named provider preference · heuristic route choice')
         :chosen.length===2?'Optional two-model review · independent requests with separate receipts'
         :hosted?'Automatic · '+({code:'coding',reason:'reasoning & analysis',creative:'writing & design',speed:'quick task',general:'general assistance'}[category])+' · checked on Send':'Task-aware route hint · '+category+' · unbenchmarked; no quota guarantee'};
   }
@@ -1291,6 +1209,7 @@
 #rvc .rvc-edit-actions{display:flex;gap:8px;flex-wrap:wrap}
 #rvc .rvc-edit-dialog a{display:block;color:#a7dafa;min-height:36px;padding:8px 0}
 #rvc .rvc-work-message:before{content:'ROVOR · WORKFORCE'}
+#rvc .rvc-model-choice:before{content:'ROVOR · MODEL CHOICE'}
 #rvc .rvc-welcome-shortcuts{margin:26px auto 0;text-align:left;color:#a3b4c5}
 #rvc .rvc-welcome-shortcuts:not([open]) .rvc-quick-actions{display:none!important}
 #rvc .rvc-welcome-shortcuts summary{cursor:pointer;text-align:center;font-size:13px;padding:10px}
@@ -1401,7 +1320,7 @@
     function renderModelSheet(){
       modelRows.textContent='';
       const src=sourceSelect.value,query=modelSearch.value.trim().toLowerCase(),usable=ready&&readySource===src&&!busy;
-      const advertised=usable?Array.from(select.options).filter(o=>o.value):[];
+      const advertised=usable?Array.from(select.options).filter(o=>o.value&&!o.disabled&&o.value!=='__rovor_unavailable__'):[];
       const providerName=o=>o.parentElement?.tagName==='OPTGROUP'?o.parentElement.label:'Other models';
       const routeSuffix=reviewHost?' · Hosted chat routes':' · Mac-advertised chat routes';
       const groupNames=new Set(advertised.filter(o=>!reviewHost||o.value!==AUTO_ROUTE).map(providerName));
@@ -1514,7 +1433,8 @@
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
       if(meta?.role==='assistant'&&meta.outcome==='local_read'){
         n.classList.add('rvc-work-message');
-        n.append(el('div',{className:'rvc-receipt',textContent:meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
+        if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
+        n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
@@ -1744,6 +1664,7 @@
     const setBusy=b=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
+      if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden&&(!ready||!currentHostedProof(lastHostedProof)))void load({background:true});
     };
     const syncVisualViewport=()=>{
       // On iOS the keyboard resizes the visual rather than the layout viewport.
@@ -1797,7 +1718,7 @@
     const toggle=open=>{
       if(panel.dataset.open===String(open))return;
       panel.dataset.open=String(open);
-      if(!open){panel.dataset.sideOpen='false';closeModelSheet();}
+      if(!open){loadEpoch++;panel.dataset.sideOpen='false';closeModelSheet();}
       fab.setAttribute('aria-expanded',String(open));
       if(open){
         if(!workspaceHost){priorOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
@@ -1806,9 +1727,9 @@
         clearInterval(autoRefresh);
         autoRefresh=setInterval(()=>{
           if(panel.dataset.open!=='true'||busy||document.hidden)return;
-          if(reviewHost&&!document.hasFocus())return; // an unattended tab is not demand
+          if(reviewHost&&!document.hasFocus()&&!window.matchMedia('(pointer:coarse)').matches&&!window.matchMedia('(max-width:880px)').matches)return; // visible mobile Safari can report false focus
           if(reviewHost&&ready&&(input.value.trim()||!modelSheet.hidden)){
-            if(document.hasFocus())void fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
+            void fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
             return;
           }
           if(!modelSheet.hidden||(!reviewHost&&input.value.trim()))return;
@@ -1827,7 +1748,10 @@
     };
 
     // Recheck immediately when the owner returns to the open workspace.
-    window.addEventListener('focus',()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();}});
+    const resumeVisibleChat=()=>{if(reviewHost&&panel.dataset.open==='true'&&!busy&&!document.hidden){load({background:true});void refreshReviewShortcut();}};
+    window.addEventListener('focus',resumeVisibleChat);
+    window.addEventListener('pageshow',resumeVisibleChat);
+    document.addEventListener('visibilitychange',resumeVisibleChat);
 
     async function refreshProviderInventory(){
       if(panel.dataset.open!=='true')return;
@@ -1978,7 +1902,7 @@
         providerList.textContent='';
       }
     }
-    let loadEpoch=0,readySource=null,activeCatalogLoad=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null;
+    let loadEpoch=0,readySource=null,activeCatalogTask=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null,choosingModel=false;
     // A recent exact registered route list is only a UI shortcut. The
     // existing enqueue endpoint still enforces STOP, admission and the
     // current route list, and the worker still authorizes exact inference.
@@ -2005,11 +1929,14 @@
       return listed;
     }
     async function load({background=false}={}){
-      // Cold Railway wake + proof refresh can exceed the previous 16s
-      // window. Don't let the 30s background refresh cancel an active check.
-      if(background&&activeCatalogLoad!==null)return;
+      const active=activeCatalogTask;
+      if(active&&active.epoch===loadEpoch&&active.source===sourceSelect.value)return background?undefined:active.promise;
+      const task={epoch:loadEpoch+1,source:sourceSelect.value,promise:null};activeCatalogTask=task;
+      task.promise=performCatalogLoad({background}).finally(()=>{if(activeCatalogTask===task)activeCatalogTask=null;});
+      return task.promise;
+    }
+    async function performCatalogLoad({background=false}={}){
       const epoch=++loadEpoch, requestedSource=sourceSelect.value;
-      activeCatalogLoad=epoch;
       const previousModel=select.value;
       const keepReady=background&&ready&&readySource===requestedSource&&!!previousModel;
       if(!keepReady){
@@ -2031,13 +1958,11 @@
           // exact registered catalog. Reuse only a current proof (or STOP);
           // otherwise poll the existing endpoint. Send still rechecks.
           let packet=null;try{packet=await connected.json();}catch{}
-          const age=Date.now()-packet?.last_seen_at;
-          if(packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&packet.mac_required===false&&
-            (packet.stopped===true||(packet.online===true&&Number.isSafeInteger(packet.last_seen_at)&&age>=-5000&&age<=45000&&Array.isArray(packet.models)&&packet.models.length))){
+          if(currentHostedProof(packet)||packet?.source==='registered_private_railway_chat'&&packet.transport==='hosted_omniroute'&&packet.mac_required===false&&packet.stopped===true){
             info=packet;models=catalogRoutes(info,requestedSource);
           }
         }
-        const attempts=reviewHost&&omni?24:1;
+        const attempts=reviewHost&&omni?36:1;
         for(let attempt=0;attempt<attempts;attempt++){
           if(epoch!==loadEpoch||busy||(reviewHost&&panel.dataset.open!=='true'))return;
           if(!info){
@@ -2046,13 +1971,13 @@
             if(!r.ok)throw Error('catalog_unavailable');
             info=await r.json();models=catalogRoutes(info,requestedSource);
           }
-          if(!reviewHost||!omni||info.transport!=='hosted_omniroute'||info.mac_required!==false||info.stopped||info.online&&models.length)break;
+          if(!reviewHost||!omni||info.transport!=='hosted_omniroute'||info.mac_required!==false||info.stopped||currentHostedProof(info))break;
           if(attempt<attempts-1)info=null; // next poll must obtain a new registered observation
           if(attempt>=4&&!keepReady)stateLabel.textContent='Waking the hosted gateway and verifying routes…';
           if(attempt<attempts-1)await new Promise(done=>setTimeout(done,1800));
         }
         if(reviewHost&&omni&&info.stopped)throw Error('workforce_stopped');
-        if(reviewHost&&omni&&(info.transport!=='hosted_omniroute'||info.mac_required!==false))throw Error('hosted_chat_not_proven');
+        if(reviewHost&&omni&&!currentHostedProof(info))throw Error('hosted_chat_not_proven');
         let geminiUsage=null;
         if(requestedSource==='gemini')try{
           const usageResp=await fetch('/api/hud/gemini/usage',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -2069,7 +1994,7 @@
         }
         const explicitGemini=requestedSource==='gemini'&&!models.includes('gemini-auto-free');
         const explicitHosted=reviewHost&&omni;
-        if(explicitHosted)select.append(el('option',{value:'',textContent:'Choose a hosted model',disabled:true}));
+        if(explicitHosted)select.append(el('option',{value:'__rovor_unavailable__',textContent:'Previous model unavailable · use Smart',disabled:true}));
         if(explicitGemini)select.append(el('option',{value:'',textContent:'Choose a Gemini model',disabled:true}));
         // Native grouped selection remains fully keyboard and touch accessible.
         const groups=new Map();
@@ -2091,10 +2016,10 @@
         const preferred=sessions.find(s=>s.id===currentId)?.model;
         const saved=localStorage.getItem(KEY+'_model_'+requestedSource);
         const selectedIntent=explicitHosted?workspaceRouteIntent:null;
-        if(selectedIntent){select.value=models.includes(selectedIntent)?selectedIntent:'';if(select.value)workspaceRouteIntent=null;}
+        if(selectedIntent){select.value=models.includes(selectedIntent)?selectedIntent:'__rovor_unavailable__';if(models.includes(selectedIntent))workspaceRouteIntent=null;}
         else if(keepReady&&(models.includes(currentModel)||(omni&&currentModel===AUTO_ROUTE)))select.value=currentModel;
         else if(preferred&&(models.includes(preferred)||(omni&&preferred===AUTO_ROUTE)))select.value=preferred;
-        else if(explicitHosted)select.value=preferred?'':AUTO_ROUTE;
+        else if(explicitHosted)select.value=preferred&&exactRoute(preferred)&&preferred.includes('/')?'__rovor_unavailable__':AUTO_ROUTE;
         else if(saved&&(models.includes(saved)||(omni&&saved===AUTO_ROUTE)))select.value=saved;
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
@@ -2110,11 +2035,11 @@
         if(selectedIntent&&!models.includes(selectedIntent))stateLabel.textContent='Selected route is no longer available. Choose another model.';
         lastHostedProof=reviewHost&&omni&&currentHostedProof(info)?info:null;
         ready=true;readySource=requestedSource;send.disabled=false;modelBrowse.disabled=false;
-        if(selectedIntent&&select.value)select.onchange();else updatePlan();
+        if(selectedIntent&&models.includes(select.value))select.onchange();else updatePlan();
       }catch(error){
         if(epoch!==loadEpoch||busy)return;
         lastHostedProof=null;ready=false;readySource=null;send.disabled=true;
-        modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:'',textContent:reviewHost?'No hosted chat model verified':'No models available'}));
+        modelBrowse.disabled=false;select.textContent='';select.append(el('option',{value:reviewHost?'__rovor_unavailable__':'',textContent:reviewHost?'Hosted models reconnecting…':'No models available'}));
         modelSheetInfo.textContent='No currently advertised route for this source. Browse availability and local pins, or check the source again. No model can be sent until readiness is confirmed.';
         updatePlan();
         stateLabel.textContent=sourceSelect.value==='omniroute'?
@@ -2122,7 +2047,7 @@
           sourceSelect.value==='gemini'?'Cloud Gemini unavailable · cloud key/free-tier configuration required.':
           sourceSelect.value==='groq'?'Groq cloud model may be connected, but chat is paused until owner-approved Free-plan admission. Check Groq details; Mac not needed.':
           'Cloudflare AI unavailable · no hosted model routes confirmed.';
-      }finally{if(activeCatalogLoad===epoch)activeCatalogLoad=null;}
+      }
     }
     function currentPlan(message=reviewHost?input.value:input.value.trim()){
       if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
@@ -2163,7 +2088,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2331,7 +2256,7 @@
       let prepareAfterFailure=false;
       const target=plan.routes[0],attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
-      const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value===AUTO_ROUTE?AUTO_ROUTE:target;}
+      const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value||target;}
       history.push({role:'user',content:text});add('rvc-user',text);
       const active=sessions.find(s=>s.id===currentId);
       if(active?.title==='New conversation')active.title=text.replace(/\s+/g,' ').slice(0,55);
@@ -2670,13 +2595,19 @@
       if(!input.value.trim()){input.value=kind==='github-edit'?'Edit GitHub: ':'Edit the HUD: ';input.dispatchEvent(new Event('input',{bubbles:true}));}
       input.focus({preventScroll:true});return true;
     }
-    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null){
+    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null){
       const thread=sessions.find(s=>s.id===currentId);
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:jobId?'work_queued':'work_notice',...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),recordedAt:Date.now()});
+      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),recordedAt:Date.now()});
       input.value='';save();drawSessions();redraw();
     }
     async function submitGroundedRead(text,intent){
+      if(['providers','overview'].includes(intent.kind)){
+        if(choosingModel)return;choosingModel=true;
+        const thread=currentId;
+        try{const pending=load();send.disabled=true;await pending;}finally{choosingModel=false;updatePlan();}
+        if(currentId!==thread||input.value!==text)return;
+      }
       setBusy(true);stop.hidden=true;
       stateLabel.textContent='Reading the private workspace…';
       try{
@@ -2703,6 +2634,23 @@
       finally{setBusy(false);updatePlan();}
     }
     async function submitHudControl(text,intent){
+      if(intent.kind==='model-choice'){
+        if(choosingModel)return;choosingModel=true;select.disabled=true;
+        const thread=currentId;
+        try{
+          if(!ready||!currentHostedProof(lastHostedProof)){const loading=load();send.disabled=true;await loading;}
+          if(currentId!==thread||input.value!==text)return;
+          const ids=Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value);
+          const route=ready&&currentHostedProof(lastHostedProof)&&(intent.model===AUTO_ROUTE?ids.includes(AUTO_ROUTE)&&AUTO_ROUTE:
+            planRoutes('Use '+intent.model,ids.filter(id=>currentHostedProof(lastHostedProof,id)),AUTO_ROUTE,{hosted:true}).routes[0]);
+          if(!route){recordWorkExchange(text,'That model choice is not currently verified as available. No model request was sent and I did not switch to another provider.',null,null,null,'model-choice');return;}
+          select.value=route;select.onchange();
+          recordWorkExchange(text,route===AUTO_ROUTE?'Smart is selected. I will choose an eligible model for each task.':'Selected '+route+' for this conversation. No inference was sent.',null,null,null,'model-choice');
+          stateLabel.textContent='Model preference changed · no inference.';
+        }catch{stateLabel.textContent='Model choice could not be confirmed. No inference was sent.';}
+        finally{choosingModel=false;select.disabled=busy;updatePlan();}
+        return;
+      }
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking and applying the requested HUD control…';
       try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0);}
       catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
@@ -2804,7 +2752,7 @@
         stateLabel.textContent=messages[e.message]||'Assignment not confirmed. Your request is preserved.';
       }finally{setBusy(false);updatePlan();}
     }
-    form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy)return;
+    form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel)return;
       const intent=localIntent(text);
       if(intent){
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}

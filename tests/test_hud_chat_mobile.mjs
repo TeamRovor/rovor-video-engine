@@ -288,7 +288,24 @@ test('native Smart respects a qualified model rather than merely its provider',(
  assert.equal(plan('Use groq/openai/gpt-oss-20b and groq/openai/gpt-oss-120b',routes,auto,opts).routes.join(','),'');
  assert.equal(plan('Use groq/openai/gpt-oss-20b and Cloudflare',routes,auto,opts).routes.join(','),'');
  assert.equal(plan('Compare groq/openai/gpt-oss-20b and Cloudflare models',routes,auto,opts).routes.length,1);
- assert.equal(plan('Use groq/openai/gpt-oss-20b',routes,routes[1],opts).routes.join(','),routes[1]);
+ assert.equal(plan('Use groq/openai/gpt-oss-20b',routes,routes[1],opts).routes.join(','),routes[0]);
+});
+test('typed direct routing governs one send, exclusions and quoted provider topics cannot silently misroute',()=>{
+ const plan=taskPlanner(),auto='__rovor_smart_route__',groq='groq/openai/gpt-oss-20b',gemini='gemini/flash',cf='cloudflare-ai/@cf/test',routes=[groq,gemini,cf],opts={hosted:true};
+ assert.equal(plan('Use Groq to summarize this',routes,gemini,opts).routes[0],groq);
+ assert.equal(plan('Use Gemini to compare Groq and Cloudflare',routes,groq,opts).routes[0],gemini);
+ assert.equal(plan('Use Gemini and Groq to summarize',routes,cf,opts).routes.length,0);
+ assert.equal(plan('Use groq/not-listed to summarize',routes,gemini,opts).routes.length,0);
+ assert.equal(plan('Use Grok to summarize',routes,groq,opts).routes.length,0);
+ assert.equal(plan('Use openai/gpt-4o to summarize',routes,auto,opts).routes.length,0);
+ assert.equal(plan('Use Groq to summarize, do not use Groq',routes,auto,opts).routes.length,0);
+ assert.equal(plan('Please do not use Groq to summarize this',routes,groq,opts).routes.length,0);
+ assert.equal(plan("Don't use Groq or Gemini to summarize this",routes,auto,opts).routes[0],cf);
+ assert.equal(plan("Don't use Groq, use Gemini to summarize",routes,groq,opts).routes[0],gemini);
+ assert.equal(plan('Do not send this to any provider, it is private',routes,auto,opts).routes.length,0);
+ assert.equal(plan('Draft this, do not send',routes,gemini,opts).routes.length,0);
+ assert.equal(plan('Translate the sentence "use Groq"',routes,gemini,opts).routes[0],gemini);
+ assert.equal(plan('Summarize this',routes,gemini,opts).routes[0],gemini);
 });
 test('Smart adapts to the actual task and short follow-ups without invoking another model',()=>{
  const plan=taskPlanner(),auto='__rovor_smart_route__',routes=['groq/openai/gpt-oss-20b','cloudflare-ai/@cf/zai-org/glm-4.7-flash','openrouter/google/gemma-4-31b-it:free','openrouter/qwen-coder:free'];
@@ -301,7 +318,7 @@ test('Smart adapts to the actual task and short follow-ups without invoking anot
  assert.equal(choose('Translate this sentence','Implement a new API endpoint').routes[0],routes[0]);
  assert.equal(choose('Continue','Use Gemini to write a creative campaign caption').routes.length,1,'prior provider mention is not a new explicit routing command');
  assert.equal(plan('Hello',['','__rovor_smart_route__','invalid route'],auto,{hosted:true}).routes.length,0);
- assert.match(src,/else if\(explicitHosted\)select\.value=preferred\?'':AUTO_ROUTE;/);
+ assert.match(src,/else if\(explicitHosted\)select\.value=preferred&&exactRoute\(preferred\)&&preferred\.includes\('\/'\)\?'__rovor_unavailable__':AUTO_ROUTE;/);
  assert.match(src,/filter\(o=>!o\.disabled\)\.map\(o=>o\.value\)/);
 });
 test('plain English workspace actions open real tools without forwarding the request to a model',()=>{
@@ -512,7 +529,7 @@ test('cold hosted route wake can exceed sixteen seconds and overlapping backgrou
  }
  assert.equal(s.send.disabled,true);
  assert.match(s.stateLabel.textContent,/Waking the hosted gateway/);
- s.requests[14].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model']})});
+ s.requests[14].resolve({ok:true,status:200,json:async()=>({source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:Date.now(),models:['groq/model']})});
  await pending;assert.equal(s.context.ready,true);assert.equal(s.stateLabel.textContent,'1 selectable model · free-route check on send');assert.match(s.context.modelSheetInfo.textContent,/not a live quota reading/);
 });
 
@@ -524,10 +541,10 @@ test('network route selection requires exact fresh availability and never falls 
   let changes=0;s.select.onchange=()=>{changes++;};
   const pending=s.context.load();s.requests[0].resolve({ok:true,status:200});
   await new Promise(resolve=>setImmediate(resolve));
-  s.requests[1].resolve({ok:true,status:200,json:async()=>({transport:'hosted_omniroute',mac_required:false,online:true,models:listed?['groq/selected','groq/other']:['groq/other']})});
+  s.requests[1].resolve({ok:true,status:200,json:async()=>({source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:Date.now(),models:listed?['groq/selected','groq/other']:['groq/other']})});
   await pending;
   assert.equal(s.context.ready,true);
-  assert.equal(s.select.value,listed?'groq/selected':'');
+  assert.equal(s.select.value,listed?'groq/selected':'__rovor_unavailable__');
   assert.equal(changes,listed?1:0);
   assert.equal(s.context.getIntent(),listed?null:'groq/selected');
   if(!listed)assert.match(s.stateLabel.textContent,/Selected route is no longer available/);
@@ -547,8 +564,8 @@ test('fresh registered readiness reply renders selectable models without a secon
 
 test('native Ask AI uses authoritative pending count, avoids unfocused wakeups and refreshes on return',()=>{
  assert.match(src,/const count=data\.admission\?\.pending_reviews/);
- assert.match(src,/if\(reviewHost&&!document\.hasFocus\(\)\)return/);
- assert.match(src,/window\.addEventListener\('focus',\(\)=>\{if\(reviewHost&&panel\.dataset\.open==='true'&&!busy&&!document\.hidden\)\{load\(\{background:true\}\)/);
+ assert.match(src,/!document\.hasFocus\(\)&&!window\.matchMedia\('\(pointer:coarse\)'\)\.matches/);
+ assert.match(src,/window\.addEventListener\('focus',resumeVisibleChat\)/);assert.match(src,/window\.addEventListener\('pageshow',resumeVisibleChat\)/);assert.match(src,/document\.addEventListener\('visibilitychange',resumeVisibleChat\)/);
  assert.match(src,/payload\.confirm_send='selected_hosted_provider_v1'/);
 });
 
@@ -678,7 +695,7 @@ test('conversational progress and read questions select live private reads, not 
 });
 test('private workspace reads use only existing same-origin read routes, truthful current data, and no inference',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
- const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace,groundedProviders})',{AbortSignal,PROVIDERS:[['groq','Groq'],['gemini','Gemini']]});
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace})',{AbortSignal,PROVIDERS:[['groq','Groq'],['gemini','Gemini']]});
  const now=Date.now(),calls=[];
  const fixtures={
   '/api/hud/workforce/status':{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,
@@ -690,7 +707,7 @@ test('private workspace reads use only existing same-origin read routes, truthfu
   '/api/hud/workforce/artifacts':{source:'private_d1_artifact_index',observed_at:now,items:[{id:'gc-test',title:'Scoped change',employee:'Mike',output_sha256:'a'.repeat(64)}],next:null}
  };
  const fetcher=async(path,options)=>{calls.push([path,options]);return {ok:path in fixtures,json:async()=>fixtures[path]};};
- const result=await api.readGroundedWorkspace({kind:'overview'},fetcher,now);
+ const result=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
  assert.match(result.text,/2 queued, 1 running or uncertain, 3 awaiting review/);
  assert.match(result.text,/Mike: Improve HUD source/);
  assert.match(result.text,/ROVOR Workspace — active · 2\/5/);
@@ -698,22 +715,22 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.match(result.text,/Gemini: selectability unverified/);
  assert.equal(result.unavailable,false);
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
- const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now);
+ const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
  assert.match(reserve.text,/Routine discovery next eligible/);assert.match(reserve.text,/19 attempts remain reserved/);
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{source_requests_waiting:1,oldest_source_request_at:now-1000});
- const waiting=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now);
+ const waiting=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
  assert.match(waiting.text,/source edit request is saved and waiting for automatic pickup/);assert.doesNotMatch(waiting.text,/Routine discovery next eligible/);
  fixtures['/api/hud/workforce/status'].admission.source_requests_waiting=0;
  fixtures['/api/hud/workforce/status'].admission.oldest_source_request_at=null;
 
  fixtures['/api/hud/workforce/status'].admission.earliest_background_slot_at=now-1;
- assert.doesNotMatch((await api.readGroundedWorkspace({kind:'workforce'},fetcher,now)).text,/Routine discovery next eligible/);
+ assert.doesNotMatch((await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools)).text,/Routine discovery next eligible/);
  const files=await api.readGroundedWorkspace({kind:'files'},fetcher,now,async()=>privateReadTools);
  assert.equal(files.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
  assert(calls.every(([path,o])=>path.startsWith('/api/hud/')&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
  assert(!calls.some(([path])=>path.includes('/chat/submit')));
  fixtures['/api/hud/projects'].observed_at=now-600000;
- const stale=await api.readGroundedWorkspace({kind:'projects'},fetcher,now);
+ const stale=await api.readGroundedWorkspace({kind:'projects'},fetcher,now,async()=>privateReadTools);
  assert.equal(stale.unavailable,true);assert.match(stale.text,/could not verify/);assert.doesNotMatch(stale.text,/ROVOR Workspace/);
  const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
  assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
@@ -809,23 +826,23 @@ test('employee-specific result query reads and rehashes the exact saved output p
 test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
  const PROVIDERS=[['gemini','Gemini'],['groq','Groq'],['cloudflare-ai','Cloudflare AI'],['openrouter','OpenRouter'],['mistral','Mistral']];
- const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace,groundedProviders})',{AbortSignal,PROVIDERS});
+ const api=vm.runInNewContext(src.slice(start,end)+'\n({readGroundedWorkspace})',{AbortSignal,PROVIDERS});
  const now=Date.now(),admission={source:'private_hosted_route_admission',mac_required:false,observed_at:now,providers:PROVIDERS.map(([provider])=>({provider,state:'no_current_free_policy',selectable_routes:0}))};
  const catalog={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,last_seen_at:now,models:['gemini/test','groq/test','cloudflare-ai/@cf/test','openrouter/example:free']};
  const usage={source:'hosted_omniroute_saved_usage',observed_at:now,connection_inventory:PROVIDERS.map(([provider])=>({provider,connection_count:1,enabled_count:1}))};
  const calls=[],fixtures={'/api/hud/omniroute/route-admission':admission,'/api/hud/omniroute/hosted-usage?view=summary':usage,'/api/hud/chat/models':catalog};
  const fetcher=async(path,options)=>{calls.push([path,options]);return {ok:path in fixtures,json:async()=>fixtures[path]};};
- const r=await api.readGroundedWorkspace({kind:'providers'},fetcher,now);
+ const r=await api.readGroundedWorkspace({kind:'providers'},fetcher,now,async()=>privateReadTools);
  assert.match(r.text,/4 providers have 4 selectable free models/);assert.match(r.text,/5 configured providers, 5 enabled providers/);
- assert.match(r.text,/Groq: 1 selectable route/);assert.match(r.text,/Mistral: not in current chat catalog/);
+ assert.match(r.text,/Groq: 1 selectable route/);assert.match(r.text,/groq\/test/);assert.match(r.text,/Use Smart restores automatic selection/);assert.match(r.text,/Mistral: not in current chat catalog/);
  assert.match(r.text,/authenticated live chat catalog/);assert.doesNotMatch(r.text,/0 of 5/);assert(calls.every(([,o])=>o.method==='GET'&&!o.body));
- const stale=api.groundedProviders(admission,usage,now,{...catalog,last_seen_at:now-45001});
+ const stale=privateReadTools.groundedProviders(admission,usage,now,{...catalog,last_seen_at:now-45001},PROVIDERS);
  assert.match(stale,/No current selectable route is confirmed/);assert.doesNotMatch(stale,/0 of 5/);
- const stopped=api.groundedProviders(admission,usage,now,{...catalog,stopped:true,online:false,models:[]});
+ const stopped=privateReadTools.groundedProviders(admission,usage,now,{...catalog,stopped:true,online:false,models:[]},PROVIDERS);
  assert.match(stopped,/STOP is active/);assert.doesNotMatch(stopped,/4 selectable/);
- assert.throws(()=>api.groundedProviders({...admission,providers:[{provider:'groq',state:'owner_paused',selectable_routes:0}]},usage,now,catalog),/provider_snapshots_conflict/);
- assert.match(api.groundedProviders(null,usage,now,catalog),/4 providers have 4 selectable free models/);
- assert.throws(()=>api.groundedProviders(null,usage,now,{...catalog,models:['groq/']}),/provider_snapshot_unavailable/);
+ assert.throws(()=>privateReadTools.groundedProviders({...admission,providers:[{provider:'groq',state:'owner_paused',selectable_routes:0}]},usage,now,catalog,PROVIDERS),/provider_snapshots_conflict/);
+ assert.match(privateReadTools.groundedProviders(null,usage,now,catalog,PROVIDERS),/4 providers have 4 selectable free models/);
+ assert.throws(()=>privateReadTools.groundedProviders(null,usage,now,{...catalog,models:['groq/']},PROVIDERS),/provider_snapshot_unavailable/);
 });
 test('local workspace exchanges remain excluded from provider history and private archive restore',()=>{
  const start=src.indexOf('  const ARCHIVE_SOURCE='),end=src.indexOf('  // Group only by explicit route prefixes',start);
@@ -936,6 +953,16 @@ test('ordinary exact provider and workforce commands use verified existing contr
  assert(!calls.some(c=>c.path.includes('/chat/submit')||c.path.includes('/login')));
 });
 
+test('standalone model choices are local commands, not chat prompts or provider mutations',()=>{
+ const start=src.indexOf('  function naturalHudControl('),end=src.indexOf('  async function executeHudControl(',start);
+ const context={PROVIDERS:[['groq','Groq'],['mistral','Mistral'],['cloudflare-ai','Cloudflare'],['openrouter','OpenRouter']],AUTO_ROUTE:'smart',exactRoute:id=>/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(id)};
+ vm.runInNewContext(src.slice(start,end)+'\nthis.decide=naturalHudControl;',context);
+ for(const [text,model] of [['Use Groq','groq'],['Switch to Cloudflare Workers AI','cloudflare-ai'],['Select openrouter/example:free','openrouter/example:free'],['Use Smart','smart']]){
+  const r=context.decide(text);assert.equal(r?.kind,'model-choice',text);assert.equal(r.model,model);
+ }
+ for(const text of ['Use Groq to summarize this','Use Groq and Mistral','Can I use Groq?','Do not use Groq','Use cloudflarefoo','Use unknown provider'])assert.equal(context.decide(text),null,text);
+ assert.equal(context.decide('Pause Groq').kind,'provider');
+});
 test('new live HUD release refreshes after a safe return, never during an unsent or running request',async()=>{
  const startSource=readFileSync(new URL('../dashboard/command-center/native-v8-9/operator-workspace-start.mjs',import.meta.url),'utf8');
  const begin=startSource.indexOf('export function watchHudRelease('),end=startSource.indexOf('function start(){',begin);

@@ -481,7 +481,7 @@ export function recordedChatUsage(data,now=Date.now()){
  return rows;
 }
 export function hostedAdmissionEvidence(doc,now=Date.now()){
- if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','chat_recorded_usage'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
+ if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','chat_recorded_usage','catalog_readiness'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
   !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
   !Array.isArray(doc.providers)||![ADMISSION_PROVIDERS.length,ADMISSION_PROVIDERS.length+1].includes(doc.providers.length))return null;
  const at=doc.catalog_observed_at;
@@ -506,11 +506,15 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at,pausedAt,...(priorCheck!==null?{lastFreeCheckAt:priorCheck}:{}),...(receiptTokens&&r.tokens_input_30d!==null?{receiptInput:r.tokens_input_30d,receiptOutput:r.tokens_output_30d}:{})});
  }
  if(!ADMISSION_PROVIDERS.every(p=>seen.has(p)))return null;
+ const readiness=doc.catalog_readiness;
+ if(readiness!==undefined&&(Object.keys(readiness||{}).sort().join(',')!=='independent_current,service_maintained'||readiness.service_maintained!==true||
+   typeof readiness.independent_current!=='boolean'||readiness.independent_current&&(!doc.stop_open||at===null||!rows.some(r=>r.selectable>0))))return null;
+
  // A live catalog cannot remain advertised after the underlying proof expires.
  if(at!==null&&now-at>45000)return null;
  const usage=employeeModelUsage(doc.model_receipts_30d,rows,doc.observed_at);if(usage)for(const r of rows)r.receiptModels=usage.get(r.provider);
  const chat=recordedChatUsage(doc.chat_recorded_usage,now);if(chat)for(const r of rows)r.chatUsage=chat.get(r.provider);
- return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open};
+ return {observedAt:doc.observed_at,catalogAt:at,rows,stopOpen:doc.stop_open,independentCatalog:readiness?.independent_current??null};
 }
 
 // Inventory, recent account limits and route admission expire independently.
