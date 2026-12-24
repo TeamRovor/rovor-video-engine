@@ -485,3 +485,47 @@ test('resumable private archive contains only inert bounded conversation text',(
  assert.equal(c.conversationContext({role:'system',outcome:'archived'}),false);
  assert.equal(c.serializeConversationArchive('large',Array.from({length:31},()=>({role:'user',content:'x'}))),null);
 });
+
+function hostedIntakeForTest(){
+ const start=src.indexOf('  async function submitChatIntake('),end=src.indexOf('  const AUTO_ROUTE=',start);
+ return vm.runInNewContext(src.slice(start,end)+'\nsubmitChatIntake');
+}
+test('explicit pre-enqueue chat-session rejection reconnects once and submits exactly the same route and body',async()=>{
+ const submit=hostedIntakeForTest(),signal=new AbortController().signal;
+ const payload={model:'groq/model',context:false,confirm_send:'selected_hosted_provider_v1',messages:[{role:'user',content:'owner message'}]};
+ const calls=[];
+ const fetcher=async(url,options)=>{
+   calls.push([url,options.method,options.credentials,options.body,options.signal]);
+   return calls.length===1?{status:403,json:async()=>({error:'chat_session_required'})}:{status:202,json:async()=>({job_id:'confirmed'})};
+ };
+ let recovery=0;
+ const result=await submit(payload,signal,async()=>{recovery++;assert.equal(calls.length,1);},fetcher);
+ assert.equal(result.status,202);assert.equal(result.ack.job_id,'confirmed');assert.equal(recovery,1);
+ assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0][3],JSON.stringify(payload));
+ assert.match(src,/recoverSession=async\(\)=>\{[^]*?await refreshSelectedRoute\(\);/);
+});
+test('all ambiguous or unrelated intake failures are never replayed, including malformed ack and a failed reconnect',async()=>{
+ const submit=hostedIntakeForTest(),signal=new AbortController().signal,payload={model:'groq/model'};
+ for(const [status,body] of [[401,{error:'unauthorized'}],[403,{error:'origin_denied'}],[403,{error:'signed_in_browser_required'}],[503,{error:'omniroute_offline'}],[400,{error:'model_not_available'}],[429,{error:'chat_busy'}],[202,{}],[502,null]]){
+   let posts=0,recovery=0;
+   const result=await submit(payload,signal,async()=>{recovery++;},async()=>{posts++;return {status,json:async()=>body};});
+   assert.equal(result.status,status);assert.equal(posts,1);assert.equal(recovery,0);
+ }
+ for(const error of ['network_error','workforce_stopped','model_not_available']){
+   let posts=0,recovery=0;
+   await assert.rejects(()=>submit(payload,signal,async()=>{recovery++;throw Error(error);},async()=>{
+     posts++;if(error==='network_error')throw Error(error);
+     return {status:403,json:async()=>({error:'chat_session_required'})};
+   }),new RegExp(error));
+   assert.equal(posts,1);assert.equal(recovery,error==='network_error'?0:1);
+ }
+ let posts=0,recovery=0;
+ const rejected=async()=>{posts++;return {status:403,json:async()=>({error:'chat_session_required'})};};
+ const result=await submit(payload,signal,async()=>{recovery++;},rejected);
+ assert.equal(result.status,403);assert.equal(posts,2);assert.equal(recovery,1);
+ posts=0;
+ await submit(payload,signal,null,rejected);assert.equal(posts,1);
+ const stopped=new AbortController();posts=0;
+ await assert.rejects(()=>submit(payload,stopped.signal,async()=>stopped.abort(),rejected),/stopped_waiting/);
+ assert.equal(posts,1);
+});

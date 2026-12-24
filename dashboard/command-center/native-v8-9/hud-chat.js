@@ -51,6 +51,25 @@
     const match=PROVIDERS.find(([key])=>key===provider);
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
+  // Retry only the explicit pre-enqueue session rejection. A timeout, network
+  // failure, malformed acknowledgement or any other status could hide an
+  // accepted job: never replay those sends or change the selected route.
+  async function submitChatIntake(payload,signal,recoverSession=null,fetcher=fetch){
+    const body=JSON.stringify(payload);
+    const post=async()=>{
+      if(signal.aborted)throw Error('stopped_waiting');
+      const response=await fetcher('/api/hud/chat/submit',{method:'POST',credentials:'same-origin',signal,
+        headers:{'Content-Type':'application/json'},body});
+      const ack=await response.json().catch(()=>({}));
+      return {status:response.status,ack};
+    };
+    let result=await post();
+    if(recoverSession&&result.status===403&&result.ack?.error==='chat_session_required'){
+      await recoverSession();
+      result=await post();
+    }
+    return result;
+  }
   const AUTO_ROUTE='__rovor_smart_route__';
   const hostedJobId=id=>typeof id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
   const exactRoute=id=>typeof id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(id);
@@ -1622,12 +1641,13 @@
             '\n[END REFERENCE]';
         }
         if(platform==='omniroute'){
+          let recoverSession=null;
           if(reviewHost){
             payload.context=false;payload.confirm_send='selected_hosted_provider_v1';
             // Hot path: a proof from the last ten seconds permits going
             // straight to the existing guarded intake (one fewer round trip).
             // A stale/missing proof uses the original wake/check sequence.
-            if(!currentHostedProof(lastHostedProof,target,Date.now(),10000)){
+            const refreshSelectedRoute=async()=>{
               const start=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal});
               if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
               if(!start.ok)throw Error('omniroute_offline');
@@ -1642,12 +1662,15 @@
               if(available.stopped)throw Error('workforce_stopped');
               if(!currentHostedProof(available,target))throw Error('model_not_available');
               lastHostedProof=available;
-            }
+            };
+            if(!currentHostedProof(lastHostedProof,target,Date.now(),10000))await refreshSelectedRoute();
+            recoverSession=async()=>{
+              renderText(bubble,'Reconnecting your private session · request not yet queued.');
+              await refreshSelectedRoute();
+            };
           }
-          const posted=await fetch('/api/hud/chat/submit',{method:'POST',credentials:'same-origin',signal,
-            headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-          const ack=await posted.json().catch(()=>({}));
-          if(posted.status!==202||!ack.job_id||reviewHost&&!hostedJobId(ack.job_id))throw Error(ack.error||'request_not_accepted');
+          const {status,ack}=await submitChatIntake(payload,signal,recoverSession);
+          if(status!==202||!ack.job_id||reviewHost&&!hostedJobId(ack.job_id))throw Error(ack.error||'request_not_accepted');
           pendingJob={id:ack.job_id,phase:'queued'};
           if(reviewHost){
             savedPending={role:'assistant',platform:'omniroute',model:target,receipt:ack.job_id,outcome:'pending',
@@ -1714,7 +1737,7 @@
       }catch(e){
         if(reviewHost)lastHostedProof=null;
         const messages={
-          credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',signed_in_browser_required:'Sign in with your existing private HUD login first.',chat_session_required:'Reopen this conversation to reconnect the private browser session.',
+          credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',signed_in_browser_required:'Sign in with your existing private HUD login first.',chat_session_required:'Private chat session could not reconnect. Refresh this workspace and send again.',
           omniroute_offline:reviewHost?'Hosted chat unavailable. No model call was confirmed.':'The Mac bridge is offline. No model call was confirmed.',
           relay_timeout:reviewHost?'No hosted receipt. A completed model call was not verified.':'No receipt from Mac. A completed model call was not verified.',
           stopped_waiting:reviewHost?'You stopped waiting. A request claimed by Railway might still finish.':'You stopped waiting. If the Mac already claimed the request, it might still finish.',
