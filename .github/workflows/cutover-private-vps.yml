@@ -1,0 +1,79 @@
+name: Controlled private VPS singleton migration
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: 'Inspect only, or switch after the old worker is verified scaled to zero'
+        required: true
+        type: choice
+        default: inspect
+        options: [inspect, cutover-after-scale-zero]
+permissions:
+  contents: read
+jobs:
+  exact-pin:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: rovor-hud-production
+    concurrency:
+      group: rovor-hud-private-deployment
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ROVOR_HUD_D1_ID: ${{ secrets.ROVOR_HUD_D1_ID }}
+      OPERATION: ${{ inputs.operation }}
+    steps:
+      - name: Inspect or atomically change only the exact authorized singleton pin
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time, urllib.request, urllib.error
+          OLD='https://owner-console-production-826a5256.up.railway.app'
+          NEW='https://omni.rovordigital.com'
+          account=os.environ['CLOUDFLARE_ACCOUNT_ID']
+          db=os.environ['ROVOR_HUD_D1_ID']
+          token=os.environ['CLOUDFLARE_API_TOKEN']
+          if not re.fullmatch(r'[a-f0-9]{32}',account,re.I) or not re.fullmatch(r'[a-f0-9-]{36}',db,re.I) or not token:
+              raise SystemExit('missing or malformed protected D1 binding')
+          def query(sql,params=()):
+              body=json.dumps({'sql':sql,'params':[str(p) for p in params]}).encode()
+              req=urllib.request.Request(f'https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{db}/query',data=body,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as r: doc=json.load(r)
+              except urllib.error.HTTPError as e:
+                  raise SystemExit(f'protected D1 query HTTP {e.code}') from None
+              if doc.get('success') is not True or len(doc.get('result',[]))!=1 or doc['result'][0].get('success') is not True:
+                  raise SystemExit('protected D1 query unconfirmed')
+              return doc['result'][0]
+          active_work="EXISTS (SELECT 1 FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE j.state='running' AND c.expires_at>?)"
+          active_chat="EXISTS (SELECT 1 FROM hud_hosted_chat_jobs WHERE state='running' AND lease_expires_at>?)"
+          def inspect():
+              now=int(time.time()*1000)
+              rows=query(f"SELECT origin, (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1) AS enabled, {active_work} AS active_work, {active_chat} AS active_chat FROM hud_omni_console WHERE id=1",(now,now))['results']
+              if len(rows)!=1 or rows[0]['origin'] not in (OLD,NEW): raise SystemExit('unexpected singleton pin')
+              row=rows[0]
+              if row['enabled'] not in (0,1) or row['active_work'] not in (0,1) or row['active_chat'] not in (0,1): raise SystemExit('unconfirmed control/lease state')
+              print(f"verified_pin={'new' if row['origin']==NEW else 'old'} stop_enabled={int(row['enabled']==0)} live_employee_lease={row['active_work']} live_chat_lease={row['active_chat']}")
+              return row
+          op=os.environ['OPERATION']
+          if op not in ('inspect','cutover-after-scale-zero'): raise SystemExit('invalid operation')
+          before=inspect()
+          if op=='inspect': raise SystemExit(0)
+          if before['origin']!=OLD or before['active_work'] or before['active_chat']: raise SystemExit('cutover refused: source pin or open lease')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          for path in ('/','/dashboard/providers','/v1/models','/api/v1/chat/completions'):
+              try:
+                  with opener.open(NEW+path,timeout=12) as response: status=response.status
+              except urllib.error.HTTPError as e: status=e.code
+              if status!=403: raise SystemExit('new TLS door did not deny anonymous access/inference')
+          now=int(time.time()*1000)
+          result=query(f"UPDATE hud_omni_console SET origin=?,registered_at=? WHERE id=1 AND origin=? AND NOT {active_work} AND NOT {active_chat}",(NEW,now,OLD,now,now))
+          if result.get('meta',{}).get('changes')!=1: raise SystemExit('singleton compare-and-swap not confirmed')
+          after=inspect()
+          if after['origin']!=NEW: raise SystemExit('readback did not verify new pin')
+          print('One exact source-to-VPS origin change verified; STOP and job/ticket records untouched.')
+          PY
