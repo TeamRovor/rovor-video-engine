@@ -1,4 +1,4 @@
-import {walterVerdict} from './walter-review-format.mjs';
+import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {prepareWalterReview,patchResolvedSql} from './github-patch-gateway.mjs';
 // Bounded, Mac-independent Gemini workforce lane in the existing Cloudflare HUD.
@@ -38,7 +38,18 @@ const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','n
 // This is the authorized claim, NOT a provider completion receipt. Never
 // expose lease digests, connection IDs, credentials or extra private data.
 function projectAuthorizedAttempt(row,now){
- const {claim_route:route,claim_provider:provider,claim_authorized_at:authorizedAt,claim_expires_at:expiresAt,...safe}=row;
+ const {claim_route:route,claim_provider:provider,claim_authorized_at:authorizedAt,claim_expires_at:expiresAt,
+  walter_reason:walterReason,functional_rejection:rejection,functional_rejected_at:rejectedAt,functional_corrective_job_id:corrective,...safe}=row;
+ if(typeof walterReason==='string'&&walterReason.length>0){
+  safe.walter_response_format=walterReviewFormat(walterReason);
+  // Keep the exact short reason; the complete private output remains on its
+  // authenticated artifact path rather than making the bounded ledger fail.
+  if(walterReason.length<=1200)safe.walter_reason=walterReason;
+ }
+ if(['unsupported_proposal','unsafe_metadata'].includes(rejection)&&Number.isSafeInteger(rejectedAt)&&rejectedAt>0&&rejectedAt<=now){
+  safe.functional_rejection=rejection;safe.functional_rejected_at=rejectedAt;
+  if(/^gc-patch-src-[a-f0-9]{40}$/.test(corrective||''))safe.functional_corrective_job_id=corrective;
+ }
  const unknown= safe.state==='uncertain'||safe.state==='running'||safe.error_code==='owner_closed_unknown_result';
  if(unknown&&safe.output_sha256==null&&ATTEMPT_PROVIDERS.has(provider)&&typeof route==='string'&&route.startsWith(provider+'/')&&
     /^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(route.slice(provider.length+1))&&
@@ -539,7 +550,7 @@ export async function status(db,now=Date.now(),hosted=false){
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
        AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
       j.created_at DESC LIMIT 50`).bind(now).all();
-  return {status:200,body:{source:'existing_cloudflare_hud_gemini_workforce',
+  const body={source:'existing_cloudflare_hud_gemini_workforce',
     mac_required:false,enabled:gate.enabled===1,configured_model:MODEL,
     execution_transport:hosted?'hosted_omniroute':'direct_gemini',
     hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
@@ -565,7 +576,14 @@ export async function status(db,now=Date.now(),hosted=false){
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],
       last_tick:(ticks.results||[])[0]||null},
     task_source:'trusted_approved_canonical_queue',
-    site_review_ledger_synced:false}};
+    site_review_ledger_synced:false,status_items_truncated:(rows.results||[]).length===50};
+  // Active/awaiting rows are ordered ahead of oldest history. Keep the wire
+  // envelope below the protected 60k cap, without changing the authoritative
+  // D1 admission totals or the separate immutable artifact library.
+  const size=()=>new TextEncoder().encode(JSON.stringify(body)).length;
+  while(body.items.length&&size()>55000){body.items.pop();body.status_items_truncated=true;}
+  if(size()>55000)throw Error('workforce_status_envelope_too_large');
+  return {status:200,body};
  }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}
 }
 

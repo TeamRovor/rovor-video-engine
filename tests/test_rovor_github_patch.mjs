@@ -1347,3 +1347,23 @@ test('a definitive nonexact functional output releases the lane once, repins a c
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE ?').get('gc-patch-src-%').n,2);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_patch_jobs').get().n,0);
 });
+
+test('busy private workforce status remains bounded without losing active assignments or inventing totals',async()=>{
+ const s=setup(),db=s.sqlite;enable(s);
+ const raw='ACCEPT\n'+'é'.repeat(799),hash=digest(raw);
+ const insert=db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,output,output_sha256,error_code)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+ for(let i=0;i<55;i++){
+  const id='gc-busy-'+i;
+  insert.run(id,id,'Mike','code_review','Public source result '+i,'public task',base,'v2',NOW-3000-i,NOW-2000-i,NOW-1000-i,'needs_review','result',hash,null);
+  insert.run('wr-'+id,id,'Walter','code_review','Independent review','public review',base,hash,NOW-800-i,NOW-700-i,NOW-500-i,'needs_review',raw,hash,'walter_accepted');
+ }
+ db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state)
+ VALUES('gc-active','active','Mike','code_review','Actual active task','public source',?,'v2',?,'queued')`).run(base,NOW);
+ const s1=await workforceStatus(s.env.DB,NOW+1,true);
+ assert.equal(s1.status,200);assert.equal(s1.body.admission.queued_jobs,1);assert.equal(s1.body.status_items_truncated,true);
+ assert(s1.body.items.length<50);assert.equal(s1.body.items[0].id,'gc-active');assert(new TextEncoder().encode(JSON.stringify(s1.body)).length<=55000);
+ const item=s1.body.items.find(x=>x.walter_verdict==='walter_accepted');assert.equal(item.walter_response_format,'exact_accept');
+ assert.equal(item.walter_reason,raw);assert(!Object.hasOwn(item,'functional_rejection'));
+ assert.equal(db.prepare("SELECT output FROM hud_cloud_workforce_jobs WHERE id='wr-gc-busy-0'").get().output,raw);
+});
