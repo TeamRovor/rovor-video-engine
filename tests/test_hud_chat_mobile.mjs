@@ -326,6 +326,14 @@ test('hosted context keeps complete recent messages and the exact full current r
  assert.match(pack([], '😀'.repeat(8000),model).error,/request size/);
  assert(pack([], 'x'.repeat(20000),model).messages[0].content.endsWith('x'));
 });
+test('a full browser storage does not silently pretend chat history was saved',()=>{
+ const start=src.indexOf('  let historyPersistenceFailed=false;'),end=src.indexOf('  function bindLatestControl',start);
+ let fail=true;const context={sessions:[{id:'chat',history:[]}],history:[{role:'user',content:'keep my text'}],currentId:'chat',MAX_KEPT:30,SESSIONS_KEY:'fixture',localStorage:{setItem(){if(fail)throw Error('quota');}}};
+ const state=vm.runInNewContext(src.slice(start,end)+'\n({save,isFailed:()=>historyPersistenceFailed})',context);
+ state.save();assert(state.isFailed());assert.equal(context.sessions[0].history[0].content,'keep my text');
+ fail=false;state.save();assert.equal(state.isFailed(),false);
+ assert.match(src,/Chat history is not saving on this device/);
+});
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
   assert.equal(plan('Ask Groq',[]).routes.length,0);
