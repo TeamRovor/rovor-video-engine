@@ -71,7 +71,7 @@ document.getElementById('login').onsubmit=async e=>{
   key.value='';
   if(r.ok){
    const next=new URLSearchParams(location.search).get('next');
-   const allowed=['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history','/api/hud/owner/omniroute','/workforce-review.html'];
+   const allowed=['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history','/api/hud/owner/omniroute','/workforce-review.html','/owner-activate'];
    const workspace=/^#workspace=(overview|ai|projects|files|creative|website|google|network|work|activity|system)$/.test(location.hash)?location.hash:'';
    location.replace(allowed.includes(next)?next:'/'+workspace);return;
   }
@@ -79,6 +79,19 @@ document.getElementById('login').onsubmit=async e=>{
  }catch{key.value='';status.textContent='Connection unavailable. Try again.';}
  submit.disabled=false;submit.textContent='Sign in';key.focus();
 };
+</script></body></html>`;
+// A device recovery page is not another login or a public escalation
+// endpoint. The current browser must already have a signed private session;
+// the Worker administrator must configure the exact expiring challenge.
+const OWNER_ACTIVATION_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>ROVOR · Activate owner access</title>
+<style>:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,system-ui;background:#040c18;color:#edf6ff}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px}main{width:min(100%,460px);padding:32px;background:#0c1c30;border:1px solid #244560;border-radius:24px}small{letter-spacing:.14em;color:#8ebad9}h1{margin:15px 0 8px;font-size:32px;letter-spacing:-.04em}p{font-size:15px;line-height:1.6;color:#a8c1d6}button,a{display:block;width:100%;padding:14px;border-radius:12px;font:600 15px system-ui;text-align:center;margin-top:12px;border:1px solid #4b7a9d;background:#c5e8ff;color:#061726;text-decoration:none}button:disabled{opacity:.5}code{display:block;overflow-wrap:anywhere;padding:12px;background:#071222;border-radius:10px;color:#a9ddff;font-size:12px} [hidden]{display:none!important}</style></head><body><main><small>ROVOR DIGITAL · PRIVATE WORKSPACE</small><h1>Activate owner access</h1><p>Keep your current login. Your administrator approves this exact browser once; other viewer and service credentials remain read-only.</p><p id="state" role="status" aria-live="polite">Checking current access…</p><code id="challenge" hidden></code><button id="begin" type="button" disabled>Request owner activation</button><button id="finish" type="button" hidden>Finish owner activation</button><a id="open" href="/#workspace=overview" hidden>Open your HUD</a></main><script>
+(()=>{const state=document.getElementById('state'),begin=document.getElementById('begin'),finish=document.getElementById('finish'),challenge=document.getElementById('challenge'),open=document.getElementById('open');let current=null;
+const post=(path,body)=>fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const active=()=>{state.textContent='Owner access is active for this browser.';begin.hidden=true;finish.hidden=true;challenge.hidden=true;open.hidden=false;};
+fetch('/api/hud/owner/session',{credentials:'same-origin',cache:'no-store'}).then(async r=>{const v=await r.json();if(r.ok&&v.owner_authenticated===true)active();else if(r.ok&&v.configured===true){state.textContent='Request approval for this signed-in browser.';begin.disabled=false;}else state.textContent='Owner access is not configured.';}).catch(()=>{state.textContent='Unable to check your existing login.';});
+begin.onclick=async()=>{begin.disabled=true;state.textContent='Preparing this browser…';try{const ready=await post('/api/hud/chat/ready',{});if(!ready.ok)throw Error();const r=await post('/api/hud/owner/activate/start',{});const v=await r.json();if(r.ok&&v.already_owner===true){active();return;}if(!r.ok||typeof v.challenge!=='string'||!Number.isSafeInteger(v.expires_at))throw Error();current=v.challenge;if(typeof v.grant_value!=='string'||!/^v1\\.[a-f0-9-]{36}\\.[0-9]{13}\\.[a-f0-9]{64}$/.test(v.grant_value))throw Error();challenge.textContent=v.grant_value;challenge.hidden=false;finish.hidden=false;state.textContent='Waiting for approval of this exact device. This request expires in five minutes.';}catch{state.textContent='Activation request unavailable. Keep your existing private login and try again.';}finally{begin.disabled=false;}};
+finish.onclick=async()=>{if(!current)return;finish.disabled=true;try{const r=await post('/api/hud/owner/activate/finish',{challenge:current});if(!r.ok){state.textContent='Device not approved or request expired. Request activation again if needed.';return;}const check=await fetch('/api/hud/owner/session',{credentials:'same-origin',cache:'no-store'});const v=await check.json();if(!check.ok||v.owner_authenticated!==true)throw Error();active();}catch{state.textContent='Owner access could not be confirmed.';}finally{finish.disabled=false;}};
+})();
 </script></body></html>`;
 // The private HUD's static responses are authenticated too. Never let an
 // intermediary or browser reuse an old authenticated stylesheet or script.
@@ -334,7 +347,10 @@ async function authorized(request, secret) {
 }
 
 // Owner sessions are distinct from viewer and server-writer credentials.
-const OWNER_COOKIE='rovor_hud_owner',OWNER_SESSION_MS=24*3600000;
+// The owner and existing browser reader login expire together. The reader
+// credential remains distinct: it never confers owner authority on its own.
+const OWNER_COOKIE='rovor_hud_owner',OWNER_SESSION_MS=7*86400000,OWNER_MAX_AGE=604800;
+const OWNER_DEVICE_TTL=5*60000,OWNER_DEVICE_ID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function ownerConfigured(env){
   const key=env?.HUD_OWNER_TOKEN;
   return typeof key==='string'&&/^[!-~]{32,200}$/.test(key)&&
@@ -393,6 +409,54 @@ async function chatBrowser(request,env){
   if(fetchSite&&fetchSite!=='same-origin')return false;
   const raw=cookieValue(request,'rovor_hud_reader');
   return typeof raw==='string'&&await authorized({headers:new Headers({Authorization:'Bearer '+raw})},env.HUD_READER_TOKEN);
+}
+
+// Only the existing Worker administrator can provision the matching
+// HUD_OWNER_DEVICE_GRANT secret. A D1 writer or a reader key alone cannot
+// mint an owner cookie. The record binds the grant to one signed browser.
+async function ownerDeviceActivation(request,env,now,operation){
+ if(!ownerConfigured(env)||!await chatBrowser(request,env))return response(403,{error:'owner_device_access_required'});
+ const origin=new URL(request.url).origin;
+ if(request.method!=='POST'||request.headers.get('Origin')!==origin)return response(403,{error:'origin_denied'});
+ const session=await chatSession(request,env,now);
+ if(!session)return response(403,{error:'chat_session_required'});
+ let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_activation'});}
+ if(!body||typeof body!=='object'||Array.isArray(body))return response(400,{error:'invalid_owner_activation'});
+ if(operation==='start'){
+  if(Object.keys(body).length!==0)return response(400,{error:'invalid_owner_activation'});
+  if(await ownerSession(request,env,now))return response(200,{already_owner:true});
+  const id=crypto.randomUUID(),expires=now+OWNER_DEVICE_TTL;
+  await env.DB.batch([
+   env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now),
+   env.DB.prepare(`INSERT INTO hud_owner_device_activation(id,session_sha256,created_at,expires_at)
+    SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM hud_owner_device_activation)<32
+    ON CONFLICT(session_sha256) DO NOTHING`).bind(id,session,now,expires)
+  ]);
+  const row=await env.DB.prepare('SELECT id,expires_at FROM hud_owner_device_activation WHERE session_sha256=? AND expires_at>? AND consumed_at IS NULL').bind(session,now).first();
+  if(!row||!OWNER_DEVICE_ID.test(row.id)||!Number.isSafeInteger(row.expires_at)||row.expires_at>expires)return response(429,{error:'owner_activation_unavailable'});
+  const signature=await privateSignature(env.HUD_OWNER_TOKEN,'owner-device:'+row.id+'.'+row.expires_at+'.'+session);
+  return response(200,{challenge:row.id,expires_at:row.expires_at,grant_value:'v1.'+row.id+'.'+row.expires_at+'.'+signature});
+ }
+ if(Object.keys(body).join(',')!=='challenge'||!OWNER_DEVICE_ID.test(body.challenge||''))return response(400,{error:'invalid_owner_activation'});
+ const grant=typeof env.HUD_OWNER_DEVICE_GRANT==='string'&&env.HUD_OWNER_DEVICE_GRANT.length<140?
+   /^v1\.([a-f0-9-]{36})\.([0-9]{13})\.([a-f0-9]{64})$/.exec(env.HUD_OWNER_DEVICE_GRANT):null;
+ if(!grant||grant[1]!==body.challenge||Number(grant[2])<=now||Number(grant[2])>now+OWNER_DEVICE_TTL)return response(403,{error:'owner_activation_not_approved'});
+ // The administrator-provisioned grant also signs the exact session digest.
+ // A database-only writer cannot alter the session binding of an approved
+ // challenge and claim an owner cookie on a different browser.
+ const expected=await privateSignature(env.HUD_OWNER_TOKEN,'owner-device:'+grant[1]+'.'+grant[2]+'.'+session);
+ let difference=0;for(let i=0;i<64;i++)difference|=expected.charCodeAt(i)^grant[3].charCodeAt(i);
+ if(difference!==0)return response(403,{error:'owner_activation_not_approved'});
+ // Sign before consuming so a signer error cannot consume a valid request.
+ const signed=await newOwnerSession(env,now);
+ const consumed=await env.DB.prepare(`UPDATE hud_owner_device_activation SET consumed_at=?
+  WHERE id=? AND session_sha256=? AND consumed_at IS NULL AND expires_at=? AND expires_at>? AND created_at<=?
+  RETURNING id`).bind(now,body.challenge,session,Number(grant[2]),now,now).first();
+ if(consumed?.id!==body.challenge)return response(403,{error:'owner_activation_not_approved'});
+ const headers=new Headers({'Cache-Control':'no-store'});
+ headers.append('Set-Cookie','rovor_hud_reader='+encodeURIComponent(env.HUD_READER_TOKEN)+'; Path=/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
+ headers.append('Set-Cookie',OWNER_COOKIE+'='+encodeURIComponent(signed)+'; Path=/api/hud/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
+ return new Response(null,{status:204,headers});
 }
 
 async function boundedJSON(request) {
@@ -951,7 +1015,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     // A viewer login explicitly revokes the browser's prior owner session.
     // Only a signed, expiring owner session reaches the cookie, never the owner key.
     if(owner)headers.append('Set-Cookie',OWNER_COOKIE+'='+encodeURIComponent(await newOwnerSession(env,now))+
-      '; Path=/api/hud/; Max-Age=86400; Secure; HttpOnly; SameSite=Strict');
+      '; Path=/api/hud/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
     else if(env.HUD_OWNER_TOKEN)headers.append('Set-Cookie',OWNER_COOKIE+
       '=; Path=/api/hud/; Max-Age=0; Secure; HttpOnly; SameSite=Strict');
     headers.append('Set-Cookie',CHAT_COOKIE+'=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict');
@@ -1018,7 +1082,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || /^\/api\/hud\/chat\/cancel\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -1031,6 +1095,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(request.method==='GET'&&url.pathname==='/api/hud/owner/omniroute')
       return Response.redirect(url.origin+'/login?next=%2Fapi%2Fhud%2Fowner%2Fomniroute',303);
+    if(request.method==='GET'&&url.pathname==='/owner-activate'&&url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev')
+      return Response.redirect(url.origin+'/login?next=%2Fowner-activate',303);
     if (request.method === 'GET' && url.pathname === '/workforce-review.html')
       return Response.redirect(url.origin+'/login?next=%2Fworkforce-review.html',303);
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return Response.redirect(url.origin + '/login', 303);
@@ -1039,6 +1105,14 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   // Misconfiguration must not turn viewer credentials into writer credentials.
   if (env.HUD_WRITER_TOKEN === env.HUD_READER_TOKEN || !env.DB) return response(503, {error: 'service_not_configured'});
   try {
+    if(url.pathname==='/owner-activate'){
+      if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||request.method!=='GET'||url.search||request.headers.has('Authorization'))return response(404,{error:'native_owner_activation_only'});
+      return new Response(OWNER_ACTIVATION_PAGE,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+    }
+    if(['/api/hud/owner/activate/start','/api/hud/owner/activate/finish'].includes(url.pathname)){
+      if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||url.search)return response(404,{error:'native_owner_activation_only'});
+      return await ownerDeviceActivation(request,env,now,url.pathname.endsWith('/start')?'start':'finish');
+    }
     if(url.pathname==='/api/hud/owner/documents'||url.pathname.startsWith('/api/hud/owner/document/')){
       if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
       if(url.search)return response(400,{error:'invalid_document_reference'});
@@ -1242,8 +1316,20 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       }else return response(405,{error:'method_not_allowed'});
       return response(selected.status,selected.body);
     }
-    if(request.method==='GET'&&url.pathname==='/api/hud/owner/session')
-      return response(200,{configured:ownerConfigured(env),owner_authenticated:await ownerSession(request,env,now)});
+    if(request.method==='GET'&&url.pathname==='/api/hud/owner/session'){
+      const authenticated=await ownerSession(request,env,now);
+      const reply=response(200,{configured:ownerConfigured(env),owner_authenticated:authenticated});
+      // A still-valid verified owner browser can renew both cookies together
+      // near expiry. Never renew an expired cookie or a generic reader login.
+      if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&authenticated&&await chatBrowser(request,env)){
+        const expires=Number(cookieValue(request,OWNER_COOKIE)?.split('.')[1]);
+        if(Number.isSafeInteger(expires)&&expires-now<=86400000){
+          reply.headers.append('Set-Cookie','rovor_hud_reader='+encodeURIComponent(env.HUD_READER_TOKEN)+'; Path=/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
+          reply.headers.append('Set-Cookie',OWNER_COOKIE+'='+encodeURIComponent(await newOwnerSession(env,now))+'; Path=/api/hud/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
+        }
+      }
+      return reply;
+    }
     if(request.method==='POST'&&['/api/hud/owner/workforce','/api/hud/owner/github-patch','/api/hud/owner/patch-source','/api/hud/owner/patch-task'].includes(url.pathname)){
       if(request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
       if(!await ownerSession(request,env,now))return response(403,{error:'owner_session_required'});
@@ -1647,6 +1733,7 @@ export default {
       maintain:async()=>{
         const now=Date.now();await expireChat(env.DB,now);
         if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);}
+        try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),
       workforce:startedAt=>workforceTick(env,startedAt),
