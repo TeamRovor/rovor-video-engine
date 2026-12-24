@@ -6857,7 +6857,7 @@
       ],
       "updated_at": "2026-12-24T05:39:29Z",
       "next_update": "After first VPS-hosted real employee receipt, provider admission or useful functional product progress.",
-      "next_action": "Production VPS cutover verified: the single worker and existing private OmniRoute instance are independent of the Mac, nine saved providers restored, four currently selectable exact free routes, and actual Hank assignment plus ordinary Ask ROVOR chat completed with positive tokens and zero cost. The old Railway worker is stopped and original gateway/volume remain for rollback. Owner explicitly clarified on 2026-12-24: anyone signed into the private HUD must be able to use Ask ROVOR and choose the currently admitted models, with no owner activation or separate login for chat. Existing native /api/hud/chat readiness, models, submit and receipt access use the browser reader session, not ownerSession; preserve that contract and browser-isolated receipts. Do not confuse the separate provider credential-management console with ordinary chat. Existing STOP, account-bound zero-cost admission, no paid fallback, and restricted infrastructure operations remain. Frontend workspace/provider directory refactor is handed to the active Codex sessions; this task now focuses on the single VPS worker, private chat backend, verified provider access, actual assignment receipts and secure deployment. Continue the remaining 31-feature roadmap and useful authorized work; no arbitrary test inference, unapproved data exposure, duplicate worker or claims that the Mac was physically shut down without evidence. Amar explicitly reports phone prompts for owner despite normal sign-in and provider control buttons unavailable. #752 restores his own existing phone session with a one-use link instead of another password; keep ordinary chat accessible to every signed-in browser, preserve shared-service credential boundary, and confirm actual phone redemption before claiming controls visible. Native backend supports all nine provider pause/resume IDs, and native OmniRoute dashboard offers all nine saved connections. More currently eligible free routes are still an independent goal.",
+      "next_action": "Production VPS cutover verified: the single worker and existing private OmniRoute instance are independent of the Mac, nine saved providers are connected/enabled, four currently selectable exact free routes, and the hosted employee/chat receipts include positive tokens and zero recorded cost. Old Railway worker stopped; original gateway/volume retained for rollback. User clarified repeatedly: normal viewing/access key constitutes signed-in HUD on any device, no separate owner login for chat, provider controls, or ordinary workforce actions. #754 and #755 implemented and deployed actual same-origin browser-cookie authorization for model selection and chat, all nine provider pause/resume controls and read-only usage refresh, reviewed canonical task assignment/batch, START/STOP, exact result decisions, queued cancellation and exact unknown-attempt closure. Removed second-role login loop from native and review desk UI. User phone actual result still requires observation. Raw service bearer, anonymous and cross-site requests cannot mutate; direct secret/credential management, infrastructure and advanced repository patch authorization remain separately protected. Existing STOP, explicit bounded confirmation, account/model-bound hard-zero cost, exact receipt, queue/cap limits, and no paid fallback remain. #753 atomic Cloudflare authorization proof and immediate release of denied unstarted leases is deployed. Protected 06:29 readback: nine configured and enabled, 702 catalog items, four eligible/selectable free routes, eight genuine recorded $0 employee outputs in 30d, two pending review, current worker contact fresh, no queued job or fresh unattempted discovery; no new inference merely for proof. Next: verify free production entitlement for more exact saved-provider models; secure narrowly scoped VPS maintenance path if companion update required (no silent permanent root access); continue actual useful reviewed job receipts without inventing jobs. Frontend general workspace redesign remains with active separate Codex sessions; directly requested narrow access fixes complete. No duplicate worker, paid or unknown inference, unapproved data exposure or claim of physical Mac shutdown.",
       "acceptance": "No hourly manual manifest; fresh quota refreshed automatically, no unknown or paid fallback, STOP rechecked immediately before one inference, exact model/token/cost receipt, one immutable employee claim, no credential values in repo.",
       "evidence": {
         "draft562_followup_review": {
@@ -7759,6 +7759,25 @@
           "cutover_merge": "293d67b5e39e955000cef7df209896e1311d7a53",
           "protected_cutover_run": 51514939637,
           "note": "Actual VPS gateway healthy, nine configured and enabled, private HTTPS anonymous/inference denial, exact D1 singleton origin switch, one worker running with restricted key and three eligible exact routes; old worker stopped, original gateway retained. D1 closed expired unknown attempt without replay or PASS, restored START and queued one reviewed Hank task; employee output not yet verified."
+        },
+        "normal_key_workforce_and_provider_controls_20261224": {
+          "prs": [
+            753,
+            754,
+            755
+          ],
+          "merges": [
+            "2fcd246ef1bee559a525386077683738f349cc6d",
+            "08aa4cb8f29377ad5f17ef4c720cfacc4f3d9733",
+            "f855592db6b712ca225b374973ed9f89496de56e"
+          ],
+          "protected_runs": [
+            51523703646,
+            51524280856,
+            51526691581
+          ],
+          "deploy_job": 159243849195,
+          "proof": "Exact protected release 06:29 UTC passed full phone/tablet/desktop workflows and checked current production assets. Normal authenticated private browser can use provider controls and bounded workforce actions without a second role gate. Raw service reader/writer, anonymous and cross-site requests cannot mutate. Direct credential management and advanced patch operations remain protected. Nine provider connections enabled; 702 catalog entries, four selectable free models, eight actual $0 employee outputs in 30d and fresh VPS worker contact; two pending review. No new inference for verification. Actual user phone behavior not yet confirmed."
         },
         "phone_existing_login_access_20261224": {
           "pr": 752,
