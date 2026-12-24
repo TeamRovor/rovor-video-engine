@@ -118,6 +118,46 @@ export function nativeVisualReleaseChange(c){
  return false;
 }
 
+// Explicit direct UI work may open a code draft without a manual owner PASS
+// only when the proposal is a tightly constrained local presentation change.
+// No general executable rewrite, new identifier/call, storage, network,
+// auth, STOP, browser navigation or external data can enter this class.
+// The resulting draft still requires trusted independent code review to merge.
+const CODE_UI_RISK=/\b(?:eval|Function|constructor|prototype|__proto__|import|export|require|process|fetch|XMLHttpRequest|WebSocket|Worker|sendBeacon|postMessage|localStorage|sessionStorage|indexedDB|cookie|innerHTML|outerHTML|insertAdjacentHTML|location|authorization|password|api[_-]?key|access[_-]?token|refresh[_-]?token|secret|credential|billing|owner|stop|disabled|permission)\b/i;
+const UI_CODE_TERMS=/\b(?:hidden|scrollHeight|clientHeight|scrollTop|scrollLeft|visualViewport|viewport|width|height|offsetWidth|offsetHeight|offsetTop|offsetLeft|clientWidth|clientX|clientY|screenX|screenY|textContent|fontSize|gap|padding|margin|lineHeight|focus|visual|layout|scroll|resize|keyboard|compose|composer|message|textarea|placeholder|ariaLabel|statusLabel|classList|style)\b/i;
+function codeLineTokens(line){
+ if(typeof line!=='string'||!line.length||line.length>600||/[^\x20-\x7e]|[\x60\\]/.test(line)||/\/\/|\/\*|\*\//.test(line))return null;
+ const re=/([A-Za-z_$][A-Za-z0-9_$]*|(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|"(?:[^"\\]*)"|'(?:[^'\\]*)'|===|!==|==|!=|>=|<=|&&|\|\||\?\?|[{}()[\].,;:?!+*%=<>\/-])/gy;
+ const result=[];let at=0;
+ while(at<line.length){if(line[at]===' '){at++;continue;}re.lastIndex=at;const m=re.exec(line);if(!m)return null;result.push(m[0]);at=re.lastIndex;}
+ return result;
+}
+export function safeDirectHudCodeDraft(change){
+ if(!HUD_CODE_PATHS.has(change?.path)||!safeText(change.before,1800)||!safeText(change.after,1800)||
+  looksSensitive(change.after)||change.before===change.after)return false;
+ const before=change.before.split('\n'),after=change.after.split('\n');
+ if(before.length!==after.length||before.length>35)return false;
+ const changed=before.flatMap((v,i)=>v===after[i]?[]:[i]);if(!changed.length||changed.length>3)return false;
+ let actual=0;
+ for(const i of changed){
+  const a=before[i],b=after[i];if(CODE_UI_RISK.test(a)||CODE_UI_RISK.test(b)||!UI_CODE_TERMS.test(a)||!UI_CODE_TERMS.test(b))return false;
+  const x=codeLineTokens(a),y=codeLineTokens(b);if(!x||!y||x.length!==y.length)return false;
+  for(let n=0;n<x.length;n++){
+   if(x[n]===y[n])continue;
+   const old=x[n],next=y[n],numeric=/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
+   if(numeric.test(old)&&numeric.test(next)&&Number(next)>=0&&Number(next)<=10000){actual++;continue;}
+   if(['<','>','<=','>=','===','!=='].includes(old)&&['<','>','<=','>=','===','!=='].includes(next)){actual++;continue;}
+   // A literal local display message may change, but not code, URL, markup,
+   // account instruction, prompt, executable selector or dynamic property.
+   if(/^['"][^'"]{1,120}['"]$/.test(old)&&/^['"][A-Za-z0-9 .,!()?_/-]{1,120}['"]$/.test(next)&&/\.textContent\s*=|\.placeholder\s*=/.test(a)&&!/:|https|javascript|unlock|owner|sign in/i.test(next)){actual++;continue;}
+   // Only an explicit UI visibility property, never control/authorization.
+   if(['true','false'].includes(old)&&['true','false'].includes(next)&&/\.hidden\s*=/.test(a)){actual++;continue;}
+   return false;
+  }
+ }
+ return actual>=1&&actual<=6;
+}
+
 const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&
  Object.keys(value).sort().join(',')===keys;
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(value))),
@@ -175,14 +215,14 @@ export function parsePatch(raw,sourceCommit,env){
  return p;
 }
 const gate=async(db)=>(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').bind().first())?.enabled===1;
-async function reviewedJob(db,id,hash,env){
+async function reviewedJob(db,id,hash,env,now=Date.now()){
  const job=await db.prepare(`SELECT id,source_commit,output,output_sha256,kind,human_review,state
   FROM hud_cloud_workforce_jobs WHERE id=?`).bind(id).first();
  if(!job||job.kind!=='code_review'||job.state!=='needs_review'||
     job.output_sha256!==hash||typeof job.output!=='string'||await digest(job.output)!==hash)
   throw Error('reviewed_patch_required');
  if(await db.prepare('SELECT job_id FROM hud_github_patch_applied_sources WHERE job_id=? AND output_sha256=? UNION SELECT job_id FROM hud_github_patch_superseded_sources WHERE job_id=? AND output_sha256=? UNION SELECT job_id FROM hud_direct_source_attempt_outcomes WHERE job_id=? AND output_sha256=?').bind(id,hash,id,hash,id,hash).first())throw Error('reviewed_patch_required');
- if(job.human_review!=='passed'&&!await acceptedCuratedCss(env,job))throw Error('reviewed_patch_required');
+ if(job.human_review!=='passed'&&!await acceptedCuratedCss(env,job)&&!await acceptedDirectCodeDraft(env,job,now))throw Error('reviewed_patch_required');
  return job;
 }
 export async function queueGithubPatch(env,body,now=Date.now()){
@@ -192,7 +232,7 @@ export async function queueGithubPatch(env,body,now=Date.now()){
  const db=env.DB;
  try{
   if(!await gate(db))return result(409,{error:'workforce_stopped'});
-  const job=await reviewedJob(db,body.job_id,body.output_sha256,env);
+  const job=await reviewedJob(db,body.job_id,body.output_sha256,env,now);
   const proposal=parsePatch(job.output,job.source_commit,env);
   await verifyApprovedSourceScope(db,job.id,proposal);
   const branch='rovor/patch-'+(await digest(job.id)).slice(0,24);
@@ -756,7 +796,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
- if(await bootstrapMode(db)){try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}}
+ if(await bootstrapMode(db)){try{await maintainDirectHudRequests(env,now,send);await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_source_request_maintenance_failed');}}
  if(pathPolicy(env).some(cssPath)&&await bootstrapMode(db)){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}
@@ -764,26 +804,33 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{if(pathPolicy(env).includes(NATIVE)){const release=await releaseNativeHudDraft(env,now,send);await observeNativeRelease(db,now,release);}}catch{console.warn('native_release_maintenance_failed');try{await observeNativeRelease(db,now,null);}catch{}}
  }
  // Interrupted claims never replay; unresolved external effects block new
- // writes until reconciled. Keep the existing one generic draft per day,
- // and a separate bounded lane of three exact autonomous native repairs.
+ // writes until reconciled. Keep one generic draft per day, three exact
+ // autonomous native repairs and three explicit reviewed direct code drafts.
  // One writer at a time; selecting a different lane cannot bypass STOP.
  const nativeLane=alias=>`(${alias}.path=? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_native":true')>0))`;
+ const directCodeLane=alias=>`(${alias}.path IN ('${CHAT_CODE}','${WORKSPACE_CODE}','${JOB_CODE}') AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${alias}.job_id AND a.state='queued'))`;
  const claim=await db.prepare(`UPDATE hud_github_patch_jobs SET state='running',started_at=?
   WHERE job_id=(SELECT p.job_id FROM hud_github_patch_jobs p WHERE p.state='queued' AND p.expires_at>?
     AND ((${nativeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')})<3)
-      OR (NOT ${nativeLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at>? AND NOT ${nativeLane('n')})))
+      OR (${directCodeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${directCodeLane('n')})<3)
+      OR (NOT ${nativeLane('p')} AND NOT ${directCodeLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at>? AND NOT ${nativeLane('n')} AND NOT ${directCodeLane('n')})))
     ORDER BY p.authorized_at,p.job_id LIMIT 1)
   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain'))
-  RETURNING *`).bind(now,now,NATIVE,now-DAY,NATIVE,NATIVE,now-DAY,NATIVE).first();
+  RETURNING *`).bind(now,now,NATIVE,now-DAY,NATIVE,now-DAY,NATIVE,now-DAY,NATIVE).first();
  if(!claim)return {state:'idle_or_safety_limited'};
  let state='failed',error='patch_execution_failed',commitSha=null,prNumber=null,wrote=false;
  try{
+  const direct=await db.prepare("SELECT id,series_approved_at FROM hud_direct_source_requests WHERE job_id=? AND state='queued'").bind(claim.job_id).first();
   const check=async()=>{
-   if(!await gate(db)||claim.expires_at<=Math.max(now,Date.now()))throw Error('patch_stopped_or_expired');
+   const at=Math.max(now,Date.now());
+   if(!await gate(db)||claim.expires_at<=at)throw Error('patch_stopped_or_expired');
+   if(direct&&!await db.prepare(`SELECT a.id FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1
+    WHERE a.id=? AND a.job_id=? AND a.state='queued' AND a.series_approved_at=? AND a.expires_at>? AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?`)
+    .bind(direct.id,claim.job_id,direct.series_approved_at,at,at).first())throw Error('patch_stopped_or_expired');
   };
   await check();
-  const job=await reviewedJob(db,claim.job_id,claim.output_sha256,env);
+  const job=await reviewedJob(db,claim.job_id,claim.output_sha256,env,now);
   const p=parsePatch(job.output,claim.base_commit,env);
   await verifyApprovedSourceScope(db,job.id,p);
   if(p.change.path!==claim.path||claim.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))
@@ -1052,6 +1099,37 @@ export function extractApprovedHeaderOutput(raw,sourceCommit,expectedBlob=null){
  return {state:'exact_public_header_declaration',format,variant,blob_sha:c.blob_sha??expectedBlob,decl};
 }
 
+async function acceptedDirectCodeDraft(env,job,now){
+ if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
+ const proposal=parsePatch(job.output,job.source_commit,env),c=proposal.change;
+ if(!safeDirectHudCodeDraft(c)||looksSensitive(proposal.title)||looksSensitive(proposal.summary))return false;
+ const row=await env.DB.prepare(`SELECT a.request_text,a.expires_at,j.prompt,s.snippet,w.output,w.output_sha256
+  FROM hud_direct_source_requests a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+  JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.base_commit=j.source_commit AND s.path=?
+  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.task_id=j.id AND w.revision=j.output_sha256
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
+  WHERE a.state='queued' AND a.expires_at>? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series z WHERE z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.expires_at>?) AND j.id=? AND j.output_sha256=? AND j.employee='Mike' AND w.employee='Walter'
+  AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review!='failed'
+  AND u.tokens_input>0 AND u.tokens_output>0 AND v.tokens_input>0 AND v.tokens_output>0`).bind(c.path,now,now,job.id,job.output_sha256).first();
+ if(!row||walterVerdict(row.output)!=='walter_accepted'||await digest(row.output)!==row.output_sha256)return false;
+ let packet;try{packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));}catch{return false;}
+ return packet.objective===row.request_text&&packet.base_commit===job.source_commit&&packet.path===c.path&&packet.blob_sha===c.blob_sha&&packet.source_excerpt===row.snippet&&row.snippet.split(c.before).length===2;
+}
+async function maintainDirectCodeDrafts(env,now){
+ const db=env.DB;
+ const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
+ if(!validDirectRequestSeries(series,now)||!await gate(db))return;
+ const rows=await db.prepare(`SELECT j.id,j.output_sha256 FROM hud_direct_source_requests a
+  JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id JOIN hud_github_patch_task_sources s ON s.job_id=j.id
+  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
+  WHERE a.state='queued' AND a.expires_at>? AND a.series_approved_at=?
+  AND j.state='needs_review' AND j.human_review='not_recorded' AND w.state='needs_review' AND w.error_code='walter_accepted'
+  AND s.path IN (?,?,?) AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=j.id)
+  ORDER BY a.created_at LIMIT 6`).bind(now,series.approved_at,CHAT_CODE,WORKSPACE_CODE,JOB_CODE).all();
+ for(const j of rows.results||[]){const saved=await queueGithubPatch(env,{job_id:j.id,output_sha256:j.output_sha256},now);if(saved.status===202)return saved;}
+}
 async function acceptedCuratedCss(env,job){
  if(job.human_review!=='not_recorded'||!job.id.startsWith('gc-patch-src-'))return false;
  const proposal=parsePatch(job.output,job.source_commit,env),c=proposal.change;
@@ -1202,14 +1280,14 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
  for(const candidate of candidates.results||[]){
   if(!SHA.test(candidate.commit_sha||'')||!Number.isSafeInteger(candidate.pr_number)||candidate.pr_number<1)continue;
   if(!candidate.chat_area){row=candidate;break;}
-  try{const job=await reviewedJob(db,candidate.job_id,candidate.output_sha256,env),proposal=parsePatch(job.output,job.source_commit,env);
+  try{const job=await reviewedJob(db,candidate.job_id,candidate.output_sha256,env,now),proposal=parsePatch(job.output,job.source_commit,env);
    if(nativeVisualReleaseChange(proposal.change)){row=candidate;break;}}catch{}
  }
  if(!row)return {state:'no_eligible_draft'};
  const requestActive=()=>row.chat_area?db.prepare("SELECT job_id FROM hud_github_patch_chat_edits WHERE job_id=? AND area=? AND authorized_at=? AND cancelled_at IS NULL").bind(row.job_id,row.chat_area,row.chat_authorized).first():Promise.resolve(true);
  let claimed=false,wrote=false,mergeSha=null;
  try{
-  const job=await reviewedJob(db,row.job_id,row.output_sha256,env);
+  const job=await reviewedJob(db,row.job_id,row.output_sha256,env,now);
   if(job.human_review!=='not_recorded'||!await acceptedCuratedCss(env,job))return {state:'exact_review_required'};
   const p=parsePatch(job.output,job.source_commit,env),c=p.change,packet=JSON.parse(row.prompt.slice(row.prompt.indexOf('\n')+1));
   if(packet.base_commit!==job.source_commit||!(row.chat_area?nativeVisualReleaseChange(c):matchesNativeStanding(packet,c))||!await requestActive()||row.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))return {state:'exact_native_scope_required'};
