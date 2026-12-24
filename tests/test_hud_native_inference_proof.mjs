@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyWorkforce,scopedHeaderPatchProjection,scopedDrawerPatchProjection,scopedFootnotePatchProjection,reviewFormat} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
+import {verifyWorkforce,scopedHeaderPatchProjection,scopedDrawerPatchProjection,scopedFootnotePatchProjection,scopedNativeReadabilityPatchProjection,reviewFormat} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
 
 const now=1796461800000,model='gemini-3.5-flash-lite',token='r'.repeat(48);
 const job={id:'gc-native-test',state:'needs_review',human_review:'not_recorded',
@@ -197,6 +197,16 @@ test('protected verifier distinguishes exact hosted employee receipts from nativ
 });
 
 
+test('native readability artifact projection reports exact provider rule without exposing model prose',()=>{
+ const source='a'.repeat(40),path='dashboard/command-center/native-v8-9/operator-workspace.css',before='.rw .ma-row-allowance{grid-column:1/-1;color:#b8cbd4;font-size:11px}';
+ const proposal={version:1,base_commit:source,title:'DO NOT EMIT WORKER TITLE',summary:'DO NOT EMIT WORKER SUMMARY',change:{path,blob_sha:'b'.repeat(40),before,after:before.replace('11px','13px')}};
+ const projection=scopedNativeReadabilityPatchProjection(JSON.stringify(proposal),source);
+ assert.deepEqual(projection,{state:'exact_native_readability_replacement',area:'provider_allowance',source_commit:source,blob_sha:'b'.repeat(40)});
+ assert(!JSON.stringify(projection).includes('DO NOT EMIT'));
+ const wrong={...proposal,change:{...proposal.change,after:before.replace('11px','9px')}};
+ assert.equal(scopedNativeReadabilityPatchProjection(JSON.stringify(wrong),source).state,'not_exact_native_readability_replacement');
+ assert.equal(scopedNativeReadabilityPatchProjection('private unrelated model prose',source).state,'schema_or_source_mismatch');
+});
 test('protected header artifact projection exposes only exact public-safe declaration, never arbitrary model text',()=>{
  const source='a'.repeat(40),path='dashboard/command-center/native-v8-9/hud-mobile.css';
  const before='padding:calc(10px + env(safe-area-inset-top,0px)) 16px 11px!important;';

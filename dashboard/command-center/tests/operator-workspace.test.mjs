@@ -38,7 +38,7 @@ test('phone shortcuts preserve stable home and more with exactly three distinct 
  const a=workspaceDockPreference(null);a[0]='bad';assert.equal(workspaceDockPreference(null)[0],'ai');
 });
 test('operator status uses actual D1 STOP, pending review and uncertain running count',()=>{
- assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,sourceWaiting:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
+ assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,activeJobs:null,queuedJobs:null,sourceWaiting:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
  for(const bad of [{...snapshot,mac_required:true},{...snapshot,source:'legacy'},{...snapshot,enabled:'false'},
   {...snapshot,admission:{...snapshot.admission,observed_at:now-300001}},
   {...snapshot,admission:{...snapshot.admission,pending_reviews:-1}}])assert.equal(workforceEvidence(bad,now),null);
@@ -485,6 +485,14 @@ test('background reserve shows the actual next slot and sends the operator to ch
 
  const invalid=workforceEvidence({...data,admission:{...data.admission,earliest_background_slot_at:now-1}},now);
  assert.notEqual(workforceNext(invalid).title,'Routine work waiting for its next slot');
+});
+test('workforce primary view identifies real active and queued jobs only when D1 counts reconcile',()=>{
+ const data={...hosted,enabled:true,recurring_execution_authorized:true,admission:{...hosted.admission,queued_jobs:1,running_or_uncertain:1,pending_reviews:0},
+   items:[{id:'gc-real-active',employee:'Mike',title:'Make provider allowance readings easier to read',state:'running'},{id:'gc-real-queued',employee:'Walter',title:'Review a scoped UI change',state:'queued'}]};
+ const active=workforceEvidence(data,now);assert.equal(active.activeJobs[0].employee,'Mike');assert.match(workforceNext(active).detail,/Mike · Make provider allowance readings easier to read/);
+ const queued=workforceEvidence({...data,admission:{...data.admission,running_or_uncertain:0},items:[data.items[1]]},now);
+ assert.match(workforceNext(queued).detail,/Walter · Review a scoped UI change/);
+ const incomplete=workforceEvidence({...data,items:[]},now);assert.equal(incomplete.activeJobs,null);assert.equal(incomplete.queuedJobs,null);assert.doesNotMatch(workforceNext(incomplete).detail,/Mike/);
 });
 test('native workforce explains the actual rolling attempt cap rather than suggesting a provider fault',()=>{
  const data={...hosted,enabled:true,recurring_execution_authorized:true,start_readiness:{...hosted.start_readiness,stopped:false,standing_inactive:false,review_slot_available:true,attempt_slot_available:false},
