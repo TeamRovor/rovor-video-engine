@@ -1749,7 +1749,7 @@ async function main(){
   await waitFor(()=>submits>=4,'server accepted original receipt handle');
   assert.equal(submits,4);
   assert.equal(submittedJobs.get(submittedPayload.client_request_id).readyAtSubmit,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
-  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'original network attempt settled before sleep');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc form button:last-child").hidden'),'original network attempt settled before sleep');
   // Emulate an overnight browser sleep after the lost acknowledgement.
   // The fixture server retains the original receipt; browser must still check it.
   assert(await evaluate('const s=JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"));const item=s[0].history.find(x=>x.outcome==="pending"&&x.resume_reply);if(item){item.submittedAt=Date.now()-8*3600000;item.recordedAt=item.submittedAt;localStorage.setItem("rovor_chat_sessions_v2",JSON.stringify(s));}return !!item;'),'pending mailbox survives simulated overnight sleep');
@@ -1853,10 +1853,13 @@ async function main(){
   assert.equal(submits,beforeRetry+1,'preparing an alternative never submits a second call');
   await evaluate('window.previousModelNodes=Array.from(document.querySelector("#rvc-log").children);return true');
 
-  await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
+  assert(await evaluate('const send=document.querySelector("#rvc form button[type=submit]");send.click();const box=document.querySelector("#rvc textarea");if(box.disabled||!send.disabled)return false;box.value="Unsent follow-up while the model works";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return send.disabled'),'the native composer accepts a follow-up draft while Send remains blocked');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Confirmed mocked backend response. mistral/owner-approved-test-route")'),'explicit alternate model received a response',400);
   assert.equal(submits,beforeRetry+2);
   assert.equal(submittedPayload.model,otherModel);
+  assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Unsent follow-up while the model works','completed model response leaves the next unsent draft untouched');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
+
   assert.equal(submittedPayload.messages.filter(m=>m.content===retryPrompt).length,1,'original user prompt is not duplicated as context');
   assert(await evaluate('return window.previousModelNodes.length>0&&window.previousModelNodes.every((node,i)=>document.querySelector("#rvc-log").children[i]===node)&&!document.querySelector("#rvc-log .rvc-retry")'),'ordinary model completion preserves earlier messages but retires their latest-only retry controls');
 
