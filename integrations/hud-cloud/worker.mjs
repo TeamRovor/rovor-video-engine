@@ -25,7 +25,7 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,changeHostedProviderPause} from './hosted-workforce.mjs';
-import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat} from './hosted-chat-relay.mjs';
+import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions} from './hosted-chat-relay.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -1162,7 +1162,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
         if(!session&&reply.ok)reply.headers.append('Set-Cookie',await newChatSession(env,now));
         return reply;
       }
-      if(!session)return response(403,{error:'chat_session_required'});
+      if(!session){
+        if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST')
+          await recordHostedChatTransition(env.DB,now,'submit_session_missing');
+        return response(403,{error:'chat_session_required'});
+      }
       if(url.pathname==='/api/hud/chat/models'&&request.method==='GET')return response(200,await hostedChatCatalog(env.DB,now));
       // Explicit browser-directed visual drafts, no owner privileges or
       // arbitrary source access. The same worker, D1 and Github PR pipeline.
@@ -1181,8 +1185,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       }
       let result;
       if(url.pathname==='/api/hud/chat/submit'&&request.method==='POST'){
-        let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_chat'});}
-        result=await enqueueHostedChat(env.DB,data,now,session);
+        let data;try{data=await boundedJSON(request);}catch{
+          await recordHostedChatTransition(env.DB,now,'submit_invalid');return response(400,{error:'invalid_chat'});
+        }
+        try{result=await enqueueHostedChat(env.DB,data,now,session);}
+        catch(error){await recordHostedChatTransition(env.DB,now,'submit_unconfirmed');throw error;}
+        await recordHostedChatTransition(env.DB,now,hostedChatIntakeStage(result));
       }else if(url.pathname.startsWith('/api/hud/chat/status/')&&request.method==='GET')result=await statusHostedChat(env.DB,url.pathname.slice('/api/hud/chat/status/'.length),now,session);
       else if(url.pathname.startsWith('/api/hud/chat/cancel/')&&request.method==='POST')result=await cancelHostedChat(env.DB,url.pathname.slice('/api/hud/chat/cancel/'.length),now,session);
       else return response(404,{error:'unknown_hosted_chat_operation'});
@@ -1638,7 +1646,7 @@ export default {
     return runCloudScheduledLanes({
       maintain:async()=>{
         const now=Date.now();await expireChat(env.DB,now);
-        if(await bootstrapMode(env.DB))await expireHostedChat(env.DB,now);
+        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),
       workforce:startedAt=>workforceTick(env,startedAt),
