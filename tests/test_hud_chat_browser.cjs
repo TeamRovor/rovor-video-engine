@@ -400,7 +400,7 @@ async function main(){
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
         job.rateLimited?{state:'failed',requested_model:job.model,error:'chat_rate_limited'}:
-        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output});}
+        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output,timing:{queue_ms:900,preflight_ms:200,response_ms:1200}});}
     if(route.startsWith('/api/hud/chat/ack/')){
       const id=route.split('/').at(-1),job=submittedJobs.get(id);
       let raw='';for await(const part of req)raw+=part.toString();
@@ -1753,6 +1753,7 @@ async function main(){
   await waitFor(()=>submittedJobs.get(submittedPayload.client_request_id)?.acknowledged===true,'browser acknowledges only its saved verified reply');
   assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
+  assert(await evaluate('const s=JSON.parse(localStorage.getItem("rovor_hosted_short_reply_latency_v1")||"{}");return Object.values(s).flat().some(v=>v.ms===1200)&&!JSON.stringify(s).includes("EXACT TAIL")'),'only verified same-browser response timing is learned after recovery');
   assert.match(submittedPayload.client_request_id,/^[a-f0-9-]{36}$/);
   assert.deepEqual(submittedPayload,{client_request_id:submittedPayload.client_request_id,resume_reply:true,model,messages:[{role:'user',content:nativeLongPrompt}],context:false,confirm_send:'selected_hosted_provider_v1'},'actual intake uses the typed provider, not the older Mistral picker');
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');

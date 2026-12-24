@@ -214,10 +214,10 @@ test('Ask ROVOR GitHub source is explicit, read-only, and touch-safe on phone, i
   assert.match(src,/repoSelect\.disabled=b/);
 });
 
-function taskPlanner(seed=null){
+function taskPlanner(seed=null,speed=null){
   const window={};
   const document={readyState:'loading',addEventListener(){}};
-  const localStorage={getItem(key){return key==='rovor_chat_route_receipts_v1'&&seed?JSON.stringify(seed):null;}};
+  const localStorage={getItem(key){return key==='rovor_chat_route_receipts_v1'&&seed?JSON.stringify(seed):key==='rovor_hosted_short_reply_latency_v1'&&speed?JSON.stringify(speed):null;}};
   vm.runInNewContext(src,{window,document,localStorage,
     crypto:{randomUUID:()=> '123e4567-e89b-42d3-a456-426614174000'}},
     {timeout:1200});
@@ -1044,4 +1044,14 @@ test('lost work acknowledgement normalization uses the same validated receipt sh
  assert.equal(workSubmissionReceipt(patch,true).source_request,id);
  assert.equal(workSubmissionReceipt({...patch,github_written:true},true),null);
  assert.equal(workSubmissionReceipt({...patch,state:'queued',job_id:job},true),null);
+});
+
+test('Smart compares actual verified short reply medians only among equal-fit automatic routes',()=>{
+ const a='groq/fast-a',b='groq/fast-b',unknown='groq/fast-c',stamp=Date.now()-1000;
+ const samples=ms=>[1,2,3].map(i=>({id:'123e4567-e89b-42d3-a456-42661417400'+i,ms:ms+i,at:stamp}));
+ const plan=taskPlanner(null,{[a]:samples(9000),[b]:samples(3000)});
+ assert.equal(plan('Quick answer',[a,b,unknown],'__rovor_smart_route__',{hosted:true}).routes[0],b);
+ assert.equal(plan('Quick answer',[a,b],a,{hosted:true}).routes[0],a,'explicit model remains pinned');
+ assert.equal(taskPlanner(null,{[a]:samples(9000),[b]:samples(3000).slice(0,2)})('Quick answer',[a,b],'__rovor_smart_route__',{hosted:true}).routes[0],a,'insufficient data never creates a new ranking');
+ assert.equal(plan('Use groq/fast-a to summarize',[a,b],'__rovor_smart_route__',{hosted:true}).routes[0],a,'qualified route takes precedence');
 });
