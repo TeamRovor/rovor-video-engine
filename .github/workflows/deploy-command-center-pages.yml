@@ -106,6 +106,16 @@ jobs:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rovor-command-center-pages
 
+      # The artifact finalization receipt can precede visibility in the
+      # internal lookup used by deploy-pages. The public REST index is not
+      # the same service; a successful REST poll cannot prove readiness.
+      # https://github.com/actions/deploy-pages/issues/451
+      # Allow the observed indexing lag without retrying a deployment whose
+      # result might be uncertain or uploading duplicate artifacts.
+      - name: Allow GitHub Pages artifact indexing
+        timeout-minutes: 2
+        run: sleep 60
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

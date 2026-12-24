@@ -55,4 +55,10 @@ test('Pages upload and deployment use one artifact per workflow attempt',()=>{
  assert.ok(workflow.includes('name: '+identifier));
  assert.ok(workflow.includes('artifact_name: '+identifier));
  assert.equal(workflow.split(identifier).length,3);
+ const upload=workflow.indexOf('uses: actions/upload-pages-artifact@v3');
+ const settle=workflow.indexOf('run: sleep 60');
+ const deploy=workflow.indexOf('uses: actions/deploy-pages@v4');
+ assert.ok(upload>=0&&upload<settle&&settle<deploy,'bounded indexing grace precedes the only deployment');
+ assert.equal((workflow.match(/uses: actions\/deploy-pages@v4/g)||[]).length,1);
+
 });
