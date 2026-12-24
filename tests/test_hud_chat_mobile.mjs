@@ -291,6 +291,26 @@ test('plain English workspace actions open real tools without forwarding the req
  for(const request of ['Explain how to open my files in JavaScript','Write a story about my projects','Compare Gemini and Groq','Do not edit my HUD'])assert.equal(decide(request),null,request);
  assert.match(src,/auto\.textContent=route\?'Smart/);
 });
+test('documented exact profiles only influence currently callable routes, not route admission',()=>{
+ const plan=taskPlanner(),auto='__rovor_smart_route__',routes=['groq/openai/gpt-oss-20b','cloudflare-ai/@cf/zai-org/glm-4.7-flash','openrouter/google/gemma-4-31b-it:free'];
+ assert.equal(plan('Implement a robust API endpoint',routes,auto,{hosted:true}).routes[0],routes[1]);
+ assert.equal(plan('Write a campaign caption',routes,auto,{hosted:true}).routes[0],routes[2]);
+ assert.equal(plan('Quickly summarize this',routes,auto,{hosted:true}).routes[0],routes[0]);
+ assert.equal(plan('Use Gemini to summarize this',routes,auto,{hosted:true}).routes.length,0);
+ assert.equal(plan('Write a campaign caption',[routes[0]],auto,{hosted:true}).routes[0],routes[0]);
+});
+test('editing suggests exactly one available area without hiding ambiguous or unavailable work',()=>{
+ const start=src.indexOf('  function suggestEditArea('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
+ const choose=vm.runInNewContext(src.slice(start,end)+'\nsuggestEditArea');
+ const areas=['drawer','header','workload','dashboard','navigation'];
+ assert.equal(choose('Edit my HUD: make mobile navigation easier to tap',areas),'navigation');
+ assert.equal(choose('Edit the workload controls',areas),'workload');
+ assert.equal(choose('Make the dashboard cards cleaner',areas),'dashboard');
+ assert.equal(choose('Redesign my ROVOR HUD for mobile',areas),null);
+ assert.equal(choose('Improve the mobile navigation and dashboard panels',areas),null);
+ assert.equal(choose('Edit my HUD model selector',areas),null,'not an approved editing area');
+ assert.equal(choose('Edit my HUD model selector',[...areas,'chat_model']),'chat_model');
+});
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
   assert.equal(plan('Ask Groq',[]).routes.length,0);
