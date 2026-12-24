@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {searchDiscoveryEvidence} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+import {deriveHostedAtlas,measuredHostedLimits,directOpenRouterAllowance} from '../../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {groqCloudReady} from './groq-cloud-chat.mjs';
@@ -514,6 +515,25 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
        github_checkpoint_state:gitCheckpoint.state,github_checkpoint_freshness:gitCheckpoint.snapshot_freshness,
        github_checkpoint_recent_commits:gitCheckpoint.recent_commit_count,github_checkpoint_changed_paths:gitCheckpoint.changed_path_count,
        github_checkpoint_inference_sent:false,github_checkpoint_repository_written:false}));
+      // The normal HUD key can use the saved capacity surfaces; these are
+      // GETs only. Verify source boundaries and count verified readings,
+      // not balances, provider account details or secret material in logs.
+      const quotaCookie={Cookie:'rovor_hud_reader='+encodeURIComponent(process.env.ROVOR_HUD_READER_TOKEN)};
+      const capacityReads=await Promise.all(['/api/hud/omniroute/hosted-usage?view=summary','/api/hud/provider-catalogs'].map(async resource=>{
+       const url=toolOrigin+resource;
+       if((await fetch(url,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_capacity_exposed');
+       const r=await fetch(url,{...opts,headers:quotaCookie,signal:AbortSignal.timeout(10000)});
+       if(!r.ok)throw Error('normal_key_capacity_unavailable');
+       const raw=await r.text();if(raw.length>1000000)throw Error('capacity_read_too_large');
+       return JSON.parse(raw);
+      }));
+      if(capacityReads[0]?.source!=='hosted_omniroute_saved_usage'||capacityReads[1]?.source!=='cloudflare_site_catalog_bridge')throw Error('capacity_source_invalid');
+      const quotaNow=Date.now(),quotaModel=deriveHostedAtlas(capacityReads[0],quotaNow),
+       quotaLimits=measuredHostedLimits(quotaModel,quotaNow),quotaDirect=directOpenRouterAllowance(capacityReads[1],quotaNow);
+      console.log(JSON.stringify({normal_key_account_capacity_verified:true,hosted_measured_allowance_count:quotaLimits.length,
+       direct_openrouter_account_allowance_verified:quotaDirect!==null,logged_provider_reading_count:quotaModel.reported,
+       capacity_inference_sent:false,capacity_repository_written:false}));
+
 
       if((await fetch(toolRead,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('website_tool_anonymous_access');
       const readTool=async()=>{const r=await fetch(toolRead,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('private_website_tool_readback');return r.json();};
