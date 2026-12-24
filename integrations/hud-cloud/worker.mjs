@@ -93,6 +93,17 @@ begin.onclick=async()=>{begin.disabled=true;state.textContent='Preparing this br
 finish.onclick=async()=>{if(!current)return;finish.disabled=true;try{const r=await post('/api/hud/owner/activate/finish',{challenge:current});if(!r.ok){state.textContent='Device not approved or request expired. Request activation again if needed.';return;}const check=await fetch('/api/hud/owner/session',{credentials:'same-origin',cache:'no-store'});const v=await check.json();if(!check.ok||v.owner_authenticated!==true)throw Error();active();}catch{state.textContent='Owner access could not be confirmed.';}finally{finish.disabled=false;}};
 })();
 </script></body></html>`;
+// The access link contains a one-use credential only in the fragment. This
+// public shell returns no private data; actual redemption requires the same
+// existing signed-in reader browser and a protected administrator grant.
+const ACCESS_CONTINUE_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROVOR · Continue</title><style>body{font:17px system-ui;background:#07101a;color:#ecf6ff;display:grid;place-items:center;min-height:100dvh;margin:0}main{max-width:420px;padding:32px}a{color:#b4e8ff}</style></head><body><main><h1>Opening ROVOR</h1><p id="state" role="status">Connecting your existing session…</p><a href="/#workspace=ai">Open Ask ROVOR</a></main><script>
+(async()=>{const state=document.getElementById('state'),token=location.hash.slice(1);history.replaceState(null,'',location.pathname);
+if(!/^[a-f0-9]{64}$/.test(token)){state.textContent='This link is incomplete or has already been opened.';return;}
+try{const r=await fetch('/api/hud/access/continue',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+if(r.status===204){location.replace('/#workspace=overview');return;}
+state.textContent=r.status===401||r.status===403?'Open this link in the browser where you already signed into ROVOR.':'This access link expired or was already used.';
+}catch{state.textContent='Connection unavailable. Reopen the original link to try again.';}})();
+</script></body></html>`;
 // The private HUD's static responses are authenticated too. Never let an
 // intermediary or browser reuse an old authenticated stylesheet or script.
 function privateAsset(asset){
@@ -453,6 +464,26 @@ async function ownerDeviceActivation(request,env,now,operation){
   WHERE id=? AND session_sha256=? AND consumed_at IS NULL AND expires_at=? AND expires_at>? AND created_at<=?
   RETURNING id`).bind(now,body.challenge,session,Number(grant[2]),now,now).first();
  if(consumed?.id!==body.challenge)return response(403,{error:'owner_activation_not_approved'});
+ const headers=new Headers({'Cache-Control':'no-store'});
+ headers.append('Set-Cookie','rovor_hud_reader='+encodeURIComponent(env.HUD_READER_TOKEN)+'; Path=/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
+ headers.append('Set-Cookie',OWNER_COOKIE+'='+encodeURIComponent(signed)+'; Path=/api/hud/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
+ return new Response(null,{status:204,headers});
+}
+
+// Redemption can grant only the existing private owner session and requires
+// both an existing reader login and a short-lived one-use operator-issued link.
+async function continueAccess(request,env,now){
+ const origin=new URL(request.url).origin;
+ if(request.method!=='POST'||request.headers.get('Origin')!==origin||!ownerConfigured(env)||!await chatBrowser(request,env))
+  return response(403,{error:'access_session_required'});
+ let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_access_link'});}
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).join(',')!=='token'||!(/^[a-f0-9]{64}$/).test(body.token||''))
+  return response(400,{error:'invalid_access_link'});
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body.token))),b=>b.toString(16).padStart(2,'0')).join('');
+ const signed=await newOwnerSession(env,now);
+ const consumed=await env.DB.prepare(`UPDATE hud_owner_access_links SET consumed_at=? WHERE digest=? AND consumed_at IS NULL
+  AND issued_at<=? AND expires_at>? AND expires_at-issued_at<=900000 RETURNING digest`).bind(now,digest,now,now).first();
+ if(consumed?.digest!==digest)return response(410,{error:'access_link_unavailable'});
  const headers=new Headers({'Cache-Control':'no-store'});
  headers.append('Set-Cookie','rovor_hud_reader='+encodeURIComponent(env.HUD_READER_TOKEN)+'; Path=/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
  headers.append('Set-Cookie',OWNER_COOKIE+'='+encodeURIComponent(signed)+'; Path=/api/hud/; Max-Age='+OWNER_MAX_AGE+'; Secure; HttpOnly; SameSite=Strict');
@@ -997,6 +1028,12 @@ async function changeProjectReport(db,b,now){
 
 export async function handle(request, env, now = Date.now(), fetcher = fetch) {
   const url = new URL(request.url);
+  if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&url.pathname==='/access/continue'&&request.method==='GET')
+    return new Response(ACCESS_CONTINUE_PAGE,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+  if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&url.pathname==='/api/hud/access/continue'){
+    if(url.search)return response(400,{error:'invalid_access_link'});
+    try{return await continueAccess(request,env,now);}catch{return response(503,{error:'access_unavailable'});}
+  }
   if (url.pathname === '/login') {
     if (request.method === 'GET') return new Response(LOGIN, {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
     if (request.method !== 'POST') return response(405, {error: 'method_not_allowed'});
