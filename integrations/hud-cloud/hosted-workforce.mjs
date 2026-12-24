@@ -1,5 +1,5 @@
 import {artworkProofDemand} from './artwork-lane.mjs';
-import {walterVerdict} from './walter-review-format.mjs';
+import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
@@ -103,13 +103,23 @@ const WORK_AFFINITY=Object.freeze({
  [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2}
 });
-export function chooseHostedTaskRoute(job,routes,priorProvider=null){
+export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null){
  if(!Array.isArray(routes)||!routes.length)return null;
  const reviewer=job?.employee==='Walter'&&job?.id?.startsWith('wr-');
  // A real independent reviewer should prefer a different admitted provider
  // when possible; if none is available, retain the only valid free route.
  const independent=reviewer&&priorProvider?routes.filter(r=>r.provider!==priorProvider):[];
- const candidates=independent.length?independent:routes;
+ const independentOrAll=independent.length?independent:routes;
+ // A recent definitive invalid receipt makes a route a less useful choice
+ // for a distinct future review. This is affinity, never a new ban, cooldown
+ // or retry; keep every eligible route if no alternative is available.
+ const clean=reviewer&&recentInvalidReviewRoutes instanceof Set?independentOrAll.filter(r=>!recentInvalidReviewRoutes.has(r.route)):[];
+ const available=clean.length?clean:independentOrAll;
+ // Prefer routes which have actually produced a valid independent review
+ // (ACCEPT or ESCALATE), not a guessed capability or agreement with Mike.
+ // Never remove the last eligible route or sacrifice provider independence.
+ const proven=reviewer&&verifiedReviewRoutes instanceof Set?available.filter(r=>verifiedReviewRoutes.has(r.route)):[];
+ const candidates=proven.length?proven:available;
  const known=candidates.filter(r=>Object.hasOwn(WORK_AFFINITY,r.route));
  if(known.length<2)return candidates[0];
  const kind=reviewer?'review':job?.kind==='code_review'||job?.employee==='Mike'?'code':
@@ -119,7 +129,39 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null){
  for(const r of candidates.slice(1)){const next=WORK_AFFINITY[r.route]?.[kind]??0;if(next>score){best=r;score=next;}}
  return best;
 }
-async function chooseVerifiedJobRoute(db,id,routes){
+// Private read-only history of exact review receipts. Both canonical
+// verdicts count equally; malformed or missing metering never qualify.
+export async function verifiedReviewRouteEvidence(db,now){
+ const proven=new Set(),recentInvalid=new Set();
+ try{
+  const rows=(await db.prepare(`SELECT u.requested_model,u.provider,u.actual_model,j.output,j.output_sha256,j.error_code
+   FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
+    AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model
+   WHERE j.employee='Walter' AND j.id LIKE 'wr-%' AND j.state='needs_review'
+    AND j.error_code IN ('walter_accepted','walter_escalated') AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+    AND u.requested_model=u.provider||'/'||u.actual_model
+    AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
+    AND length(j.output)<=1200 AND length(j.output_sha256)=64
+   ORDER BY j.finished_at DESC LIMIT 24`).bind(now-30*DAY,now).all()).results||[];
+  for(const r of rows){
+   if(!PROVIDERS.has(r.provider)||!MODEL.test(r.requested_model||'')||r.requested_model!==r.provider+'/'+r.actual_model||
+      !TOKEN.test(r.output_sha256||'')||typeof r.output!=='string'||await hash(r.output)!==r.output_sha256)continue;
+   const format=walterReviewFormat(r.output);
+   if((['exact_accept','accept_normalizable'].includes(format)&&r.error_code==='walter_accepted')||
+      (format==='explicit_escalation'&&r.error_code==='walter_escalated'))proven.add(r.requested_model);
+  }
+  const failures=(await db.prepare(`SELECT DISTINCT c.route,c.provider,c.actual_model FROM hud_hosted_workforce_claims c
+   JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE j.employee='Walter' AND j.id LIKE 'wr-%' AND j.state='failed' AND j.error_code='invalid_receipt'
+    AND c.authorized_at IS NOT NULL AND c.authorized_at<=j.finished_at AND j.finished_at BETWEEN ? AND ?
+    AND j.output IS NULL AND j.output_sha256 IS NULL
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
+   LIMIT 24`).bind(now-3600000,now).all()).results||[];
+  for(const r of failures)if(PROVIDERS.has(r.provider)&&MODEL.test(r.route||'')&&r.route===r.provider+'/'+r.actual_model)recentInvalid.add(r.route);
+ }catch{/* Historical preference must never block a currently eligible route. */}
+ return {proven,recentInvalid};
+}
+async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  let priorProvider=null;
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
@@ -127,7 +169,8 @@ async function chooseVerifiedJobRoute(db,id,routes){
    WHERE j.id=? AND j.output_sha256=u.output_sha256 AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0`).bind(job.task_id).first();
   if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
  }
- return chooseHostedTaskRoute(job,routes,priorProvider);
+ const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
+ return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  const paused=await pausedProviders(db),eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now)).filter(p=>!paused.has(p.provider));
@@ -288,7 +331,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   // The global policy can include a previously rejected route after its
   // account cooldown expires. Select for THIS job before creating a lease,
   // rather than consuming a job that authorizeHosted will reject.
-  const p=await chooseVerifiedJobRoute(db,id,await availableRoutes(db,env,body?.proofs,now,id));
+  const p=await chooseVerifiedJobRoute(db,id,await availableRoutes(db,env,body?.proofs,now,id),now);
   if(!p)return value(200,{job:null,state:'no_verified_free_route_for_job'});
   const leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
   const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
@@ -376,7 +419,7 @@ export async function retryHosted(env,body,now=Date.now()){
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id);
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   const budget=await hostedAttemptBudget(db,now),jobDaily=await hostedPriorityJob(db,c.job_id)?PRIORITY_DAILY:MAX_DAILY;
-  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?await chooseVerifiedJobRoute(db,c.job_id,eligible):null;
+  const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?await chooseVerifiedJobRoute(db,c.job_id,eligible,now):null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
   const evidence=normalizeHostedRateLimit(body.rate_limit,c.provider,now);
