@@ -1,4 +1,4 @@
-import {chooseHostedTaskRoute} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {chooseHostedTaskRoute,verifiedReviewRouteEvidence} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -635,6 +635,41 @@ test('workforce chooses fit among exact available free routes and prefers an ind
  const walter={id:'wr-gc-patch-src-fixture',employee:'Walter',kind:'code_review'};
  assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq'),cf);
  assert.equal(chooseHostedTaskRoute(walter,[groq], 'groq'),groq,'only admitted route may still independently review');
+ const proven=new Set([groq.route,gemini.route]),recentInvalid=new Set([gemini.route]);
+ assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq',proven),gemini,'demonstrated canonical review over equal static fit');
+ assert.equal(chooseHostedTaskRoute(walter,[groq,cf,gemini], 'groq',proven,recentInvalid),cf,'distinct review avoids recently invalid receipt if independent alternative exists');
+ assert.equal(chooseHostedTaskRoute(walter,[groq,gemini], 'groq',proven,recentInvalid),gemini,'recent failure never overrides provider independence or removes only independent route');
+ assert.equal(chooseHostedTaskRoute(mike,[cf,groq,gemini],null,proven,recentInvalid),cf,'review affinity does not change other work');
+
  assert.equal(chooseHostedTaskRoute({employee:'Saul',kind:'plan'},[groq,openrouter]),openrouter);
  assert.equal(chooseHostedTaskRoute(mike,[]),null);
+});
+
+test('review route preference uses genuine canonical zero-cost receipt or recent definitive rejection, not verdict bias or unknown outcome',async()=>{
+ const f=setup(),db=f.sqlite;const source='a'.repeat(40),gemini='gemini/gemini-3.5-flash-lite';
+ const rows=[
+  ['wr-accepted','groq',rule.route,rule.actual_model,'ACCEPT\nThe exact replacement preserves controls.','walter_accepted',NOW-1000,false],
+  ['wr-escalated','gemini',gemini,'gemini-3.5-flash-lite','ESCALATE\nThis change would break navigation.','walter_escalated',NOW-2000,false],
+  ['wr-prose','cloudflare-ai',rule2.route,rule2.actual_model,'I think maybe it works.','walter_escalated',NOW-3000,false],
+  ['wr-wrong-digest','openrouter','openrouter/example:free','example:free','ACCEPT\nThe exact code looks good.','walter_accepted',NOW-4000,true],
+ ];
+ for(const [id,provider,route,model,output,error,at,wrong] of rows){
+  const hash=wrong?'b'.repeat(64):createHash('sha256').update(output).digest('hex');
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code,human_review)
+   VALUES(?,?,'Walter','code_review','Review','Public code',?,'v2',?,?,?,'needs_review',?,?,?,?,'not_recorded')`)
+   .run(id,'parent-'+id,source,at-2000,at-1000,at,model,output,hash,error);
+  db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,hash,provider,route,model,5,4,at,'req-'+id);
+ }
+ for(const [id,state,error,route,provider,model,at] of [
+  ['wr-invalid','failed','invalid_receipt',gemini,'gemini','gemini-3.5-flash-lite',NOW-1000],
+  ['wr-unknown','uncertain','chat_upstream_unavailable',rule.route,'groq',rule.actual_model,NOW-1000],
+  ['wr-old','failed','invalid_receipt',rule2.route,'cloudflare-ai',rule2.actual_model,NOW-3600001]]){
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review)
+   VALUES(?,?,'Walter','code_review','Review','Public code',?,'v2',?,?,?, ?,?,'not_recorded')`).run(id,'parent-'+id,source,at-2000,at-1000,at,state,error);
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),at+1000,route,provider,model,'fixture-'+id,at-500);
+ }
+ const evidence=await verifiedReviewRouteEvidence(f.DB,NOW);
+ assert.deepEqual([...evidence.proven].sort(),[gemini,rule.route].sort(),'actual canonical acceptance and escalation count equally');
+ assert.deepEqual([...evidence.recentInvalid],[gemini],'unknown and old failures are not definite recent invalid receipts');
+ assert.equal(f.posts.length,0,'historical affinity never sends inference');
 });
