@@ -2,10 +2,11 @@
 // No worker tick, model call, provider credential, GitHub write or deploy.
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
 import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,validArtworkProvenance,searchDiscoveryEvidence} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 import {hostedAdmissionEvidence} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {websiteLinkEvidence,websitePageEvidence} from '../dashboard/command-center/native-v8-9/studio-web-links.mjs';
-import {artworkFeedbackCategory} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {artworkFeedbackCategory,ARTWORK_ENVELOPE_CODES} from '../integrations/hud-cloud/artwork-lane.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
 const num=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e9;
@@ -15,7 +16,8 @@ const artStates=['artwork_disabled_or_account_unbound','artwork_entitlement_or_s
 const diagnostics=['accepted','missing_text','empty','review_too_long','label_line_count','duplicate_or_embedded_label','duplicate_label','embedded_label','unexpected_label_or_line','unexpected_intro','unlabeled_after_score_or_verdict','score_missing_or_invalid','reason_missing','verdict_conflict','positive_use_missing','review_schema','score_or_verdict_invalid','reason_length_or_type','use_length_or_type','text_control_characters','response_digest_unconfirmed'];
 const paths=new Set(['/api/hud/release','/api/hud/workforce/status','/api/hud/omniroute/route-admission','/api/hud/workforce/github-patch','/api/hud/tools/artwork','/api/hud/tools/website-link','/api/hud/tools/search-discovery']);
 const imagePath=/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/;
-export async function observePrivateHud({token,send=fetch,clock=Date.now}={}){
+export async function observePrivateHud({token,send=fetch,clock=Date.now,expectedRelease=null,pause=delay}={}){
+ if(expectedRelease!==null&&!SHA.test(expectedRelease))throw Error('release_expectation_invalid');
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('reader_missing');
  const get=async(path,authorized)=>{if(!paths.has(path)&&!imagePath.test(path))throw Error('route_invalid');return send(ORIGIN+path,{method:'GET',redirect:'manual',cache:'no-store',headers:authorized?{Authorization:'Bearer '+token}:{},signal:AbortSignal.timeout(12000)});};
  const read=async(path,limit=60000)=>{
@@ -25,7 +27,19 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now}={}){
   return JSON.parse(raw);
  };
  // Use exact current private evidence, never infer availability from counts.
- const [release,work,route,patch,art,web,discovery]=await Promise.all([...paths].map(path=>read(path,path.endsWith('/artwork')?100000:60000)));
+ const releaseRead=async()=>{
+  for(let i=0;i<(expectedRelease?9:1);i++){
+   const marker=await read('/api/hud/release');
+   if(marker?.source!=='private_hud_release'||!SHA.test(marker.release_sha||''))throw Error('private_evidence_invalid');
+   if(!expectedRelease||marker.release_sha===expectedRelease)return marker;
+   if(i<8)await pause(3000);
+  }
+  throw Error('expected_release_not_observed');
+ };
+ // After deployment, a valid older edge isolate must not produce an
+ // apparent current-release receipt. Scheduled observation has no expected
+ // SHA and continues to report exactly the marker it really reads.
+ const [release,work,route,patch,art,web,discovery]=await Promise.all([releaseRead(),...[...paths].filter(path=>path!=='/api/hud/release').map(path=>read(path,path.endsWith('/artwork')?100000:60000))]);
  const now=clock(),timeline=workforceTimeline(work,now),model=workforceEvidence(work,now),admission=hostedAdmissionEvidence(route,now);
  if(release?.source!=='private_hud_release'||!SHA.test(release.release_sha||'')||!timeline||!model||!admission||
     Math.abs(now-admission.observedAt)>120000||work.items.some(x=>Object.hasOwn(x,'prompt')||Object.hasOwn(x,'output')))throw Error('private_evidence_invalid');
@@ -65,8 +79,8 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now}={}){
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_public_release_prs:releases,native_readability_repairs:native,
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
   search_discovery:{in_progress:search.inProgress,actor:search.receipt?.actor??null,observed_at:search.receipt?.observedAt??null,files:search.receipt?.files.map(f=>({kind:f.kind,state:f.state,http_status:f.http_status,...(f.kind==="robots"&&f.state==="observed_robots"?{declares_site_sitemap:f.declares_site_sitemap,root_disallow_directive:f.root_disallow_directive}:{}),...(f.kind==="sitemap"&&f.state==="observed_sitemap"?{homepage_listed:f.homepage_listed,location_elements:f.location_elements}:{})}))??[]},
-  artwork:{recent_rejection_categories:feedbackCategories,recent_image_formats:mimeCounts,artwork_count:art.artwork_count,recent_saved:saved.length,recent_reviewed:saved.filter(x=>['shortlisted','rejected'].includes(x.review_state)).length,shortlisted:art.shortlisted_count,attempt_count:art.review_attempt_count,format_failures:art.review_format_failures,recovered_count:art.review_recovered_count,latest_recovered_at:at(art.latest_review_recovered_at,now)?art.latest_review_recovered_at:null,unresolved_content_diagnosis:diagnostics.includes(art.unresolved_content_review_diagnosis)?art.unresolved_content_review_diagnosis:null,reservation_estimate:art.reserved_neuron_estimate_today,original_sample_verified:sampleVerified,last_tick_state:artStates.includes(art.last_tick?.state)?art.last_tick.state:null,last_tick_at:at(art.last_tick?.observed_at,now)?art.last_tick.observed_at:null}};
+  artwork:{recent_rejection_categories:feedbackCategories,recent_image_formats:mimeCounts,artwork_count:art.artwork_count,recent_saved:saved.length,recent_reviewed:saved.filter(x=>['shortlisted','rejected'].includes(x.review_state)).length,shortlisted:art.shortlisted_count,attempt_count:art.review_attempt_count,format_failures:art.review_format_failures,recovered_count:art.review_recovered_count,latest_recovered_at:at(art.latest_review_recovered_at,now)?art.latest_review_recovered_at:null,unresolved_content_diagnosis:diagnostics.includes(art.unresolved_content_review_diagnosis)?art.unresolved_content_review_diagnosis:null,latest_review_envelope_diagnosis:ARTWORK_ENVELOPE_CODES.includes(art.latest_review_envelope_diagnosis)?art.latest_review_envelope_diagnosis:null,reservation_estimate:art.reserved_neuron_estimate_today,original_sample_verified:sampleVerified,last_tick_state:artStates.includes(art.last_tick?.state)?art.last_tick.state:null,last_tick_at:at(art.last_tick?.observed_at,now)?art.last_tick.observed_at:null}};
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN})));}catch{console.error('private_live_readback_failed');process.exitCode=1;}
+ try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN,expectedRelease:process.env.ROVOR_EXPECTED_RELEASE_SHA||null})));}catch{console.error('private_live_readback_failed');process.exitCode=1;}
 }

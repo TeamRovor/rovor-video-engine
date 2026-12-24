@@ -307,6 +307,11 @@ test('exact inline bold labels and complete numeric score boundary recover actua
  const raw='### Artwork review\n**Score:** 71/100 **Reason:** The **score** reflects the crowded background. **Use:** none';
  assert.deepEqual(parseArtworkReview(raw),{verdict:'reject',score:71,reason:'The **score** reflects the crowded background.',recommended_use:'none'});
  assert.equal(parseArtworkReview('SCORE: 71 REASON: The composition is crowded.\nUSE: None').score,71);
+ assert.deepEqual(parseArtworkReview('SCORE: 71 REASON: The composition is crowded. USE: None'),{verdict:'reject',score:71,reason:'The composition is crowded.',recommended_use:'None'});
+ assert.equal(parseArtworkReview('SCORE: 89 REASON: Well composed. USE: Website hero').recommended_use,'Website hero');
+ assert.equal(parseArtworkReview('SCORE: 89 REASON: Well composed. USE: Website hero USE: Social poster'),null);
+ assert.equal(parseArtworkReview('SCORE: 89 REASON: The design has a possible use: Website hero'),null);
+
  assert.equal(parseArtworkReview('- **Score:** 71\n- **Reason:** The composition is crowded.\n- **Use:** None').score,71);
  assert.equal(parseArtworkReview('VERDICT: reject SCORE: 71 REASON: The composition is crowded.\nUSE: None').score,71);
  assert.equal(artworkReviewDiagnosis('SCORE: 89\nREASON: Good artwork. SCORE: 40\nUSE: Website hero'),'embedded_label');
@@ -318,7 +323,7 @@ test('recover exact substantive long recommendation and preserve both earlier pr
  const s=setup(),created=await s.run(),id=created.concept_id;
  const use='Use as a website hero background with the original logo composited as a separate clean layer; the open negative space also supports a restrained company announcement.';
  assert(use.length>80&&use.length<400);
- const raw='### Artwork Review\n**Overall Score:** 86 **Reason:** The brand composition is coherent and professional. **Recommended Application:** '+use,hash=sha(Buffer.from(raw)),priorAt=NOW+1000,lastAt=NOW+62000;
+ const raw='### Artwork Review\nOverall Score: 86 REASON: The brand composition is coherent and professional. RECOMMENDED APPLICATION: '+use,hash=sha(Buffer.from(raw)),priorAt=NOW+1000,lastAt=NOW+62000;
  s.sqlite.prepare("UPDATE hud_artwork_runs SET review_state='unconfirmed',reason='review_format_unconfirmed',review_model=?,review_reserved=120,review_started_at=?,review_finished_at=? WHERE concept_id=?").run(ART_REVIEWER_ALT,lastAt-100,lastAt,id);
  const store=s.sqlite.prepare("INSERT INTO hud_artwork_review_attempts(concept_id,attempt_no,started_at,finished_at,reserved,state,response_sha256,response_text) VALUES(?,?,?,?,120,'format_unconfirmed',?,?)");
  store.run(id,1,priorAt-100,priorAt,hash,raw);store.run(id,2,lastAt-100,lastAt,null,null);
@@ -342,7 +347,7 @@ test('exact unresolved image-review diagnosis retains the earlier actual answer 
  const s=setup(),base=s.env.AI.run,raw='SCORE: 88\nREASON: Actual private design review.\nUSE: '+('Long private recommendation '.repeat(17)).trim();
  s.env.AI.run=async(model,input)=>{if(model===ART_GENERATOR)return base(model,input);s.calls.push(model);return model===ART_REVIEWER?{answer:raw}:{...gemmaReview(),model:'wrong-model'};};
  const r=await s.run();assert.equal((await s.run(NOW+1000)).state,'unconfirmed');assert.equal((await s.run(NOW+62000)).state,'unconfirmed');
- const status=await artworkIndex(s.DB,NOW+63000,s.env);assert.equal(status.body.latest_format_failure_shape.kind,'missing_text');assert.equal(status.body.unresolved_content_review_diagnosis,'use_length_or_type');
+ const status=await artworkIndex(s.DB,NOW+63000,s.env);assert.equal(status.body.latest_format_failure_shape.kind,'missing_text');assert.equal(status.body.latest_review_envelope_diagnosis,'model_unconfirmed');assert.equal(status.body.unresolved_content_review_diagnosis,'use_length_or_type');
  assert.equal(status.body.shortlisted_count,0);assert(!JSON.stringify(status.body).includes('Long private recommendation'));
  assert.equal(artworkReviewDiagnosis('SCORE: 90\nREASON: actual review without a use'),'positive_use_missing');
  assert.equal(artworkReviewDiagnosis('SCORE: 45\nREASON: valid rejection'),'accepted');
