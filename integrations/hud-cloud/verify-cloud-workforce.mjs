@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CF_ROUTE,CF_FRESH_MS} from './hosted-cloudflare-proof.mjs';
 import {createHash} from 'node:crypto';
-import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea,approvedFootnoteSafeArea,functionalPatchProjection} from './github-patch-gateway.mjs';
+import {extractApprovedHeaderOutput,parsePatch,approvedDrawerSafeArea,approvedFootnoteSafeArea,functionalPatchProjection,nativeStandingCandidate} from './github-patch-gateway.mjs';
 import {workforceTimeline,verifiedHostedWorkforceReceipt,artifactPage,projectIndex,conceptPage,workspaceSearch,workspaceSearchIssue,hostedAdmissionEvidence,hostedRouteEvidence} from '../../dashboard/command-center/native-v8-9/operator-workspace.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
 // A fixed, public-safe projection for the one pre-authorized CSS objective.
@@ -34,6 +34,16 @@ export function scopedDrawerPatchProjection(raw,sourceCommit){
 }
 export function scopedFootnotePatchProjection(raw,sourceCommit){
  return scopedCssPatchProjection(raw,sourceCommit,approvedFootnoteSafeArea,'exact_public_footnote_declaration');
+}
+// Only the actual known public CSS candidate, never arbitrary model output,
+ // identifiers, private prompt, or summary. Verify before/after against the
+ // exact deterministic source rule and expose only area and safe digest.
+export function scopedNativeReadabilityPatchProjection(raw,sourceCommit){
+ const path='dashboard/command-center/native-v8-9/operator-workspace.css';
+ let c;try{c=parsePatch(raw,sourceCommit,{ROVOR_GITHUB_PATCH_PATHS:JSON.stringify([path])}).change;}catch{return {state:'schema_or_source_mismatch'};}
+ const expected=nativeStandingCandidate(c.before);
+ if(!expected||expected.after!==c.after)return {state:'not_exact_native_readability_replacement'};
+ return {state:'exact_native_readability_replacement',area:expected.area,source_commit:sourceCommit,blob_sha:c.blob_sha};
 }
 // Expose only a fixed review format category, never the reason or arbitrary
 // worker response. Distinguish substantive escalation from formatting.
@@ -455,6 +465,17 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
       review_format:preservedReviewFormat(x),
       review_failure:['chat_upstream_failed','chat_upstream_unavailable','chat_rate_limited','response_too_large','invalid_receipt','lease_expired','owner_closed_unknown_result'].includes(x.walter_verdict)?x.walter_verdict:null,
       independently_repaired_commit:x.superseded_reason==='independent_functional_repair'&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')?x.superseded_commit:null,
+      applied_commit:/^[a-f0-9]{40}$/.test(x.applied_commit||'')?x.applied_commit:null}))),
+  known_native_readability_repairs:await Promise.all(data.items.filter(x=>/^gc-patch-src-[a-f0-9]{40}$/.test(x.id||'')&&x.employee==='Mike'&&
+    ['Improve tool connection status legibility','Make fallback conversation text match focused chat size','Improve fallback chat connection status legibility','Make provider allowance readings easier to read','Make provider model metadata easier to read','Improve readability of saved file metadata'].includes(x.title)).map(async x=>({
+      objective:x.title,state:['queued','running','uncertain','needs_review','failed'].includes(x.state)?x.state:'unverified',
+      provider:typeof x.provider==='string'&&/^[a-z-]+$/.test(x.provider)?x.provider:null,
+      positive_zero_cost_receipt:verifiedHostedWorkforceReceipt(x,admission.observed_at),
+      patch:verifyArtifact&&verifiedHostedWorkforceReceipt(x,admission.observed_at)?await inspectScopedArtifact(x,request,scopedNativeReadabilityPatchProjection):null,
+      independent_review:['walter_accepted','walter_escalated'].includes(x.walter_verdict)?x.walter_verdict:null,
+      review_state:['queued','running','uncertain','needs_review','failed'].includes(x.walter_state)?x.walter_state:null,
+      review_format:preservedReviewFormat(x),
+      source_resolution:['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(x.native_source_resolution)?x.native_source_resolution:null,
       applied_commit:/^[a-f0-9]{40}$/.test(x.applied_commit||'')?x.applied_commit:null}))),
   hosted_visible_job_receipts_verified:timeline?.hostedOutputs.count??null,
   hosted_visible_applied_sources:timeline?.hostedOutputs.applied??null,

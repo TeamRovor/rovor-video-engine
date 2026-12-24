@@ -119,6 +119,12 @@ export function workforceEvidence(doc,now=Date.now()){
   activeRows.every(x=>typeof x.id==='string'&&ID.test(x.id)&&typeof x.title==='string'&&x.title.trim()&&x.title.length<=180&&typeof x.employee==='string'&&x.employee.trim()&&x.employee.length<=50&&
    (x.state!=='uncertain'||x.output_sha256==null&&x.actual_model==null&&x.human_review==='not_recorded'));
  const unknownJobs=knownActive?activeRows.filter(x=>x.state==='uncertain').map(x=>({id:x.id,title:x.title,employee:x.employee})):null;
+ const activeJobs=knownActive?activeRows.filter(x=>x.state==='running').map(x=>({id:x.id,title:x.title,employee:x.employee})):null;
+ const queuedRows=Array.isArray(doc.items)&&doc.items.length<=50?doc.items.filter(x=>x?.state==='queued'):null;
+ const knownQueued=!!queuedRows&&queuedRows.length===a.queued_jobs&&new Set(queuedRows.map(x=>x.id)).size===queuedRows.length&&
+  queuedRows.every(x=>typeof x.id==='string'&&ID.test(x.id)&&typeof x.title==='string'&&x.title.trim()&&x.title.length<=180&&typeof x.employee==='string'&&x.employee.trim()&&x.employee.length<=50&&x.output_sha256==null);
+ const queuedJobs=knownQueued?queuedRows.map(x=>({id:x.id,title:x.title,employee:x.employee})):null;
+
  const h=doc.hosted_presence,r=doc.start_readiness;
  const transport=['hosted_omniroute','direct_gemini'].includes(doc.execution_transport)?doc.execution_transport:null;
  const contactAt=transport==='hosted_omniroute'&&h?.source==='authenticated_private_hosted_policy'&&
@@ -139,7 +145,7 @@ export function workforceEvidence(doc,now=Date.now()){
  const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
   readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
  return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
-  unknownJobs,sourceWaiting,
+  unknownJobs,activeJobs,queuedJobs,sourceWaiting,
   reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
   recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
   transport,contact,contactAt,readiness,...(attempts?{attempts}:{}),
@@ -164,7 +170,7 @@ export function workforceNext(model){
   const first=model.unknownJobs[0],more=model.unknownJobs.length-1;
   return {title:'Unknown result blocks new assignments',detail:first.employee+' · '+first.title+(more?' · '+more+' more unknown outcome'+(more===1?'':'s'):'')+'. The provider outcome is unverified; use the recorded recovery controls without replay.',action:'Resolve unknown result',href:'/workforce-review.html#job-'+first.id};
  }
- if(model.running>0)return {title:'Work in flight',detail:'Check the active or uncertain job before making changes.',action:'Inspect job status'};
+ if(model.running>0){const first=model.activeJobs?.[0];return {title:'Work in flight',detail:first?first.employee+' · '+first.title+(model.activeJobs.length>1?' · '+(model.activeJobs.length-1)+' more active jobs':'')+'. Current job recorded in the private ledger.':'Check the active or uncertain job before making changes.',action:'Inspect job status'};}
  const reviewAction='Review '+model.reviews+' '+(model.reviews===1?'result':'results');
  // Hosted typed work intake does not use the canonical review-slot gate.
  // A stopped workforce still obeys its existing START readiness controls.
@@ -183,7 +189,7 @@ export function workforceNext(model){
  if(model.sourceWaiting>0&&model.queued===0)return {title:'Saved source edits waiting for the worker',detail:model.sourceWaiting+' requested change'+(model.sourceWaiting===1?' is':'s are')+' saved in the private queue. They will be picked up automatically when the source lane is available. No repeated instruction or selector is needed.',action:'Open Ask ROVOR',href:'#workspace=ai'};
  if(model.attempts?.priorityReserve&&model.attempts.priorityQueued===0&&Number.isSafeInteger(model.attempts.backgroundNextAt))
   return {title:'Routine work waiting for its next slot',detail:'Background capacity renews '+time(model.attempts.backgroundNextAt)+'. The worker is connected; '+(model.attempts.limit-model.attempts.used)+' attempts remain reserved for explicitly requested work and source repairs, subject to free-route checks.',action:'Open Ask ROVOR',href:'#workspace=ai'};
- if(model.queued>0)return {title:'Tasks queued',detail:'Waiting for the worker and provider admission checks.',action:'Inspect queue'};
+ if(model.queued>0){const first=model.queuedJobs?.[0];return {title:'Tasks queued',detail:first?first.employee+' · '+first.title+(model.queuedJobs.length>1?' · '+(model.queuedJobs.length-1)+' more queued jobs':'')+'. Waiting for the worker and free-route checks.':'Waiting for the worker and provider admission checks.',action:'Inspect queue'};}
  if(model.reviews>0)return {title:'Results ready for review',detail:'Actual results are available to inspect. Give new public-safe instructions in Ask ROVOR; intake still checks authorization and capacity.',action:reviewAction};
  return {title:'No tasks running',detail:'Workforce authorized, no tasks queued. Describe an outcome in Ask ROVOR; free-route checks apply.',action:'Open Ask ROVOR',href:'#workspace=ai'};
 }

@@ -1032,6 +1032,11 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !document.querySelector("[data-view-section=activity] [data-job-id=gc-rec-cancel-fixture]")'),'restore queue fixture');
       const savedEnabled=canonicalEnabled,beforeUnknownWrites=controlWrites.length;
+      const activeAt=Date.now();canonicalEnabled=true;uncertainFixture={id:'gc-real-active',title:'Make provider allowance readings easier to read',employee:'Mike',state:'running',human_review:'not_recorded',created_at:activeAt-3000,started_at:activeAt-2000,output_sha256:null,actual_model:null};
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Work in flight"&&document.querySelector(".rw-attention").textContent.includes("Mike · Make provider allowance readings easier to read")'),'real bounded active assignment title visible immediately');
+      assert.equal(submits,0);assert.equal(controlWrites.length,beforeUnknownWrites);
+
       const unknownAt=Date.now();canonicalEnabled=true;uncertainFixture={id:'gc-unknown-fixture',title:'Review model directory',employee:'Mike',state:'uncertain',human_review:'not_recorded',created_at:unknownAt-300000,started_at:unknownAt-290000,finished_at:unknownAt-180000,output_sha256:null,actual_model:null,error_code:'chat_upstream_unavailable',hosted_attempt:{source:'authorized_hosted_claim',requested_route:'groq/openai/gpt-oss-20b',provider:'groq',authorized_at:unknownAt-290000,lease_expires_at:unknownAt-170000,lease_expired:true}};
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Unknown result blocks new assignments"'),'exact unknown outcome prioritized instead of active work');
