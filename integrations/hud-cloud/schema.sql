@@ -839,3 +839,9 @@ CREATE TABLE IF NOT EXISTS hud_artwork_manual_requests (
  state TEXT NOT NULL CHECK(state IN ('waiting','claimed','cancelled','expired'))
 );
 CREATE INDEX IF NOT EXISTS hud_artwork_manual_wait ON hud_artwork_manual_requests(state,created_at);
+
+-- Bounded explicit continuation requests wake the same autonomous source
+-- scanner. No separate worker, prompt or inference authorization.
+CREATE TABLE IF NOT EXISTS hud_autonomous_scan_requests (
+ id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL
+);

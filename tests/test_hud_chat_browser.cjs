@@ -15,7 +15,7 @@ const model='openrouter/example:free',otherModel='mistral/owner-approved-test-ro
 const fixtureFile='Original private text <script>never active</script> 🎬',fileDigest=createHash('sha256').update(fixtureFile).digest('hex'),fileStamp=Date.now()-2000;
 const views=[[390,844,'iPhone'],[820,1180,'iPad portrait'],[1180,820,'iPad landscape'],[1440,900,'Windows/Mac desktop']];
 let geminiVerified=false,websiteReceipt=null,websiteInspections=0,websiteLinkReceipt=null,websiteLinkChecks=0,discoveryReceipt=null,discoveryAudits=0,hostedCatalogVerified=true,ideas=[],archivedIdeas=new Set();
-let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null,typedWorkSubmissions=0,typedWorkPayload=null;
+let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submittedPayload=null,chromeLog='',chromeExit=null,editQueues=0,editPayload=null,typedWorkSubmissions=0,typedWorkPayload=null,evolveRequests=0;
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 let terminalRateLimit=false,sourceDraftOpened=false;
 const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
@@ -328,6 +328,7 @@ async function main(){
     if(route==='/api/hud/chat/edit-queue'){let raw='';for await(const part of req)raw+=part.toString();editPayload=JSON.parse(raw);editQueues++;return respond(res,{state:'queued',job_id:editFixtureId,snippet_sha256:editFixtureHash,github_written:false,route_policy:'hosted_verified_free'},202);}
     if(route==='/api/hud/chat/source-request/'+'e'.repeat(64))return respond(res,{request_id:'e'.repeat(64),job_id:'gc-patch-src-'+'d'.repeat(40),employee:'Mike',state:'queued',deliverable:'source_patch',github_written:false,draft_exists:sourceDraftOpened,...(sourceDraftOpened?{patch_state:'opened',pr_number:899,deployment_verified:true,release_state:'merged'}:{})});
     if(route==='/api/hud/chat/source-request/'+'f'.repeat(64))return respond(res,{request_id:'f'.repeat(64),job_id:'gc-patch-src-'+'e'.repeat(40),employee:'Mike',state:'queued',deliverable:'source_patch',github_written:false});
+    if(route==='/api/hud/chat/evolve'){evolveRequests++;let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{confirm:'continue_public_hud_improvements_v1'});return respond(res,{source:'authorized_hud_autonomy',state:'already_working',job_id:'gc-patch-src-'+'e'.repeat(40),inference_started:false,mac_required:false});}
     if(route==='/api/hud/chat/work-queue'){let raw='';for await(const part of req)raw+=part.toString();typedWorkPayload=JSON.parse(raw);typedWorkSubmissions++;if(typedWorkPayload.confirm==='assign_public_hud_source_v1'&&typedWorkPayload.text.includes('HUD edit selector'))return respond(res,{request_id:'f'.repeat(64),job_id:null,employee:'Mike',state:'waiting',deliverable:'source_patch',github_written:false},202);if(typedWorkPayload.confirm==='assign_public_hud_source_v1')return respond(res,{job_id:'gc-patch-src-'+'d'.repeat(40),employee:'Mike',state:'queued',request_id:'e'.repeat(64),deliverable:'source_patch',source_commit:'a'.repeat(40),snippet_sha256:'b'.repeat(64),github_written:false,draft_exists:sourceDraftOpened,...(sourceDraftOpened?{patch_state:'opened',pr_number:899,deployment_verified:true,release_state:'merged'}:{})},sourceDraftOpened?200:202);return respond(res,{job_id:'gc-chat-task-'+'c'.repeat(40),employee:'Mike',state:'queued',execution_started:false,deliverable:'written_work',mac_required:false},201);}
     if(route==='/api/hud/chat/edit-history')return respond(res,{source:'rovor_hud_css_edit_history',draft_only:true,more:false,items:editQueues?[{id:editFixtureId,area:'header',label:'Mobile panel headers',authorized_at:Date.now()-1000,state:'queued',patch_state:null,cancelled:false}]:[]});
     if(route==='/api/hud/chat/edit-status/'+editFixtureId)return respond(res,{id:editFixtureId,source:'rovor_hud_css_edit',state:'queued',draft_only:true});
@@ -648,8 +649,10 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'explicit open still navigates');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ai-mount #rvc")?.dataset.open==="true"'),'return to same Ask AI');
-      await runAction('work');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Tell me what you want done")'),'work invites a natural instruction instead of a picker');
+      await runAction('Assign a task');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Tell me what you want done")'),'explicit task command invites a natural instruction instead of a picker');
+      const priorEvolution=evolveRequests;await runAction('work');
+      await waitFor(async()=>evolveRequests===priorEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("No duplicate assignment was created")&&!document.querySelector(".rw-assign-dialog")?.open'),'bare Work follows existing autonomous assignment without a picker');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
       const roleRequest='Have Mike review the public HUD source';
       await runAction(roleRequest);
@@ -1777,6 +1780,10 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Generate a landscape poster for ROVOR with blue graphite glass.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log img")].some(img=>img.alt==="Saved Cloudflare ROVOR artwork"&&img.naturalWidth===64)'),'natural image command produces a verified private Cloudflare image in chat');
   assert.equal(conceptSubmits,beforeImage+1);assert.equal(submits,beforeImageChat);
+  const beforeEvolution=submits,requestsBeforeEvolution=evolveRequests;
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Keep improving the HUD and GitHub.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>evolveRequests===requestsBeforeEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("No duplicate assignment was created")&&!document.querySelector("#rvc .rvc-edit-dialog").open'),'broad continuation follows actual authorized worker without category or model prompt');
+  assert.equal(submits,beforeEvolution);
   const beforeControl=providerPauseWrites,beforeControlChat=submits;
   for(const instruction of ['Pause Mistral','Resume Mistral']){
     await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(instruction)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
