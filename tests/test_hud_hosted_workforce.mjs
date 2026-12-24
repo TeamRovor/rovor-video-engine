@@ -493,6 +493,11 @@ test('Gemini route requires exact key/project lookup and a current unlinked bill
  f.sqlite.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('bootstrap-connection','b'.repeat(64),NOW,NOW,'key-id');
  const policy=(await policyResponse(f.env,NOW)).body;
  const route=policy.routes.find(x=>x.route===GEMINI_ROUTE);assert(route);
+ assert.equal(policy.bind_gemini,undefined);
+ const renewal=(await policyResponse(f.env,NOW+45001)).body;assert.equal(renewal.bind_gemini,true);
+ assert(renewal.routes.some(x=>x.route===GEMINI_ROUTE),'refresh requested before current proof expires');
+ const stale=(await policyResponse(f.env,NOW+GEMINI_FRESH_MS+1)).body;assert.equal(stale.bind_gemini,true);assert(!stale.routes.some(x=>x.route===GEMINI_ROUTE),'expiry still excludes stale proof');
+
  const proof={route:GEMINI_ROUTE,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,project_sha256:route.project_sha256,observed_at:route.verified_at,evidence:route.evidence};
  assert.equal((await verifiedHostedChatRoutes(f.env,[{...proof,project_sha256:'f'.repeat(64)}],NOW)).length,0);
  const claimed=(await claimHosted(f.env,{proofs:[proof]},NOW)).body.job;assert.equal(claimed.id,job);

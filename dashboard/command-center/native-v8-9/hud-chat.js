@@ -570,9 +570,7 @@
       if(['hf','huggingface'].includes(prefix))return 'huggingface';
       return prefix;
     };
-    // A directed prefix is the user's routing choice, rather than provider
-    // names in a question, code sample or content to be translated. Stop the
-    // route clause before the task, so a subject named later is not fanout.
+    // A directed prefix selects a route, not a mention in task content.
     const prefix=text.trimStart().replace(/^(?:(?:please|can you|could you|would you|i want you to|i need you to)\s+)+/,'');
     const directed= /^(?:avoid|exclude|without using|do not|don['’]t|never)\b/.test(prefix)?prefix.split(/[,;]\s*(?:instead\s+)?(?=(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+)/,2).at(-1):prefix;
     const clause=hosted?(/^(?:use|ask|query|run through|send (?:this|it|my prompt) to)\s+(.+)/s.exec(directed)?.[1]||'').split(/\s+(?:to|for)\s+|:\s+|[,;\n]/,1)[0]:text;
@@ -1519,6 +1517,7 @@
            Number.isSafeInteger(verified.tokens_input)&&verified.tokens_input>0&&Number.isSafeInteger(verified.tokens_output)&&verified.tokens_output>0&&verified.cost_usd===0){
           receipt.textContent=state+' · '+route+' · '+(verified.tokens_input+verified.tokens_output).toLocaleString()+' tokens · $0';
         }else receipt.textContent=state+' · '+provider+' · '+route;
+        if(meta.rerouted_from)receipt.textContent+=' · after rate limit on '+meta.rerouted_from;
         if(meta.outcome==='complete'&&meta.repo_file&&meta.platform==='omniroute')
           receipt.textContent+=' · READ-ONLY GIT SNAPSHOT '+String(meta.repo_file).slice(0,100);
         if(meta.receipt&&/^[a-f0-9-]{36}$/i.test(meta.receipt))receipt.title='Private job receipt '+meta.receipt+' (this is a local copy of its last known result)';
@@ -1622,9 +1621,7 @@
       if(Array.from(select.options).some(o=>o.value===AUTO_ROUTE))select.value=AUTO_ROUTE;
       void load();updatePlan();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
     }
-    // The browser keeps only the already authorized job reference in its
-    // existing local transcript. Read back the same session-bound receipt;
-    // never POST, re-submit, attach context, wake a route or retry inference.
+    // Recover the original session-bound receipt with GETs only.
     const receiptChecks=new Set();
     let receiptTimer=null,receiptPass=0;
     function resumePendingReplies(){
@@ -1637,14 +1634,11 @@
       if(!items.length){receiptPass=0;return;}
       if(!receiptTimer&&receiptPass<12)receiptTimer=setTimeout(()=>{receiptTimer=null;receiptPass++;resumePendingReplies();},receiptPass<4?2500:30000);
     }
-    async function acknowledgeSavedReply(item,hash){
-      if(!reviewHost||historyPersistenceFailed||item.resume_reply!==true||!hostedJobId(item.receipt)||! /^[a-f0-9]{64}$/.test(hash||''))return;
-      try{await fetch('/api/hud/chat/ack/'+encodeURIComponent(item.receipt),{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify({output_sha256:hash})});}catch{}// Mailbox expires automatically if acknowledgement is lost.
-    }
+    async function acknowledgeSavedReply(item,hash){if(reviewHost&&!historyPersistenceFailed)try{await (await import('/chat-private-read-tools.mjs')).acknowledgePrivateReply(item,hash);}catch{}}
     async function checkStoredReply(item,button){
       if(busy||button?.disabled||receiptChecks.has(item.receipt)||!history.includes(item)||item.outcome!=='pending'||
          !hostedJobId(item.receipt)||!exactRoute(item.model))return;
-      const thread=currentId;receiptChecks.add(item.receipt);if(button){button.disabled=true;button.textContent='Checking…';}
+      const thread=currentId,checkedId=item.receipt;receiptChecks.add(checkedId);if(button){button.disabled=true;button.textContent='Checking…';}
       const same=()=>!busy&&thread===currentId&&history.includes(item);
       let updated=null,verifiedHash=null;
       try{
@@ -1655,7 +1649,8 @@
         if(!r.ok)throw Error('receipt_check_failed');
         const result=await r.json();
         if(result.requested_model!==item.model)throw Error('receipt_route_mismatch');
-        if(result.state==='complete'){
+        if(result.state==='redirected'){const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(item,result);if(!redirect)throw Error('invalid_receipt');updated={...item,...redirect};}
+        else if(result.state==='complete'){
           const verified=await verifyHostedReply(result,item.model);verifiedHash=result.output_sha256;
           updated={...item,outcome:'complete',content:result.output,hosted_receipt:verified,recordedAt:Date.now()};
         }else if(result.state==='failed'){
@@ -1677,7 +1672,7 @@
           if(updated.outcome==='complete'&&verifiedHash)void acknowledgeSavedReply(item,verifiedHash);
           stateLabel.textContent=updated.outcome==='complete'?'Recovered verified reply · '+item.model+' · $0 inference':updated.outcome==='failed'?'Existing request ended · no verified reply':'Existing request still pending · no new inference submitted';
         }
-        receiptChecks.delete(item.receipt);if(button?.isConnected){button.disabled=false;button.textContent='Check response';}
+        receiptChecks.delete(checkedId);if(button?.isConnected){button.disabled=false;button.textContent='Check response';}
       }
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
@@ -2076,12 +2071,14 @@
       const retry=reviewHost&&select.value===AUTO_ROUTE&&retryDraft?.thread===currentId&&retryDraft.prompt===message&&history.at(-1)?.receipt===retryDraft.receipt;
       const previous=retry?history.slice(0,-2):history;
       const allowed=Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value).filter(id=>!retry||id!==retryDraft.route);
-      const plan=planRoutes(message,allowed,select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt:[...previous].reverse().find(m=>m.role==='user')?.content||''});
+      const previousPrompt=[...previous].reverse().find(m=>m.role==='user')?.content||'';
+      const plan=planRoutes(message,allowed,select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt});
       if(retry&&plan.error)return {...plan,routes:[],retryPrepared:true,error:plan.error.includes('requested')?plan.error:'No other eligible free model is ready. Your full request remains in the composer.'};
       if(reviewHost&&message.trim()&&!plan.error&&plan.routes.length===1){
         const packed=packHostedConversation(previous,message,plan.routes[0]);
         if(packed.error)return {...plan,routes:[],error:packed.error,promptError:true};
-        return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted,retryPrepared:!!retry};
+        const alternate=!retry&&select.value===AUTO_ROUTE&&plan.reason.startsWith('Automatic ·')?planRoutes(message,allowed.filter(id=>id.split('/')[0]!==plan.routes[0].split('/')[0]),AUTO_ROUTE,{hosted:true,previousPrompt}).routes[0]:null;
+        return {...plan,hostedMessages:packed.messages,omittedContext:packed.omitted,retryPrepared:!!retry,smartAlternate:alternate};
       }
       return plan;
     }
@@ -2110,8 +2107,6 @@
       const note=panel.querySelector('.rvc-context-note');
       if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
-      // Keep the actual Smart choice visible in the single existing model
-      // selector, even when the advanced Tools details are collapsed.
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
         if(auto){
@@ -2121,13 +2116,13 @@
         }
       }
       const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':'';
-      const notice=reviewHost&&!action&&(plan.promptError||plan.retryPrepared&&plan.error)?plan.error:storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
+      const notice=reviewHost&&!action&&(plan.promptError||plan.retryPrepared&&plan.error)?plan.error:storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':reviewHost&&!action&&plan.smartAlternate?'Smart may switch once to another free model only after a confirmed rate limit.':'');
       promptNotice.hidden=!notice;promptNotice.textContent=notice;promptNotice.dataset.error=String(!!((plan.promptError||plan.retryPrepared&&plan.error)&&!action||storageNotice));
       routingNote.dataset.error=String(!action&&!!plan.error);
       routingNote.textContent=action?'Workspace action · works independently of chat-model readiness.':plan.error
         ?plan.error
         :plan.routes.length
-          ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason)
+          ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason+(plan.smartAlternate?' · on confirmed 429, try '+plan.smartAlternate+' once':''))
           :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.';
       if(!busy)send.disabled=!action&&(!ready||!!plan.error||!plan.routes.length);
       return plan;
@@ -2274,7 +2269,7 @@
       retryDraft=null;
       const wasSmart=reviewHost&&select.value===AUTO_ROUTE;
       let prepareAfterFailure=false;
-      const target=plan.routes[0],attachedSource=reviewHost?'':repoSelect.value;
+      let target=plan.routes[0];const attachedSource=reviewHost?'':repoSelect.value;
       let resolvedModel=target;
       const thread=sessions.find(s=>s.id===currentId);if(thread){thread.source=platform;thread.model=select.value||target;}
       history.push({role:'user',content:text});add('rvc-user',text);
@@ -2343,12 +2338,10 @@
               await refreshSelectedRoute();
             };
           }
-          // Save the exact request handle before sending, so an interruption
-          // between server acceptance and HTTP acknowledgement is recoverable.
-          // It is never replayed after an ambiguous transport failure.
+          // Persist the exact handle before Send; no ambiguous replay.
           if(reviewHost){
-            payload.client_request_id=crypto.randomUUID();payload.resume_reply=true;receiptPass=0;
-            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,outcome:'pending',
+            payload.client_request_id=crypto.randomUUID();payload.resume_reply=true;if(plan.smartAlternate)payload.smart_alternate=plan.smartAlternate;receiptPass=0;
+            savedPending={role:'assistant',platform:'omniroute',model:target,receipt:payload.client_request_id,resume_reply:true,smart_alternate:plan.smartAlternate||null,outcome:'pending',
               content:'Sending request · awaiting confirmation. The original receipt will be checked automatically.',submittedAt:Date.now(),recordedAt:Date.now()};
             history.push(savedPending);save();
           }
@@ -2364,10 +2357,15 @@
           for(let i=0;i<(reviewHost?170:100);i++){
             await new Promise(done=>setTimeout(done,1300));
             if(signal.aborted)throw Error('stopped_waiting');
-            const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(ack.job_id),{credentials:'same-origin',cache:'no-store',signal});
+            const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(pendingJob.id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
             const result=await r.json();
             if(reviewHost&&result.requested_model!==target)throw Error('receipt_route_mismatch');
+            if(reviewHost&&result.state==='redirected'){
+              const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(savedPending,result);if(!redirect)throw Error('invalid_receipt');
+              recordReceipt(target,'failed',Date.now()-singleStarted);Object.assign(savedPending,redirect);save();target=resolvedModel=redirect.model;pendingJob={id:redirect.receipt,phase:'queued'};
+              renderText(bubble,redirect.content);stop.textContent='Cancel queued request';continue;
+            }
             if(result.state==='queued'){pendingJob.phase='queued';stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
             if(result.state==='running'){pendingJob.phase='running';stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
@@ -2439,7 +2437,7 @@
         const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||savedPending?.receipt||null,
           outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
-        prepareAfterFailure=wasSmart&&failed.retryable_reason==='chat_rate_limited';
+        prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';
         redraw(true);
       }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();
         if(prepareAfterFailure&&!input.value.trim())prepareRateLimitRetry(history.at(-1));

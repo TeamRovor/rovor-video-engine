@@ -236,9 +236,15 @@ export async function policyResponse(env,now=Date.now()){
  // proof even when there is no text claim; never override a reconciliation.
  const art=active&&enabled&&open&&textWork==='idle'&&await artworkProofDemand(env,now);
  const work=art?'pending':textWork;
+ // Existing VPS binds at most once per 60 seconds. Request the next
+ // read-only Gemini refresh before its 90-second proof expires, rather
+ // than waiting for a user-visible gap. Authorization freshness is unchanged.
+ const geminiRoute=routes.find(r=>r.route===GEMINI_ROUTE);
+ const geminiRefreshDue=!geminiRoute||!Number.isSafeInteger(geminiRoute.verified_at)||now-geminiRoute.verified_at>=45000;
+
  return value(200,{enabled,routes,stop_open:open,paused_providers:[...paused.keys()],
   ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
-  ...(active&&open&&geminiConfigured(env)&&!routes.some(r=>r.route===GEMINI_ROUTE)&&(work==='pending'||chat)?{bind_gemini:true}:{}),
+  ...(active&&open&&!paused.has('gemini')&&geminiConfigured(env)&&geminiRefreshDue&&(work==='pending'||chat)?{bind_gemini:true}:{}),
   ...(active&&enabled&&open?{work_demand:work,chat_demand:chat,...(art?{artwork_proof_demand:true}:{})}:{chat_demand:false})});
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key

@@ -869,6 +869,15 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_mailboxes (
  delivered_at INTEGER
 );
 
+-- Explicit Smart routing consent for one alternative only, selected from
+-- the currently verified free catalog before the original request is sent.
+-- The second job ID is reserved but does not exist until a definitive 429.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_alternates (
+ parent_job_id TEXT PRIMARY KEY REFERENCES hud_hosted_chat_jobs(id) ON DELETE CASCADE,
+ child_job_id TEXT NOT NULL UNIQUE,
+ alternate_model TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_holds (
  connection_id TEXT PRIMARY KEY,route TEXT NOT NULL,provider TEXT NOT NULL,cooldown_until INTEGER NOT NULL
 );

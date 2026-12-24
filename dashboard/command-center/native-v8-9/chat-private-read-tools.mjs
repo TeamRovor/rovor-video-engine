@@ -299,3 +299,18 @@ export function watchTypedWorkReceipt(id,container,statusLine,isVisible,fetcher=
   if(container.isConnected)setTimeout(read,attempts<6?15000:60000);
  };void read();
 }
+
+
+// Verify the exact alternate selected by the user-visible Smart plan.
+// A redirect does not create a browser-side POST or accept a new route.
+export function hostedSmartRedirect(item,r){
+ if(r?.state!=='redirected'||r.error!=='chat_rate_limited'||r.requested_model!==item.model||item.rerouted_from||
+  !item.smart_alternate||r.alternate_model!==item.smart_alternate||r.alternate_model===item.model||
+  !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(r.alternate_job_id||'')||r.alternate_job_id===item.receipt)return null;
+ return {receipt:r.alternate_job_id,model:r.alternate_model,rerouted_from:item.model,rerouted_receipt:item.receipt,smart_alternate:null,
+  content:'Smart switched to the preselected free alternative after a confirmed rate limit.'};
+}
+export async function acknowledgePrivateReply(item,hash,fetcher=fetch){
+ if(item.resume_reply!==true||! /^[a-f0-9-]{36}$/i.test(item.receipt||'')||! /^[a-f0-9]{64}$/.test(hash||''))return;
+ try{await fetcher('/api/hud/chat/ack/'+encodeURIComponent(item.receipt),{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000),headers:{'Content-Type':'application/json'},body:JSON.stringify({output_sha256:hash})});}catch{}
+}
