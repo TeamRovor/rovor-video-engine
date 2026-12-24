@@ -24,9 +24,16 @@ export async function launch(request,db,owner,now){
  if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return deny();
  const row=await db.prepare('SELECT origin,registered_at FROM hud_omni_console WHERE id=1').first();
  if(!trusted(row?.origin))return screen(503,'<p>The private gateway has not connected yet. No model request was sent.</p>');
- if(request.method==='GET')return screen(200,'<p>Open the hosted dashboard to manage providers and models. Your Mac can stay off.</p>'+
+ if(request.method==='GET'){
+  const page=screen(200,'<p>Open the hosted dashboard to manage providers and models. Your Mac can stay off.</p>'+
    '<p>This opens a 15-minute owner session. The workforce stays under the HUD’s separate STOP control.</p>'+
    '<form method="post" action="'+entry+'"><button>Manage provider connections</button></form>');
+  // The Fetch standard serializes Origin as null on a navigation POST under
+  // no-referrer. Share only the HUD origin (no path, cookie or ticket) so the
+  // same-origin POST can satisfy the existing exact Origin/owner-session gate.
+  page.headers.set('Referrer-Policy','origin');
+  return page;
+ }
  const ticket=key(),handle=await hash(ticket);
  await db.prepare('DELETE FROM hud_omni_tickets WHERE expires_at<=?').bind(now).run();
  await db.prepare('INSERT INTO hud_omni_tickets(digest,origin,expires_at) VALUES(?,?,?)').bind(handle,row.origin,now+90000).run();
