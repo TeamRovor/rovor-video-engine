@@ -2,6 +2,7 @@
 // bounded result groups; no content, secrets, private prompts, model calls or
 // remote gateway refresh. The full retained records stay behind their own APIs.
 import {hostedUsageSnapshot} from './omniroute-access.mjs';
+import {enrichArtworkProvenance} from './concept-image.mjs';
 const LIMIT=8,ID=/^[a-z0-9][a-z0-9-]{0,149}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,SHA=/^[a-f0-9]{64}$/;
 const providers=new Set(['gemini','groq','nvidia','mistral','cloudflare-ai','openrouter','cohere','sambanova','huggingface']);
 const valid=(v,n)=>typeof v==='string'&&v.trim()&&v.length<=n;
@@ -38,6 +39,9 @@ export async function findWorkspace(db,params,now=Date.now(),owner=false){
  const images=(await db.prepare(`SELECT id,prompt,aspect,started_at,finished_at,state,reason,cache,width,height,size AS bytes,sha256
  FROM hud_concept_images WHERE state='saved' AND content IS NOT NULL AND size BETWEEN 32 AND 512000 AND length(content)=size AND (instr(lower(prompt),lower(?))>0 OR instr(lower(id),lower(?))>0)
  ORDER BY started_at DESC,id LIMIT 9`).bind(q,q).all()).results.filter(x=>UUID.test(x.id)&&valid(x.prompt,480)&&SHA.test(x.sha256));
+ await enrichArtworkProvenance(db,images);
+ // Unknown-origin null-cache rows must not invalidate independent search results.
+ const visibleImages=images.filter(x=>['MISS','HIT'].includes(x.cache)||x.artwork);
  let models=[],model_observed_at=null;
  // The model catalog is an optional retained data source. A failed read
  // must not take down independent project, document or workforce search.
@@ -65,5 +69,5 @@ export async function findWorkspace(db,params,now=Date.now(),owner=false){
  ORDER BY created_at DESC,id LIMIT 9`).bind(q,q).all()).results.filter(x=>UUID.test(x.id)&&/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i.test(x.name)&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=16384&&SHA.test(x.sha256)&&Number.isSafeInteger(x.created_at))
  .map(x=>({...x,href:'/api/hud/owner/document/'+x.id+'/'+x.sha256})):null;
  return {status:200,body:{source:'private_d1_workspace_search',observed_at:now,query:q,projects:group(projects),knowledge:group(knowledge),jobs:group(jobs),
-  employees:group(employees),images:group(images),models:group(models),model_observed_at,...(documents!==null?{documents:group(documents)}:{})}};
+  employees:group(employees),images:group(visibleImages),models:group(models),model_observed_at,...(documents!==null?{documents:group(documents)}:{})}};
 }

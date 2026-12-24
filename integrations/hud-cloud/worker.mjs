@@ -1,5 +1,6 @@
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
+import {artworkTick,artworkIndex} from './artwork-lane.mjs';
 import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision} from './project-library.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
@@ -1461,6 +1462,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
     }
+    if(url.pathname==='/api/hud/tools/artwork'){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'private_artwork_read_only'});
+      const result=await artworkIndex(env.DB,now);return response(result.status,result.body);
+    }
     if(url.pathname==='/api/hud/tools/concept-images'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await conceptIndex(env.DB,url.searchParams,now);return response(result.status,result.body);
@@ -1790,7 +1795,8 @@ export default {
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
         if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now())]);
       },
-      patch:()=>githubPatchTick(env,Date.now())
+      patch:()=>githubPatchTick(env,Date.now()),
+      artwork:()=>artworkTick(env,Date.now())
     });
   }
 };

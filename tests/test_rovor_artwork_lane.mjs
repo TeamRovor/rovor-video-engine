@@ -1,0 +1,115 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {deflateSync} from 'node:zlib';
+import {ART_GENERATOR,ART_REVIEWER,artworkImageHeader,parseArtworkReview,artworkTick,artworkIndex} from '../integrations/hud-cloud/artwork-lane.mjs';
+import {BRAND_REFERENCE_SHA256,BRAND_SOURCE_BLOB} from '../integrations/hud-cloud/artwork-brand-reference.mjs';
+import {conceptIndex,conceptFile} from '../integrations/hud-cloud/concept-image.mjs';
+import {findWorkspace} from '../integrations/hud-cloud/workspace-search.mjs';
+import {conceptPage,artworkStatus,workspaceSearchIssue} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+const NOW=Date.parse('2026-12-24T07:55:00Z'),account='a'.repeat(64),sha=b=>createHash('sha256').update(b).digest('hex');
+const review=JSON.stringify({verdict:'shortlist',score:86,reason:'Clean composition and professional lighting.',recommended_use:'Website hero'});
+function png(w,h){
+ const chunk=(tag,data)=>{
+  const payload=Buffer.concat([Buffer.from(tag),data]);let crc=0xffffffff;
+  for(const byte of payload){crc^=byte;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}
+  const a=Buffer.alloc(4),b=Buffer.alloc(4);a.writeUInt32BE(data.length);b.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([a,payload,b]);
+ };
+ const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=2;
+ return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(Buffer.alloc((1+w*3)*h))),chunk('IEND',Buffer.alloc(0))]);
+}
+function setup(){
+ const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/artwork-schema.sql',import.meta.url),'utf8'));
+ const DB={prepare(sql){const stmt=sqlite.prepare(sql);let args=[];const handle={bind(...v){args=v;return handle;},first:async()=>stmt.get(...args)??null,all:async()=>({results:stmt.all(...args)}),run:async()=>({meta:{changes:Number(stmt.run(...args).changes)}})};return handle;},async batch(statements){
+  sqlite.exec('BEGIN');try{const r=[];for(const s of statements)r.push(await s.run());sqlite.exec('COMMIT');return r;}catch(e){sqlite.exec('ROLLBACK');throw e;}
+ }};
+ sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run('b'.repeat(40),NOW-1000,NOW+7*86400000);
+ sqlite.prepare('INSERT INTO hud_hosted_cf_bootstrap_route(id,connection_id,marker,account_sha256,verified_at,activated_at,key_id) VALUES(1,?,?,?,?,?,?)').run('bound','c'.repeat(64),account,NOW,NOW,'restricted');
+ const calls=[],env={DB,ROVOR_ARTWORK_ENABLED:'1',ROVOR_ARTWORK_ACCOUNT_SHA256:account};
+ let last=null;
+ env.AI={run:async(model,input)=>{
+  calls.push(model);
+  if(model===ART_GENERATOR){
+   const f=await new Response(input.multipart.body,{headers:{'Content-Type':input.multipart.contentType}}).formData();
+   assert.match(f.get('prompt'),/exact logo reference/);
+   assert.equal(sha(Buffer.from(await f.get('input_image_0').arrayBuffer())),BRAND_REFERENCE_SHA256);
+   assert.deepEqual([...f.keys()].sort(),['height','input_image_0','prompt','seed','width']);
+   last=png(+f.get('width'),+f.get('height'));
+   return {image:last.toString('base64')};
+  }
+  assert.equal(model,ART_REVIEWER);
+  assert.match(input.image,/^data:image\/png;base64,/);
+  assert.equal(sha(Buffer.from(input.image.split(',')[1],'base64')),sha(last));
+  assert.equal(input.task,'query');assert.equal(input.max_tokens,192);assert.equal(input.reasoning,false);assert.equal(input.stream,false);
+  return {answer:review};
+ }};
+ return {sqlite,DB,env,calls,run:(now=NOW,clock=()=>now)=>artworkTick(env,now,clock)};
+}
+test('same verified Workers Free account, real reference, immutable concept file, independent vision recommendation',async()=>{
+ const trackedMark=readFileSync(new URL('../dashboard/command-center/rovor-mark.svg',import.meta.url));
+ assert.equal(createHash('sha1').update('blob '+trackedMark.length+'\0').update(trackedMark).digest('hex'),BRAND_SOURCE_BLOB,'brand reference must track the exact public approved SVG blob');
+ const s=setup(),r=await s.run();assert.equal(r.state,'artwork_generated');assert.equal(s.calls.length,1);
+ const row=s.sqlite.prepare('SELECT * FROM hud_concept_images WHERE id=?').get(r.concept_id);
+ assert.equal(row.state,'saved');assert.equal(row.sha256,r.image_sha256);assert.equal(sha(row.content),r.image_sha256);assert.equal(row.cache,null);
+ const meta=s.sqlite.prepare('SELECT * FROM hud_artwork_runs').get();assert.equal(meta.source_blob,BRAND_SOURCE_BLOB);assert.equal(meta.reference_sha256,BRAND_REFERENCE_SHA256);assert.equal(meta.generator,ART_GENERATOR);assert.equal(meta.review_state,'pending');
+ const reviewed=await s.run(NOW+1000);assert.equal(reviewed.state,'shortlisted');assert.deepEqual(s.calls,[ART_GENERATOR,ART_REVIEWER]);
+ const reviewedMeta=s.sqlite.prepare('SELECT * FROM hud_artwork_runs').get();assert.equal(reviewedMeta.score,86);assert.equal(reviewedMeta.review_state,'shortlisted');assert.equal(reviewedMeta.review_sha256,sha(Buffer.from(review)));
+ assert.equal((await s.run(NOW+2000)).state,'idle_or_safety_limited');assert.equal(s.calls.length,2,'same slot cannot generate again');
+ const listing=await artworkIndex(s.DB,NOW+2000);assert.equal(listing.status,200);assert.equal(listing.body.shortlisted_count,1);assert.equal(listing.body.reserved_neuron_estimate_today,250);assert.equal(listing.body.provider_usage_verified,false);
+ const gallery=await conceptIndex(s.DB,new URLSearchParams(),NOW+2000);assert.equal(gallery.body.saved_count,1);assert.equal(gallery.body.items[0].artwork.review_state,'shortlisted');assert(!Object.hasOwn(gallery.body.items[0],'content'));
+ assert.equal(conceptPage(gallery.body,NOW+2000),gallery.body,'real artwork provenance passes existing Creative Studio library validation');
+ assert.equal(artworkStatus(gallery.body.items[0].artwork),'AI shortlisted · 86/100');
+ const searched=await findWorkspace(s.DB,new URLSearchParams({q:'reference'}),NOW+2000);
+ assert.equal(searched.status,200);assert.equal(searched.body.images.items[0].artwork.review_state,'shortlisted');
+ assert.equal(workspaceSearchIssue(searched.body,'reference',NOW+2000),null);
+ for(const bad of [{mime:'image/svg+xml'},{review_model:ART_GENERATOR},{review_state:'published'},{score:45},{review_sha256:'malformed'}]){
+  const changed={...gallery.body,items:[{...gallery.body.items[0],artwork:{...gallery.body.items[0].artwork,...bad}}]};
+  assert.equal(conceptPage(changed,NOW+2000),null,'forged or mislabeled art is not displayed as proven');
+ }
+ const file=await conceptFile(s.DB,row.id,row.sha256);assert.equal(file.status,200);assert.equal(file.headers.get('Content-Type'),'image/png');assert.equal(file.headers.get('X-ROVOR-Output-SHA256'),row.sha256);
+ assert.equal(sha(Buffer.from(await file.arrayBuffer())),row.sha256);
+ s.sqlite.prepare('UPDATE hud_concept_images SET content=? WHERE id=?').run(Buffer.from('tampered'),row.id);assert.equal((await conceptFile(s.DB,row.id,row.sha256)).status,409);
+});
+test('disabled, unbound, stale plan, paused provider and global STOP make no call',async()=>{
+ for(const reason of ['disabled','wrong_account','stale_proof','stop','paused','no_window','no_binding']){
+  const s=setup();
+  if(reason==='disabled')s.env.ROVOR_ARTWORK_ENABLED='0';
+  if(reason==='wrong_account')s.env.ROVOR_ARTWORK_ACCOUNT_SHA256='f'.repeat(64);
+  if(reason==='stale_proof')s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-90001);
+  if(reason==='stop')s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+  if(reason==='paused')s.sqlite.prepare("INSERT INTO hud_hosted_provider_pauses VALUES('cloudflare-ai',?)").run(NOW);
+  if(reason==='no_window')s.sqlite.exec('UPDATE hud_cloud_workforce_series SET active=0');
+  if(reason==='no_binding')delete s.env.AI;
+  const out=await s.run();assert.match(out.state,/disabled_or_account_unbound|entitlement_or_stop_hold/,reason);
+  assert.equal(s.calls.length,0,reason);assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_artwork_runs').get().n,0);
+ }
+});
+test('STOP revoked during final preflight blocks generation and does not replay',async()=>{
+ const s=setup();const out=await s.run(NOW,()=>{s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=0');return NOW;});
+ assert.equal(out.state,'failed');assert.equal(out.provider_call_started,false);assert.equal(s.calls.length,0);
+ s.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ assert.equal((await s.run(NOW+1000)).state,'idle_or_safety_limited');assert.equal(s.calls.length,0);
+});
+test('uncertain generation and malformed review cannot replay or falsely shortlist',async()=>{
+ const s=setup();s.env.AI.run=async model=>{s.calls.push(model);throw Error('unknown result');};
+ assert.equal((await s.run()).state,'uncertain');assert.equal((await s.run(NOW+61000)).state,'idle_or_safety_limited');assert.deepEqual(s.calls,[ART_GENERATOR]);
+ const r=setup();assert.equal((await r.run()).state,'artwork_generated');r.env.AI.run=async model=>{r.calls.push(model);return {answer:'nice picture'};};
+ assert.equal((await r.run(NOW+1000)).state,'unconfirmed');assert.equal((await r.run(NOW+2000)).state,'idle_or_safety_limited');assert.equal(r.calls.length,2);assert.equal((await artworkIndex(r.DB,NOW+2000)).body.shortlisted_count,0);
+});
+test('missing and malformed image output is not recorded as saved; only separate vision bytes qualify',async()=>{
+ const s=setup();s.env.AI.run=async model=>{s.calls.push(model);return {image:Buffer.from('<svg></svg>').toString('base64')};};
+ assert.equal((await s.run()).state,'failed');assert.equal(s.sqlite.prepare("SELECT COUNT(*) n FROM hud_concept_images WHERE state='saved'").get().n,0);
+ assert.deepEqual(s.calls,[ART_GENERATOR]);assert.equal(artworkImageHeader(Buffer.from('<svg/>')),null);
+ const broken=png(448,448).subarray(0,-3);assert.equal(artworkImageHeader(broken),null);
+ assert.equal(parseArtworkReview('{"verdict":"shortlist","score":45,"reason":"Not good enough.","recommended_use":"none"}'),null);
+ assert.equal(parseArtworkReview('{"verdict":"shortlist","score":90,"reason":"Useful design.","recommended_use":"site","execute":"publish"}'),null);
+});
+test('generation claims race atomically; no duplicate provider calls or expenditure',async()=>{
+ const s=setup();const res=await Promise.all([s.run(),s.run()]);
+ assert.equal(res.filter(x=>x.state==='artwork_generated').length,1);assert.equal(s.calls.length,1,'at most one model call from duplicate cron');
+ assert.equal(s.sqlite.prepare('SELECT COUNT(*) n FROM hud_artwork_runs').get().n,1);
+});
