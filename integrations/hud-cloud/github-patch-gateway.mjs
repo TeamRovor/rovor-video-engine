@@ -181,7 +181,7 @@ async function reviewedJob(db,id,hash,env){
  if(!job||job.kind!=='code_review'||job.state!=='needs_review'||
     job.output_sha256!==hash||typeof job.output!=='string'||await digest(job.output)!==hash)
   throw Error('reviewed_patch_required');
- if(await db.prepare('SELECT job_id FROM hud_github_patch_applied_sources WHERE job_id=? AND output_sha256=? UNION SELECT job_id FROM hud_github_patch_superseded_sources WHERE job_id=? AND output_sha256=?').bind(id,hash,id,hash).first())throw Error('reviewed_patch_required');
+ if(await db.prepare('SELECT job_id FROM hud_github_patch_applied_sources WHERE job_id=? AND output_sha256=? UNION SELECT job_id FROM hud_github_patch_superseded_sources WHERE job_id=? AND output_sha256=? UNION SELECT job_id FROM hud_direct_source_attempt_outcomes WHERE job_id=? AND output_sha256=?').bind(id,hash,id,hash,id,hash).first())throw Error('reviewed_patch_required');
  if(job.human_review!=='passed'&&!await acceptedCuratedCss(env,job))throw Error('reviewed_patch_required');
  return job;
 }
@@ -356,10 +356,13 @@ export function directHudRepairTarget(text){
 function validDirectRequestSeries(series,now){
  return series?.active===1&&SHA.test(series.source_commit||'')&&Number.isSafeInteger(series.approved_at)&&series.approved_at<=now&&Number.isSafeInteger(series.expires_at)&&series.expires_at>now;
 }
-const directRequestReceipt=row=>({request_id:row.id,state:row.state,job_id:row.job_id??null,error_code:row.error_code??null,
+const directRequestReceipt=row=>({request_id:row.id,state:row.state,job_id:row.job_id??null,error_code:row.error_code??null,job_state:row.job_state??null,release_state:row.release_state??null,patch_state:row.patch_state??null,main_applied:row.applied_commit!=null,pr_number:Number.isSafeInteger(row.pr_number)&&row.pr_number>0?row.pr_number:null,deployment_verified:row.release_state==='merged'&&Number.isSafeInteger(row.deployed_at),
  employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',github_written:false});
 async function directSourceRequest(db,id,session){
- return db.prepare('SELECT id,state,job_id,error_code FROM hud_direct_source_requests WHERE id=? AND session_sha256=?').bind(id,session).first();
+ return db.prepare(`SELECT a.id,a.state,a.job_id,a.error_code,j.state AS job_state,r.state AS release_state,r.deployed_at,p.state AS patch_state,p.pr_number,v.commit_sha AS applied_commit
+  FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+  LEFT JOIN hud_github_native_releases r ON r.job_id=j.id LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
+  LEFT JOIN hud_github_patch_applied_sources v ON v.job_id=j.id AND v.output_sha256=j.output_sha256 WHERE a.id=? AND a.session_sha256=?`).bind(id,session).first();
 }
 export async function directHudRequestStatus(env,id,session){
  if(!DIGEST.test(id||'')||!DIGEST.test(session||''))return result(400,{error:'invalid_source_request'});
@@ -372,7 +375,9 @@ async function processDirectHudRequest(env,row,series,now,send){
  try{
   const scope=await readScopedSource(env,target.path,1,1,now,send,target.anchor?{anchor:target.anchor}:{span:target});
   const {path,base_commit,blob_sha,start_line,end_line,snippet_sha256}=scope;
-  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id});
+  const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
+  if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
+  const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n});
   if(reply.status!==202)return reply;
   const {model,...receipt}=reply.body;
   return result(202,{...receipt,request_id:row.id,target:target.id,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free'});
@@ -414,12 +419,61 @@ export async function queueDirectHudRepair(env,body,session,now=Date.now(),send=
   return result(202,directRequestReceipt({id,state:'waiting'}));
  }catch{return result(409,{error:'patch_source_unavailable'});}
 }
+// Recover the canonical queue when an actual employee/reviewer definitively
+// failed or a receipt contains an invalid patch. Never replay an uncertain
+// call, overwrite its output, create a human decision, or merge rejected code.
+export async function reconcileDirectSourceAttempts(env,now){
+ const db=env.DB;
+ if(!ready(env)||!await gate(db))return;
+ const rows=await db.prepare(`SELECT a.id AS request_id,a.job_id,j.state,j.output,j.output_sha256,j.source_commit,j.human_review,
+  w.id AS reviewer_id,w.state AS reviewer_state,w.output AS reviewer_output,w.output_sha256 AS reviewer_hash,w.error_code AS reviewer_error,
+  u.tokens_input AS mi,u.tokens_output AS mo,v.tokens_input AS wi,v.tokens_output AS wo
+  FROM hud_direct_source_requests a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
+  LEFT JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256
+  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.cost_usd=0
+  LEFT JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.cost_usd=0
+  WHERE a.state='queued' AND a.expires_at>? AND j.state IN ('failed','needs_review') AND j.human_review='not_recorded'
+  AND (j.state='failed' OR w.id IS NULL OR w.state='failed' OR (w.state='needs_review' AND w.error_code='walter_escalated'))
+  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources p WHERE p.job_id=j.id)
+  AND NOT EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources p WHERE p.job_id=j.id)
+  ORDER BY a.created_at LIMIT 8`).bind(now).all();
+ for(const j of rows.results||[]){
+  let reason=null;
+  if(j.state==='failed'&&j.output_sha256===null)reason='worker_attempt_failed';
+  else if(j.state==='needs_review'&&DIGEST.test(j.output_sha256||'')&&typeof j.output==='string'&&await digest(j.output)===j.output_sha256&&j.mi>0&&j.mo>0){
+   try{const proposal=parsePatch(j.output,j.source_commit,env);await verifyApprovedSourceScope(db,j.job_id,proposal);}
+   catch(e){if(!['patch_proposal_invalid','patch_source_scope_mismatch'].includes(e.message))throw e;reason='source_proposal_invalid';}
+   if(!reason&&!j.reviewer_id){
+    const review=await prepareWalterReview(env,j.job_id,j.output,j.output_sha256,now);
+    if(review){await review.run();continue;}
+    reason='source_review_preflight_failed';
+   }else if(!reason&&j.reviewer_state==='failed')reason='review_attempt_failed';
+   else if(!reason&&j.reviewer_state==='needs_review'&&j.reviewer_error==='walter_escalated'&&j.wi>0&&j.wo>0&&
+     typeof j.reviewer_output==='string'&&DIGEST.test(j.reviewer_hash||'')&&await digest(j.reviewer_output)===j.reviewer_hash&&walterVerdict(j.reviewer_output)==='walter_escalated')reason='independent_review_escalated';
+  }
+  if(!reason)continue;
+  const results=await db.batch([
+   db.prepare(`INSERT OR IGNORE INTO hud_direct_source_attempt_outcomes(job_id,request_id,output_sha256,observed_at,reason)
+    SELECT ?,?,?,?,? WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+    AND EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE id=? AND state='queued' AND job_id=? AND expires_at>?)
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state=? AND human_review='not_recorded' AND output_sha256 IS ?)
+    AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE job_id=?)`).bind(j.job_id,j.request_id,j.output_sha256,now,reason,j.request_id,j.job_id,now,j.job_id,j.state,j.output_sha256,j.job_id),
+   db.prepare(`UPDATE hud_direct_source_requests SET
+    state=CASE WHEN (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes WHERE request_id=?)<2 THEN 'waiting' ELSE 'blocked' END,
+    job_id=NULL,error_code=? WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(j.request_id,reason,j.request_id,j.job_id)
+  ]);
+  if(results.some(r=>r.meta?.changes!==1))continue;
+ }
+}
 export async function maintainDirectHudRequests(env,now,send=fetch){
  const db=env.DB;
  if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return;
  const series=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
  await db.prepare("UPDATE hud_direct_source_requests SET state='expired',error_code='standing_authorization_inactive' WHERE state='waiting' AND expires_at<=?").bind(now).run();
  if(!validDirectRequestSeries(series,now))return;
+ await reconcileDirectSourceAttempts(env,now);
  const row=await db.prepare("SELECT id,request_text,target FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>? AND series_approved_at=? ORDER BY created_at,id LIMIT 1").bind(now,series.approved_at).first();
  if(!row)return;
  const reply=await processDirectHudRequest(env,row,series,now,send);
@@ -494,7 +548,7 @@ export async function hudChatEditStatus(env,id,session){
  return result(200,{source:'rovor_hud_css_edit',...row,draft_only:true,
   draft_url:Number.isSafeInteger(row.pr_number)&&row.patch_state==='opened'?'https://github.com/'+REPO+'/pull/'+row.pr_number:null});
 }
-export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null}={}){
+export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{chatArea=null,session=null,standingSeries=null,directSeries=null,directRequest=null,directAttempt=0}={}){
  if(chatArea!==null&&(!Object.hasOwn(HUD_EDIT_AREAS,chatArea)||body?.path!==areaPath(chatArea)||!DIGEST.test(session||'')))return result(400,{error:'invalid_hud_edit_area'});
  if(!ready(env))return result(503,{error:'github_patch_not_enabled'});
  const withProject=Object.hasOwn(body||{},'project');
@@ -513,7 +567,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     !safeText(body.brief,500)||!body.brief.trim()||looksSensitive(body.brief))
   return result(400,{error:'explicit_public_safe_source_approval_required'});
  const activeSeries=directSeries??standingSeries;
- if(directRequest!==null&&(!DIGEST.test(directRequest)||directSeries===null))return result(400,{error:'invalid_source_request'});
+ if(![0,1].includes(directAttempt)||(directAttempt&&directRequest===null)||directRequest!==null&&(!DIGEST.test(directRequest)||directSeries===null))return result(400,{error:'invalid_source_request'});
  if(directSeries!==null&&(standingSeries!==null||chatArea!==null||withProject||!HUD_BROWSER_PATHS.has(body.path)||
    directSeries.active!==1||!SHA.test(directSeries.source_commit||'')||!Number.isSafeInteger(directSeries.approved_at)||
    directSeries.approved_at>now||!Number.isSafeInteger(directSeries.expires_at)||directSeries.expires_at<=now))
@@ -535,7 +589,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   if(nativeStanding&&(!nativeCandidate||nativeCandidate.objective!==body.brief.trim()||scope.start_line!==scope.end_line))
    return result(409,{error:'standing_native_source_not_eligible'});
   const packet={path:scope.path,base_commit:scope.base_commit,blob_sha:scope.blob_sha,
-   source_excerpt:scope.snippet,objective:body.brief.trim(),...(nativeStanding?{autonomous_native:true}:{})};
+   source_excerpt:scope.snippet,objective:body.brief.trim(),...(nativeStanding?{autonomous_native:true}:{}),...(directAttempt?{corrective_attempt:1}:{})};
   // Deduplicate the issue and exact excerpt even across unrelated main pushes.
   const id='gc-patch-src-'+(await digest(JSON.stringify(nativeStanding?[scope.path,scope.snippet,packet.objective]:packet))).slice(0,40);
   const chatRequest=chatArea===null?null:await digest(JSON.stringify([chatArea,packet.blob_sha,packet.objective]));
@@ -544,6 +598,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
    'Return one JSON object: {\"version\":1,\"base_commit\":\"...\",\"title\":\"...\",\"summary\":\"...\",\"change\":{\"path\":\"...\",\"blob_sha\":\"...\",\"before\":\"...\",\"after\":\"...\"}}. All objective formatting instructions apply inside change.before and change.after only. '+
    'Copy base_commit, path and blob_sha exactly; before must occur exactly once within source_excerpt; after must be a small replacement. '+
    'If no safe solution exists return an explanation for human FAIL. No markdown fences.'+
+   (directAttempt?' Earlier attempt did not yield a safe independently accepted patch; resolve the original requested behavior within the exact excerpt and adhere to the required JSON schema. Do not speculate or claim changes outside it. ':'')+
    (chatArea===null&&!nativeStanding?'':' For an automated visual draft, before must be the entire source_excerpt exactly; after must preserve the selector, closing brace and every other declaration exactly. Change only the value of one existing styling property, retaining its property name, semicolons and important flag. No URLs, scripts, imports or new selectors. ')+'\n'+JSON.stringify(packet);
   if(!safeText(prompt,4000))return result(400,{error:'patch_source_packet_too_large'});
   const job=validateJob({id,task_id:'patch-'+id.slice('gc-patch-src-'.length),employee:'Mike',kind:'code_review',
@@ -565,10 +620,10 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
       AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
     AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM hud_github_patch_chat_edits WHERE request_sha256=?))
-    AND (? IS NULL OR EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE id=? AND state='waiting' AND expires_at>?))
+    AND (? IS NULL OR EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE id=? AND state='waiting' AND expires_at>? AND (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes WHERE request_id=?)=?))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
      AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})))`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,now),
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,now,directRequest,directAttempt),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
     SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
@@ -582,7 +637,7 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
   if(project)statements.push(db.prepare(`INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at)
    SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)`)
    .bind(project.id,job.id,now,job.id,now));
-  if(directRequest)statements.push(db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=? WHERE id=? AND state='waiting' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)").bind(job.id,directRequest,job.id,now));
+  if(directRequest)statements.push(db.prepare("UPDATE hud_direct_source_requests SET state='queued',job_id=?,error_code=NULL WHERE id=? AND state='waiting' AND changes()=1 AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources WHERE job_id=? AND authorized_at=?)").bind(job.id,directRequest,job.id,now));
   const writes=await db.batch(statements);
   if(writes.some(x=>x.meta?.changes!==1))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
   return result(202,{job_id:job.id,state:'queued',model:scope.model,source_commit:scope.base_commit,
@@ -731,6 +786,8 @@ export const patchResolvedSql = `(EXISTS (SELECT 1 FROM hud_cloud_workforce_jobs
  OR EXISTS(SELECT 1 FROM hud_github_patch_applied_sources r WHERE r.job_id=hud_cloud_workforce_jobs.id
  AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)
  OR EXISTS(SELECT 1 FROM hud_github_patch_superseded_sources r WHERE r.job_id=hud_cloud_workforce_jobs.id
+ AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256)
+ OR EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes r WHERE r.job_id=hud_cloud_workforce_jobs.id
  AND r.output_sha256=hud_cloud_workforce_jobs.output_sha256))`;
 
 // A review can only use the owner's pinned documentation packet. Unsupported

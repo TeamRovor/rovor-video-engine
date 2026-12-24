@@ -316,6 +316,17 @@ CREATE TABLE IF NOT EXISTS hud_direct_source_requests (
 );
 CREATE INDEX IF NOT EXISTS hud_direct_source_wait ON hud_direct_source_requests(state,created_at);
 
+-- Failed source attempts remain immutable and attributable. A definitive
+-- rejected/failed attempt releases its source lease without a human PASS;
+-- direct requests get at most one separately identified corrective attempt.
+CREATE TABLE IF NOT EXISTS hud_direct_source_attempt_outcomes (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ request_id TEXT NOT NULL REFERENCES hud_direct_source_requests(id),
+ output_sha256 TEXT,observed_at INTEGER NOT NULL,reason TEXT NOT NULL CHECK(reason IN
+ ('worker_attempt_failed','source_proposal_invalid','source_review_preflight_failed','independent_review_escalated','review_attempt_failed'))
+);
+CREATE INDEX IF NOT EXISTS hud_direct_source_attempt_request ON hud_direct_source_attempt_outcomes(request_id);
+
 -- Explicit browser-directed, public-safe one-file visual edit authorizations.
 -- A draft still requires exact independent worker and review receipts.
 CREATE TABLE IF NOT EXISTS hud_github_patch_chat_edits (
