@@ -739,3 +739,30 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-
 .rw .rw-appearance summary{cursor:pointer;padding:12px 0;font-weight:600}
 .rw .rw-assign-dialog[open]{overflow-y:auto}
 .rw .rw-assign-dialog .rw-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
+
+/* Keep model controls in a compact, continuous native toolbar. The status
+   can wrap when it reports a genuine error, and Check stays a 44px target. */
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] header{
+ min-height:56px;padding:6px 12px!important;gap:7px;flex-wrap:wrap;
+ background:transparent!important;border-bottom:1px solid #73b9e91c!important}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-slot{
+ flex:1 1 0;max-width:none!important;min-width:0;margin:0!important}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-connection-bar{
+ flex:1 1 100%;min-width:0;min-height:44px;padding:0!important;gap:7px;
+ background:transparent!important;border:0!important}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-state{
+ flex:1;min-width:0;padding:0!important;font-size:12px;line-height:1.35;color:#b8c9da!important;
+ white-space:normal;overflow-wrap:anywhere}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
+ min-width:62px;min-height:44px!important;margin:0!important;padding:0 8px!important;
+ border:0!important;background:transparent!important;color:#a9d8f7!important}
+@media(min-width:1200px){
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header{flex-wrap:nowrap;padding-inline:16px!important;gap:10px}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-slot{flex:0 1 430px;max-width:430px!important}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-connection-bar{flex:1 1 220px;justify-content:flex-end}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-state{text-align:right}
+}
+@media(max-width:880px){
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header{padding:5px 8px!important;row-gap:2px}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-state{font-size:11px}
+}
