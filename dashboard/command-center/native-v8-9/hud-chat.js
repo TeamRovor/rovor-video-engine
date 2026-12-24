@@ -167,6 +167,38 @@
     if(nav==='workforce'||nav==='employees')return ['workforce','Open workforce'];
     return ['activity','Open activity'];
   }
+  // Exact model-family capability guidelines from the providers' current
+  // model documentation. Preferences are editorial (not measured scores).
+  // Live admission and exact identity always take precedence.
+  const HOSTED_ROUTE_ADVICE=Object.freeze({
+    'groq/openai/gpt-oss-20b':{primary:['speed','general'],secondary:['code','reason'],source:'https://console.groq.com/docs/model/openai/gpt-oss-20b'},
+    'cloudflare-ai/@cf/zai-org/glm-4.7-flash':{primary:['code','reason'],secondary:['creative','speed','general'],source:'https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/'},
+    'openrouter/google/gemma-4-31b-it:free':{primary:['creative','reason'],secondary:['code','general'],source:'https://gemma.ai/models/gemma-4/model-card/'},
+    'gemini/gemini-3.5-flash-lite':{primary:['speed','general'],secondary:['creative','code','reason'],source:'https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite'}
+  });
+  function suggestEditArea(brief,available){
+    const text=String(brief||'').toLowerCase();
+    const patterns=[
+      ['drawer',/\b(?:detail panels?|detail drawer|panel drawer|detail view|drawer interior)\b/],
+      ['header',/\b(?:panel headers?|mobile headers?|drawer headers?|header padding|header spacing)\b/],
+      ['workload',/\b(?:workload controls?|workload buttons?|workload popup)\b/],
+      ['dashboard',/\b(?:dashboard panels?|dashboard cards?|main panels?)\b/],
+      ['navigation',/\b(?:mobile navigation|mobile (?:nav|menu)|bottom (?:navigation|nav|bar))\b/],
+      ['chat_messages',/\b(?:chat messages?|conversation text|chat text|message bubbles?)\b/],
+      ['chat_welcome',/\b(?:chat welcome|welcome heading|ask ai welcome)\b/],
+      ['chat_suggestions',/\b(?:suggested actions|chat suggestions|prompt chips)\b/],
+      ['chat_model',/\b(?:model selector|model picker|model dropdown)\b/],
+      ['chat_status',/\b(?:chat status|connection status|ask ai status)\b/],
+      ['overview_heading',/\b(?:overview heading|overview title)\b/],
+      ['workspace_navigation',/\b(?:workspace navigation|workspace nav|sidebar navigation)\b/],
+      ['workforce_state',/\b(?:job status labels?|workforce status labels?)\b/],
+      ['app_status',/\b(?:tool status badges?|app status badges?)\b/],
+      ['network_summary',/\b(?:network metric values?|ai network metrics?)\b/]
+    ];
+    const found=patterns.filter(([,pattern])=>pattern.test(text)).map(([id])=>id);
+    // Broad/multiple requests are not silently converted to one unrelated CSS rule.
+    return found.length===1&&Array.isArray(available)&&available.includes(found[0])?found[0]:null;
+  }
   // Only currently advertised free-eligible routes can be selected.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
     const routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
@@ -220,6 +252,9 @@
       if(category==='speed')points+=(compact?8:0)+(provider==='groq'?4:0);
       if(category==='creative')points+=(language?7:0)+(/gemma|gemini|mistral/.test(value)?4:0)+(specialist?-4:0);
       if(category==='general')points+=(reasoning?4:0)+(language?4:0)+(compact?1:0);
+      const advisory=hosted&&Object.hasOwn(HOSTED_ROUTE_ADVICE,id)?HOSTED_ROUTE_ADVICE[id]:null;
+      if(advisory?.primary.includes(category))points+=4;
+      else if(advisory?.secondary.includes(category))points+=2;
       if(!hosted&&value.startsWith('rovor-'))points+=2;
       const evidence=localEvidence(id);
       if(evidence){
@@ -840,7 +875,9 @@
             groups.get(group).append(el('option',{value:option.id,textContent:label}));
           }
           if(resumeArea&&Array.from(area.options).some(option=>option.value===resumeArea))area.value=resumeArea;
-          area.disabled=false;state.textContent=resumeBrief?'Your unsent change is restored. Review the current source before starting.':'Choose the affected area and describe the improvement.';
+          const suggested=!resumeBrief?suggestEditArea(brief.value,Array.from(area.options).filter(option=>!option.disabled).map(option=>option.value)):null;
+          if(suggested)area.value=suggested;
+          area.disabled=false;state.textContent=resumeBrief?'Your unsent change is restored. Review the current source before starting.':suggested?'Suggested '+area.selectedOptions[0].textContent+' from your request. Review the exact source before starting.':'Choose the affected area and describe the improvement.';
         }catch{state.textContent='Editing is not available for this login or the current GitHub scope.';}finally{editBusy=false;editControls();}
         if(dialog.open){void readEditHistory();const openEpoch=historyEpoch;if(editJob)await resultCheck();if(dialog.open&&historyEpoch===openEpoch)editTimer=setInterval(resultCheck,10000);}
       };
