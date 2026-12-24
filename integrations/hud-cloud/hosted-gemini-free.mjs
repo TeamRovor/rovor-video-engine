@@ -3,7 +3,11 @@
 import {googleServiceToken} from './gemini-cloud-monitoring.mjs';
 export const GEMINI_MODEL='gemini-3.5-flash-lite',GEMINI_ROUTE='gemini/'+GEMINI_MODEL;
 export const GEMINI_EVIDENCE='google_project_no_billing_v1',GEMINI_FRESH_MS=90000;
-const SHA=/^[a-f0-9]{64}$/,ID=/^[A-Za-z0-9_-]{1,128}$/,PROJECT=/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/,KEY=/^AIza[A-Za-z0-9_-]{35}$/;
+const SHA=/^[a-f0-9]{64}$/,ID=/^[A-Za-z0-9_-]{1,128}$/,PROJECT=/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/,KEY=/^(?:AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9._-]{21,509})$/;
+// Google AI Studio now issues service-account-bound authorization keys in
+// addition to standard keys. Shape is input hygiene only; exact LookupKey,
+// project identity, no billing, catalog and connection proof remain mandatory.
+export const geminiKeyMarkerShape=value=>typeof value==='string'&&/^(?:AIza[A-Za-z0-9_-]{4}|AQ\.[A-Za-z0-9._-]{5})\*{4}[A-Za-z0-9._-]{4}$/.test(value);
 const ret=(status,body)=>({status,body});
 const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),v=>v.toString(16).padStart(2,'0')).join('');
 // Fixed, non-secret readiness states distinguish missing configuration from
