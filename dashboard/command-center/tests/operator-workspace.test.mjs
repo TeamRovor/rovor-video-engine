@@ -621,6 +621,24 @@ test('nonconforming functional output is retained but never shown as applied or 
  assert.equal(proof.source,null);assert.match(proof.rejected,/single fresh corrective assignment/);
 });
 
+test('autonomous native terminal and actual GitHub write stages never ask for another owner decision',()=>{
+ const exact={...draftJob,provider:'groq',transport:'hosted_omniroute',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b'};
+ const resolved={...exact,native_source_resolution:'independent_review_escalated',native_source_resolved_at:now-300};
+ let row=workforceTimeline(timelineDoc([resolved]),now).rows[0];
+ assert.equal(row.category,'problem');assert.match(row.label,/worker can continue/);
+ assert.match(savedResultProof(resolved,row,now).rejected,/not applied/);
+ assert.equal(workforceTimeline(timelineDoc([{...resolved,native_source_resolved_at:now-1200}]),now).rows[0].label,'Needs your decision');
+ const queued={...exact,source_write_state:'queued',source_write_at:now-300};
+ row=workforceTimeline(timelineDoc([queued]),now).rows[0];assert.equal(row.category,'active');assert.match(row.label,/waiting for GitHub writer/);
+ assert.equal(savedResultProof(queued,row,now).write.state,'queued');
+ const opened={...queued,source_write_state:'opened',source_write_pr:123};
+ row=workforceTimeline(timelineDoc([opened]),now).rows[0];assert.equal(row.category,'result');assert.match(row.label,/release pending/);
+ assert.equal(savedResultProof(opened,row,now).source.href,'https://github.com/TeamRovor/rovor-video-engine/pull/123');
+ assert.equal(workforceTimeline(timelineDoc([{...opened,source_write_pr:'123'}]),now).rows[0].label,'Needs your decision');
+ const failed={...queued,source_write_state:'uncertain'};
+ assert.equal(workforceTimeline(timelineDoc([failed]),now).rows[0].label,'GitHub write unconfirmed · not published');
+});
+
 test('direct public Web Studio summary uses only exact saved homepage/discovery facts and distinguishes reuse and errors',()=>{
  const at=now-1000,report={source:'rovor_website_receipts',in_progress:false,reused:true,receipt:{id:'public-fixture',started_at:at-5,finished_at:at+5,result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:at,state:'inspected_prefix',http_status:200,title:'RAW HOSTILE PAGE TITLE',description_tag:false,viewport_tag:true,canonical_tag:null,sample_bytes:512,sample_sha256:'a'.repeat(64),static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'}}}};
  const result=publicWebToolSummary('website',report,now);assert(result&&!result.unavailable);

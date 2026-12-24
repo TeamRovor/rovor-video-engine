@@ -80,6 +80,14 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
  return {open,clear:()=>stop(false)};
 }
 
+export function sourceWriteEvidence(d,now=Date.now()){
+ if(d?.state!=='needs_review'||!validAt(d.finished_at,now)||!validAt(d.source_write_at,now)||d.source_write_at<d.finished_at||
+   !['queued','running','opened','failed','uncertain'].includes(d.source_write_state)||d.native_source_resolution||d.functional_rejection||d.applied_commit||d.superseded_commit)return null;
+ const state=d.source_write_state,pr=state==='opened'&&Number.isSafeInteger(d.source_write_pr)&&d.source_write_pr>0?d.source_write_pr:null;
+ if(state==='opened'&&!pr)return null;
+ const labels={queued:'Reviewed · waiting for GitHub writer',running:'Writing reviewed change to GitHub',opened:'GitHub draft saved · release pending',failed:'GitHub write failed · not published',uncertain:'GitHub write unconfirmed · not published'};
+ return {state,label:labels[state],pr};
+}
 // The caller has independently checked the exact saved output SHA256. These
 // references must also match the selected D1 job and finished receipt.
 export function savedResultProof(d,selected,now=Date.now()){
@@ -99,7 +107,9 @@ export function savedResultProof(d,selected,now=Date.now()){
   (/^gc-patch-src-[a-f0-9]{40}$/.test(d.functional_corrective_job_id||'')?'Exact source gate rejected this proposal. A single fresh corrective assignment was queued; the original receipt remains unchanged.':'Exact source gate rejected this proposal. No GitHub write or owner approval is available for it.'):null;
  const nativeResolved=!d.applied_commit&&!d.superseded_commit&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(d.native_source_resolution)&&validAt(d.native_source_resolved_at,now)&&d.native_source_resolved_at>=d.finished_at?
   'The standing source attempt was not applied. Its original output and any review receipt remain available; the worker can continue to other work.':null;
- return {source,usage,...(rejected||nativeResolved?{rejected:rejected||nativeResolved}:{})};
+ const write=sourceWriteEvidence(d,now);
+ if(!source&&write?.pr)source={label:'Open GitHub draft',href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+write.pr,note:'The exact reviewed change has a GitHub draft. Production release is not yet confirmed.'};
+ return {source,usage,...(rejected||nativeResolved?{rejected:rejected||nativeResolved}:{}),...(write?{write}: {})};
 }
 
 // Authoritative workforce state and owner control readback, shared with the native workspace.

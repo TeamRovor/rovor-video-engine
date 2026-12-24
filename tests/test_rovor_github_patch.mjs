@@ -955,13 +955,16 @@ test('trusted native publisher promotes only exact reviewed CSS after protected 
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  const id=(await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).body.job_id;
  const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nOnly the font-size changed.',whash=digest(verdict);
- db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,finished_at=? WHERE id=?").run(output,hash,NOW,id);
  await (await prepareWalterReview(s.env,id,output,hash,NOW)).run();
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(verdict,whash,'wr-'+id);
  const usage=db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'test','test','test',4,5,?,?,0)");
  usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
  assert.equal((await maintainNativeDraft(s.env,NOW,upstream(s,[],{source,sourcePath:nativePath}))).status,202);
+ const queued=(await workforceStatus(s.env.DB,NOW,true)).body.items.find(x=>x.id===id);
+ assert.equal(queued.source_write_state,'queued');assert.equal(queued.source_write_at,NOW);assert.equal(queued.source_write_pr,undefined);assert(!Object.hasOwn(queued,'patch_state'));
  assert.equal((await githubPatchTick(s.env,NOW,upstream(s,[],{source,expectedSource:expected,sourcePath:nativePath}))).state,'opened');
+ const opened=(await workforceStatus(s.env.DB,NOW,true)).body.items.find(x=>x.id===id);assert.equal(opened.source_write_state,'opened');assert.equal(opened.source_write_pr,99);assert.equal(opened.applied_commit,null);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
  let draftFlag=true,merged=false,green=false,tampered=false;const calls=[];
