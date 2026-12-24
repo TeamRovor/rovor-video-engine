@@ -89,6 +89,11 @@ function privateAsset(asset){
  headers.set('X-Content-Type-Options','nosniff');
  return new Response(asset.body,{status:asset.status,statusText:asset.statusText,headers});
 }
+const WORKSPACE_BOOT=`<script>document.documentElement.classList.add('private-workspace');
+ for(const href of ['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs']){
+  const link=document.createElement('link');link.rel='modulepreload';link.href=href;document.head.append(link);
+ }
+ setTimeout(()=>{const retry=document.getElementById('workspace-reload');if(retry&&!document.body.classList.contains('rw-active'))retry.hidden=false;},9000);</script>`;
 const CLOUD_START = `<link rel="stylesheet" href="/hud-mobile.css"><script src="/hud-quota.js"></script><script src="/hud-chat.js"></script><script>document.getElementById('connectOmniRoute')?.remove();window.ROVOR_OMNIROUTE_REQUEST=(resource,opts)=>fetch(resource,{...opts,credentials:'same-origin'});window.ROVOR_START_OMNIROUTE?.();window.ROVOR_QUOTA_BOARD?.start?.();</script><link rel="stylesheet" href="/operator-workspace.css"><script type="module" src="/operator-workspace-start.mjs"></script>`;
 const response = (status, body) => Response.json(body, {status, headers: {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -1595,7 +1600,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
             'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
           }});
         }
-        return new Response(html.replace('</body>', CLOUD_START + '</body>'), {status: asset.status,
+        const shell=url.searchParams.get('layout')==='classic'?html:html.replace('<head>','<head>'+WORKSPACE_BOOT);
+        return new Response(shell.replace('</body>', CLOUD_START + '</body>'), {status: asset.status,
           headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
       }
       return privateAsset(asset);
