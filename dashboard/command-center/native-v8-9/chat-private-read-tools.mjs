@@ -3,6 +3,7 @@
 // from the large chat shell to keep its reviewed-source size bound intact.
 import * as quotaAtlas from './mission-atlas.mjs';
 import {validArtworkProvenance,artworkStatus} from './operator-workspace.mjs';
+import {workforceEvidence,workforceNext} from './workforce-job-detail.mjs';
 const groundedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+60000;
 const groundedRecent=(v,now,age=300000)=>groundedTime(v,now)&&now-v<=age;
 const groundedText=(v,limit=120)=>typeof v==='string'?v.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,limit):'';
@@ -72,6 +73,11 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
       online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
       'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
       'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
+    if(intent.diagnose===true){
+      const model=workforceEvidence(data,now);if(!model)throw Error('workforce_snapshot_unavailable');
+      const next=workforceNext(model);summary.unshift(next.title+'. '+next.detail);
+    }
+
     if(data.enabled&&Number.isSafeInteger(a.source_requests_waiting)&&a.source_requests_waiting>0&&a.source_requests_waiting<=12&&
        Number.isSafeInteger(a.oldest_source_request_at)&&a.oldest_source_request_at>0&&a.oldest_source_request_at<=a.observed_at)
       summary.push(a.source_requests_waiting+' source edit request'+(a.source_requests_waiting===1?' is':'s are')+' saved and waiting for automatic pickup. No repeated instruction is needed.');

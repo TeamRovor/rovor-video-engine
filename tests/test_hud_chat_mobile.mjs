@@ -7,6 +7,7 @@ import {workforceEvidence,workforceNext} from '../dashboard/command-center/nativ
 import * as quotaAtlas from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import * as privateReadTools from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
 import {createChatDraftStore,LOCAL_DRAFT_KEY} from '../dashboard/command-center/native-v8-9/chat-draft-store.mjs';
+import {groundedIntent,naturalUsageRefresh} from '../dashboard/command-center/native-v8-9/chat-read-intents.mjs';
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
@@ -737,8 +738,7 @@ test('plain typed assignments select a real edit or written-work action while re
 });
 
 test('conversational progress and read questions select live private reads, not generic or action prompts',()=>{
- const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
- const decide=vm.runInNewContext(src.slice(start,end)+'\ngroundedIntent');
+ const decide=groundedIntent;
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
  for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity'],['Show me the latest artwork','artwork'],['How many images have they generated?','artwork'],['Why were our artworks rejected?','artwork']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
@@ -748,6 +748,12 @@ test('conversational progress and read questions select live private reads, not 
  assert.equal(decide("Read Mike's entire latest result").full,true);assert.equal(decide("Read Mike's entire latest result").employee,'Mike');
  assert.equal(decide('Show me our latest output').preview,true);
  assert.equal(decide('Read a tutorial about models'),null);
+ assert.deepEqual(decide('Why is my workforce idle?'),{kind:'workforce',diagnose:true,employee:null});
+ assert.deepEqual(decide('Why is Hank not working?'),{kind:'workforce',diagnose:true,employee:'Hank'});
+ assert.equal(decide("Why aren't they working?",'workforce').diagnose,true);
+ assert.equal(decide("Why aren't they working?"),null);
+ assert.equal(decide('Why is the workforce working?'),null);
+
 
  assert.equal(decide('And Hank?','files').employee,'Hank');
  assert.equal(decide('what about providers','overview').kind,'providers');
@@ -797,6 +803,20 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.equal(stale.unavailable,true);assert.match(stale.text,/could not verify/);assert.doesNotMatch(stale.text,/ROVOR Workspace/);
  const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
  assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
+});
+test('natural workforce inactivity diagnosis reuses actual writer, attempt reserve, and STOP evidence',async()=>{
+ const now=Date.now(),next=now+3600000,doc={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,execution_transport:'hosted_omniroute',recurring_execution_authorized:true,
+  hosted_presence:{source:'authenticated_private_hosted_policy',contact_fresh:true,last_contact_at:now-1000,inference_proven:false},
+  native_writer_budget:{source:'read_only_native_writer',observed_at:now,start_limit:4,write_limit:3,starts:4,writes:3,queued:1,pending_opened:0,next_at:next},
+  admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,pending_review_limit:4,rolling_day_attempts:26,rolling_day_limit:48,earliest_rolling_slot_at:null,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,background_queued_jobs:0,earliest_background_slot_at:next,source_requests_waiting:0,oldest_source_request_at:null,typed_requests_waiting:0,oldest_typed_request_at:null},items:[]};
+ const calls=[],fetcher=async(path,opts)=>{calls.push([path,opts]);return Response.json(doc);};
+ const result=await privateReadTools.readGroundedWorkspace(groundedIntent("Why are my workers not working?"),fetcher,now);
+ assert.match(result.text,/Reviewed source waiting for publication/);assert.match(result.text,/next available writer slot/);assert.match(result.text,/22 attempts remain reserved/);assert.match(result.text,/Hosted worker contact is current/);
+ assert.equal(calls.length,1);assert(calls.every(([path,o])=>path==='/api/hud/workforce/status'&&o.method==='GET'&&o.credentials==='same-origin'&&!o.body));
+ const stop=privateReadTools.groundedWork({...doc,enabled:false,recurring_execution_authorized:false},{diagnose:true},now);
+ assert.match(stop,/Workforce paused/);assert.match(stop,/STOP is active/);assert.doesNotMatch(stop,/22 attempts remain reserved/);
+ const unverified=privateReadTools.groundedWork({...doc,hosted_presence:null},{diagnose:true},now);
+ assert.match(unverified,/Worker contact not current/);assert.doesNotMatch(unverified,/Reviewed source waiting for publication/);
 });
 test('natural GitHub status reads one authenticated saved checkpoint and safely separates history from live deployment',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
@@ -999,8 +1019,7 @@ test('lazy source receipt read checks all exact IDs in parallel without mutation
  await assert.rejects(()=>privateReadTools.readSourceStatuses(ids,async path=>path.endsWith(ids[1])?Response.json({error:'denied'},{status:403}):Response.json(items[0])),/request_status_unavailable/);
 });
 test('explicit provider usage refresh performs one existing normal-key refresh and verifies the new saved observation',async()=>{
- const start=src.indexOf('  function capacityProviderIds('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
- const api=vm.runInNewContext(src.slice(start,end)+'\n({naturalUsageRefresh})',{AbortSignal});
+ const api={naturalUsageRefresh};
  for(const q of ['Refresh provider usage','Can you refresh Groq quota?','Update my usage readings','Recheck OpenRouter allowance','refresh all quotas'])assert.equal(api.naturalUsageRefresh(q)?.kind,'capacity',q);
  assert.deepEqual(Array.from(api.naturalUsageRefresh('Refresh Google Gemini usage').providers),['gemini']);
  for(const q of ['What is my Groq quota?','Refresh providers','Do not refresh provider usage','Update provider allowance text size','What if I refresh usage?','Refresh usage?'])assert.equal(api.naturalUsageRefresh(q),null,q);
@@ -1019,7 +1038,7 @@ test('explicit provider usage refresh performs one existing normal-key refresh a
  assert.equal(attempts,1);assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/updated/);
 });
 test('ordinary exact provider and workforce commands use verified existing controls, not a model or selector',async()=>{
- const start=src.indexOf('  function naturalHudControl('),end=src.indexOf('  // Live workspace questions',start);
+ const start=src.indexOf('  function naturalHudControl('),end=src.indexOf('  function groundedIntent(',start);
  const context={PROVIDERS:[['groq','Groq'],['mistral','Mistral'],['cloudflare-ai','Cloudflare Workers AI']],AbortSignal};
  vm.runInNewContext(src.slice(start,end)+'\nthis.decide=naturalHudControl;this.execute=executeHudControl;',context);
  const command=context.decide('Could you pause Mistral?');assert.equal(command.kind,'provider');assert.equal(command.provider,'mistral');assert.equal(command.action,'pause');

@@ -1,6 +1,7 @@
 /** The authenticated home has one host and no legacy dashboard fallback. */
 import {mountOperatorWorkspace,SOURCE_REVIEW_FILES} from './operator-workspace.mjs';
 import {createChatDraftStore} from './chat-draft-store.mjs';
+import {groundedIntent,naturalUsageRefresh} from './chat-read-intents.mjs';
 const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev';
 async function read(path,signal){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
@@ -58,6 +59,7 @@ function start(){
  if(location.hostname!==PRIVATE||!['/','/index.html'].includes(location.pathname))return;
  const host=document.getElementById('rovor-workspace-host'),chat=document.getElementById('rvc-fab'),native=window.ROVOR_NATIVE;
  if(!host||!chat||!native?.open||host.firstElementChild)return;
+ window.ROVOR_HUD_CHAT?.attachReadIntents?.(groundedIntent,naturalUsageRefresh);
  let draftStorage=null;try{draftStorage=window.localStorage;}catch{}
  window.ROVOR_HUD_CHAT?.attachDraftStore?.(createChatDraftStore(draftStorage));
  let lastAsk=null,controller;

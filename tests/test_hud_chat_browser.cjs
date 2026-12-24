@@ -65,7 +65,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-draft-store.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -743,6 +743,10 @@ async function main(){
       groundedAdmissionCold=false;
       await runAction('last report');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("rolling day")'),'actual queue report appears as local conversational response');
+      await runAction('Why are my workers not working?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Workforce dispatch is stopped")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review queue full")'),'natural inactivity question reports actual STOP and review capacity rather than generating an explanation');
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+
       await evaluate('window.previousPrivateReadNodes=Array.from(document.querySelector("#rvc-log").children);window.originalPrivateReadFetch=window.fetch;window.releasePrivateRead=null;window.fetch=(...args)=>String(args[0])==="/api/hud/projects"&&!window.releasePrivateRead?new Promise(resolve=>{window.releasePrivateRead=()=>resolve(window.originalPrivateReadFetch(...args));}):window.originalPrivateReadFetch(...args);const box=document.querySelector("#rvc textarea");box.value="Show me my projects";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true');
       await waitFor(()=>evaluate('return typeof window.releasePrivateRead==="function"'),'hold the exact same-origin private project read until the pending UI is inspected');
       assert(await evaluate('const log=document.querySelector("#rvc-log"),box=document.querySelector("#rvc textarea"),send=document.querySelector("#rvc form button[type=submit]");if(!log.textContent.includes("Show me my projects")||!log.lastElementChild.textContent.includes("No result verified yet")||box.disabled||!send.disabled)return false;box.value="My next unsent private question";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return send.disabled'),'private reads show the question immediately, allow drafting, and block a second request');
