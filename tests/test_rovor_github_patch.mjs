@@ -1804,3 +1804,38 @@ test('normal-key broad continuation scans exact authorized source once and follo
  assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
  assert.equal((await handle(new Request(origin+'/api/hud/chat/evolve',{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+R,'Content-Type':'application/json'},body:JSON.stringify(req)}),s.env,NOW,send)).status,403);
 });
+
+
+test('explicit numbered HUD list saves all independently valid edits atomically, preserves exact receipts, and uses one existing source lane',async()=>{
+ const {queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n    };\n  function bindLatestControl(log,button){\n    return;\n  }\n';
+ const text='Fix the HUD:\n1. Fix the mobile keyboard covering the chat composer\n2. Improve chat scrolling';
+ const req={confirm:'assign_public_hud_source_v1',text};
+ assert.equal(directHudBatchParts(text).length,2);
+ assert.deepEqual(directHudBatchParts('Fix the HUD:\n1. Fix the keyboard\n2. Do not fix the model selector'),[]);
+ assert.deepEqual(directHudBatchParts('Fix the HUD:\n1. Fix the keyboard\n3. Improve the model selector'),[]);
+ assert.equal(directHudBatchParts('Fix keyboard and model selector'),null);
+ assert.deepEqual(directHudBatchParts('Fix the HUD:\n1. Fix the keyboard\n2. Stop the workforce'),[]);
+ const s=setup(),db=s.sqlite,calls=[];s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);enable(s);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const send=upstream(s,calls,{source,sourcePath:path});
+ const insert=db.prepare("INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state) VALUES(?,?,?,?,?,?,?,'waiting')");
+ for(let i=0;i<11;i++)insert.run(digest('existing-'+i),session,'Existing '+i,'keyboard',NOW-1000,NOW,NOW+3600000);
+ assert.equal((await queueDirectHudRepair(s.env,req,session,NOW,send)).status,409);
+ assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_requests').get().n,11,'no partial new list fits');
+ db.prepare('DELETE FROM hud_direct_source_requests WHERE id=?').run(digest('existing-10'));
+ const accepted=await queueDirectHudRepair(s.env,req,session,NOW,send);
+ assert.equal(accepted.status,202,JSON.stringify(accepted.body));assert.equal(accepted.body.source,'private_hud_source_batch');assert.equal(accepted.body.receipts.length,2);
+ assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_requests').get().n,12);
+ assert.deepEqual(db.prepare("SELECT request_text FROM hud_direct_source_requests WHERE request_text NOT LIKE 'Existing %' ORDER BY created_at,id").all().map(r=>r.request_text),directHudBatchParts(text));
+ assert.equal(calls.length,0,'intake does not call GitHub or inference');
+ const again=await queueDirectHudRepair(s.env,req,session,NOW+1,send);
+ assert.deepEqual(again.body,accepted.body);assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_requests').get().n,12);
+ assert.deepEqual((await recoverDirectHudBatch(s.env,text,session,NOW-1000)).body,accepted.body);
+ assert.equal((await recoverDirectHudBatch(s.env,text,'b'.repeat(64),NOW-1000)).status,404);
+ db.prepare("DELETE FROM hud_direct_source_requests WHERE request_text LIKE 'Existing %'").run();
+ await maintainDirectHudRequests(s.env,NOW+2,send);
+ assert.equal(db.prepare("SELECT count(*) n FROM hud_cloud_workforce_jobs WHERE state='queued'").get().n,1);
+ assert.equal(db.prepare('SELECT count(*) n FROM hud_direct_source_requests').get().n,2);
+});

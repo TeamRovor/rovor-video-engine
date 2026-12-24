@@ -1231,6 +1231,14 @@ test('typed work HTTP requires the existing signed-in same-origin hosted browser
  assert.equal(sourceRecovery.status,200);assert.equal((await sourceRecovery.json()).request_id,sourceId);
  assert.equal((await send(lookupRoute,sourceLookup,{Cookie:otherCookies})).status,404);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests').get().n,1);
+ const groupText='Fix the HUD:\n1. Fix the HUD keyboard focus\n2. Improve the model selector',groupLookup={confirm:'assign_public_hud_source_v1',text:groupText,submitted_at:now};
+ const secondText='Improve the model selector',secondId=createHash('sha256').update(JSON.stringify([ownSession,now-1000,secondText])).digest('hex');
+ assert.equal((await send(lookupRoute,groupLookup,{Cookie:cookies})).status,404,'incomplete group is not a confirmed batch');
+ s.db.prepare("INSERT INTO hud_direct_source_requests(id,session_sha256,request_text,target,series_approved_at,created_at,expires_at,state) VALUES(?,?,?,?,?,?,?,'waiting')").run(secondId,ownSession,secondText,'model',now-1000,now,now+3600000);
+ const group=await send(lookupRoute,groupLookup,{Cookie:cookies});assert.equal(group.status,200);
+ assert.deepEqual((await group.json()).receipts.map(r=>r.request_id),[sourceId,secondId]);
+ assert.equal((await send(lookupRoute,groupLookup,{Cookie:otherCookies})).status,404);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_direct_source_requests').get().n,2);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_chat_work_assignments').get().n,1,'lookup never enqueues work');
  const read=(headers)=>handle(new Request(host+'/api/hud/chat/work-request/'+receipt.request_id,{headers}),s.env,now,never);
  assert.equal((await read({})).status,401);assert.equal((await read({Cookie:cookies})).status,200);

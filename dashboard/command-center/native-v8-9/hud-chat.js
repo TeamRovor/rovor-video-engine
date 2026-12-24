@@ -291,8 +291,9 @@
   function sourceStatusIntent(text,history){
     const specific=explicitSourceStatus(text);if(!specific&&!sourceStatusQuestion(text))return null;
     const latest=[...history].reverse().find(m=>m?.role==='assistant');
-    const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&/^[a-f0-9]{64}$/.test(m.source_request||'')):latest;
-    return /^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
+    const batch=m=>Array.isArray(m?.source_requests)&&m.source_requests.length>=2&&m.source_requests.length<=3&&m.source_requests.every(id=>/^[a-f0-9]{64}$/.test(id))&&new Set(m.source_requests).size===m.source_requests.length;
+    const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&(/^[a-f0-9]{64}$/.test(m.source_request||'')||batch(m))):latest;
+    return batch(entry)?entry.source_requests:/^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
   }
   function sourceStatusReceipt(r,id){
     if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||r.github_written!==false||
@@ -1449,34 +1450,12 @@
         }else if(/^[a-f0-9]{64}$/.test(meta.typed_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved assignment · checking cloud queue…'});n.append(statusLine);
           void import('/chat-private-read-tools.mjs').then(tools=>tools.watchTypedWorkReceipt(meta.typed_request,n,statusLine,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{statusLine.textContent='Saved assignment · current status unavailable';});
-        }else if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
-          const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved request · checking cloud queue…'});n.append(statusLine);
-          let attempts=0,jobLink=null,prLink=null;
-          if(/^gc-patch-src-[a-f0-9]{40}$/.test(meta.work_id||'')){jobLink=el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'});n.append(jobLink);}
-          const read=async()=>{
-            if(!n.isConnected&&attempts>0)return;
-            if(attempts>0&&(panel.dataset.open!=='true'||document.hidden)){setTimeout(read,60000);return;}
-            attempts++;
-            try{
-              const response=await fetch('/api/hud/chat/source-request/'+meta.source_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-              if(!response.ok)throw Error('request_status_unavailable');
-              const r=await response.json();
-              const evidence=sourceStatusReceipt(r,meta.source_request);if(!evidence)throw Error('request_status_mismatch');
-              statusLine.textContent=evidence.text;
-              if(evidence.job){
-                if(!jobLink){jobLink=el('a',{className:'rvc-copy',textContent:'Follow this assignment'});n.append(jobLink);}
-                jobLink.href='/workforce-review.html#job-'+evidence.job;
-                if(evidence.pr){
-                  if(!prLink){prLink=el('a',{className:'rvc-copy',target:'_blank',rel:'noopener noreferrer'});n.append(prLink);}
-                  prLink.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+evidence.pr;
-                  prLink.textContent='Open GitHub change #'+evidence.pr;
-                }
-              }else if(jobLink){jobLink.remove();jobLink=null;}
-              if(!evidence.pr&&prLink){prLink.remove();prLink=null;}
-              if(evidence.terminal)return;
-            }catch{statusLine.textContent='Saved request · current status unavailable';}
-            if(n.isConnected)setTimeout(read,attempts<12?15000:60000);
-          };void read();
+        }else if(/^[a-f0-9]{64}$/.test(meta.source_request||'')||Array.isArray(meta.source_requests)){
+          const ids=meta.source_requests||[meta.source_request];
+          if(ids.length<=3&&ids.every(id=>/^[a-f0-9]{64}$/.test(id)))ids.forEach((id,i)=>{
+            const row=el('div',{}),prefix=ids.length>1?'Change '+(i+1)+' · ':'',line=el('div',{className:'rvc-receipt',textContent:prefix+'Saved request · checking cloud queue…'});row.append(line);n.append(row);
+            void import('/chat-private-read-tools.mjs').then(tools=>tools.watchSourceRequest(id,row,line,()=>panel.dataset.open==='true'&&!document.hidden,sourceStatusReceipt,ids.length===1?meta.work_id:null,prefix)).catch(()=>{});
+          });
         }else if(artworkRequestId(meta.artwork_request)){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Checking saved Cloudflare artwork request…'});n.append(statusLine);
           let attempts=0;
@@ -2090,6 +2069,7 @@
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
+      if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
       const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
       const usageRefresh=naturalUsageRefresh(text);if(usageRefresh)return ['usage-refresh','Send',usageRefresh];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
@@ -2654,13 +2634,15 @@
     async function submitSourceStatus(text,id){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Reading the exact saved source request…';
       try{
-        const response=await fetch('/api/hud/chat/source-request/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-        const r=response.ok?sourceStatusReceipt(await response.json(),id):null;
-        if(!r)throw Error('request_status_unavailable');
+        const ids=Array.isArray(id)?id:[id],rows=await Promise.all(ids.map(async key=>{const response=await fetch('/api/hud/chat/source-request/'+key,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});return response.ok?sourceStatusReceipt(await response.json(),key):null;}));
+        if(rows.some(r=>!r))throw Error('request_status_unavailable');
         const links=[];
-        if(r.job)links.push({label:'Open assignment',href:'/workforce-review.html#job-'+r.job});
-        if(r.pr)links.push({label:'Open GitHub change #'+r.pr,href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr});
-        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.'),outcome:'local_read',local_kind:'source-status',source_request:id,local_links:links,recordedAt:Date.now()});
+        for(const r of rows){
+          if(r.job)links.push({label:'Open assignment',href:'/workforce-review.html#job-'+r.job});
+          if(r.pr)links.push({label:'Open GitHub change #'+r.pr,href:'https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr});
+        }
+        const content=rows.map((r,i)=>(ids.length>1?'Change '+(i+1)+': ':'')+r.text+'. '+(r.live?'This verifies publication, not just a proposed patch.':'No confirmed live change yet.')).join('\n');
+        history.push({role:'user',content:text,work_request:true},{role:'assistant',content,outcome:'local_read',local_kind:'source-status',...(ids.length>1?{source_requests:ids}:{source_request:id}),local_links:links,recordedAt:Date.now()});
         input.value='';save();redraw();stateLabel.textContent='Saved source status verified · no new assignment or model call.';
       }catch{stateLabel.textContent='Current source status unavailable. No new work was submitted; your question is preserved.';}
       finally{setBusy(false);updatePlan();}
@@ -2753,7 +2735,8 @@
         updatePlan();return;
       }
       const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source'||edit,trimmed=(intent[0]==='work-source'?intent[2]:text).trim();
-      if((edit||sourceRepair)&&new TextEncoder().encode(trimmed).length>500){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
+      const maxSource=/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(trimmed)?1600:500;
+      if((edit||sourceRepair)&&new TextEncoder().encode(trimmed).length>maxSource){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
       const rpc=async(path,data)=>{
         const r=await fetch('/api/hud/chat/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
         const payload=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(payload.error||'work_unconfirmed'),{status:r.status});return payload;
@@ -2768,8 +2751,8 @@
         if(!receipt)throw Error('work_unconfirmed');
         Object.assign(pending,receipt);delete pending.work_lookup;save();redraw(true);
       }catch(e){
-        const messages={hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
-        const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required'].includes(e.message);
+        const messages={invalid_source_batch:'Use two or three separately actionable numbered HUD changes. Your draft is preserved.',hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',source_request_capacity_unavailable:'The source queue has no room for the entire list. Your draft is preserved.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
+        const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required','source_request_capacity_unavailable'].includes(e.message);
         if(definite){pending.content=messages[e.message]||'This assignment was not accepted. Your draft is preserved.';delete pending.work_lookup;input.value=text;}
         else pending.content='The assignment acknowledgement was interrupted. Checking its original receipt automatically; no duplicate instruction will be sent.';
         stateLabel.textContent=pending.content;save();redraw(true);
