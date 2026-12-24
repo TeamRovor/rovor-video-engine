@@ -629,6 +629,13 @@ CREATE TABLE IF NOT EXISTS hud_owner_device_activation (
  consumed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS hud_owner_device_activation_expiry ON hud_owner_device_activation(expires_at);
+-- One-use private access recovery links. Store only the digest, never the link token.
+CREATE TABLE IF NOT EXISTS hud_owner_access_links (
+ digest TEXT PRIMARY KEY CHECK(length(digest)=64),
+ issued_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ consumed_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_presence (
  id INTEGER PRIMARY KEY CHECK(id=1),
  demand_until INTEGER NOT NULL,
