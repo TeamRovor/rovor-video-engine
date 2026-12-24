@@ -1022,7 +1022,7 @@
         if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       }})));
       const n=el('div',{className:'rvc-welcome'},el('h2',{},'Intelligence, your way.'),
-        el('p',{},reviewHost?'Select a verified hosted model to chat, or write an idea and save it for review without inference.':'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
+        el('p',{},reviewHost?'Ask anything. Smart chooses an available model for the task; you can change it whenever you want.':'Choose a model and receive a real answer. Chat alone does not start employee jobs.'),chips);log.append(n);
     };
     const redraw=(preserveScroll=false)=>{
       const paint=()=>{log.textContent='';if(!history.length)welcome();const batch=document.createDocumentFragment();history.forEach(m=>add(m.role==='user'?'rvc-user':m.outcome==='failed'?'rvc-err':'rvc-bot',m.content,m,batch));log.append(batch);};
@@ -2045,7 +2045,8 @@
     };
     clear.onclick=()=>{if(busy)return;history=[];save();redraw();};
     newChat.onclick=()=>{if(busy)return;save();panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];
-      sessions.unshift({id:currentId,title:'New conversation',source:sourceSelect.value,model:select.value||null,history:[]});sessions=sessions.slice(0,16);
+      sessions.unshift({id:currentId,title:'New conversation',source:reviewHost?'omniroute':sourceSelect.value,model:reviewHost?AUTO_ROUTE:select.value||null,history:[]});sessions=sessions.slice(0,16);
+      if(reviewHost){workspaceRouteIntent=null;if(ready&&readySource==='omniroute'&&Array.from(select.options).some(o=>o.value===AUTO_ROUTE)){select.value=AUTO_ROUTE;updatePlan();}else load();}
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};
     drawSessions();
     mobileMenu.onclick=()=>{panel.dataset.sideOpen=String(panel.dataset.sideOpen!=='true');};
