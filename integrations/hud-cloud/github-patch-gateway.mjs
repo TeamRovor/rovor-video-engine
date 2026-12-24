@@ -319,7 +319,10 @@ export async function githubPatchStatus(env){
    allowed_paths:cfg.configured?pathPolicy(env):[],browser_allowed_paths:cfg.configured?pathPolicy(env).filter(p=>HUD_BROWSER_PATHS.has(p)):[],items:rows.results||[],
    mac_required:false,chatgpt_required:false,merges_allowed:false,
    trusted_native_release:cfg.configured&&pathPolicy(env).includes(NATIVE),
-   native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first()};
+   native_releases:(await env.DB.prepare('SELECT job_id,pr_number,state,merge_sha,finished_at,deployed_at,deployment_run_id,error_code FROM hud_github_native_releases ORDER BY started_at DESC LIMIT 12').all()).results||[],native_release_observation:await env.DB.prepare("SELECT observed_at,state FROM hud_autonomous_lane_observations WHERE lane='native_release'").first(),
+   functional_outcomes:(await env.DB.prepare(`SELECT j.title,j.state AS source_state,p.state AS draft_state,p.error_code,p.pr_number,p.started_at
+    FROM hud_cloud_workforce_jobs j LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id
+    WHERE instr(j.prompt,'"autonomous_functional":true')>0 ORDER BY j.created_at DESC LIMIT 4`).all()).results||[]};
  }catch{return {source:'rovor_independent_github_patch',configured:false,readiness:'status_unavailable',
     write_scope_verified_at:null,items:[],storage_unavailable:true,merges_allowed:false};}
 }
@@ -853,7 +856,13 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  if(!ready(env))return {state:'not_configured'};
  const db=env.DB;
  if(!await gate(db))return {state:'stopped'};
- if(await bootstrapMode(db)){try{await maintainDirectHudRequests(env,now,send);await maintainDirectCodeDrafts(env,now);await maintainFunctionalDraft(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}}
+ if(await bootstrapMode(db)){
+  // One failed request cannot starve the independently reviewed functional
+  // queue. Each lane is still serialized and has its original STOP checks.
+  try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
+  try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
+  try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
+ }
  if(pathPolicy(env).some(cssPath)&&await bootstrapMode(db)){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
   try{if(pathPolicy(env).includes(NATIVE))await maintainNativeDraft(env,now,send);}catch{console.warn('native_draft_maintenance_failed');}
@@ -862,19 +871,23 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  }
  // Interrupted claims never replay; unresolved external effects block new
  // writes until reconciled. Keep one generic draft per day, three exact
- // autonomous native repairs and three explicit reviewed direct code drafts.
+ // native visual repairs, three explicit reviewed direct code drafts and two
+ // exact functional repairs. Visual work must not exhaust the nonvisual lane.
  // One writer at a time; selecting a different lane cannot bypass STOP.
- const nativeLane=alias=>`(EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND ((${alias}.path=? AND instr(j.prompt,'"autonomous_native":true')>0) OR (${alias}.path='${CHAT_CODE}' AND instr(j.prompt,'"autonomous_functional":true')>0))))`;
+ const nativeLane=alias=>`(${alias}.path='${NATIVE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_native":true')>0))`;
+ const functionalLane=alias=>`(${alias}.path='${CHAT_CODE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_functional":true')>0))`;
  const directCodeLane=alias=>`(${alias}.path IN ('${CHAT_CODE}','${WORKSPACE_CODE}','${JOB_CODE}') AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${alias}.job_id AND a.state='queued'))`;
+ const genericLane=alias=>`(NOT ${nativeLane(alias)} AND NOT ${functionalLane(alias)} AND NOT ${directCodeLane(alias)})`;
  const claim=await db.prepare(`UPDATE hud_github_patch_jobs SET state='running',started_at=?
   WHERE job_id=(SELECT p.job_id FROM hud_github_patch_jobs p WHERE p.state='queued' AND p.expires_at>?
-    AND ((${nativeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')})<3)
-      OR (${directCodeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${directCodeLane('n')})<3)
-      OR (NOT ${nativeLane('p')} AND NOT ${directCodeLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at>? AND NOT ${nativeLane('n')} AND NOT ${directCodeLane('n')})))
-    ORDER BY p.authorized_at,p.job_id LIMIT 1)
+    AND ((${directCodeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${directCodeLane('n')})<3)
+      OR (${functionalLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${functionalLane('n')})<2)
+      OR (${nativeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')})<3)
+      OR (${genericLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${genericLane('n')})))
+    ORDER BY CASE WHEN ${directCodeLane('p')} THEN 0 WHEN ${functionalLane('p')} THEN 1 ELSE 2 END,p.authorized_at,p.job_id LIMIT 1)
   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain'))
-  RETURNING *`).bind(now,now,NATIVE,now-DAY,NATIVE,now-DAY,NATIVE,now-DAY,NATIVE).first();
+  RETURNING *`).bind(now,now,now-DAY,now-DAY,now-DAY,now-DAY).first();
  if(!claim)return {state:'idle_or_safety_limited'};
  let state='failed',error='patch_execution_failed',commitSha=null,prNumber=null,wrote=false;
  try{
