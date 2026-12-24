@@ -294,12 +294,13 @@ test('workforce live contact, start and emergency STOP are visible above review 
 // Preserve the legacy transport value for wire compatibility, but never show it as host evidence.
 test('private workforce and Ask ROVOR show cloud-worker wording, not stale Railway hosting claims',()=>{
  const operator=read('dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const atlas=read('dashboard/command-center/native-v8-9/mission-atlas.mjs');
  assert.ok(pageJS.includes('CLOUD WORKER ONLINE')&&pageJS.includes('The cloud worker will check free routes'));
  assert.ok(html.includes('The cloud worker checks free routes and STOP'));
  assert.ok(chat.includes('OmniRoute · Cloud')&&chat.includes('Claimed by the cloud worker'));
  assert.ok(operator.includes('Cloud workforce runtime')&&operator.includes('Registered cloud worker · sampled'));
- for(const copy of [pageJS,html,chat,operator])assert.doesNotMatch(copy,/RAILWAY ONLINE|OmniRoute · Railway|Railway claimed this request|Railway workforce runtime|Registered Railway worker|Railway checks free routes/);
- assert.ok(chat.includes('registered_private_railway_chat')&&operator.includes('registered_private_railway_chat'));
+ for(const copy of [pageJS,html,chat,operator,atlas])assert.doesNotMatch(copy,/RAILWAY ONLINE|OmniRoute · Railway|Railway claimed this request|Railway workforce runtime|Registered Railway worker|Railway checks free routes/);
+ assert.ok(chat.includes('registered_private_railway_chat')&&atlas.includes('registered_private_railway_chat')&&operator.includes('hostedRouteEvidence'));
 });
 
 test('Ask AI exposes the connected provider directory without enabling unverified model inference',()=>{
