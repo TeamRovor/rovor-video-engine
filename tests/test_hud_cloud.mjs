@@ -408,6 +408,9 @@ test('hosted OmniRoute requires the owner, explicit launch, pinned destination a
  assert.equal(await forged.register(),'unconfigured');
  assert.equal((await channel(new Request(origin+channelPath,{method:'POST',headers:{Authorization:'Bearer '+credential},body:JSON.stringify({action:'register',healthy:true,origin:'https://omni.rovordigital.com.evil.example'})}),env.DB,time,r=>r.json())).status,400);
  assert.equal((await go()).status,200);
+ assert.equal((await go()).headers.get('Referrer-Policy'),'origin');
+ assert.equal((await go('POST','null')).status,403);
+ assert.match((await go()).headers.get('Content-Security-Policy'),/form-action 'self'/);
  const handoff=async()=>{
    const page=await go('POST');assert.equal(page.status,200);
    const html=await page.text();assert.ok(html.includes(door+'/enter'));
