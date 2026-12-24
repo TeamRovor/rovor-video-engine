@@ -93,3 +93,21 @@ test('untrusted links are rejected before any evidence request', async () => {
   await assert.rejects(verifyCloudEvidence({...receipt(), artifact_url: 'https://evil.example'}, async () => {calls++;}, NOW));
   assert.equal(calls, 0);
 });
+
+test('merged cloud artifacts require actual exact PR and check revisions', async () => {
+  for (const change of [
+    e => { delete e.pr.head; delete e.run.head_sha; },
+    e => { e.pr.head = {}; delete e.run.head_sha; },
+    e => { e.pr.head.sha = null; e.run.head_sha = null; },
+    e => { e.pr.head.sha = 'not-a-sha'; e.run.head_sha = 'not-a-sha'; },
+    e => { e.pr.head.sha = ['b'.repeat(40)]; e.run.head_sha = e.pr.head.sha; },
+    e => { delete e.run.head_sha; },
+    e => { delete e.pr.head; }
+  ]) {
+    const e = evidence(); change(e);
+    await assert.rejects(verifyCloudEvidence(receipt(), async p => p.startsWith('/pulls/') ? e.pr : e.run, NOW), /revision/);
+  }
+  const e = evidence();
+  e.run.head_sha = receipt().commit_sha;
+  assert.equal(await verifyCloudEvidence(receipt(), async p => p.startsWith('/pulls/') ? e.pr : e.run, NOW), receipt().id);
+});
