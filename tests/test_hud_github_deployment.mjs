@@ -530,7 +530,7 @@ test('new private native asset propagation waits for exact bytes, not persistent
 });
 
 test('local media modules are checked as private exact-byte workspace assets',async()=>{
- const expected={'/studio-audio.mjs':'export const audio=1;','/studio-video.mjs':'export const video=1;','/studio-image.mjs':'export const image=1;','/studio-media-loader.mjs':'export const loader=1;','/project-documents.mjs':'export const docs=1;','/studio-web-links.mjs':'export const links=1;','/workforce-job-detail.mjs':'export const details=1;','/chat-draft-store.mjs':'export const drafts=1;','/chat-read-intents.mjs':'export const intents=1;'};
+ const expected={'/studio-audio.mjs':'export const audio=1;','/studio-video.mjs':'export const video=1;','/studio-image.mjs':'export const image=1;','/studio-media-loader.mjs':'export const loader=1;','/project-documents.mjs':'export const docs=1;','/studio-web-links.mjs':'export const links=1;','/workforce-job-detail.mjs':'export const details=1;','/chat-draft-store.mjs':'export const drafts=1;','/chat-read-intents.mjs':'export const intents=1;','/engineering-mission.mjs':'export const mission=1;'};
  const read=async(path,auth)=>{assert(Object.hasOwn(expected,path));return auth?new Response(expected[path],{headers:{'Content-Type':'application/javascript'}}):new Response(null,{status:401});};
  assert.equal(await verifyPrivateWorkspaceAssets(read,expected),true);
  await assert.rejects(()=>verifyPrivateWorkspaceAssets(async()=>new Response(expected['/studio-audio.mjs'],{headers:{'Content-Type':'application/javascript'}}),expected),/anonymous_native_workspace_asset_exposed/);
