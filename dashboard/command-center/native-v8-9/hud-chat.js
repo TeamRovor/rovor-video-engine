@@ -1737,7 +1737,7 @@
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
-      if(open){if(reviewHost)void import('/chat-private-read-tools.mjs').catch(()=>{});load();refreshProviderInventory();void refreshReviewShortcut();receiptPass=0;resumePendingReplies();
+      if(open){load();refreshProviderInventory();void refreshReviewShortcut();if(reviewHost)void import('/chat-private-read-tools.mjs').catch(()=>{});receiptPass=0;resumePendingReplies();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
