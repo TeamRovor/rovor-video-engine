@@ -611,6 +611,17 @@ CREATE INDEX IF NOT EXISTS hud_concept_image_time ON hud_concept_images(started_
 CREATE INDEX IF NOT EXISTS hud_concept_image_hold ON hud_concept_images(cooldown_until);
 
 -- Native explicit owner chat only; isolated from historical Mac relay jobs.
+-- One-time existing-browser owner activation. Only a short-lived grant
+-- provisioned by the administrator of this Worker can consume a challenge.
+-- Chat session digests are never exposed to the browser or model.
+CREATE TABLE IF NOT EXISTS hud_owner_device_activation (
+ id TEXT PRIMARY KEY,
+ session_sha256 TEXT NOT NULL UNIQUE CHECK(length(session_sha256)=64),
+ created_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ consumed_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS hud_owner_device_activation_expiry ON hud_owner_device_activation(expires_at);
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_presence (
  id INTEGER PRIMARY KEY CHECK(id=1),
  demand_until INTEGER NOT NULL,
