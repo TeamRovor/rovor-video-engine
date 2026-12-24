@@ -590,9 +590,26 @@ async function main(){
     await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
     assert.equal(submits,0,'history and tool navigation never sends inference');
+    assert.deepEqual(await evaluate('return [...document.querySelectorAll("#rvc .rvc-quick-action")].map(b=>b.dataset.action)'),["work","report","projects","edit"],'native welcome provides four actual operations');
+    assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-quick-action")].every(b=>b.getBoundingClientRect().height>=44&&b.scrollWidth<=b.clientWidth+2)'),'native welcome actions retain touch targets and fit');
     if(width===320){
       const before=canonicalSubmissions;
       assert(await evaluate('return document.documentElement.classList.contains("private-workspace")&&!document.querySelector("#hud")'));
+      const clickWelcome=key=>evaluate('document.querySelector("#rvc .rvc-quick-action[data-action='+key+']").click();return true');
+      await clickWelcome('report');
+      await waitFor(()=>evaluate('return !!document.querySelector(".rw-local-report[open] .rw-ledger")'),'welcome report opens real ledger');
+      await evaluate('document.querySelector(".rw-local-report").close();return true');
+      await clickWelcome('work');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-assign-dialog")?.open&&document.querySelector(".rw-assign-choice")'),'welcome assignment opens real review');
+      await evaluate('[...document.querySelectorAll(".rw-assign-dialog button")].find(b=>b.textContent==="Close").click();return true');
+      await clickWelcome('edit');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-edit-dialog")?.open'),'welcome editor opens real review');
+      await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
+      await clickWelcome('projects');
+      await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'welcome projects navigates to actual workspace');
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-quick-action")'),'welcome returns to same conversation');
+      assert.equal(submits,0);assert.equal(canonicalSubmissions,before);assert.equal(editQueues,0);
       const runAction=message=>evaluate('const input=document.querySelector("#rvc form textarea");input.value='+JSON.stringify(message)+';input.dispatchEvent(new Event("input"));input.form.requestSubmit();return true');
       await runAction('last report');
       await waitFor(()=>evaluate('return !!document.querySelector(".rw-local-report[open] .rw-ledger")'),'actual queue report inside AI');
