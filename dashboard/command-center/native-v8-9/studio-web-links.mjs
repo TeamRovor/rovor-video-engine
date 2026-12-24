@@ -74,7 +74,7 @@ export function mountWebsiteLinkChecker({doc,win,make,button,readWebsiteLink,che
   const path=pick.value;ctl?.abort();const current=new AbortController();ctl=current;busy=true;controls();
   const timer=win.setTimeout(()=>current.abort(),15000);facts.replaceChildren();status.textContent=(mode==='html'?'Inspecting ':'Checking ')+path+'…';
   try{const value=await checkWebsiteLink(path,current.signal,mode);if(ctl===current&&!isDestroyed()&&isActive())paint(value,path,mode);}
-  catch(err){if(ctl===current&&!isDestroyed()&&isActive())status.textContent=err?.message==='owner_access_required'?'Existing owner login is required to start this check.':err?.message==='fresh_observed_website_path_required'?'Refresh the homepage inspection before checking this path.':err?.message==='website_link_check_limit_or_busy'?'Check limit reached or another check is running. Try again later.':'Check outcome unconfirmed. Reopen Web Studio to read the saved result; no retry was sent.';}
+  catch(err){if(ctl===current&&!isDestroyed()&&isActive())status.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to continue.':err?.message==='fresh_observed_website_path_required'?'Refresh the homepage inspection before checking this path.':err?.message==='website_link_check_limit_or_busy'?'Check limit reached or another check is running. Try again later.':'Check outcome unconfirmed. Reopen Web Studio to read the saved result; no retry was sent.';}
   finally{win.clearTimeout(timer);if(ctl===current){ctl=null;busy=false;controls();}}
  }
  pick.addEventListener('change',controls);

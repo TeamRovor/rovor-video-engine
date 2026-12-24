@@ -2137,7 +2137,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const timer=win.setTimeout(()=>websiteController?.abort(),22000);
   if(run)websiteState.textContent='Inspecting the public site…';
   try{const result=await (run?inspectWebsite:readWebsite)(websiteController.signal);if(!destroyed)renderWebsiteReceipt(result);}
-  catch(err){websiteSchedule.hidden=true;if(!destroyed)websiteState.textContent=err?.message==='owner_access_required'?'Owner access is needed to start an inspection. Saved results remain available.':'Website tool is unavailable. No result is assumed.';}
+  catch(err){websiteSchedule.hidden=true;if(!destroyed)websiteState.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to continue. Saved results remain available.':'Website tool is unavailable. No result is assumed.';}
   finally{win.clearTimeout(timer);websitePending=false;websiteController=null;websiteButton.disabled=typeof inspectWebsite!=='function';}
  }
  const websiteButton=button(doc,'Inspect live website',()=>void loadWebsite(true),'rw-button rw-primary');websiteButton.disabled=typeof inspectWebsite!=='function';
@@ -2168,7 +2168,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const ctl=new AbortController();discoveryCtl=ctl;discoveryButton.disabled=true;const timer=win.setTimeout(()=>ctl.abort(),20000);
   if(run)discoveryState.textContent='Checking two public discovery files…';
   try{const value=await (run?auditDiscovery:readDiscovery)(ctl.signal);if(discoveryCtl===ctl&&!destroyed)paintDiscovery(value);}
-  catch(err){if(discoveryCtl===ctl&&!destroyed)discoveryState.textContent=err?.message==='owner_access_required'?'Owner access is required to run the audit.':'Audit unavailable. No result is assumed.';}
+  catch(err){if(discoveryCtl===ctl&&!destroyed)discoveryState.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to continue.':'Audit unavailable. No result is assumed.';}
   finally{win.clearTimeout(timer);if(discoveryCtl===ctl){discoveryCtl=null;discoveryButton.disabled=typeof auditDiscovery!=='function';}}
  }
  const discoveryButton=button(doc,'Audit search discovery',()=>void loadDiscovery(true),'rw-button rw-primary');discoveryButton.disabled=typeof auditDiscovery!=='function';

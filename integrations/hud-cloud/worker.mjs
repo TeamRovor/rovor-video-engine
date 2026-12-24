@@ -1183,7 +1183,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     }
     if(url.pathname==='/api/hud/owner/search-discovery-audit'){
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
       if(!body||Array.isArray(body)||typeof body!=='object'||Object.keys(body).length!==0)return response(400,{error:'invalid_tool_request'});
       return response(200,await runDiscoveryAudit(env.DB,now,fetcher));
@@ -1194,7 +1194,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     }
     if(url.pathname==='/api/hud/owner/website-link-check'){
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_tool_request'});}
       if(!body||Array.isArray(body)||typeof body!=='object'||(!['path','mode,path'].includes(Object.keys(body).sort().join(','))||('mode' in body&&!['head','html'].includes(body.mode))))return response(400,{error:'invalid_tool_request'});
       const result=await checkObservedWebsiteLink(env.DB,body.path,now,fetcher,body.mode??'head');return response(result.status,result.body);
@@ -1205,9 +1205,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     }
     if(['/api/hud/owner/website-inspect','/api/hud/workforce/tools/website-inspect'].includes(url.pathname)){
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
+      // 'owner' in the saved receipt identifies an interactive operator
+      // request, not an additional role credential. The worker remains gated.
       const isOwner=url.pathname==='/api/hud/owner/website-inspect';
       if(isOwner){
-        if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+        if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
       }else{
         if(request.headers.has('Origin'))return response(403,{error:'origin_denied'});
         if(!await websiteWorkerAllowed(env.DB,now))
