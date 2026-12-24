@@ -20,7 +20,7 @@ const entry='/api/hud/owner/omniroute';
 export async function launch(request,db,owner,now){
  const url=new URL(request.url);
  if(url.search||!['GET','POST'].includes(request.method))return deny(400);
- if(!owner)return screen(403,'<p>Sign in as the HUD owner to manage this gateway.</p><a href="/login?next=%2Fapi%2Fhud%2Fowner%2Fomniroute">Owner sign-in</a>');
+ if(!owner)return screen(403,'<p>Manage your providers and choose models directly in the HUD. Gateway credentials remain protected.</p><a href="/#workspace=network">Open provider controls</a>');
  if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return deny();
  const row=await db.prepare('SELECT origin,registered_at FROM hud_omni_console WHERE id=1').first();
  if(!trusted(row?.origin))return screen(503,'<p>The private gateway has not connected yet. No model request was sent.</p>');
@@ -386,7 +386,7 @@ export async function usageScreen(db,report,now,view){
  const title=cloud?'Hosted OmniRoute':mode==='history'?'Saved connection history':mode==='24h'?'Saved 24-hour window':fresh?'Today · Pacific time':'Last recorded Pacific day';
  const inventory=cloud?snapshot?.connection_inventory:null;
  const inventorySummary=inventory?inventory.filter(x=>x.connection_count>0).length+' of 9 configured providers · '+inventory.filter(x=>x.enabled_count>0).length+' with enabled connections'+(inventory.some(x=>x.enabled_count===null)?' · some enabled states unreported':'')+' · ':'';
- const note=cloud?(hosted?inventorySummary+hosted.rows.length+' of 9 usage reports · Last read '+stamp(hosted.at):'No reading yet. Sign in as owner to refresh.'):archive?(saved?'Snapshot ending '+stamp(saved.at):'Snapshot not yet received'):
+ const note=cloud?(hosted?inventorySummary+hosted.rows.length+' of 9 usage reports · Last read '+stamp(hosted.at):'No reading yet. Refresh from your signed-in HUD.'):archive?(saved?'Snapshot ending '+stamp(saved.at):'Snapshot not yet received'):
     current?'As of '+stamp(seen)+(u.coverage==='partial'?' · Partial log':''):'Waiting for the first usage report';
  const rows=Object.keys(names).map(id=>{
   const r=saved?.rows.find(x=>x.provider===id);

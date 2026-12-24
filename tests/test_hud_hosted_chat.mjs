@@ -339,26 +339,28 @@ test('owner reviewed batch queues multiple exact public packets atomically with 
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
 
-test('owner can pause one hosted provider atomically without changing STOP or its connection',async()=>{
- const f=await enrolled(),viewer=await loginCookie(f),ownerCookie=await loginCookie(f,owner),path='/api/hud/owner/omniroute-provider';
- const req=(cookie,body,at=NOW,requestOrigin=origin)=>handle(new Request(origin+path,{method:'POST',headers:{Cookie:cookie,Origin:requestOrigin},body:JSON.stringify(body)}),f.env,at,()=>{throw Error('no external request permitted');});
+test('normal browser login can pause one hosted provider atomically without owner activation or changing STOP',async()=>{
+ const f=await enrolled(),viewer=await loginCookie(f),path='/api/hud/owner/omniroute-provider';
+ const req=(cookie,body,at=NOW,requestOrigin=origin,extra={})=>handle(new Request(origin+path,{method:'POST',headers:{Cookie:cookie,Origin:requestOrigin,...extra},body:JSON.stringify(body)}),f.env,at,()=>{throw Error('no external request permitted');});
  const pause={provider:'openrouter',action:'pause',expected_paused_at:null,confirm:'pause_one_hosted_provider'};
- assert.equal((await req(viewer,pause)).status,403);assert.equal((await req(ownerCookie,pause,NOW,'https://other.invalid')).status,403);
- assert.equal((await req(ownerCookie,{...pause,provider:'unknown'})).status,400);
+ assert.equal((await req('',pause,NOW,origin,{Authorization:'Bearer '+reader})).status,403,'service reader bearer cannot change providers');
+ assert.equal((await req('',pause)).status,401);assert.equal((await req(viewer,pause,NOW,'https://other.invalid')).status,403);
+ assert.equal((await req(viewer,pause,NOW,origin,{'Sec-Fetch-Site':'cross-site'})).status,403);
+ assert.equal((await req(viewer,{...pause,provider:'unknown'})).status,400);
  const browser=await connectBrowser(f,viewer);
  await publishHostedChat(f.DB,[route],NOW);
  const queued=await browserReq(f,'submit','POST',{Cookie:browser,Origin:origin},prompt);
  assert.equal(queued.status,202);const id=(await queued.json()).job_id;
- assert.equal((await req(ownerCookie,pause)).status,409,'an exact queued chat blocks pause without cancellation');
+ assert.equal((await req(viewer,pause)).status,409,'an exact queued chat blocks pause without cancellation');
  assert.equal((await browserReq(f,'cancel/'+id,'POST',{Cookie:browser,Origin:origin})).status,200);
  const add=f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('gc-active-provider','active','Mike','code_review','Fixture','public prompt',?,'v1',?,'running')`);
  add.run('a'.repeat(40),NOW);
  f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id) VALUES(?,?,?,?,?,?,?)').run('gc-active-provider','b'.repeat(64),NOW+10000,route.route,'openrouter',route.actual_model,route.connection_id);
- assert.equal((await req(ownerCookie,pause)).status,409,'active hosted claim blocks pause');
+ assert.equal((await req(viewer,pause)).status,409,'active hosted claim blocks pause');
  f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id='gc-active-provider'").run();
- const saved=await req(ownerCookie,pause,NOW+1);assert.equal(saved.status,200);
+ const saved=await req(viewer,pause,NOW+1);assert.equal(saved.status,200);
  assert.deepEqual(await saved.json(),{source:'private_hosted_provider_pause',provider:'openrouter',paused_at:NOW+1,model_call_started:false,global_stop_changed:false,connection_changed:false});
- assert.equal((await req(ownerCookie,pause,NOW+2)).status,409,'stale duplicate fails closed');
+ assert.equal((await req(viewer,pause,NOW+2)).status,409,'stale duplicate fails closed');
  assert.equal((await policyResponse(f.env,NOW+2)).body.stop_open,true);
  const policy=(await policyResponse(f.env,NOW+2)).body;
  assert.deepEqual(policy.paused_providers,['openrouter']);assert.equal(policy.routes[0].route,BOOTSTRAP_ROUTE,'pause leaves native restricted-key policy unchanged');
@@ -368,10 +370,17 @@ test('owner can pause one hosted provider atomically without changing STOP or it
  const read=await handle(new Request(origin+'/api/hud/omniroute/route-admission',{headers:{Cookie:viewer}}),f.env,NOW+2);
  const row=(await read.json()).providers.find(x=>x.provider==='openrouter');assert.equal(row.state,'owner_paused');assert.equal(row.owner_paused_at,NOW+1);
  const resume={provider:'openrouter',action:'resume',expected_paused_at:NOW+1,confirm:'resume_one_hosted_provider'};
- assert.equal((await req(ownerCookie,{...resume,expected_paused_at:NOW},NOW+3)).status,409);
- await control(f.DB,false,null,NOW+4);assert.equal((await req(ownerCookie,resume,NOW+5)).status,200);
+ assert.equal((await req(viewer,{...resume,expected_paused_at:NOW},NOW+3)).status,409);
+ await control(f.DB,false,null,NOW+4);assert.equal((await req(viewer,resume,NOW+5)).status,200);
  assert.equal((await policyResponse(f.env,NOW+5)).body.stop_open,false,'resume never overrides STOP');
  assert.deepEqual(await verifiedHostedChatRoutes(f.env,[proof],NOW+5),[]);
+ const usage=(cookie,extra={})=>handle(new Request(origin+'/api/hud/owner/omniroute-usage',{method:'POST',headers:{Cookie:cookie,Origin:origin,Accept:'application/json',...extra},body:'{}'}),f.env,NOW+5,()=>{throw Error('no external request permitted');});
+ assert.equal((await usage('',{Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await usage(viewer,{'Sec-Fetch-Site':'cross-site'})).status,403);
+ assert.equal((await usage(viewer)).status,503,'normal login passes refresh authorization; fixture has no gateway');
+ const console=await handle(new Request(origin+'/api/hud/owner/omniroute',{headers:{Cookie:viewer}}),f.env,NOW+5);
+ assert.equal(console.status,403,'browser provider control never grants credential-management tickets');
+ assert.match(await console.text(),/Open provider controls/);
 });
 test('native provider admission summary is read-only, exact-policy scoped and never reveals connection identities',async()=>{
  const f=await enrolled(),path='/api/hud/omniroute/route-admission',login=await loginCookie(f,reader);

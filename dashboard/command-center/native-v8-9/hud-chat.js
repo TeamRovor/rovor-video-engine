@@ -690,9 +690,10 @@
     const providerDetails=el('details',{className:'rvc-provider-inspect'});
     const providerSummary=el('summary',{textContent:'OMNIROUTE PROVIDERS · CHECKING TELEMETRY'});
     const providerList=el('div',{className:'rvc-provider-list'});
-    const ownerAccess=el('a',{className:'rvc-owner-access',href:'/api/hud/owner/omniroute',
-      target:'_blank',rel:'noopener',textContent:'Open OmniRoute · access checked by server',hidden:!reviewHost});
-    providerDetails.append(providerSummary,ownerAccess,providerList);
+    const providerAccess=el('a',{className:'rvc-owner-access',href:'/#workspace=network',
+      textContent:'Manage providers and choose models ↗',hidden:!reviewHost});
+    providerAccess.onclick=event=>{if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();window.dispatchEvent(new CustomEvent('rovor:open-model-directory'));};
+    providerDetails.append(providerSummary,providerAccess,providerList);
     document.head.append(el('style',{textContent:`
 #rvc .rvc-provider-inspect{flex-shrink:0;border-bottom:1px solid #1d4264;background:#05152a;color:#a4c8e6}
 #rvc .rvc-provider-inspect>summary{cursor:pointer;padding:9px 18px;font-size:11px;letter-spacing:.07em;list-style:revert;touch-action:manipulation}
@@ -1291,16 +1292,6 @@
     window.visualViewport?.addEventListener('resize',syncVisualViewport);
     window.visualViewport?.addEventListener('scroll',syncVisualViewport);
     window.addEventListener('orientationchange',syncVisualViewport);
-    async function refreshOwnerAccess(){
-      if(!reviewHost)return;
-      try{
-        const response=await fetch('/api/hud/owner/session',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-        if(!response.ok)throw Error('session_unavailable');
-        const session=await response.json();
-        ownerAccess.textContent=ownerReviewCapability(session)?'Owner · Open OmniRoute ↗':
-          session?.configured===true&&session?.owner_authenticated===false?'Viewer · Sign in as owner ↗':'Open OmniRoute · access checked by server ↗';
-      }catch{ownerAccess.textContent='Open OmniRoute · access checked by server ↗';}
-    }
     async function refreshReviewShortcut(){
       if(!reviewHost)return;
       try{
@@ -1353,7 +1344,7 @@
       syncVisualViewport();
       // Avoid opening the iOS keyboard the moment the app launches.
       // Desktop typing remains one-step with autofocus.
-      if(open){load();refreshProviderInventory();void refreshReviewShortcut();void refreshOwnerAccess();
+      if(open){load();refreshProviderInventory();void refreshReviewShortcut();
         if(!workspaceHost&&!window.matchMedia('(max-width:760px)').matches)input.focus({preventScroll:true});}
     };
 
@@ -1703,7 +1694,7 @@
     }
     input.addEventListener('input',()=>{if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;if(!busy)updatePlan();});
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
-    refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();void refreshOwnerAccess();}};
+    refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();}};
     sourceSelect.onchange=()=>{if(!busy){
       repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
       teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
@@ -2068,7 +2059,7 @@
                 if(!ownerReviewCapability(ownerStatus)){
                   decision.append(el('small',{textContent:ownerStatus?.configured===false?
                     'Owner PASS/FAIL locked until a separate owner key is configured.':
-                    'Owner sign-in required to PASS/FAIL. Open the Review Desk to authenticate.'}));
+                    'This review decision requires restricted authorization. Open the Review Desk.'}));
                   item.append(output,decision);
                   return;
                 }

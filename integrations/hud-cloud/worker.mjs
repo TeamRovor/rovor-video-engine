@@ -1227,12 +1227,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
     }
     if(url.pathname==='/api/hud/owner/omniroute-provider'){
       if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||request.method!=='POST'||url.search)return response(404,{error:'cloudflare_only'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_session_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_operation'});}
       const changed=await changeHostedProviderPause(env,body,now);return response(changed.status,changed.body);
     }
     if(url.pathname==='/api/hud/owner/omniroute-usage')
-      return await requestCounts(request,env.DB,await ownerSession(request,env,now),now);
+      return await requestCounts(request,env.DB,url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&await chatBrowser(request,env),now);
     if(url.pathname==='/api/hud/owner/omniroute')
       return await launchConsole(request,env.DB,await ownerSession(request,env,now),now);
     if (ingest && request.method === 'POST') {
