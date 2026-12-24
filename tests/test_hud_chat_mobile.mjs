@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {createHash,webcrypto} from 'node:crypto';
+import {workforceEvidence,workforceNext} from '../dashboard/command-center/native-v8-9/workforce-job-detail.mjs';
 
 const src=readFileSync(new URL('../dashboard/command-center/native-v8-9/hud-chat.js',import.meta.url),'utf8');
 
@@ -372,6 +373,17 @@ test('only the latest bounded verified HUD response may stage a local edit revie
  assert.equal(proposal([{role:'user',content:'Discuss sports'},item],item),null);
  assert.equal(proposal([user,item,{role:'user',content:'later'}],item),null);
  assert.match(src,/!editBriefFromResponse&&input\.value\.trim\(\)===brief\.value\.trim\(\)/);
+});
+test('exact unknown outcome points to its recovery record instead of generic active jobs',()=>{
+ const now=Date.now(),item={id:'gc-unknown-fixture',title:'Review model directory',employee:'Mike',state:'uncertain',human_review:'not_recorded',output_sha256:null,actual_model:null};
+ const doc={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:1,pending_reviews:0},items:[item]};
+ const state=workforceEvidence(doc,now);
+ assert.equal(state.running,1);assert.equal(state.unknownJobs.length,1);
+ const next=workforceNext(state);assert.equal(next.action,'Resolve unknown result');assert.equal(next.href,'/workforce-review.html#job-gc-unknown-fixture');assert.match(next.detail,/without replay/);
+ for(const malformed of [{...doc,items:[]},{...doc,items:[{...item,actual_model:'unexpected'}]},{...doc,items:[item,item]},{...doc,admission:{...doc.admission,running_or_uncertain:2}}]){
+  const unresolved=workforceEvidence(malformed,now);assert.equal(unresolved.unknownJobs,null);assert.equal(workforceNext(unresolved).action,'Inspect job status');
+ }
+ const active=workforceEvidence({...doc,items:[{...item,state:'running'}]},now);assert.deepEqual(active.unknownJobs,[]);assert.equal(workforceNext(active).action,'Inspect job status');
 });
 test('a model only appears callable when it is present in the Mac chat catalog',()=>{
   const plan=taskPlanner();
