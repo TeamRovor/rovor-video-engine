@@ -729,3 +729,12 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-
  .rw .rw-toolbar .rw-ask{font-size:0!important;gap:0;justify-content:center;width:44px;padding:0}
  .rw .rw-toolbar .rw-ask svg,.rw .rw-toolbar .rw-find svg{width:20px;height:20px}
 }
+
+.rw[data-quiet=true] .rw-earth::before{animation:none!important}
+.rw[data-quiet=true] *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;transition:none!important;scroll-behavior:auto!important}
+.rw[data-globe=true] .rw-orbit,.rw[data-stats=true] .rw-readout{display:none!important}
+.rw .rw-dock-settings button[aria-pressed=true]{background:#98e3ff!important;color:#071827!important}
+.rw .rw-dock-settings button[aria-pressed=true]::before{content:"✓ "}
+.rw .rw-dock-settings{scroll-margin-top:80px}
+.rw .rw-assign-dialog[open]{overflow-y:auto}
+.rw .rw-assign-dialog .rw-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
