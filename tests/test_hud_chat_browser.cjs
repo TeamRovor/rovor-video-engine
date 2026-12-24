@@ -808,9 +808,17 @@ async function main(){
     assert(await evaluate('return [...document.querySelectorAll(".ma-inspector-body button")].some(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI")'));
     if(width===320)assert(await evaluate('const b=document.querySelector("[aria-label=\'Open mistral/owner-approved-test-route in Ask AI\']");return fetch("/api/hud/omniroute/hosted-usage").then(r=>r.json()).then(value=>{window.ROVOR_OPERATOR_WORKSPACE.updateUsage(value);return b===document.querySelector("[aria-label=\'Open mistral/owner-approved-test-route in Ask AI\']")})'),'passive usage update preserves live model button identity');
 
+    assert(await evaluate('const b=[...document.querySelectorAll(".ma-inspector-body button")].find(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI"),original=Date.now;try{Date.now=()=>original()+46000;b.click();return document.querySelector(".rw").dataset.rwView==="network"&&[...document.querySelectorAll(".ma-inspector-body [role=status]")].some(x=>x.textContent.includes("live availability has expired"));}finally{Date.now=original;}'),'expired route shows recovery instead of silently navigating');
     await evaluate('const b=[...document.querySelectorAll(".ma-inspector-body button")].find(b=>b.getAttribute("aria-label")==="Open mistral/owner-approved-test-route in Ask AI");b.click();return true');
     await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="ai"&&document.querySelector("#rvc-model").value==="mistral/owner-approved-test-route"'),'provider-specific model launcher selects exact route');
     assert.equal(submits,0,'provider-specific launcher does not send inference');
+    await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector("#rvc .rvc-model-sheet").hidden'),'open selectable model picker');
+    await evaluate('document.querySelector("#rvc .rvc-model-catalog-link").click();return true');
+    await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="network"&&document.querySelector(".rw-connection-directory").open&&document.querySelector(".ma-model-details").open'),'model picker opens connected provider catalogs');
+    assert.equal(submits,0,'catalog navigation never sends inference');
+    await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+
     await evaluate('const select=document.querySelector("#rvc-model");select.value="openrouter/example:free";select.dispatchEvent(new Event("change",{bubbles:true}));window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return document.querySelectorAll(".rw-live-route").length===2'),'re-enter Network');
     if(width===320){
