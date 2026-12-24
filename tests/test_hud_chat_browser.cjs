@@ -698,10 +698,14 @@ async function main(){
       await evaluate('delete document.hasFocus;return true');
       groundedAdmissionCold=false;
       await runAction('last report');
-      await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log .rvc-work-message")].some(x=>x.textContent.includes("rolling day"))'),'actual queue report appears as local conversational response');
-      await evaluate('window.previousPrivateReadNodes=Array.from(document.querySelector("#rvc-log").children);return true');
-      await runAction('Show me my projects');
-      await waitFor(()=>evaluate('return [...document.querySelectorAll("#rvc-log .rvc-work-message")].some(x=>x.textContent.includes("private project library"))'),'natural-language reads actual projects in chat');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("rolling day")'),'actual queue report appears as local conversational response');
+      await evaluate('window.previousPrivateReadNodes=Array.from(document.querySelector("#rvc-log").children);window.originalPrivateReadFetch=window.fetch;window.releasePrivateRead=null;window.fetch=(...args)=>String(args[0])==="/api/hud/projects"&&!window.releasePrivateRead?new Promise(resolve=>{window.releasePrivateRead=()=>resolve(window.originalPrivateReadFetch(...args));}):window.originalPrivateReadFetch(...args);const box=document.querySelector("#rvc textarea");box.value="Show me my projects";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true');
+      await waitFor(()=>evaluate('return typeof window.releasePrivateRead==="function"'),'hold the exact same-origin private project read until the pending UI is inspected');
+      assert(await evaluate('const log=document.querySelector("#rvc-log"),box=document.querySelector("#rvc textarea"),send=document.querySelector("#rvc form button[type=submit]");if(!log.textContent.includes("Show me my projects")||!log.lastElementChild.textContent.includes("No result verified yet")||box.disabled||!send.disabled)return false;box.value="My next unsent private question";box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return send.disabled'),'private reads show the question immediately, allow drafting, and block a second request');
+      await evaluate('window.fetch=window.originalPrivateReadFetch;window.releasePrivateRead();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("private project library")'),'natural-language reads actual projects in chat');
+      assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'My next unsent private question','private read result does not clear the next draft');
+      await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
       assert(await evaluate('return window.previousPrivateReadNodes.length>0&&window.previousPrivateReadNodes.every((node,i)=>document.querySelector("#rvc-log").children[i]===node)'),'new workspace reads retain previously rendered messages');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"ai");
       assert.equal(submits,0,'private reads and navigation do not send inference');

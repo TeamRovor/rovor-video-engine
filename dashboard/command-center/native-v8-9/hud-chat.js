@@ -2632,23 +2632,39 @@
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
     }
+    // Read-only workspace requests show their original question immediately.
+    // The result replaces its own bubble, never the user's next unsent draft.
+    function beginPrivateRead(text,kind,message,extra={}){
+      appendPrivateExchange(text,{content:message,outcome:'local_read',local_kind:kind,local_unavailable:true,...extra});
+      return history.at(-1);
+    }
+    function finishPrivateRead(pending,result){
+      if(!history.includes(pending))return;
+      Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links});
+      save();replaceRecordedMessage(pending);
+    }
     async function submitGroundedRead(text,intent){
-      setBusy(true);stop.hidden=true;
+      setBusy(true,true);stop.hidden=true;
       stateLabel.textContent='Reading the private workspace…';
+      const pending=beginPrivateRead(text,intent.kind,'Reading the private workspace. No result verified yet.');
       try{
         const result=await readGroundedWorkspace(intent,fetch,null,undefined,()=>refreshProof());
-        recordPrivateRead(text,result,intent.kind);
+        finishPrivateRead(pending,result);
         stateLabel.textContent=result.unavailable?'Private read unavailable · nothing sent to a model.':'Private workspace response · no inference used.';
-      }finally{setBusy(false);updatePlan();}
+      }catch{finishPrivateRead(pending,{text:'The private workspace read could not be verified. Nothing was sent to a model.',unavailable:true});stateLabel.textContent='Private read unavailable · nothing sent to a model.';}
+      finally{setBusy(false);updatePlan();}
     }
     async function submitSourceStatus(text,id){
-      setBusy(true);stop.hidden=true;stateLabel.textContent='Reading the exact saved source request…';
+      setBusy(true,true);stop.hidden=true;stateLabel.textContent='Reading the exact saved source request…';
+      const ids=Array.isArray(id)?id:[id],pending=beginPrivateRead(text,'source-status','Reading the exact saved source request. No result verified yet.',ids.length>1?{source_requests:ids}:{source_request:id});
       try{
-        const ids=Array.isArray(id)?id:[id],result=await (await import('/chat-private-read-tools.mjs')).readSourceStatuses(ids);
-        recordPrivateRead(text,result,'source-status',ids.length>1?{source_requests:ids}:{source_request:id});
+        const result=await (await import('/chat-private-read-tools.mjs')).readSourceStatuses(ids);
+        finishPrivateRead(pending,result);
         stateLabel.textContent='Saved source status verified · no new assignment or model call.';
-      }catch{stateLabel.textContent='Current source status unavailable. No new work was submitted; your question is preserved.';}
-      finally{setBusy(false);updatePlan();}
+      }catch{
+        const message='Current source status unavailable. No new work was submitted. Ask again to check the saved request.';
+        finishPrivateRead(pending,{text:message,unavailable:true});stateLabel.textContent=message;
+      }finally{setBusy(false);updatePlan();}
     }
     async function submitHudControl(text,intent){
       if(intent.kind==='model-choice'){
