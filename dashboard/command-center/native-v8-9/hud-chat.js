@@ -636,7 +636,8 @@
     lines.push('Limits have different units and cannot be added into one free-credit total. Cloudflare neuron estimates are not exact account allowance.');
     return {text:lines.join('\n'),unavailable:known.length===0,links:[{label:'Provider usage and limits',href:'/usage?view=cloud'}]};
   }
-  async function readGroundedWorkspace(intent,fetcher=fetch,now=Date.now(),loadAtlas=()=>import('/mission-atlas.mjs')){
+  async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadAtlas=()=>import('/mission-atlas.mjs')){
+    const suppliedNow=now;now=now??Date.now();
     const get=async path=>{
       const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
       if(!r.ok)throw Error('private_read_unavailable');
@@ -653,7 +654,9 @@
         }
         if(kind==='capacity'){
           const [u,d,atlas]=await Promise.all([get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),get('/api/hud/provider-catalogs').catch(()=>null),loadAtlas()]);
-          return groundedCapacity(u,d,intent,now,atlas);
+          // A saved reading may have been refreshed while these GETs ran.
+          // Validate against completion time, not the earlier request start.
+          return groundedCapacity(u,d,intent,suppliedNow??Date.now(),atlas);
         }
         if(kind==='files')return groundedFiles(await get('/api/hud/workforce/artifacts'),now);
         if(kind==='github')return groundedGithub(await get('/api/hud/workforce/repo-catchup'),now);

@@ -760,6 +760,14 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
  assert.equal(inconsistent.unavailable,true);
  const expired=api.groundedCapacity(null,{...direct,providers:direct.providers.map(p=>p.provider==='openrouter'?{...p,free_model_daily_requests:{...p.free_model_daily_requests,resets_at:now-1}}:p)},{providers:['openrouter']},now,quotaAtlas);
  assert.equal(expired.unavailable,true);assert.doesNotMatch(expired.text,/38 \/ 50 left/);
+ // Reading can complete after the request starts. A freshly saved account
+ // timestamp returned during the GET must not be rejected as future data.
+ const refreshed=await api.readGroundedWorkspace({kind:'capacity',providers:['groq']},async(path)=>{
+  await new Promise(resolve=>setTimeout(resolve,10));
+  return {ok:true,json:async()=>path.includes('hosted-usage')?{...report,observed_at:Date.now()}:null};
+ },null,async()=>quotaAtlas);
+ assert.equal(refreshed.unavailable,false);assert.match(refreshed.text,/35 \/ 50 left/);
+
 });
 test('grounded provider status uses the fresh normal-key chat catalog instead of an idle admission zero',async()=>{
  const start=src.indexOf('  function groundedIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
