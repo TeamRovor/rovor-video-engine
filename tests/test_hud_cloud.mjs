@@ -401,6 +401,12 @@ test('hosted OmniRoute requires the owner, explicit launch, pinned destination a
  assert.equal(await gate.register(),'registered_204');
  const takeover=consoleServer({PRIVATE_HUD_ORIGIN:origin,RAILWAY_PUBLIC_DOMAIN:'other.up.railway.app',CONSOLE_SERVICE_SECRET:credential},send);
  assert.equal(await takeover.register(),'registered_409');
+ const vps=consoleServer({PRIVATE_HUD_ORIGIN:origin,ROVOR_CONSOLE_DOMAIN:'omni.rovordigital.com',CONSOLE_SERVICE_SECRET:credential},send,()=>time);
+ assert.equal(await vps.register(),'registered_409');
+ assert.equal((await vps.fetch(new Request('https://omni.rovordigital.com/v1/models'))).status,403);
+ const forged=consoleServer({PRIVATE_HUD_ORIGIN:origin,ROVOR_CONSOLE_DOMAIN:'omni.rovordigital.com.evil.example',CONSOLE_SERVICE_SECRET:credential},send);
+ assert.equal(await forged.register(),'unconfigured');
+ assert.equal((await channel(new Request(origin+channelPath,{method:'POST',headers:{Authorization:'Bearer '+credential},body:JSON.stringify({action:'register',healthy:true,origin:'https://omni.rovordigital.com.evil.example'})}),env.DB,time,r=>r.json())).status,400);
  assert.equal((await go()).status,200);
  const handoff=async()=>{
    const page=await go('POST');assert.equal(page.status,200);

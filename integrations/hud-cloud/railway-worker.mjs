@@ -49,9 +49,11 @@ export function readConfig(env) {
  if(u.origin!==HUD||u.pathname!=='/'||u.search||u.hash||u.username||u.password)throw Error('invalid_hud_origin');
  const bootstrap=env.ROVOR_AUTO_BOOTSTRAP==='1';
  const consoleOrigin=env.WORKER_CONSOLE_ORIGIN||'';
+ const portable=consoleOrigin==='https://omni.rovordigital.com';
+ const serviceId=portable?env.ROVOR_WORKER_INSTANCE_ID:env.RAILWAY_SERVICE_ID;
  if(!secret(env.OMNIROUTE_MANAGEMENT_PASSWORD))throw Error('native_management_reference_required');
  if(bootstrap){
-  if(!TOKEN.test(env.WORKER_CONSOLE_SECRET||'')||!/^https:\/\/[a-z0-9][a-z0-9-]{0,61}\.up\.railway\.app$/.test(consoleOrigin)||!CONNECTION.test(env.RAILWAY_SERVICE_ID||'')||env.WORKER_CONSOLE_SECRET===env.OMNIROUTE_MANAGEMENT_PASSWORD)throw Error('private_console_reference_required');
+  if(!TOKEN.test(env.WORKER_CONSOLE_SECRET||'')||(!portable&&!/^https:\/\/[a-z0-9][a-z0-9-]{0,61}\.up\.railway\.app$/.test(consoleOrigin))||!CONNECTION.test(serviceId||'')||(portable&&env.RAILWAY_SERVICE_ID!==undefined)||(!portable&&env.ROVOR_WORKER_INSTANCE_ID!==undefined)||env.WORKER_CONSOLE_SECRET===env.OMNIROUTE_MANAGEMENT_PASSWORD)throw Error('private_console_reference_required');
  }else if(!secret(env.HUD_WRITER_TOKEN)||!secret(env.OMNIROUTE_API_KEY)||new Set([env.HUD_WRITER_TOKEN,env.OMNIROUTE_API_KEY,env.OMNIROUTE_MANAGEMENT_PASSWORD]).size!==3)throw Error('distinct_private_tokens_required');
  const poll=Number(env.POLL_INTERVAL_MS||10000);
  if(!Number.isInteger(poll)||poll<10000||poll>30000)throw Error('invalid_poll_interval');
@@ -62,7 +64,7 @@ export function readConfig(env) {
  if(!['0','1',undefined].includes(env.AUTO_FALLBACK))throw Error('invalid_fallback_setting');
  const cfAccount=env.ROVOR_CF_ACCOUNT_ID,cfBilling=env.ROVOR_CF_BILLING_READ_TOKEN;
  if((cfAccount!==undefined||cfBilling!==undefined)&&(!bootstrap||! /^[a-f0-9]{32}$/i.test(cfAccount||'')||! /^[A-Za-z0-9_-]{20,512}$/.test(cfBilling||'')))throw Error('invalid_cloudflare_billing_config');
- return {cfAccount,cfBilling,hud:u.origin,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId:env.RAILWAY_SERVICE_ID};
+ return {cfAccount,cfBilling,hud:u.origin,writer:bootstrap?env.WORKER_CONSOLE_SECRET:env.HUD_WRITER_TOKEN,key:env.OMNIROUTE_API_KEY,password:env.OMNIROUTE_MANAGEMENT_PASSWORD,keyId:env.OMNIROUTE_API_KEY_ID,poll,routes:new Set(routes),usePolicy,rotate:env.AUTO_FALLBACK!=='0',bootstrap,consoleOrigin,serviceId};
 }
 async function json(r,max=1024*1024){
  if(!r.body)throw Error('empty_response');

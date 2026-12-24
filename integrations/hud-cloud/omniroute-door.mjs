@@ -175,10 +175,12 @@ export async function hostedCounts(read,clock=Date.now,{includeModels=false}={})
 
 export function consoleServer(env,send=fetch,clock=Date.now){
  const hud=env.PRIVATE_HUD_ORIGIN;
- const origin='https://'+env.RAILWAY_PUBLIC_DOMAIN;
+ const domain=env.ROVOR_CONSOLE_DOMAIN??env.RAILWAY_PUBLIC_DOMAIN;
+ const portable=env.ROVOR_CONSOLE_DOMAIN!==undefined;
+ const origin='https://'+domain;
  const sessions=new Map();
  const configured=/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(hud)&&
-  validDomain.test(env.RAILWAY_PUBLIC_DOMAIN)&&token.test(env.CONSOLE_SERVICE_SECRET);
+  (portable?domain==='omni.rovordigital.com'&&!env.RAILWAY_PUBLIC_DOMAIN:validDomain.test(domain))&&token.test(env.CONSOLE_SERVICE_SECRET);
  async function contact(body){
   const r=await send(hud+'/api/hud/omniroute/console-channel',{method:'POST',redirect:'error',
    headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.CONSOLE_SERVICE_SECRET},
@@ -209,7 +211,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
   if(!token.test(env.CONSOLE_INITIAL_PASSWORD)||!await awake())return 503;
   const login=await send(app+'/api/auth/login',{method:'POST',redirect:'manual',
     headers:{'Content-Type':'application/json',Origin:origin,'X-Forwarded-Proto':'https',
-      'X-Forwarded-Host':env.RAILWAY_PUBLIC_DOMAIN},body:JSON.stringify({password:env.CONSOLE_INITIAL_PASSWORD}),
+      'X-Forwarded-Host':domain},body:JSON.stringify({password:env.CONSOLE_INITIAL_PASSWORD}),
     signal:AbortSignal.timeout(45000)});
   const cookie=login.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
   await login.body?.cancel();
@@ -272,7 +274,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
   if(token.test(env.CONSOLE_INITIAL_PASSWORD)){
     const login=await send(app+'/api/auth/login',{method:'POST',redirect:'manual',
       headers:{'Content-Type':'application/json',Origin:origin,'X-Forwarded-Proto':'https',
-       'X-Forwarded-Host':env.RAILWAY_PUBLIC_DOMAIN},body:JSON.stringify({password:env.CONSOLE_INITIAL_PASSWORD}),
+       'X-Forwarded-Host':domain},body:JSON.stringify({password:env.CONSOLE_INITIAL_PASSWORD}),
       signal:AbortSignal.timeout(45000)});
     if(login.status===200)for(const c of login.headers.getSetCookie()){
      if(!/;\s*domain=/i.test(c))h.append('Set-Cookie',c);
@@ -283,7 +285,7 @@ export function consoleServer(env,send=fetch,clock=Date.now){
  }
  async function serve(request){
   const u=new URL(request.url);
-  if(!configured||u.host!==env.RAILWAY_PUBLIC_DOMAIN)return plain(403);
+  if(!configured||u.host!==domain)return plain(403);
   if(u.pathname==='/usage-refresh'&&!u.search)return refreshUsage(request);
   if(u.pathname==='/enter'&&!u.search)return enter(request);
   const parts=(request.headers.get('cookie')||'').split(';').map(x=>x.trim());
