@@ -1,0 +1,48 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {observePrivateHud} from '../tools/rovor-private-live-readback.mjs';
+const now=Date.parse('2026-12-24T14:05:00Z'),token='private-reader-'+ 'x'.repeat(40),release='a'.repeat(40),image=Buffer.from('private original image bytes'),digest=createHash('sha256').update(image).digest('hex');
+const privateId='11111111-1111-4111-8111-111111111111',href='/api/hud/tools/concept-image/'+privateId+'/'+digest;
+const providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
+function fixture({expose='',tamper=false}={}){
+ const calls=[],work={source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled:true,execution_transport:'hosted_omniroute',recurring_execution_authorized:true,
+  admission:{source:'read_only_private_D1',observed_at:now,queued_jobs:0,running_or_uncertain:0,pending_reviews:0,rolling_day_attempts:4,rolling_day_limit:48,background_attempt_limit:24,priority_attempt_limit:48,priority_queued_jobs:0,background_queued_jobs:0,priority_reserve_active:false,earliest_background_slot_at:null,source_requests_waiting:0,oldest_source_request_at:null,pending_review_limit:3,fresh_unattempted_discoveries:1},
+  hosted_presence:{source:'authenticated_private_hosted_policy',last_contact_at:now-1000,contact_fresh:true,inference_proven:false},
+  native_writer_budget:{source:'read_only_native_writer',observed_at:now,starts:1,writes:1,start_limit:4,write_limit:3,queued:0,pending_opened:0,next_at:null},
+  items:[{id:'private-real-job',employee:'Mike',title:'Make provider model metadata easier to read',transport:'hosted_omniroute',provider:'groq',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b',output_sha256:'c'.repeat(64),tokens_input:2,tokens_output:3,state:'needs_review',human_review:'not_recorded',created_at:now-3000,started_at:now-2000,finished_at:now-1000,walter_verdict:'walter_accepted',source_write_state:'queued',source_continuation_state:'retained',source_write_at:now-900,source_continuation_at:now-500,source_continuation_blob:'d'.repeat(40)}]};
+ const route={source:'private_hosted_route_admission',mac_required:false,stop_open:true,observed_at:now,catalog_observed_at:null,providers:providers.map(provider=>({provider,verified_policy_routes:provider==='groq'?1:0,held_routes:0,selectable_routes:null,cooldown_retry_at:null,owner_paused_at:null,output_count_30d:provider==='groq'?1:0,last_output_at:provider==='groq'?now-1000:null,state:provider==='groq'?'awaiting_live_check':'no_current_free_policy'}))};
+ const art={source:'private_d1_brand_artwork',observed_at:now,artwork_count:1,shortlisted_count:0,review_attempt_count:2,review_format_failures:2,review_recovered_count:1,latest_review_recovered_at:now-1000,reserved_neuron_estimate_today:370,provider_usage_verified:false,last_tick:{observed_at:now-1000,state:'review_recovered'},items:[{id:privateId,state:'saved',href,image_sha256:digest,size:image.length,image_mime:'image/png',generator:'@cf/black-forest-labs/flux-2-klein-4b',review_model:'@cf/moondream/moondream3.1-9B-A2B',source_blob:'b'.repeat(40),reference_sha256:'a'.repeat(64),review_sha256:'c'.repeat(64),review_state:'rejected',score:42,reason:'Private reviewer criticism.',recommendation:'none',feedback_category:null}]};
+ const payloads={'/api/hud/release':{source:'private_hud_release',release_sha:release},'/api/hud/workforce/status':work,'/api/hud/omniroute/route-admission':route,'/api/hud/workforce/github-patch':{source:'rovor_independent_github_patch',mac_required:false,merges_allowed:false,native_releases:[{pr_number:815,state:'merged',merge_sha:'f'.repeat(40),deployed_at:now-100, deployment_run_id:123,job_id:'private-release-id'}]},'/api/hud/tools/artwork':art};
+ const send=async(url,init)=>{
+  assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');assert.equal(init.body,undefined);
+  const path=new URL(url).pathname;assert.equal(new URL(url).origin,'https://rovor-hud-telemetry.rovordigital.workers.dev');
+  calls.push(path);if(!init.headers.Authorization)return new Response(null,{status:expose===path?200:401});
+  assert.equal(init.headers.Authorization,'Bearer '+token);
+  if(path===href)return new Response(tamper?Buffer.from('corrupt'):image);
+  assert(Object.hasOwn(payloads,path));return Response.json(payloads[path]);
+ };
+ return {send,calls,work,art};
+}
+test('only GETs, actual D1 receipts and exact original artwork verified, no private material or model calls in output',async()=>{
+ const f=fixture(),result=await observePrivateHud({token,send:f.send,clock:()=>now});
+ assert.equal(f.calls.length,12);
+ assert.equal(result.workforce.outputs_30d,1);assert.equal(result.workforce.visible_receipts,1);
+ assert.equal(result.artwork.recent_reviewed,1);assert.equal(result.artwork.recovered_count,1);assert.equal(result.artwork.original_sample_verified,true);
+ assert.equal(result.native_readability_repairs[0].source_continuation,'retained');assert.equal(result.provider_admission.selectable_provider_count,null);
+ assert.equal(result.inference_sent,false);assert.equal(result.repository_written,false);
+ const json=JSON.stringify(result);for(const secret of [token,privateId,digest,'private-real-job','private-release-id','Private reviewer criticism','private original image bytes',href])assert(!json.includes(secret));
+});
+test('anonymous exposure, wrong original bytes and invalid private ledger fail closed',async()=>{
+ for(const expose of ['/api/hud/workforce/status',href])await assert.rejects(()=>observePrivateHud({token,send:fixture({expose}).send,clock:()=>now}),/anonymous/);
+ await assert.rejects(()=>observePrivateHud({token,send:fixture({tamper:true}).send,clock:()=>now}),/art_original_invalid/);
+ const f=fixture();f.work.items[0].prompt='private prompt';await assert.rejects(()=>observePrivateHud({token,send:f.send,clock:()=>now}),/private_evidence_invalid/);
+});
+test('scheduled protected observer has no mutation credential or inference job and PR checks receive no secrets',()=>{
+ const workflow=readFileSync(new URL('../.github/workflows/hud-cloud.yml',import.meta.url),'utf8');
+ assert.match(workflow,/environment: rovor-hud-production/);assert.match(workflow,/github.ref == 'refs\/heads\/main'/);
+ assert.match(workflow,/cron: '7,37 \* \* \* \*'/);assert.match(workflow,/ROVOR_HUD_READER_TOKEN/);
+ assert.doesNotMatch(workflow,/WRITER_TOKEN|OWNER_TOKEN|CLOUDFLARE_API_TOKEN|wrangler deploy|permissions:\s*\n\s*contents: write/);
+ assert.doesNotMatch(workflow.split('  observe:')[0],/secrets\./);
+});
