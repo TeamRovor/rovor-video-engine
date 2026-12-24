@@ -1300,7 +1300,8 @@
         n.classList.add('rvc-work-message');
         if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved request · checking cloud queue…'});n.append(statusLine);
-          let attempts=0;
+          let attempts=0,jobLink=null;
+          if(/^gc-patch-src-[a-f0-9]{40}$/.test(meta.work_id||'')){jobLink=el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'});n.append(jobLink);}
           const read=async()=>{
             if(!n.isConnected&&attempts>0)return;
             attempts++;
@@ -1310,11 +1311,16 @@
               const r=await response.json();
               if(r.request_id!==meta.source_request)throw Error('request_status_mismatch');
               if(r.state==='queued'&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')){
-                statusLine.textContent='Assigned to Mike · exact source pinned';n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+r.job_id,textContent:'Follow this assignment'}));return;
-              }
-              if(r.state==='blocked'||r.state==='expired'){statusLine.textContent=r.state==='blocked'?'The saved request could not safely match the current source.':'The saved request’s work authorization window expired.';return;}
-              if(r.state!=='waiting')throw Error('request_status_invalid');
-              statusLine.textContent='Saved in cloud queue · starts when source lane is free';
+                statusLine.textContent=r.deployment_verified===true?'HUD change deployed · production verified':r.release_state==='merged'||r.main_applied===true?'Merged · waiting for production verification':r.patch_state==='opened'?'GitHub patch opened · awaiting protected release':r.job_state==='running'?'Mike is editing the pinned source':r.job_state==='needs_review'?'Source proposal saved · independent review/release':'Assigned to Mike · exact source pinned';
+                if(!jobLink){jobLink=el('a',{className:'rvc-copy',textContent:'Follow this assignment'});n.append(jobLink);}
+                jobLink.href='/workforce-review.html#job-'+r.job_id;
+                if(r.deployment_verified===true)return;
+              }else if(r.state==='blocked'||r.state==='expired'){
+                statusLine.textContent=r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';return;
+              }else if(r.state==='waiting'){
+                if(jobLink){jobLink.remove();jobLink=null;}
+                statusLine.textContent=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
+              }else throw Error('request_status_invalid');
             }catch{statusLine.textContent='Saved request · current status unavailable';}
             if(n.isConnected&&attempts<60)setTimeout(read,15000);
           };void read();
@@ -2437,7 +2443,7 @@
           if(r.employee!=='Mike'||r.deliverable!=='source_patch'||! /^[a-f0-9]{64}$/.test(r.request_id||'')||r.github_written!==false)throw Error('work_unconfirmed');
           if(r.state==='queued'){
             if(!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||''))throw Error('work_unconfirmed');
-            recordWorkExchange(text,'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id);
+            recordWorkExchange(text,'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,r.request_id);
           }else if(r.state==='waiting'){
             recordWorkExchange(text,'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,r.request_id);
           }else if(r.state==='blocked'||r.state==='expired'){
