@@ -198,3 +198,13 @@ test('the next ROVOR concept adapts to an actual rejection using fixed safe feed
  assert.equal(artworkFeedbackCategory('Extra garbled text distracts from the design.'),'unwanted_text');
  assert.equal(s.calls.length,3,'adaptation uses no additional model call');
 });
+
+test('exact labelled vision scores survive harmless Markdown, semicolons and missing rejection use, without guessing positive recommendations',()=>{
+ const a=parseArtworkReview('**Score:** 86/100; **Reason:** The mark is clear and balanced.; **Use:** Website hero');
+ assert(a);assert.equal(a.score,86);assert.equal(a.verdict,'shortlist');
+ const b=parseArtworkReview('SCORE: 42\n\nREASON: The mark is distorted.');
+ assert(b);assert.equal(b.score,42);assert.equal(b.verdict,'reject');assert.equal(b.recommended_use,'none');
+ assert.equal(parseArtworkReview('SCORE: 90\nREASON: Nicely composed.'),null,'no invented positive use');
+ assert.equal(parseArtworkReview('SCORE: 92\nREASON: Nice picture. SCORE: 40\nUSE: Hero'),null,'conflicting repeated fields rejected');
+ assert.equal(parseArtworkReview('Looks good, maybe 80 percent.'),null,'no inferred score from vague prose');
+});

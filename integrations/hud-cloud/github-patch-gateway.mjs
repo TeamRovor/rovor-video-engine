@@ -74,7 +74,12 @@ const FUNCTIONAL_HUD_REPAIRS=Object.freeze([
   before:'        ready=false;send.disabled=true;modelBrowse.disabled=true;closeModelSheet();',
   after:'        ready=false;send.disabled=busy||!localIntent(input.value);modelBrowse.disabled=true;closeModelSheet();',
   label:'Keep real HUD controls available during model discovery',
-  objective:'Fix cold hosted model discovery temporarily disabling direct local HUD commands. Replace only the exact source line so Send remains disabled while busy or when no local intent exists. Ordinary inference remains gated by ready=false and the existing submit check. Preserve every other statement and all eight leading spaces; use busy||!localIntent(input.value) instead of true for send.disabled.'}
+  objective:'Fix cold hosted model discovery temporarily disabling direct local HUD commands. Replace only the exact source line so Send remains disabled while busy or when no local intent exists. Ordinary inference remains gated by ready=false and the existing submit check. Preserve every other statement and all eight leading spaces; use busy||!localIntent(input.value) instead of true for send.disabled.'},
+ {path:'dashboard/command-center/native-v8-9/hud-chat.js',
+  before:"      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';}",
+  after:"      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0);}",
+  label:'Refresh provider availability after a real conversational control',
+  objective:'After a verified chat provider or workforce control the display is stale until polling. Preserve the given exact line and six leading spaces. Append setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0); before the closing try brace. This refreshes existing read-only state once busy clears. Never submit inference or bypass STOP.'}
 ]);
 function functionalStandingCandidate(path,snippet){
  return FUNCTIONAL_HUD_REPAIRS.find(x=>x.path===path&&x.before===snippet)||null;
