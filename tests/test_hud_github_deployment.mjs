@@ -6,10 +6,19 @@ import {readFileSync} from 'node:fs';
 import {
   validateDeploymentSecrets, prepareConfig, assertGithubReleaseContext
 } from '../integrations/hud-cloud/prepare-github-deploy.mjs';
-import {verifyGithubHud, verifyPrivateChatAsset, verifyPrivateWorkspaceAssets, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
+import {verifyGithubHud, verifyPrivateReleaseMarker, verifyPrivateChatAsset, verifyPrivateWorkspaceAssets, verifyPinnedRepoSource, verifyAnonymousTelemetry, verifyAdvancingReports, verifiedOrigin, hasNineProviderMeterAsset, summarizeGroqKeyCatalog} from '../integrations/hud-cloud/verify-github-deploy.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {verifyMobileHud} from '../integrations/hud-cloud/verify-mobile-hud.mjs';
 
+test('authenticated release marker retries only valid older SHA and never accepts stale or exposed data',async()=>{
+ const current='a'.repeat(40),old='b'.repeat(40),calls=[];let n=0;
+ const read=async(path,auth)=>{calls.push([path,auth]);return auth?Response.json({source:'private_hud_release',release_sha:++n===1?old:current}):new Response(null,{status:401});};
+ assert.equal(await verifyPrivateReleaseMarker(read,current,{attempts:3,pause:async()=>{}}),true);
+ assert.deepEqual(calls.map(x=>x[1]),[false,true,false,true]);
+ await assert.rejects(()=>verifyPrivateReleaseMarker(async(_,auth)=>auth?Response.json({source:'private_hud_release',release_sha:old}):new Response(null,{status:401}),current,{attempts:2,pause:async()=>{}}),/release_marker_not_exact_deploy/);
+ let auth=false;await assert.rejects(()=>verifyPrivateReleaseMarker(async(_,authorized)=>{auth ||= authorized;return Response.json({source:'private_hud_release',release_sha:current});},current),/anonymous_release_marker_exposed/);assert.equal(auth,false);
+ await assert.rejects(()=>verifyPrivateReleaseMarker(async(_,authorized)=>authorized?Response.json({source:'wrong',release_sha:old}):new Response(null,{status:401}),current,{attempts:2,pause:async()=>assert.fail('invalid marker must not retry')}),/release_marker_not_exact_deploy/);
+});
 const dir = new URL('../integrations/hud-cloud/', import.meta.url);
 const template = readFileSync(new URL('wrangler.jsonc', dir), 'utf8');
 const actualNineMeterAsset = readFileSync(new URL('../dashboard/command-center/native-v8-9/live-quota-board.js', import.meta.url), 'utf8');

@@ -157,6 +157,23 @@ export async function verifyPinnedRepoSource(read,expectedRepoCommit,{attempts=9
  }
  throw Error('private_repo_source_invalid_commit_mismatch');
 }
+// A valid older private release marker can briefly survive Worker routing
+// propagation even after exact source/assets are visible. Retry only a
+// well-formed authenticated older SHA, prove anonymous denial every time,
+// and never accept it as the current deployment.
+export async function verifyPrivateReleaseMarker(read,expected,{attempts=9,pause=delay,intervalMs=3000}={}){
+ if(!/^[a-f0-9]{40}$/.test(expected||'')||!Number.isSafeInteger(attempts)||attempts<1||attempts>20)throw Error('release_marker_invalid_expectation');
+ for(let i=0;i<attempts;i++){
+  if((await read('/api/hud/release',false)).status!==401)throw Error('anonymous_release_marker_exposed');
+  const response=await read('/api/hud/release',true);
+  if(response.status!==200)throw Error('release_marker_not_exact_deploy');
+  const marker=await response.json().catch(()=>null);
+  if(marker?.source!=='private_hud_release'||! /^[a-f0-9]{40}$/.test(marker.release_sha||''))throw Error('release_marker_not_exact_deploy');
+  if(marker.release_sha===expected)return true;
+  if(i+1<attempts)await pause(intervalMs);
+ }
+ throw Error('release_marker_not_exact_deploy');
+}
 // During Worker/asset version propagation, individual authenticated files
 // can temporarily serve previously valid bytes after the repo source flips.
 // Retry only correct-status and correct-MIME byte mismatches. Every attempt
@@ -537,11 +554,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       }
       // No inference: prove the real private artwork index and one saved image
       // byte-for-byte when available. Publish only counts, never prompts/images.
-      const releasePath=toolOrigin+'/api/hud/release';
-      if((await fetch(releasePath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_release_marker_exposed');
-      const markerRead=await fetch(releasePath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});
-      const marker=await markerRead.json();
-      if(!markerRead.ok||marker.source!=='private_hud_release'||marker.release_sha!==process.env.GITHUB_SHA)throw Error('release_marker_not_exact_deploy');
+      await verifyPrivateReleaseMarker((resource,authorized)=>fetch(toolOrigin+resource,{...opts,...(authorized?{headers:toolHeaders}:{}),signal:AbortSignal.timeout(10000)}),process.env.GITHUB_SHA);
       const artPath=toolOrigin+'/api/hud/tools/artwork';
       if((await fetch(artPath,{...opts,signal:AbortSignal.timeout(10000)})).status!==401)throw Error('anonymous_artwork_exposed');
       const artRead=await fetch(artPath,{...opts,headers:toolHeaders,signal:AbortSignal.timeout(10000)});

@@ -456,7 +456,7 @@
     if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
     else if(shown.length)summary.push('Recent recorded work:');
     for(const r of shown){
-      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
+      const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
       summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
     }
     summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');

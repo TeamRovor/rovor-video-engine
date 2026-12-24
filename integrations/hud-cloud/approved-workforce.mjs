@@ -39,7 +39,7 @@ const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','n
 // expose lease digests, connection IDs, credentials or extra private data.
 function projectAuthorizedAttempt(row,now){
  const {claim_route:route,claim_provider:provider,claim_authorized_at:authorizedAt,claim_expires_at:expiresAt,
-  walter_reason:walterReason,functional_rejection:rejection,functional_rejected_at:rejectedAt,functional_corrective_job_id:corrective,...safe}=row;
+  walter_reason:walterReason,functional_rejection:rejection,functional_rejected_at:rejectedAt,functional_corrective_job_id:corrective,native_source_resolution:nativeResolution,native_source_resolved_at:nativeResolvedAt,...safe}=row;
  if(typeof walterReason==='string'&&walterReason.length>0){
   safe.walter_response_format=walterReviewFormat(walterReason);
   // Keep the exact short reason; the complete private output remains on its
@@ -49,6 +49,9 @@ function projectAuthorizedAttempt(row,now){
  if(['unsupported_proposal','unsafe_metadata'].includes(rejection)&&Number.isSafeInteger(rejectedAt)&&rejectedAt>0&&rejectedAt<=now){
   safe.functional_rejection=rejection;safe.functional_rejected_at=rejectedAt;
   if(/^gc-patch-src-[a-f0-9]{40}$/.test(corrective||''))safe.functional_corrective_job_id=corrective;
+ }
+ if(['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(nativeResolution)&&Number.isSafeInteger(nativeResolvedAt)&&nativeResolvedAt>0&&nativeResolvedAt<=now){
+  safe.native_source_resolution=nativeResolution;safe.native_source_resolved_at=nativeResolvedAt;
  }
  const unknown= safe.state==='uncertain'||safe.state==='running'||safe.error_code==='owner_closed_unknown_result';
  if(unknown&&safe.output_sha256==null&&ATTEMPT_PROVIDERS.has(provider)&&typeof route==='string'&&route.startsWith(provider+'/')&&
@@ -526,6 +529,7 @@ export async function status(db,now=Date.now(),hosted=false){
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
+    ns.reason AS native_source_resolution,ns.observed_at AS native_source_resolved_at,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
     c.route AS claim_route,c.provider AS claim_provider,c.authorized_at AS claim_authorized_at,c.expires_at AS claim_expires_at,
     lim.limit_source AS rate_limit_source,lim.retry_not_before AS rate_retry_not_before,lim.hint_kind AS rate_hint_kind,
@@ -547,13 +551,14 @@ export async function status(db,now=Date.now(),hosted=false){
     LEFT JOIN hud_github_patch_applied_sources ap ON ap.job_id=j.id AND ap.output_sha256=j.output_sha256
     LEFT JOIN hud_github_all_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
+    LEFT JOIN hud_native_source_attempt_outcomes ns ON ns.job_id=j.id AND ns.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_rate_limit_evidence lim ON lim.rowid=(SELECT e.rowid FROM hud_hosted_rate_limit_evidence e
       WHERE e.job_id=j.id AND j.error_code='chat_rate_limited' ORDER BY e.rejected_at DESC LIMIT 1)
     WHERE (j.id NOT LIKE 'wr-%' OR j.state IN ('running','uncertain') OR r.job_id IS NOT NULL) ORDER BY CASE
       WHEN j.state IN ('queued','running','uncertain') THEN 0
-      WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL AND fr.job_id IS NULL
+      WHEN j.state='needs_review' AND j.human_review='not_recorded' AND ap.job_id IS NULL AND sp.job_id IS NULL AND fr.job_id IS NULL AND ns.job_id IS NULL
        AND (w.id IS NULL OR w.state NOT IN ('queued','running'))
        AND (w.error_code IS NULL OR w.error_code<>'walter_accepted') THEN 1 ELSE 2 END,
       j.created_at DESC LIMIT 50`).bind(now).all();
@@ -604,6 +609,7 @@ export async function draft(db,id){
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     fr.reason AS functional_rejection,fr.observed_at AS functional_rejected_at,fr.corrective_job_id AS functional_corrective_job_id,
+    ns.reason AS native_source_resolution,ns.observed_at AS native_source_resolved_at,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
     c.route AS claim_route,c.provider AS claim_provider,c.authorized_at AS claim_authorized_at,c.expires_at AS claim_expires_at
     FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
@@ -611,6 +617,7 @@ export async function draft(db,id){
     LEFT JOIN hud_github_patch_applied_sources ap ON ap.job_id=j.id AND ap.output_sha256=j.output_sha256
     LEFT JOIN hud_github_all_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
     LEFT JOIN hud_functional_repair_rejections fr ON fr.job_id=j.id AND fr.output_sha256=j.output_sha256
+    LEFT JOIN hud_native_source_attempt_outcomes ns ON ns.job_id=j.id AND ns.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
     LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     WHERE j.id=?`).bind(id).first();

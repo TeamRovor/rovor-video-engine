@@ -97,7 +97,9 @@ export function savedResultProof(d,selected,now=Date.now()){
   usage={label:d.requested_model,input:d.tokens_input,output:d.tokens_output};
  const rejected=!d.applied_commit&&!d.superseded_commit&&['unsupported_proposal','unsafe_metadata'].includes(d.functional_rejection)&&validAt(d.functional_rejected_at,now)&&d.functional_rejected_at>=d.finished_at?
   (/^gc-patch-src-[a-f0-9]{40}$/.test(d.functional_corrective_job_id||'')?'Exact source gate rejected this proposal. A single fresh corrective assignment was queued; the original receipt remains unchanged.':'Exact source gate rejected this proposal. No GitHub write or owner approval is available for it.'):null;
- return {source,usage,...(rejected?{rejected}:{})};
+ const nativeResolved=!d.applied_commit&&!d.superseded_commit&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(d.native_source_resolution)&&validAt(d.native_source_resolved_at,now)&&d.native_source_resolved_at>=d.finished_at?
+  'The standing source attempt was not applied. Its original output and any review receipt remain available; the worker can continue to other work.':null;
+ return {source,usage,...(rejected||nativeResolved?{rejected:rejected||nativeResolved}:{})};
 }
 
 // Authoritative workforce state and owner control readback, shared with the native workspace.

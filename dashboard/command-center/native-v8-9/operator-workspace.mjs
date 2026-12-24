@@ -366,6 +366,7 @@ export function projectKnowledge(rows,now=Date.now()){
 }
 function assignmentStatus(x){
  if(x.error_code==='owner_cancelled_before_claim')return 'Cancelled by owner';
+ if(x.native_source_resolution)return 'Not applied';
  return x.state==='failed'?(x.error_code==='chat_rate_limited'?'Provider rate limited':'Not completed'):
  x.state==='uncertain'?'Outcome unknown':x.state==='queued'?'Queued':x.state==='running'?'In progress':
  x.human_review==='passed'?'Owner accepted':x.human_review==='failed'?'Owner rejected':'Awaiting review';
