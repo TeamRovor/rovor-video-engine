@@ -1,4 +1,4 @@
-import {directProviderCatalog,directCatalogSetupBlocker} from './direct-provider-catalog.mjs';
+import {directProviderCatalog,directCatalogSetupBlocker,directOpenRouterAccountCounter} from './direct-provider-catalog.mjs';
 // Read-only, Mac-independent bridge from the EXISTING owner-private Site.
 // Never sends prompts, calls chat completions, changes STOP, or grants free-tier
 // eligibility. Site D1 and Cloudflare D1 are DISTINCT trust boundaries.
@@ -35,6 +35,72 @@ async function quotaCredentialTag(credential){
   encoder.encode('rovor/openrouter/free-model-daily-requests/v1'));
  return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
+// An independently authenticated account counter is not a model catalog.
+// Keep it current on the existing five-minute Worker clock, at most once
+// per ten minutes on success, with a durable failure backoff. If the same
+// direct key is absent or quarantined, do nothing. No new scheduler or key.
+const QUOTA_DAY=86400000,QUOTA_FRESH=15*60000,QUOTA_HISTORY=60*60000;
+const QUOTA_STATES=new Set(['checking','ready','counter_unavailable','transport_unavailable','provider_auth_denied','provider_rate_limited','provider_http_unavailable','invalid_catalog_body','invalid_catalog_shape','key_unavailable','stopped_before_read','day_changed_during_read']);
+const quotaReply=(state,current=null,last=null,checked_at=null)=>({source:'private_openrouter_account_quota',state,current,last_observed:last,checked_at,model_called:false});
+const quotaReading=(row,now)=>{
+ const q={used:row.used,limit:row.quota_limit,remaining:row.remaining},at=row.observed_at;
+ if(!validOpenRouterRequests(q)||!validTime(at)||at>now||now-at>QUOTA_HISTORY||Math.floor(at/QUOTA_DAY)!==Math.floor(now/QUOTA_DAY))return null;
+ return {...q,observed_at:at,resets_at:(Math.floor(at/QUOTA_DAY)+1)*QUOTA_DAY,source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account'};
+};
+export async function openRouterAccountQuotaStatus(env,now=Date.now()){
+ if(!env?.DB||!validTime(now))return quotaReply('unavailable');
+ if(directCatalogSetupBlocker(env,'openrouter'))return quotaReply('unconfigured');
+ const tag=await quotaCredentialTag(env.OPENROUTER_API_KEY);
+ const row=await env.DB.prepare('SELECT * FROM hud_openrouter_account_quota WHERE id=1').first();
+ if(!row||row.key_tag!==tag||!QUOTA_STATES.has(row.state))return quotaReply('not_checked');
+ const reading=['provider_auth_denied','key_unavailable'].includes(row.state)?null:quotaReading(row,now);
+ const current=row.state==='ready'&&reading&&now-reading.observed_at<=QUOTA_FRESH?reading:null;
+ return quotaReply(row.state,current,reading,validTime(row.attempted_at)?row.attempted_at:null);
+}
+export async function refreshOpenRouterAccountQuota(env,now=Date.now(),send=fetch,clock=Date.now){
+ if(!env?.DB||!validTime(now))return {state:'unavailable',network_calls:0};
+ if(directCatalogSetupBlocker(env,'openrouter'))return {state:'unconfigured',network_calls:0};
+ const db=env.DB,tag=await quotaCredentialTag(env.OPENROUTER_API_KEY);
+ const claim=await db.prepare(`INSERT INTO hud_openrouter_account_quota(id,key_tag,attempted_at,next_attempt_at,state)
+  SELECT 1,?,?,?,'checking' WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+  ON CONFLICT(id) DO UPDATE SET key_tag=excluded.key_tag,attempted_at=excluded.attempted_at,next_attempt_at=excluded.next_attempt_at,state='checking',
+   observed_at=CASE WHEN hud_openrouter_account_quota.key_tag=excluded.key_tag THEN hud_openrouter_account_quota.observed_at END,
+   used=CASE WHEN hud_openrouter_account_quota.key_tag=excluded.key_tag THEN hud_openrouter_account_quota.used END,
+   quota_limit=CASE WHEN hud_openrouter_account_quota.key_tag=excluded.key_tag THEN hud_openrouter_account_quota.quota_limit END,
+   remaining=CASE WHEN hud_openrouter_account_quota.key_tag=excluded.key_tag THEN hud_openrouter_account_quota.remaining END
+  WHERE hud_openrouter_account_quota.key_tag<>excluded.key_tag OR hud_openrouter_account_quota.next_attempt_at<=excluded.attempted_at`).bind(tag,now,now+20*60000).run();
+ if(claim.meta?.changes!==1)return {state:'not_due_or_stopped',network_calls:0};
+ let state='stopped_before_read',counter=null,network=0;
+ const open=await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
+ if(open?.enabled===1){
+  if(directCatalogSetupBlocker(env,'openrouter')||await quotaCredentialTag(env.OPENROUTER_API_KEY)!==tag)state='key_unavailable';
+  else{
+   // The preceding rotating catalogue read may have already authenticated
+   // this exact account. Reuse its actual same-key, same-day recent counter
+   // rather than making a duplicate metadata request on that tick.
+   const prior=await db.prepare("SELECT checked_at,status,models_json FROM hud_site_catalog_rows WHERE provider='openrouter'").first();
+   let cached=null;try{cached=JSON.parse(prior?.models_json||'null');}catch{}
+   if(prior?.status==='catalog_received'&&cached?.source==='direct_provider'&&cached.quota_credential_tag===tag&&
+      validOpenRouterRequests(cached.free_model_daily_requests)&&validTime(prior.checked_at)&&prior.checked_at<=now&&now-prior.checked_at<=60000&&
+      Math.floor(prior.checked_at/QUOTA_DAY)===Math.floor(now/QUOTA_DAY)){
+    state='ready';counter={...cached.free_model_daily_requests,observed_at:prior.checked_at};
+   }else{
+    network=1;const answer=await directOpenRouterAccountCounter(env,send);
+    state=answer.state==='authenticated'?'counter_unavailable':QUOTA_STATES.has(answer.state)?answer.state:'key_unavailable';
+    if(answer.state==='authenticated'&&validOpenRouterRequests(answer.counter)){
+     const finished=clock();
+     if(validTime(finished)&&finished>=now&&finished-now<=60000&&Math.floor(finished/QUOTA_DAY)===Math.floor(now/QUOTA_DAY)){state='ready';counter={...answer.counter,observed_at:finished};}
+     else state='day_changed_during_read';
+    }
+   }
+  }
+ }
+ const clear=['provider_auth_denied','key_unavailable'].includes(state),next=now+(state==='ready'?10:clear?60:20)*60000;
+ const saved=counter?await db.prepare(`UPDATE hud_openrouter_account_quota SET state='ready',next_attempt_at=?,observed_at=?,used=?,quota_limit=?,remaining=? WHERE id=1 AND key_tag=? AND attempted_at=? AND state='checking'`).bind(next,counter.observed_at,counter.used,counter.limit,counter.remaining,tag,now).run():
+  await db.prepare(`UPDATE hud_openrouter_account_quota SET state=?,next_attempt_at=?,observed_at=CASE WHEN ?=1 THEN NULL ELSE observed_at END,used=CASE WHEN ?=1 THEN NULL ELSE used END,quota_limit=CASE WHEN ?=1 THEN NULL ELSE quota_limit END,remaining=CASE WHEN ?=1 THEN NULL ELSE remaining END WHERE id=1 AND key_tag=? AND attempted_at=? AND state='checking'`).bind(state,next,Number(clear),Number(clear),Number(clear),Number(clear),tag,now).run();
+ return {state:saved.meta?.changes===1?state:'readback_unconfirmed',network_calls:network};
+}
+
 async function jsonBounded(response){
  if(!response.body)throw Error('invalid_body');
  const reader=response.body.getReader(),chunks=[];let size=0;
@@ -216,6 +282,7 @@ export async function catalogBridgeStatus(env,now=Date.now()){
    inference_online_verified:false};
  });
  return {source:'cloudflare_site_catalog_bridge',mac_required:false,
+  openrouter_account_quota:await openRouterAccountQuotaStatus(env,now),
   provider_count:providers.length,site_d1_verified_count:providers.filter(x=>x.site_d1_verified&&x.freshness==='fresh').length,
   direct_catalog_received_count:providers.filter(x=>x.catalog_source==='direct_provider'&&
    x.freshness==='fresh'&&x.status==='catalog_received').length,

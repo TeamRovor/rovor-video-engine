@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {catalogBridgeStatus,refreshCatalogBridge,CATALOG_PROVIDERS}
+import {catalogBridgeStatus,refreshCatalogBridge,CATALOG_PROVIDERS,refreshOpenRouterAccountQuota,openRouterAccountQuotaStatus}
  from '../integrations/hud-cloud/cloud-provider-catalog-bridge.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 import {verifyCatalogBridge} from '../integrations/hud-cloud/verify-cloud-provider-catalog-bridge.mjs';
@@ -441,4 +441,64 @@ test('OpenRouter quota follows the key that authenticated the counter',async()=>
  assert.equal((await quota(T+300001)).remaining,3);
  sql.exec("UPDATE hud_site_catalog_rows SET models_json=json_remove(models_json,'$.quota_credential_tag') WHERE provider='openrouter'");
  assert.equal(await quota(T+300002),null);
+});
+
+
+test('independent account counter uses only the existing authorized OpenRouter metadata GET, durable lease, STOP and same-key binding',async()=>{
+ const s=setup(),key='o'.repeat(40),calls=[];
+ const send=async(url,opts)=>{
+  calls.push(url);assert.equal(url,'https://openrouter.ai/api/v1/key');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert.equal(opts.headers.Authorization,'Bearer '+key);
+  return Response.json({data:{free_model_daily_requests:{used:9,limit:50,remaining:41},private_label:'never persist'}});
+ };
+ assert.equal((await refreshOpenRouterAccountQuota(s.env,T,send,()=>T)).state,'unconfigured');
+ s.env.OPENROUTER_API_KEY=key;
+ assert.equal((await refreshOpenRouterAccountQuota(s.env,T,send,()=>T)).state,'not_due_or_stopped');assert.equal(calls.length,0);
+ s.sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const pair=await Promise.all([refreshOpenRouterAccountQuota(s.env,T,send,()=>T),refreshOpenRouterAccountQuota(s.env,T,send,()=>T)]);
+ assert.equal(pair.filter(x=>x.state==='ready').length,1);assert.equal(calls.length,1);
+ const status=await catalogBridgeStatus(s.env,T+1000),q=status.openrouter_account_quota;
+ assert.equal(q.current.remaining,41);assert.equal(q.current.observed_at,T);assert.equal(q.current.scope,'provider_account');assert.equal(q.model_called,false);
+ assert.equal(status.providers.find(p=>p.provider==='openrouter').status,'never_checked','account-only read does not fabricate a catalogue');
+ assert.equal(status.inference_online_verified_count,0);
+ const raw=JSON.stringify(status);assert(!raw.includes(key));assert(!raw.includes('never persist'));assert(!raw.includes('key_tag'));
+ assert.equal(s.sql.prepare('SELECT COUNT(*) n FROM hud_site_catalog_rows').get().n,0);
+ assert.equal((await refreshOpenRouterAccountQuota(s.env,T+9*60000,send,()=>T+9*60000)).network_calls,0);
+ const at=T+10*60000;
+ const limited=await refreshOpenRouterAccountQuota(s.env,at,async(url,opts)=>{calls.push(url);assert.equal(opts.method,'GET');return new Response('private provider error',{status:429});},()=>at);
+ assert.equal(limited.state,'provider_rate_limited');
+ const after=await openRouterAccountQuotaStatus(s.env,at);
+ assert.equal(after.current,null);assert.equal(after.last_observed.remaining,41);assert.equal(after.last_observed.observed_at,T);
+ assert.equal((await refreshOpenRouterAccountQuota(s.env,at+19*60000,send,()=>at+19*60000)).network_calls,0);
+ s.env.OPENROUTER_API_KEY='p'.repeat(40);
+ assert.equal((await openRouterAccountQuotaStatus(s.env,at+1)).last_observed,null);
+ s.env.OPENROUTER_API_KEY=key;s.env.OPENROUTER_CATALOG_QUARANTINED='true';
+ assert.equal((await refreshOpenRouterAccountQuota(s.env,at+21*60000,send,()=>at+21*60000)).network_calls,0);
+ assert.equal((await openRouterAccountQuotaStatus(s.env,at+21*60000)).state,'unconfigured');
+});
+
+test('independent quota expiry, auth denial, unknown account counter and UTC boundary never become current allowance',async()=>{
+ const s=setup();s.env.OPENROUTER_API_KEY='o'.repeat(40);s.sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const good=async()=>Response.json({data:{free_model_daily_requests:{used:1,limit:50,remaining:49}}});
+ await refreshOpenRouterAccountQuota(s.env,T,good,()=>T);
+ assert.equal((await openRouterAccountQuotaStatus(s.env,T+15*60000+1)).current,null);
+ assert.equal((await openRouterAccountQuotaStatus(s.env,T+15*60000+1)).last_observed.remaining,49);
+ assert.equal((await openRouterAccountQuotaStatus(s.env,T+60*60000+1)).last_observed,null);
+ const at=T+10*60000;
+ await refreshOpenRouterAccountQuota(s.env,at,async()=>new Response(null,{status:401}),()=>at);
+ const denied=await openRouterAccountQuotaStatus(s.env,at);assert.equal(denied.state,'provider_auth_denied');assert.equal(denied.current,null);assert.equal(denied.last_observed,null);
+ const next=at+60*60000;
+ await refreshOpenRouterAccountQuota(s.env,next,async()=>Response.json({data:{free_model_daily_requests:{used:7,limit:50,remaining:9}}}),()=>next);
+ assert.equal((await openRouterAccountQuotaStatus(s.env,next)).state,'counter_unavailable');
+ const beforeMidnight=(Math.floor(T/86400000)+1)*86400000-1000;
+ const cross=await refreshOpenRouterAccountQuota(s.env,beforeMidnight,good,()=>beforeMidnight+2000);
+ assert.equal(cross.state,'day_changed_during_read');assert.equal((await openRouterAccountQuotaStatus(s.env,beforeMidnight+2000)).current,null);
+});
+
+test('independent quota reuses an exact recent authenticated catalogue counter without a duplicate GET',async()=>{
+ const s=setup();s.env.OPENROUTER_API_KEY='o'.repeat(40);s.sql.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ s.sql.prepare('INSERT OR REPLACE INTO hud_site_catalog_clock(id,next_index,last_started_at) VALUES(1,6,?)').run(T-300001);
+ await refreshCatalogBridge(s.env,T,async(url)=>url.endsWith('/key')?Response.json({data:{free_model_daily_requests:{used:2,limit:50,remaining:48}}}):Response.json({data:[{id:'model:free',pricing:{prompt:'0',completion:'0'}}]}));
+ const at=T+1000,done=await refreshOpenRouterAccountQuota(s.env,at,async()=>{throw Error('duplicate key read');},()=>at);
+ assert.equal(done.state,'ready');assert.equal(done.network_calls,0);
+ const q=await openRouterAccountQuotaStatus(s.env,at);assert.equal(q.current.remaining,48);assert.equal(q.current.observed_at,T);
 });

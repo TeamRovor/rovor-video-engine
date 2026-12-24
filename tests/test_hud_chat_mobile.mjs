@@ -756,7 +756,7 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
  const only=privateReadTools.groundedCapacity(report,direct,{providers:['cloudflare']},now,quotaAtlas);
  assert.equal(only.unavailable,true);assert.match(only.text,/Remaining allowance unknown: Cloudflare/);assert.doesNotMatch(only.text,/Groq ·/);
  const stale=privateReadTools.groundedCapacity({...report,observed_at:now-900001},null,{providers:['groq']},now,quotaAtlas);
- assert.equal(stale.unavailable,true);assert.doesNotMatch(stale.text,/35 \/ 50 left/);
+ assert.equal(stale.unavailable,true);assert.doesNotMatch(stale.text,/35 \/ 50 left/);assert.match(stale.text,/Last reported account readings \(historical, not current capacity\)/);assert.match(stale.text,/35 \/ 50 reported left/);
  const inconsistent=privateReadTools.groundedCapacity({...report,providers:[{...report.providers[0],limits:[{...report.providers[0].limits[0],left:34}]}]},null,{providers:['groq']},now,quotaAtlas);
  assert.equal(inconsistent.unavailable,true);
  const expired=privateReadTools.groundedCapacity(null,{...direct,providers:direct.providers.map(p=>p.provider==='openrouter'?{...p,free_model_daily_requests:{...p.free_model_daily_requests,resets_at:now-1}}:p)},{providers:['openrouter']},now,quotaAtlas);

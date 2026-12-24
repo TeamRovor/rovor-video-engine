@@ -1,4 +1,4 @@
-import {directOpenRouterAllowance,providerPublicGuidance} from '../native-v8-9/mission-atlas.mjs';
+import {directOpenRouterAllowance,lastReportedOpenRouterAllowance,lastReportedHostedLimits,providerPublicGuidance} from '../native-v8-9/mission-atlas.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {deriveAtlas,deriveHostedAtlas,groupLiveProviderRoutes,measuredHostedLimits,edgeWidth,atlasProvider,PROVIDERS,nodePosition} from '../native-v8-9/mission-atlas.mjs';
@@ -88,4 +88,28 @@ test('optional provider guidance uses fixed official sources and never asserts a
  }
  assert.match(providerPublicGuidance('huggingface').text,/no included credits/);
  assert.equal(providerPublicGuidance('__proto__'),null);
+});
+
+
+test('independent account quota does not require successful model catalogue; stale balances are dated only',()=>{
+ const at=Date.parse('2026-12-24T13:00:00Z'),reset=Date.parse('2026-12-25T00:00:00Z'),ids=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
+ const counter={source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:9,limit:50,remaining:41,observed_at:at,resets_at:reset};
+ const doc={source:'cloudflare_site_catalog_bridge',mac_required:false,providers:ids.map(provider=>provider==='openrouter'?{provider,catalog_source:'direct_provider',status:'upstream_unavailable',freshness:'fresh',direct_setup_blocker:null}:{provider}),
+ openrouter_account_quota:{source:'private_openrouter_account_quota',state:'ready',current:counter,last_observed:counter,checked_at:at,model_called:false}};
+ assert.equal(directOpenRouterAllowance(doc,at).left,41);
+ assert.equal(directOpenRouterAllowance(doc,at+900001),null);
+ assert.equal(lastReportedOpenRouterAllowance(doc,at+900001).left,41);
+ assert.equal(lastReportedOpenRouterAllowance(doc,reset),null);
+ assert.equal(lastReportedOpenRouterAllowance({...doc,openrouter_account_quota:{...doc.openrouter_account_quota,state:'provider_auth_denied'}},at+900001),null);
+ const failed={...doc,openrouter_account_quota:{...doc.openrouter_account_quota,state:'provider_rate_limited',current:null,checked_at:at+600000}};
+ assert.equal(directOpenRouterAllowance(failed,at+600000),null);assert.equal(lastReportedOpenRouterAllowance(failed,at+600000).left,41);
+});
+test('historical daily allowance is explicitly separate and minute readings expire quickly',()=>{
+ const at=Date.parse('2026-12-24T13:00:00Z'),daily={key:'requests_per_day',used:5,total:20,left:15,reset:at+3600000,currency:null},minute={key:'tokens_per_minute',used:10,total:100,left:90,reset:at+60000,currency:null};
+ const report={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:at,providers:[{provider:'groq',calls:5,ok:5,tokens:10,limits:[daily,minute]}]};
+ assert.equal(measuredHostedLimits(deriveHostedAtlas(report,at),at).length,2);
+ assert.equal(measuredHostedLimits(deriveHostedAtlas(report,at+60001),at+60001).length,1);
+ const stale=deriveHostedAtlas(report,at+900001);assert.equal(measuredHostedLimits(stale,at+900001).length,0);
+ assert.equal(lastReportedHostedLimits(stale,at+900001).length,1);assert.equal(lastReportedHostedLimits(stale,at+900001)[0].left,15);
+ assert.equal(lastReportedHostedLimits(deriveHostedAtlas(report,at+3600001),at+3600001).length,0);
 });

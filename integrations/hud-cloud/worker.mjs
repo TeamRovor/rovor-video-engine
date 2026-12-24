@@ -7,7 +7,7 @@ import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFi
 import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';
 import {usageScreen,hostedUsageSnapshot,requestCounts,scheduledHostedUsage,launch as launchConsole,channel as consoleChannel,authenticateConsoleWorker} from './omniroute-access.mjs';
 import {readGoogleGeminiQuota} from './gemini-cloud-monitoring.mjs';
-import {catalogBridgeStatus,refreshCatalogBridge} from './cloud-provider-catalog-bridge.mjs';
+import {catalogBridgeStatus,refreshCatalogBridge,refreshOpenRouterAccountQuota} from './cloud-provider-catalog-bridge.mjs';
 import {GROQ_CLOUD_ROUTE,groqCloudReady,cloudGroqChat,cloudGroqStatus} from './groq-cloud-chat.mjs';
 import {probeGroqCatalogue} from './groq-quota-monitor.mjs';
 import {submitIdea,listIdeas,listSavedIdeas,setIdeaArchive} from './idea-inbox.mjs';
@@ -1299,8 +1299,16 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_operation'});}
       const changed=await changeHostedProviderPause(env,body,now);return response(changed.status,changed.body);
     }
-    if(url.pathname==='/api/hud/owner/omniroute-usage')
-      return await requestCounts(request,env.DB,url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&await chatBrowser(request,env),now);
+    if(url.pathname==='/api/hud/owner/omniroute-usage'){
+      const ordinary=url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&await chatBrowser(request,env);
+      const explicit=ordinary&&request.method==='POST'&&!url.search&&request.headers.get('Origin')===url.origin;
+      // One explicit normal-key refresh may also pick up the separate direct
+      // account counter if its existing read-only lease is due. Never retry
+      // inference, change provider settings, or bypass STOP/quarantine.
+      const [hosted]=await Promise.all([requestCounts(request,env.DB,ordinary,now),
+        explicit?refreshOpenRouterAccountQuota(env,now,fetcher).catch(()=>null):Promise.resolve(null)]);
+      return hosted;
+    }
     if(url.pathname==='/api/hud/owner/omniroute')
       return await launchConsole(request,env.DB,await ownerSession(request,env,now),now);
     if (ingest && request.method === 'POST') {
@@ -1883,7 +1891,7 @@ export default {
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]);
+        if(gate?.enabled===1)await Promise.allSettled([refreshCatalogBridge(env,Date.now()).finally(()=>refreshOpenRouterAccountQuota(env,Date.now())),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]);
       },
       patch:()=>githubPatchTick(env,Date.now()),
       artwork:()=>observeArtworkTick(env,Date.now())

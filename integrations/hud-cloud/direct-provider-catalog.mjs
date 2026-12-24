@@ -57,6 +57,30 @@ async function readJSON(response){
 const result=(status,models=[],error_category=null)=>({
  source:'direct_provider',status,models,siteD1:false,error_category
 });
+// Same existing standard-key metadata endpoint, independent of the optional
+// public model catalogue. No completion, credit purchase or paid admission.
+export async function directOpenRouterAccountCounter(env,send=fetch){
+ const setup=directCatalogSetupBlocker(env,'openrouter');
+ if(setup)return {state:setup,counter:null};
+ const key=env.OPENROUTER_API_KEY;
+ let probe;
+ try{
+  probe=await send('https://openrouter.ai/api/v1/key',{
+   method:'GET',redirect:'manual',headers:{Authorization:'Bearer '+key,Accept:'application/json'},
+   signal:AbortSignal.timeout(12000)});
+ }catch{return {state:'transport_unavailable',counter:null};}
+ const unavailable=async state=>{await probe.body?.cancel().catch(()=>{});return {state,counter:null};};
+ if(probe.status===401||probe.status===403)return unavailable('provider_auth_denied');
+ if(probe.status===429)return unavailable('provider_rate_limited');
+ if(!probe.ok)return unavailable('provider_http_unavailable');
+ let keyInfo;try{keyInfo=await readJSON(probe);}catch{return {state:'invalid_catalog_body',counter:null};}
+ if(!keyInfo?.data||typeof keyInfo.data!=='object'||Array.isArray(keyInfo.data))return {state:'invalid_catalog_shape',counter:null};
+ const daily=keyInfo.data.free_model_daily_requests;
+ const valid=daily&&typeof daily==='object'&&!Array.isArray(daily)&&Number.isSafeInteger(daily.used)&&
+  Number.isSafeInteger(daily.limit)&&Number.isSafeInteger(daily.remaining)&&daily.limit>0&&daily.limit<=10000000&&
+  daily.used>=0&&daily.remaining>=0&&daily.used+daily.remaining===daily.limit;
+ return {state:'authenticated',counter:valid?{used:daily.used,limit:daily.limit,remaining:daily.remaining}:null};
+}
 export async function directProviderCatalog(env,provider,send=fetch){
  const setup=directCatalogSetupBlocker(env,provider);
  if(setup==='unknown_provider')return result('unavailable',[],'unknown_provider');
@@ -66,47 +90,11 @@ export async function directProviderCatalog(env,provider,send=fetch){
  let url=ENDPOINTS[provider];
  if(provider==='cloudflare-ai')
   url='https://api.cloudflare.com/client/v4/accounts/'+env.CLOUDFLARE_ACCOUNT_ID+'/ai/models/search';
- // OpenRouter's model catalog is public unless an organization opts into
- // key-scoped filtering. A 200 from /models alone cannot authenticate the
- // configured key. Verify the real API key through its documented read-only
- // endpoint first; this never grants free-tier billing or inference admission.
+ // Public model listings alone never authenticate an OpenRouter key.
  if(provider==='openrouter'){
-  let probe;
-  try{
-   probe=await send('https://openrouter.ai/api/v1/key',{
-    method:'GET',redirect:'manual',
-    headers:{Authorization:'Bearer '+key,Accept:'application/json'},
-    signal:AbortSignal.timeout(12000)});
-  }catch{return result('unavailable',[],'transport_unavailable');}
-  if(probe.status===401||probe.status===403){
-   await probe.body?.cancel().catch(()=>{});
-   return result('unavailable',[],'provider_auth_denied');
-  }
-  if(probe.status===429){
-   await probe.body?.cancel().catch(()=>{});
-   return result('unavailable',[],'provider_rate_limited');
-  }
-  if(!probe.ok){
-   await probe.body?.cancel().catch(()=>{});
-   return result('unavailable',[],'provider_http_unavailable');
-  }
-  let keyInfo;
-  try{keyInfo=await readJSON(probe);}
-  catch{return result('invalid',[],'invalid_catalog_body');}
-  if(!keyInfo?.data||typeof keyInfo.data!=='object'||
-    Array.isArray(keyInfo.data))
-   return result('invalid',[],'invalid_catalog_shape');
-  // The authenticated /key endpoint exposes the current UTC day's free-model
-  // account request counter. It does NOT prove commercial terms, paid billing,
-  // per-minute limits, or eligibility for any particular model.
-  const daily=keyInfo.data.free_model_daily_requests;
-  if(daily&&typeof daily==='object'&&!Array.isArray(daily)&&
-     Number.isSafeInteger(daily.used)&&Number.isSafeInteger(daily.limit)&&
-     Number.isSafeInteger(daily.remaining)&&daily.limit>0&&daily.limit<=10000000&&
-     daily.used>=0&&daily.remaining>=0&&
-     daily.used+daily.remaining===daily.limit)
-   freeModelDailyRequests={used:daily.used,limit:daily.limit,
-    remaining:daily.remaining};
+  const probe=await directOpenRouterAccountCounter(env,send);
+  if(probe.state!=='authenticated')return result(['invalid_catalog_body','invalid_catalog_shape'].includes(probe.state)?'invalid':'unavailable',[],probe.state);
+  freeModelDailyRequests=probe.counter;
  }
  let response;
  try{

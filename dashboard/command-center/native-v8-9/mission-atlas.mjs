@@ -151,23 +151,54 @@ export function measuredHostedLimits(model,now=Date.now()){
    (q.label==='Requests / day'||q.label==='Tokens / minute'||q.label==='API budget')&&
    [q.used,q.total,q.left].every(n=>Number.isFinite(n)&&n>=0)&&q.total>0&&q.used<=q.total&&q.left<=q.total&&
    (q.currency?Math.abs(q.used+q.left-q.total)<0.000001:[q.used,q.total,q.left].every(Number.isSafeInteger)&&q.used+q.left===q.total)&&
-   (q.reset===null||Number.isSafeInteger(q.reset)&&q.reset>now)
+   (q.reset===null||Number.isSafeInteger(q.reset)&&q.reset>now)&&
+   (q.label!=='Tokens / minute'||now-model.observedAt<=60000&&q.reset!==null)
  ).map(q=>({provider:r.id,name:r.label,observedAt:model.observedAt,...q})));
+}
+// A dated same-period account reading can be shown as historical only when
+// the 15-minute current threshold has elapsed. Never infer remaining now.
+export function lastReportedHostedLimits(model,now=Date.now()){
+ if(model?.source!=='hosted_omniroute_saved_usage'||!Array.isArray(model.rows)||
+    !Number.isSafeInteger(model.observedAt)||model.observedAt>now||now-model.observedAt<=900000||now-model.observedAt>3600000)return [];
+ const historical=measuredHostedLimits({...model,fresh:true},model.observedAt);
+ return historical.filter(q=>q.label!=='Tokens / minute'&&
+   (q.reset!==null?q.reset>now:q.label!=='Requests / day'||Math.floor(q.observedAt/86400000)===Math.floor(now/86400000)));
 }
 // The existing direct account bridge is a distinct source, not proof of the
 // hosted connection or per-model allowance. Never substitute stale data.
-export function directOpenRouterAllowance(document,now=Date.now()){
- const expected=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
- if(document?.source!=='cloudflare_site_catalog_bridge'||document.mac_required!==false||!Array.isArray(document.providers)||document.providers.length!==9||
-    new Set(document.providers.map(p=>p?.provider)).size!==9||document.providers.some(p=>!expected.has(p?.provider)))return null;
- const row=document.providers.find(p=>p.provider==='openrouter'),q=row?.free_model_daily_requests;
- if(row?.catalog_source!=='direct_provider'||row.status!=='catalog_received'||row.freshness!=='fresh'||row.direct_setup_blocker!==null||
-    q?.source!=='authenticated_openrouter_key_free_model_daily_requests'||q.scope!=='provider_account')return null;
+function exactDirectCounter(q,now,maxAge){
+ if(q?.source!=='authenticated_openrouter_key_free_model_daily_requests'||q.scope!=='provider_account')return null;
  const {used,limit,remaining,observed_at,resets_at}=q,day=Math.floor(now/86400000);
  if(![used,limit,remaining,observed_at,resets_at].every(Number.isSafeInteger)||used<0||remaining<0||limit<1||limit>10000000||
-    used+remaining!==limit||observed_at<=0||observed_at>now||now-observed_at>900000||
+    used+remaining!==limit||observed_at<=0||observed_at>now||now-observed_at>maxAge||
     Math.floor(observed_at/86400000)!==day||resets_at!==(day+1)*86400000||resets_at<=now)return null;
  return {used,total:limit,left:remaining,observedAt:observed_at,reset:resets_at};
+}
+function directCounterCandidates(document,now,maxAge){
+ const expected=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+ if(document?.source!=='cloudflare_site_catalog_bridge'||document.mac_required!==false||!Array.isArray(document.providers)||document.providers.length!==9||
+    new Set(document.providers.map(p=>p?.provider)).size!==9||document.providers.some(p=>!expected.has(p?.provider)))return [];
+ const row=document.providers.find(p=>p.provider==='openrouter'),account=document.openrouter_account_quota;
+ if(row?.direct_setup_blocker!==null)return [];
+ const independent=account?.source==='private_openrouter_account_quota'&&account.model_called===false;
+ const denied=independent&&['provider_auth_denied','key_unavailable','unconfigured'].includes(account.state);
+ if(denied)return [];
+ const data=maxAge===900000?account?.current:account?.last_observed;
+ const observed=independent&&(maxAge!==900000||account.state==='ready')?exactDirectCounter(data,now,maxAge):null;
+ const legacy=row.catalog_source==='direct_provider'&&row.status==='catalog_received'&&row.freshness==='fresh'?exactDirectCounter(row.free_model_daily_requests,now,maxAge):null;
+ // A newer failed independent read invalidates an older catalogue counter
+ // as a current allowance, but the exact dated last observation is useful.
+ const validLegacy=legacy&&(!independent||!Number.isSafeInteger(account.checked_at)||legacy.observedAt>=account.checked_at||maxAge!==900000)?legacy:null;
+ return [observed,validLegacy].filter(Boolean).sort((a,b)=>b.observedAt-a.observedAt);
+}
+export function directOpenRouterAllowance(document,now=Date.now()){
+ return directCounterCandidates(document,now,900000)[0]??null;
+}
+// Same account proof, same UTC-day reset, dated historical reading only. Do
+// not use this in admission, a fresh allowance gauge, or automatic routing.
+export function lastReportedOpenRouterAllowance(document,now=Date.now()){
+ if(directOpenRouterAllowance(document,now))return null;
+ return directCounterCandidates(document,now,3600000)[0]??null;
 }
 export function atlasProvider(model,id){
   return model.rows.find(p=>p.id===id)||model.rows[0]||null;

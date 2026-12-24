@@ -74,3 +74,16 @@ test('release rejects malformed arithmetic, identity, provenance, timestamps and
  stale.direct_catalog_received_count=0;
  await assert.rejects(verify(stale),/catalog_bridge_readback_invalid/);
 });
+
+test('release proof verifies independent account counter without successful catalogue and never emits private values',async t=>{
+ t.mock.method(Date,'now',()=>NOW);
+ const data=fixture(),r=router(data),q=r.free_model_daily_requests;
+ r.status='upstream_unavailable';r.free_model_daily_requests=null;data.direct_catalog_received_count=0;
+ data.openrouter_account_quota={source:'private_openrouter_account_quota',state:'ready',current:q,last_observed:q,checked_at:AT,model_called:false};
+ const proof=await verify(data);assert.equal(proof.openrouter_free_request_counter_available,true);assert.equal(proof.openrouter_independent_account_read_state,'ready');
+ assert(!JSON.stringify(proof).includes('remaining'));assert(!JSON.stringify(proof).includes('resets_at'));
+ data.openrouter_account_quota={...data.openrouter_account_quota,state:'provider_rate_limited',current:null,checked_at:NOW};
+ assert.equal((await verify(data)).openrouter_free_request_counter_available,false);
+ data.openrouter_account_quota.current=q;
+ await assert.rejects(verify(data),/catalog_bridge_readback_invalid/);
+});
