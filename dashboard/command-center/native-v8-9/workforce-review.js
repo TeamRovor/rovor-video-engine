@@ -702,6 +702,13 @@ function receiptDetails(entry,hash=null){
  details.append(make('p','metadata','Requested '+formatTime(entry.created_at)+' · completed '+formatTime(entry.finished_at)));
  const exact=(entry.provider==='google-gemini-cloud'||entry.transport==='hosted_omniroute')&&validTokens(entry.tokens_input)&&validTokens(entry.tokens_output);
  details.append(make('p','metadata',exact?'Exact provider usage: '+entry.tokens_input.toLocaleString()+' input · '+entry.tokens_output.toLocaleString()+' output tokens':'Exact job token usage: not recorded'));
+ const a=entry.hosted_attempt;
+ if(a?.source==='authorized_hosted_claim'&&['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].includes(a.provider)&&
+   typeof a.requested_route==='string'&&a.requested_route.startsWith(a.provider+'/')&&/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(a.requested_route.slice(a.provider.length+1))&&
+   Number.isSafeInteger(a.authorized_at)&&a.authorized_at>0&&Number.isSafeInteger(a.lease_expires_at)&&a.lease_expires_at>a.authorized_at&&a.lease_expires_at-a.authorized_at<=120000&&typeof a.lease_expired==='boolean'){
+  details.append(make('p','metadata','Authorized route (not a confirmed response): '+a.requested_route),
+   make('p','metadata','Claim authorized '+formatTime(a.authorized_at)+' · lease '+(a.lease_expired?'expired ':'expires ')+formatTime(a.lease_expires_at)));
+ }
  details.append(make('p','metadata','Immutable job ID: '+entry.id));
  if(entry.error_code==='chat_rate_limited'){
   const reasons={openrouter_free_tier_per_minute:'OpenRouter account request window',openrouter_free_tier_daily:'OpenRouter account daily allowance',upstream_provider_shared_pool:'Upstream provider capacity'};
