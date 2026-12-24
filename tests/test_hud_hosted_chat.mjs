@@ -131,7 +131,7 @@ test('one exact lease and receipt, no extractable prompt after success, no STOP 
  for(const v of [{...receipt,tokens_input:0},{...receipt,cost_usd:0.01},{...receipt,actual_model:'wrong'},{...receipt,provider:'groq'}])assert.equal((await finishHostedChat(f.DB,v,NOW)).status,400);
  assert.equal((await finishHostedChat(f.DB,receipt,NOW)).body.accepted,true);
  assert.equal((await finishHostedChat(f.DB,receipt,NOW)).status,409);
- const out=(await statusHostedChat(f.DB,id,NOW,session)).body;assert.equal(out.model_attribution,'exact_hosted_receipt');assert.equal(out.actual_model,model);assert.equal(out.tokens_input,7);assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ const out=(await statusHostedChat(f.DB,id,NOW,session)).body;assert.equal(out.model_attribution,'exact_hosted_receipt');assert.equal(out.actual_model,model);assert.equal(out.tokens_input,7);assert.deepEqual(out.timing,{queue_ms:0,preflight_ms:0,response_ms:0});assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
  await publishHostedChat(f.DB,routes,NOW);
  const a2=await enqueueHostedChat(f.DB,prompt,NOW,session);assert.equal(a2.status,202);
  const j2=(await claimHostedChat(f.DB,routes,NOW)).body.job;
