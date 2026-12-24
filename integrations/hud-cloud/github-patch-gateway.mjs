@@ -515,13 +515,24 @@ export function directHudRepairTarget(text){
 function validDirectRequestSeries(series,now){
  return series?.active===1&&SHA.test(series.source_commit||'')&&Number.isSafeInteger(series.approved_at)&&series.approved_at<=now&&Number.isSafeInteger(series.expires_at)&&series.expires_at>now;
 }
-const directRequestReceipt=row=>({request_id:row.id,state:row.state,job_id:row.job_id??null,error_code:row.error_code??null,job_state:row.job_state??null,release_state:row.release_state??null,patch_state:row.patch_state??null,main_applied:row.applied_commit!=null,pr_number:Number.isSafeInteger(row.pr_number)&&row.pr_number>0?row.pr_number:null,deployment_verified:row.release_state==='merged'&&Number.isSafeInteger(row.deployed_at),
- employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',github_written:false});
+const directRequestReceipt=row=>{
+ const opened=row.patch_state==='opened'&&SHA.test(row.patch_commit||'')&&Number.isSafeInteger(row.pr_number)&&row.pr_number>0;
+ const observed=opened&&SHA.test(row.observed_merge||'')&&row.observed_head===row.patch_commit&&row.observed_pr===row.pr_number;
+ const native=row.release_state==='merged';
+ return {request_id:row.id,state:row.state,job_id:row.job_id??null,error_code:row.error_code??null,job_state:row.job_state??null,
+  release_state:observed?'merged':row.release_state??null,patch_state:row.patch_state??null,
+  main_applied:SHA.test(row.applied_commit||'')||native||observed,pr_number:opened?row.pr_number:null,
+  deployment_verified:(native&&Number.isSafeInteger(row.deployed_at))||(observed&&Number.isSafeInteger(row.observed_deploy)&&Number.isSafeInteger(row.observed_run)),
+  employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',github_written:false,draft_exists:opened};
+};
 async function directSourceRequest(db,id,session){
- return db.prepare(`SELECT a.id,a.state,a.job_id,a.error_code,j.state AS job_state,r.state AS release_state,r.deployed_at,p.state AS patch_state,p.pr_number,v.commit_sha AS applied_commit
+ return db.prepare(`SELECT a.id,a.state,a.job_id,a.error_code,j.state AS job_state,r.state AS release_state,r.deployed_at,p.state AS patch_state,p.pr_number,p.commit_sha AS patch_commit,v.commit_sha AS applied_commit,
+  o.head_sha AS observed_head,o.pr_number AS observed_pr,o.merge_sha AS observed_merge,o.deployed_at AS observed_deploy,o.deployment_run_id AS observed_run
   FROM hud_direct_source_requests a LEFT JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
   LEFT JOIN hud_github_native_releases r ON r.job_id=j.id LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id AND p.output_sha256=j.output_sha256
-  LEFT JOIN hud_github_patch_applied_sources v ON v.job_id=j.id AND v.output_sha256=j.output_sha256 WHERE a.id=? AND a.session_sha256=?`).bind(id,session).first();
+  LEFT JOIN hud_github_patch_applied_sources v ON v.job_id=j.id AND v.output_sha256=j.output_sha256
+  LEFT JOIN hud_github_direct_release_observations o ON o.job_id=p.job_id AND o.head_sha=p.commit_sha AND o.pr_number=p.pr_number
+  WHERE a.id=? AND a.session_sha256=?`).bind(id,session).first();
 }
 export async function directHudRequestStatus(env,id,session){
  if(!DIGEST.test(id||'')||!DIGEST.test(session||''))return result(400,{error:'invalid_source_request'});
@@ -862,6 +873,7 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   try{await maintainDirectHudRequests(env,now,send);}catch{console.warn('direct_source_request_maintenance_failed');}
   try{await maintainDirectCodeDrafts(env,now);}catch{console.warn('direct_code_draft_maintenance_failed');}
   try{await maintainFunctionalDraft(env,now,send);}catch{console.warn('functional_draft_maintenance_failed');}
+  try{await observeDirectCodeReleases(env,now,send);}catch{console.warn('direct_release_observation_failed');}
  }
  if(pathPolicy(env).some(cssPath)&&await bootstrapMode(db)){
   try{if(pathPolicy(env).includes(MOBILE)){await maintainStandingHeaderApplied(env,now,send);await maintainStandingDrawerApplied(env,now,send);await maintainStandingFootnoteApplied(env,now,send);await maintainMobileDraft(env,now,send);}}catch{console.warn('mobile_draft_maintenance_failed');}
@@ -1342,6 +1354,36 @@ function nativeReleaseCheck(runs,head,event,branch=null){
  if(event==='pull_request'&&NATIVE_REQUIRED_PR_CHECKS.some(id=>!latest.has(id)))return null;
  const protectedRun=latest.get(PRIVATE_HUD_CHECK_ID);
  return protectedRun||null;
+}
+// Observe a genuine independent GitHub release of a user-requested public
+// HUD patch. No GitHub mutation, no new model call and no owner PASS.
+export async function observeDirectCodeReleases(env,now=Date.now(),send=fetch){
+ const db=env.DB;
+ if(!ready(env)||!await gate(db)||!await bootstrapMode(db))return 0;
+ const rows=(await db.prepare(`SELECT p.job_id,p.commit_sha,p.pr_number,p.branch,o.merge_sha
+  FROM hud_github_patch_jobs p JOIN hud_direct_source_requests a ON a.job_id=p.job_id
+  LEFT JOIN hud_github_direct_release_observations o ON o.job_id=p.job_id
+  WHERE p.state='opened' AND p.path IN (?,?,?) AND p.finished_at>=? AND o.deployed_at IS NULL
+  ORDER BY p.finished_at DESC LIMIT 4`).bind(CHAT_CODE,WORKSPACE_CODE,JOB_CODE,now-30*DAY).all()).results||[];
+ if(!rows.length)return 0;
+ const read=client(await mintGithubReadToken(env,now,send),send);let count=0;
+ for(const row of rows){
+  if(!SHA.test(row.commit_sha||'')||!Number.isSafeInteger(row.pr_number)||row.pr_number<1)continue;
+  try{
+   const pr=await read('/pulls/'+row.pr_number);
+   if(pr.number!==row.pr_number||pr.state!=='closed'||pr.merged!==true||pr.draft!==false||pr.head?.sha!==row.commit_sha||
+    pr.head?.ref!==row.branch||pr.head?.repo?.full_name!==REPO||pr.base?.ref!=='main'||pr.base?.repo?.full_name!==REPO||
+    pr.changed_files!==1||pr.commits!==1||!SHA.test(pr.merge_commit_sha||'')||row.merge_sha&&row.merge_sha!==pr.merge_commit_sha)continue;
+   const merged=pr.merge_commit_sha;
+   await db.prepare(`INSERT OR IGNORE INTO hud_github_direct_release_observations(job_id,head_sha,pr_number,merge_sha,observed_at)
+    VALUES(?,?,?,?,?)`).bind(row.job_id,row.commit_sha,row.pr_number,merged,now).run();
+   const run=nativeReleaseCheck(await read('/actions/runs?event=push&head_sha='+merged+'&per_page=25'),merged,'push','main');
+   if(run)await db.prepare(`UPDATE hud_github_direct_release_observations SET deployed_at=?,deployment_run_id=?
+    WHERE job_id=? AND head_sha=? AND pr_number=? AND merge_sha=? AND deployed_at IS NULL`).bind(now,run.id,row.job_id,row.commit_sha,row.pr_number,merged).run();
+   count++;
+  }catch{} // Never reinterpret an unavailable or ambiguous release as deployed.
+ }
+ return count;
 }
 async function markNativeReady(token,pr,send){
  if(typeof pr.node_id!=='string'||! /^[A-Za-z0-9_+=:/-]{5,200}$/.test(pr.node_id))throw Error('native_release_pr_invalid');

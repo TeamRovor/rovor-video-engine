@@ -295,6 +295,16 @@ CREATE TABLE IF NOT EXISTS hud_github_native_releases (
  deployment_run_id INTEGER
 );
 
+-- Read-only observation of a direct conversational patch independently
+-- merged through GitHub. Never records a worker merge claim or grants write
+-- authority; the exact protected deployment run is a separate receipt.
+CREATE TABLE IF NOT EXISTS hud_github_direct_release_observations (
+ job_id TEXT PRIMARY KEY REFERENCES hud_github_patch_jobs(job_id),
+ head_sha TEXT NOT NULL CHECK(length(head_sha)=40),
+ pr_number INTEGER NOT NULL,merge_sha TEXT NOT NULL CHECK(length(merge_sha)=40),
+ observed_at INTEGER NOT NULL,deployed_at INTEGER,deployment_run_id INTEGER
+);
+
 -- Exact owner-classified source excerpt for the independent patch task.
 -- This is private; only the owner-approved public-safe excerpt is sent
 -- to the pinned free model. It cannot expand to other files or lines.

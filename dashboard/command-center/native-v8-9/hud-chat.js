@@ -270,6 +270,31 @@
     return subject&&(action||obstructed)&&(clearUi||malfunction||obstructed)?['work-source','Send',q]:null;
   }
 
+  // Explicit image commands use the existing Cloudflare artwork lane. No
+  // regular chat inference, model fan-out, payment or selection dialog.
+  function naturalArtworkIntent(text){
+    const q=String(text||'').trim();
+    if(/\b(?:do not|don't|never)\s+(?:generate|create|make|draw|render|design)\b/i.test(q))return null;
+    const m=/^(?:(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)+)?(?:generate|create|make|draw|render|design)\s+(?:(?:me|us)\s+)?(?:(?:a|an|one|some)\s+)?((?:(?:square|portrait|landscape|vertical|horizontal|wide)\s+)?(?:ROVOR(?: Digital)?\s+)?(?:image|picture|photo|artwork|poster|graphic|visual concept|concept art|logo concept))\b(.*)$/i.exec(q);
+    if(!m)return null;
+    const subject=m[2].trim().replace(/[.!?]+$/,'').trim();
+    if(subject.length<8||/^(?:generator|generation|tool|workflow|api|integration|pipeline|button|feature)\b/i.test(subject))return null;
+    const prompt=(m[1]+' '+subject).trim();
+    const aspect=/\b(?:portrait|vertical)\b/i.test(m[1])?'portrait':/\b(?:landscape|horizontal|wide)\b/i.test(m[1])?'landscape':'square';
+    return {prompt,aspect};
+  }
+  const artworkRequestId=id=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+  function artworkRequestReceipt(value,id){
+    if(!artworkRequestId(id)||value?.source!=='private_d1_cloudflare_artwork_request'||value.id!==id||
+       !['waiting','claimed','running','saved','failed','uncertain','cancelled','expired'].includes(value.state))return null;
+    if(value.state!=='saved')return {state:value.state};
+    const x=value.item,a=x?.artwork;
+    if(x?.id!==id||x.state!=='saved'||!/^[a-f0-9]{64}$/.test(x.sha256||'')||!Number.isSafeInteger(x.bytes)||x.bytes<32||x.bytes>512000||
+      !Number.isSafeInteger(x.width)||x.width<32||x.width>768||!Number.isSafeInteger(x.height)||x.height<32||x.height>768||
+      a?.generator!=='@cf/black-forest-labs/flux-2-klein-4b'||!/^[a-f0-9]{40}$/.test(a.source_blob||'')||!/^[a-f0-9]{64}$/.test(a.reference_sha256||'')||
+      !['image/png','image/jpeg'].includes(a.mime))return null;
+    return {state:'saved',href:'/api/hud/tools/concept-image/'+id+'/'+x.sha256,width:x.width,height:x.height};
+  }
   function naturalWorkIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
@@ -1356,10 +1381,11 @@
         n.classList.add('rvc-work-message');
         if(/^[a-f0-9]{64}$/.test(meta.source_request||'')){
           const statusLine=el('div',{className:'rvc-receipt',textContent:'Saved request · checking cloud queue…'});n.append(statusLine);
-          let attempts=0,jobLink=null;
+          let attempts=0,jobLink=null,prLink=null;
           if(/^gc-patch-src-[a-f0-9]{40}$/.test(meta.work_id||'')){jobLink=el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'});n.append(jobLink);}
           const read=async()=>{
             if(!n.isConnected&&attempts>0)return;
+            if(attempts>0&&(panel.dataset.open!=='true'||document.hidden)){setTimeout(read,60000);return;}
             attempts++;
             try{
               const response=await fetch('/api/hud/chat/source-request/'+meta.source_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -1367,9 +1393,14 @@
               const r=await response.json();
               if(r.request_id!==meta.source_request)throw Error('request_status_mismatch');
               if(r.state==='queued'&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')){
-                statusLine.textContent=r.deployment_verified===true?'HUD change deployed · production verified':r.release_state==='merged'||r.main_applied===true?'Merged · waiting for production verification':r.patch_state==='opened'?'GitHub patch opened · awaiting protected release':r.job_state==='running'?'Mike is editing the pinned source':r.job_state==='needs_review'?'Source proposal saved · independent review/release':'Assigned to Mike · exact source pinned';
+                statusLine.textContent=r.deployment_verified===true?'HUD change deployed · production verified':r.release_state==='merged'||r.main_applied===true?'Merged · waiting for production verification':r.patch_state==='opened'?'GitHub change saved · release not yet verified':r.job_state==='running'?'Mike is editing the pinned source':r.job_state==='needs_review'?'Source proposal saved · independent review/release':'Assigned to Mike · exact source pinned';
                 if(!jobLink){jobLink=el('a',{className:'rvc-copy',textContent:'Follow this assignment'});n.append(jobLink);}
                 jobLink.href='/workforce-review.html#job-'+r.job_id;
+                if(r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0){
+                  if(!prLink){prLink=el('a',{className:'rvc-copy',target:'_blank',rel:'noopener noreferrer'});n.append(prLink);}
+                  prLink.href='https://github.com/TeamRovor/rovor-video-engine/pull/'+r.pr_number;
+                  prLink.textContent='Open GitHub change #'+r.pr_number;
+                }
                 if(r.deployment_verified===true)return;
               }else if(r.state==='blocked'||r.state==='expired'){
                 statusLine.textContent=r.state==='blocked'&&['source_proposal_invalid','source_review_preflight_failed','worker_attempt_failed','review_attempt_failed','independent_review_escalated'].includes(r.error_code)?'The preserved attempts did not yield a publishable change.':'The saved request is blocked or its work authorization expired.';return;
@@ -1378,7 +1409,32 @@
                 statusLine.textContent=r.error_code?'Corrective attempt waiting · previous result preserved':'Saved in cloud queue · starts when source lane is free';
               }else throw Error('request_status_invalid');
             }catch{statusLine.textContent='Saved request · current status unavailable';}
-            if(n.isConnected&&attempts<60)setTimeout(read,15000);
+            if(n.isConnected)setTimeout(read,attempts<12?15000:60000);
+          };void read();
+        }else if(artworkRequestId(meta.artwork_request)){
+          const statusLine=el('div',{className:'rvc-receipt',textContent:'Checking saved Cloudflare artwork request…'});n.append(statusLine);
+          let attempts=0;
+          const read=async()=>{
+            if(!n.isConnected&&attempts>0)return;
+            if(attempts>0&&(panel.dataset.open!=='true'||document.hidden)){setTimeout(read,30000);return;}
+            attempts++;
+            try{
+              const response=await fetch('/api/hud/tools/artwork-request/'+meta.artwork_request,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+              if(!response.ok)throw Error('artwork_status_unavailable');
+              const receipt=artworkRequestReceipt(await response.json(),meta.artwork_request);if(!receipt)throw Error('artwork_receipt_unverified');
+              if(receipt.state==='saved'){
+                statusLine.textContent='Cloudflare artwork saved · '+receipt.width+' × '+receipt.height+' · original private';
+                const preview=el('img',{alt:'Saved Cloudflare ROVOR artwork',loading:'lazy',src:receipt.href});
+                preview.style.cssText='display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:12px;margin-top:8px';
+                const link=el('a',{className:'rvc-copy',href:receipt.href,textContent:'Open original artwork',target:'_blank',rel:'noopener noreferrer'});
+                n.append(preview,link,el('a',{className:'rvc-copy',href:'/#workspace=creative',textContent:'See independent review in Creative Studio'}));return;
+              }
+              if(['cancelled','expired','failed','uncertain'].includes(receipt.state)){
+                statusLine.textContent=receipt.state==='cancelled'?'STOP cancelled the queued artwork request.':receipt.state==='expired'?'Artwork request expired before confirmed generation.':'No confirmed image. No automatic generation retry.';return;
+              }
+              statusLine.textContent='Saved in Cloudflare Free artwork queue · awaiting actual image';
+            }catch{statusLine.textContent='Saved request · current artwork status unavailable';}
+            if(n.isConnected&&attempts<42)setTimeout(read,attempts<12?5000:30000);
           };void read();
         }else if(/^gc-(?:patch-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
           n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'}));
@@ -1942,6 +1998,7 @@
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
+      const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
       const previousUser=[...history].reverse().find(m=>m.role==='user'&&naturalSourceIntent(m.content))?.content||'';
@@ -1956,7 +2013,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2462,10 +2519,10 @@
       if(text.length>500){promptNotice.hidden=false;promptNotice.dataset.error='true';promptNotice.textContent='Keep the full draft here. Shorten the source-change objective to 500 characters before opening GitHub edits.';return false;}
       return window.ROVOR_OPERATOR_WORKSPACE.chatAction('github-edit',text);
     }
-    function recordWorkExchange(text,result,jobId=null,sourceRequest=null){
+    function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null){
       const thread=sessions.find(s=>s.id===currentId);
       if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
-      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:jobId?'work_queued':'work_notice',...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),recordedAt:Date.now()});
+      history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result,outcome:jobId?'work_queued':'work_notice',...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),recordedAt:Date.now()});
       input.value='';save();drawSessions();redraw();
     }
     async function submitGroundedRead(text,intent){
@@ -2486,6 +2543,24 @@
       catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
+    async function submitArtwork(text,intent){
+      if(intent.prompt.length>260){promptNotice.hidden=false;promptNotice.textContent='Keep the public image description under 260 characters.';return;}
+      const id=crypto.randomUUID(),body={id,prompt:intent.prompt,aspect:intent.aspect,confirm_public_prompt:'cloudflare_free_brand_artwork_v1'};
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Sending your public-safe artwork request to Cloudflare Free…';
+      try{
+        const response=await fetch('/api/hud/tools/artwork-request',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(65000),headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        if(!response.ok){
+          if([401,403,409,400].includes(response.status)){
+            stateLabel.textContent=response.status===409?'Artwork queue is paused, busy or at its free safety limit. Your prompt is preserved.':response.status===400?'Use a public image description without credentials or private details.':'Use your existing HUD access key. Your prompt is preserved.';return;
+          }
+          throw Error('artwork_unconfirmed');
+        }
+        const receipt=artworkRequestReceipt(await response.json(),id);if(!receipt)throw Error('artwork_unconfirmed');
+        recordWorkExchange(text,receipt.state==='saved'?'Your Cloudflare artwork is saved in the private image library.':['waiting','claimed','running'].includes(receipt.state)?'Your artwork request is saved. The Free account will generate it when ready, even if you close the HUD.':'No confirmed image was saved. The original request receipt is below.',null,null,id);
+      }catch{
+        recordWorkExchange(text,'The request outcome is not yet confirmed. Checking its original receipt without sending a second generation.',null,null,id);
+      }finally{setBusy(false);updatePlan();}
+    }
     async function submitNaturalWork(text,intent){
       if(intent[0]==='work-detail'){
         recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
@@ -2503,10 +2578,11 @@
         let r;
         if(sourceRepair){
           r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_hud_source_v1'});
+          const existingDraft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
           if(r.employee!=='Mike'||r.deliverable!=='source_patch'||! /^[a-f0-9]{64}$/.test(r.request_id||'')||r.github_written!==false)throw Error('work_unconfirmed');
           if(r.state==='queued'){
             if(!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||''))throw Error('work_unconfirmed');
-            recordWorkExchange(text,'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,r.request_id);
+            recordWorkExchange(text,existingDraft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,r.request_id);
           }else if(r.state==='waiting'){
             recordWorkExchange(text,'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,r.request_id);
           }else if(r.state==='blocked'||r.state==='expired'){
@@ -2535,6 +2611,7 @@
       if(intent){
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
+        if(intent[0]==='work-artwork'){void submitArtwork(text,intent[2]);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
