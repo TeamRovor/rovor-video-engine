@@ -63,7 +63,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -679,6 +679,11 @@ async function main(){
       await runAction('And OpenRouter?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("38 / 50 left; 12 used")&&document.querySelector("#rvc-log").textContent.includes("Separate direct account")'),'direct account is explicitly separate from hosted model access');
       assert.equal(submits,0,'capacity questions use authenticated reads only');assert.equal(typedWorkSubmissions,0);
+      const beforeUsageRefresh=usageRefreshes;
+      await runAction('Refresh Groq quota');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Hosted provider readings updated")&&document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")'),'natural provider refresh returns independently read usage receipt in chat');
+      assert.equal(usageRefreshes,beforeUsageRefresh+1);assert.equal(submits,0,'natural refresh never invokes a provider model');assert.equal(typedWorkSubmissions,0);
+
 
       await runAction('Open my projects');
       await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="projects"'),'explicit open still navigates');
