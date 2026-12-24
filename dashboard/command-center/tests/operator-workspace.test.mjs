@@ -51,7 +51,7 @@ test('visible home checks actual regular free routes once, never wakes STOP, and
  enabled=false;m.paint();assert.equal(value.textContent,'Paused');
 });
 test('operator status uses actual D1 STOP, pending review and uncertain running count',()=>{
- assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,activeJobs:null,queuedJobs:null,sourceWaiting:null,nativeWriter:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
+ assert.deepEqual(workforceEvidence(snapshot,now),{enabled:false,observedAt:now,queued:0,running:1,reviews:3,unknownJobs:null,activeJobs:null,queuedJobs:null,sourceWaiting:null,typedWaiting:null,nativeWriter:null,reviewLimit:null,recurring:null,transport:null,contact:null,contactAt:null,readiness:null,discoveries:null});
  for(const bad of [{...snapshot,mac_required:true},{...snapshot,source:'legacy'},{...snapshot,enabled:'false'},
   {...snapshot,admission:{...snapshot.admission,observed_at:now-300001}},
   {...snapshot,admission:{...snapshot.admission,pending_reviews:-1}}])assert.equal(workforceEvidence(bad,now),null);

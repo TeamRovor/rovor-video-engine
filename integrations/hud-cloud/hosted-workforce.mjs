@@ -101,15 +101,16 @@ async function effectivePolicies(env,now){
  return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...bazaar,...other];
 }
 // Exact, already verified route capabilities match the native Smart selector.
-// The worker's rotated order remains the tie-breaker; no extra model, proof,
-// price, secret, or account permission can be created by affinity.
+// Prefer the least recently authorized provider among equally capable routes.
+// With no reliable history or equal counts, retain the worker's rotated order.
+// Local activity is not a provider quota or a new admission proof.
 const WORK_AFFINITY=Object.freeze({
  'groq/openai/gpt-oss-20b':{code:3,review:2,research:2,creative:2,plan:3},
  [GEMINI_ROUTE]:{code:2,review:3,research:3,creative:2,plan:3},
  [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
  [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2}
 });
-export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null){
+export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null,dispatches=null){
  if(!Array.isArray(routes)||!routes.length)return null;
  const reviewer=job?.employee==='Walter'&&job?.id?.startsWith('wr-');
  // A real independent reviewer should prefer a different admitted provider
@@ -132,7 +133,12 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
   job?.employee==='Jane'||job?.employee==='Jesse'||job?.employee==='Gale'||job?.employee==='Saul'?'creative':
   job?.kind==='research'?'research':'plan';
  let best=candidates[0],score=WORK_AFFINITY[best.route]?.[kind]??0;
- for(const r of candidates.slice(1)){const next=WORK_AFFINITY[r.route]?.[kind]??0;if(next>score){best=r;score=next;}}
+ for(const r of candidates.slice(1)){
+  const next=WORK_AFFINITY[r.route]?.[kind]??0;
+  const lessLoaded=dispatches instanceof Map&&next>0&&next===score&&
+   (dispatches.get(r.provider)??0)<(dispatches.get(best.provider)??0);
+  if(next>score||lessLoaded){best=r;score=next;}
+ }
  return best;
 }
 // Private read-only history of exact review receipts. Both canonical
@@ -167,6 +173,21 @@ export async function verifiedReviewRouteEvidence(db,now){
  }catch{/* Historical preference must never block a currently eligible route. */}
  return {proven,recentInvalid};
 }
+// Current authorized leases, prior immediately rotated attempts, and bounded
+// delayed requeues occupy disjoint ledger rows. A current terminal 429 is
+// counted by its lease only. An immediate rotation retains its rejection
+// time (the original authorization time is no longer available).
+export async function hostedProviderDispatches(db,now){
+ try{
+  const rows=(await db.prepare(`SELECT provider,COUNT(*) AS count FROM (
+    SELECT provider FROM hud_hosted_workforce_claims WHERE authorized_at BETWEEN ? AND ?
+    UNION ALL SELECT provider FROM hud_hosted_workforce_rejections WHERE rerouted=1 AND rejected_at BETWEEN ? AND ?
+    UNION ALL SELECT provider FROM hud_hosted_retry_history WHERE authorized_at BETWEEN ? AND ?
+   ) GROUP BY provider`).bind(now-DAY,now,now-DAY,now,now-DAY,now).all()).results;
+  if(!Array.isArray(rows)||rows.length>PROVIDERS.size||rows.some(r=>!PROVIDERS.has(r.provider)||!n(r.count)||r.count<1||r.count>1000))return null;
+  return new Map(rows.map(r=>[r.provider,r.count]));
+ }catch{return null;}
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  let priorProvider=null;
@@ -176,7 +197,8 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
  }
  const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
- return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid);
+ const dispatches=routes.length>1?await hostedProviderDispatches(db,now):null;
+ return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  const paused=await pausedProviders(db),eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now)).filter(p=>!paused.has(p.provider));
@@ -272,7 +294,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
     GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all()).results||[];
-  const geminiSetup=await geminiSetupSummary(env,now);
+  const geminiSetup=await geminiSetupSummary(env,now),dispatches=await hostedProviderDispatches(env.DB,now);
   // Historical proof is informational only. Idle expiry must not turn a
   // previously verified provider into an apparently never-connected one.
   // Never promote these timestamps into effectivePolicies or route admission.
@@ -301,7 +323,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
    return {provider,verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
-    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
+    cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   // Model rows are available only to the existing owner session and only
   // when the exact same receipt query produced a bounded valid breakdown.

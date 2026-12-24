@@ -328,7 +328,7 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   cooldownProviders=model.rows.filter(r=>r.held>0).length;
   outputProviders=model.rows.filter(r=>r.outputCount>0).length;outputCount=model.rows.reduce((n,r)=>n+r.outputCount,0);
   ownerPausedProviders=model.rows.filter(r=>r.pausedAt!==null).length;
-  providerRouteStates=model.rows.map(r=>({provider:r.provider,state:r.state,policy:r.policy,held:r.held,output_count_30d:r.outputCount,last_free_check_at:r.lastFreeCheckAt??null}));
+  providerRouteStates=model.rows.map(r=>({provider:r.provider,state:r.state,policy:r.policy,held:r.held,output_count_30d:r.outputCount,dispatch_count_24h:r.dispatchCount24h??null,last_free_check_at:r.lastFreeCheckAt??null}));
   const g=data.providers.find(x=>x.provider==='gemini')?.setup;
   const config=['model_not_enabled','inference_key_format_unconfirmed','monitor_project_unconfigured','monitor_identity_unconfirmed','monitor_credential_unconfigured','configured'];
   const stages=['connection_identity_mismatch','metadata_token_unavailable','free_status_token_unavailable','key_lookup_unavailable','key_lookup_mismatch','free_status_unavailable','project_identity_unavailable','project_identity_mismatch','project_not_unbilled','catalog_unavailable','model_not_listed','proof_unconfirmed','verified'];
