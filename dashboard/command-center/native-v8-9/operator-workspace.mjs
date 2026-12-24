@@ -137,6 +137,50 @@ export function publicWebsitePrompt(kind,value,now=Date.now()){
  parts.push('Help me prioritize one concrete public website improvement from these exact observations. If evidence is incomplete, state what source or rendered check is needed. Do not claim any edit, external access, or publication occurred.');
  return parts.join('\n');
 }
+// Direct chat uses these existing private receipts, not a fabricated browser
+// assistant answer. Only fixed public facts are rendered; no raw page text.
+export function publicWebToolSummary(kind,value,now=Date.now()){
+ if(!['website','search-discovery'].includes(kind))return null;
+ const expected=kind==='website'?'rovor_website_receipts':'rovor_search_discovery_receipts';
+ if(value?.source!==expected||typeof value.in_progress!=='boolean')return null;
+ const receipt=value.receipt;
+ if(receipt===null)return {text:value.in_progress?'A check is already running. No completed result is available yet. Open Web Studio to follow the saved result.':'No completed website check was returned. Open Web Studio to read saved results.',unavailable:true};
+ const r=receipt?.result;
+ if(typeof receipt?.id!=='string'||!receipt.id||receipt.id.length>100||!Number.isSafeInteger(receipt.started_at)||!Number.isSafeInteger(receipt.finished_at)||
+    receipt.started_at>receipt.finished_at||receipt.finished_at>now+5000||!Number.isSafeInteger(r?.observed_at)||r.observed_at<=0||
+    r.observed_at<receipt.started_at||r.observed_at>receipt.finished_at)return null;
+ const stamp=new Date(r.observed_at).toLocaleString();
+ const lead=value.in_progress?'A newer check is in progress. Last completed observation: '+stamp+'.':value.reused===true?'Reused the saved check from '+stamp+'.':'Checked at '+stamp+'.';
+ const pieces=[lead];
+ const status=x=>x===null?'no HTTP response':'HTTP '+x;
+ if(kind==='website'){
+  const urlOk=['https://rovordigital.com/','https://www.rovordigital.com/'].includes(r.final_url);
+  const states={inspected:'HTML retrieved',inspected_prefix:'bounded HTML sample retrieved',redirect_rejected:'redirect not followed outside the allowed company homepage',http_error:'HTTP error',not_html:'response was not HTML',unavailable:'website read unavailable',stopped_before_fetch:'stopped before fetching'};
+  if(r.source!=='rovor_public_website_tool'||r.tool!=='website.inspect_home'||!urlOk||(r.requested_url!==undefined&&!['https://rovordigital.com/','https://www.rovordigital.com/'].includes(r.requested_url))||!Object.hasOwn(states,r.state)||
+     !(r.http_status===null||Number.isInteger(r.http_status)&&r.http_status>=100&&r.http_status<=599))return null;
+  pieces.push('ROVOR homepage: '+status(r.http_status)+' · '+states[r.state]+'.');
+  if(['inspected','inspected_prefix'].includes(r.state)){
+   if(!publicWebsitePrompt('website',value,now))return null;
+   const fields=[['description_tag','Description'],['viewport_tag','Mobile viewport'],['canonical_tag','Canonical link']].filter(([key])=>typeof r[key]==='boolean');
+   if(fields.length)pieces.push(fields.map(([key,label])=>label+': '+(r[key]?'present':'not observed')).join(' · ')+'.');
+   const a=r.static_accessibility;
+   if(a&&['declared','missing','empty','ambiguous','unobserved'].includes(a.language)&&['restriction_declared','no_restriction_observed','missing','ambiguous','unobserved'].includes(a.viewport_zoom)){
+    if(a.language==='missing'||a.language==='empty')pieces.push('Accessibility: the page language is not declared.');
+    if(a.viewport_zoom==='restriction_declared')pieces.push('Accessibility: review the declared mobile zoom restriction.');
+   }
+   pieces.push('This is a static homepage observation, not a rendered accessibility audit or full-site crawl.');
+  }
+ }else{
+  const proof=searchDiscoveryEvidence(value,now);if(!proof?.receipt)return null;
+  for(const f of proof.receipt.files){
+   if(f.kind==='robots'&&f.state==='observed_robots')pieces.push('robots.txt: '+status(f.http_status)+' · wildcard user agent '+(f.wildcard_agent?'found':'not observed')+'; root disallow '+(f.root_disallow_directive?'observed':'not observed')+'; sitemap declaration '+(f.declares_site_sitemap?'found':'not observed')+'.');
+   else if(f.kind==='sitemap'&&f.state==='observed_sitemap')pieces.push('sitemap.xml: '+status(f.http_status)+' · '+f.location_elements+' location'+(f.location_elements===1?'':'s')+'; homepage '+(f.homepage_listed===null?'not checked':f.homepage_listed?'listed':'not listed')+'.');
+   else pieces.push((f.kind==='robots'?'robots.txt':'sitemap.xml')+': '+status(f.http_status)+' · '+f.state.replaceAll('_',' ')+'.');
+  }
+  pieces.push('This checks the two public discovery files, not Google indexing or child sitemap contents.');
+ }
+ return {text:pieces.join('\n\n'),unavailable:false};
+}
 export function sourceComparison(deployed,current,path,sha){
  const valid=/^[a-f0-9]{40}$/;
  const fingerprint=x=>x&&/^[a-f0-9]{64}$/.test(x.sha256||'')&&Number.isSafeInteger(x.bytes)&&x.bytes>0&&x.bytes<=300000&&
@@ -2695,7 +2739,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment:openTaskComposer,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});
- return {navigate,chatAction,refresh,updateUsage,getView:()=>current,destroy(){
+ async function runPublicWebsiteTool(kind){
+  if(destroyed||current!=='ai'||!['website','search-discovery'].includes(kind))throw Error('website_tool_unavailable');
+  const tool=kind==='website'?inspectWebsite:auditDiscovery;if(typeof tool!=='function')throw Error('website_tool_unavailable');
+  const ctl=new AbortController(),timer=win.setTimeout(()=>ctl.abort(),22000);
+  try{const result=publicWebToolSummary(kind,await tool(ctl.signal),now());if(!result)throw Error('website_read_unconfirmed');return result;}
+  finally{win.clearTimeout(timer);}
+ }
+ return {navigate,chatAction,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
    destroyed=true;closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

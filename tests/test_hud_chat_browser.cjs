@@ -129,7 +129,7 @@ async function main(){
       return respond(res,{source:'rovor_website_link_receipts',receipt:websiteLinkReceipt,in_progress:false,reused:false});
     }
     if(route==='/api/hud/owner/website-inspect'&&req.method==='POST'){
-      websiteInspections++;websiteReceipt={id:'fixture-website',actor:'owner',started_at:Date.now(),finished_at:Date.now(),result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:Date.now(),state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
+      websiteInspections++;const at=Date.now();websiteReceipt={id:'fixture-website',actor:'owner',started_at:at,finished_at:at,result:{source:'rovor_public_website_tool',tool:'website.inspect_home',final_url:'https://rovordigital.com/',observed_at:at,state:'inspected_prefix',http_status:200,title:'Test website',viewport_tag:true,description_tag:true,canonical_tag:false,head_complete:true,static_accessibility:{language:'missing',viewport_zoom:'restriction_declared'},navigation:{source:'sampled_html_navigation',coverage:'prefix',paths:['/services','/about'],more:false,fragment_refs:1,relative_suppressed:false},sample_bytes:524288,sample_sha256:'a'.repeat(64)}};
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,maintenance:{state:'waiting',next_eligible_at:Date.now()+12*3600000},reused:false,comparison:{source:'private_saved_website_comparison',previous_observed_at:websiteReceipt.result.observed_at-3600000,previous_http_status:200,content:'changed_prefix'}});
     }
     if(route==='/api/hud/owner/omniroute-provider'){
@@ -1791,6 +1791,14 @@ async function main(){
     await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes('+JSON.stringify(result)+')'),'typed existing-key provider control and readback');
   }
   assert.equal(providerPauseWrites,beforeControl+2);assert.equal(submits,beforeControlChat);assert.equal(providerPauseAt,null);
+  const priorWeb=websiteInspections,priorAudit=discoveryAudits,priorWebChat=submits;
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Inspect my website";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>websiteInspections===priorWeb+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("ROVOR homepage: HTTP 200")&&document.querySelector("#rvc-log").textContent.includes("page language is not declared")'),'Ask ROVOR runs the existing real homepage tool in chat');
+  assert.equal(submits,priorWebChat);
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Audit search discovery";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>discoveryAudits===priorAudit+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("robots.txt: HTTP 200")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/#workspace=website")'),'search discovery uses its actual saved receipt and Web Studio link in chat');
+  assert.equal(submits,priorWebChat);assert(await evaluate('return document.querySelector(".rw").dataset.rwView==="ai"'),'website checks do not force navigation');
+
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');

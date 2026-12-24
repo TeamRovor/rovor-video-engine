@@ -295,6 +295,15 @@
       !['image/png','image/jpeg'].includes(a.mime))return null;
     return {state:'saved',href:'/api/hud/tools/concept-image/'+id+'/'+x.sha256,width:x.width,height:x.height};
   }
+  // Explicit requests inspect only the existing public company homepage
+  // or its two already-approved discovery files, never arbitrary URLs.
+  function naturalWebsiteToolIntent(text){
+    const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
+      .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'').replace(/(?: now| please)$/,'');
+    if(/^(?:inspect|check|audit|scan) (?:(?:my |our |the )?(?:rovor digital |rovor )?(?:public )?(?:website(?: homepage)?|homepage|site)|(?:https:\/\/(?:www\.)?)?rovordigital\.com\/?)$/.test(q))return {kind:'website'};
+    if(/^(?:audit|inspect|check|refresh) (?:(?:my |our |the )?(?:rovor )?(?:search discovery|robots(?:\.txt)? and sitemap(?:\.xml)?|sitemap and robots(?:\.txt)?))$/.test(q))return {kind:'search-discovery'};
+    return null;
+  }
   function naturalEvolutionIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
       .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')
@@ -1385,6 +1394,7 @@
         n.append(el('div',{className:'rvc-receipt',textContent:meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-zA-Z0-9_-]{1,120}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
+          else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
         n.classList.add('rvc-work-message');
@@ -2007,6 +2017,7 @@
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
+      const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
@@ -2023,7 +2034,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2553,6 +2564,18 @@
       catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
+    async function submitWebsiteTool(text,intent){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Checking your public website…';
+      let result;
+      try{result=await window.ROVOR_OPERATOR_WORKSPACE.runPublicWebsiteTool(intent.kind);}
+      catch(e){result={text:e?.message==='browser_access_required'?'Use your existing HUD access key to run this check.':'The website check outcome could not be confirmed. Open Web Studio to read the original saved result; I did not retry.',unavailable:true};}
+      try{
+        const thread=sessions.find(s=>s.id===currentId);if(thread?.title==='New conversation')thread.title=text.replace(/\s+/g,' ').slice(0,55);
+        history.push({role:'user',content:text,work_request:true},{role:'assistant',content:result.text,outcome:'local_read',local_kind:'website-tool',local_unavailable:result.unavailable,local_links:[{href:'/#workspace=website',label:'Web Studio'}],recordedAt:Date.now()});
+        input.value='';save();drawSessions();redraw();
+        stateLabel.textContent=result.unavailable?'Website result not confirmed · no model call.':'Website receipt verified · no model call.';
+      }finally{setBusy(false);updatePlan();}
+    }
     async function submitEvolution(text){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the autonomous workforce and current approved HUD source…';
       try{
@@ -2637,6 +2660,7 @@
       if(intent){
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
+        if(intent[0]==='web-tool'){void submitWebsiteTool(text,intent[2]);return;}
         if(intent[0]==='work-artwork'){void submitArtwork(text,intent[2]);return;}
         if(intent[0]==='work-evolve'){void submitEvolution(text);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
