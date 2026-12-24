@@ -1280,3 +1280,11 @@ test('explicit local-code change gets a real draft after independent receipts wi
  assert.equal(db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_github_native_releases').get().n,0);
 });
+
+test('trusted functional scanner advances to direct-control refresh while preserving exact local action behavior',async()=>{
+ const path='dashboard/command-center/native-v8-9/hud-chat.js',line="      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';}",source=line+'\n';
+ const s=setup();enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);s.sqlite.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const actual=await maintainFunctionalDraft(s.env,NOW,upstream(s,[],{source,sourcePath:path}));assert.equal(actual.status,202,JSON.stringify(actual.body));
+ const pinned=s.sqlite.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(actual.body.job_id);assert.equal(pinned.snippet,line);
+ const task=s.sqlite.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(actual.body.job_id).prompt;assert.match(task,/Refresh|refresh/i);assert.match(task,/"autonomous_functional":true/);
+});
