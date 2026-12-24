@@ -1600,7 +1600,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch) {
             'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
           }});
         }
-        const shell=url.searchParams.get('layout')==='classic'?html:html.replace('<head>','<head>'+WORKSPACE_BOOT);
+        const shell=url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||url.searchParams.get('layout')==='classic'?html:html.replace('<head>','<head>'+WORKSPACE_BOOT);
         return new Response(shell.replace('</body>', CLOUD_START + '</body>'), {status: asset.status,
           headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}});
       }
