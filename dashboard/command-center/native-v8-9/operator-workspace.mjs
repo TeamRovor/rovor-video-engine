@@ -1777,7 +1777,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const resetDock=button(doc,'Reset defaults',()=>{dockSelects.forEach((x,i)=>x.value=dockDefaults[i]);saveDock.click();});
  const dockActions=make(doc,'div','rw-actions');dockActions.append(saveDock,resetDock);
  dockSettings.append(dockSummary,make(doc,'p','rw-muted','Pin three tools you use most. Home and More stay available. This changes navigation only.'),dockFields,dockActions,dockStatus);
- const appearance=make(doc,'details','rw-dock-settings'),appearanceSummary=make(doc,'summary','','Customize HUD');
+ const appearance=make(doc,'details','rw-appearance'),appearanceSummary=make(doc,'summary','','Customize HUD');
  const appearanceStatus=make(doc,'p','rw-source','Changes apply to this browser.');appearanceStatus.setAttribute('role','status');
  const appearanceChoices=make(doc,'div','rw-actions'),layoutKey='rovor.hud.layout.v1';
  const options=[
