@@ -436,22 +436,14 @@ test('task routing uses real, recent per-model receipt reliability only with suf
 
 
 
-test('Ask ROVOR draft viewer can inspect but cannot see PASS/FAIL without a signed owner session',()=>{
-  const start=src.indexOf('    function ownerReviewCapability(');
-  const end=src.indexOf('    async function refreshCloudWorkforce(',start);
-  assert(start>=0&&end>start,'owner-session guard must be present');
-  const context={};
-  vm.runInNewContext(src.slice(start,end)+'\nthis.check=ownerReviewCapability;',context);
-  const gate=context.check;
-  for(const session of [null,undefined,{},'owner',[],{configured:false,owner_authenticated:true},
-    {configured:true,owner_authenticated:false},{configured:'true',owner_authenticated:true},
-    {configured:true,owner_authenticated:true,privilege:'forged'}])
-    assert.equal(gate(session),false);
-  assert.equal(gate({configured:true,owner_authenticated:true}),true);
-  assert.match(src,/fetch\('\/api\/hud\/owner\/session'/);
-  assert.match(src,/if\(!ownerReviewCapability\(ownerStatus\)\)/);
-  assert.match(src,/item\.append\(output,decision\);\s*return;/,
-    'unverified owner must return before building any PASS or FAIL control');
+test('Ask ROVOR offers exact receipt decisions to normal signed-in HUD browsers without another login',()=>{
+ const inspect=src.indexOf("const inspect=el('button',{type:'button',textContent:'Inspect private draft'}");
+ const digest=src.indexOf("if(sha!==entry.output_sha256)throw Error('draft_digest_mismatch')",inspect);
+ const controls=src.indexOf("for(const verdict of ['passed','failed'])",inspect);
+ const submit=src.indexOf("fetch('/api/hud/workforce/review'",controls);
+ assert(inspect>=0&&digest>inspect&&controls>digest&&submit>controls,'verify the exact durable output digest before offering explicit decisions');
+ assert(!src.includes('ownerReviewCapability'),'normal-key browser never needs a second role verification to review');
+ assert.match(src.slice(submit,submit+550),/credentials:'same-origin'/,'server still checks the existing signed-in browser');
 });
 
 test('model library pins are bounded, source-specific and not a route admission mechanism',()=>{
