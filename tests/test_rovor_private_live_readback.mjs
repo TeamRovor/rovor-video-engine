@@ -33,7 +33,7 @@ function fixture({expose='',tamper=false}={}){
 test('only GETs, actual D1 receipts and exact original artwork verified, no private material or model calls in output',async()=>{
  const f=fixture(),result=await observePrivateHud({token,send:f.send,clock:()=>now});
  assert.equal(f.calls.length,18);
- assert.deepEqual(result.provider_usage,{observed_at:now-1000,age_ms:1000,fresh:true,reported_providers:1,configured_providers:9,enabled_providers:9,unknown_enabled_providers:0,saved_allowance_count:1,current_exact_allowance_count:1});
+ assert.deepEqual(result.provider_usage,{observed_at:now-1000,age_ms:1000,fresh:true,reported_providers:1,configured_providers:9,enabled_providers:9,unknown_enabled_providers:0,saved_allowance_count:1,current_exact_allowance_count:1,refresh:null});
  assert(!JSON.stringify(result.provider_usage).includes('676'));
  assert.equal(result.search_discovery.actor,'worker');assert.equal(result.search_discovery.files[0].declares_site_sitemap,true);assert.equal(result.search_discovery.files[1].homepage_listed,true);
  assert.deepEqual(result.website_link,{in_progress:false,actor:"worker",state:"http_error",http_status:404,observed_at:now-1000});
@@ -50,6 +50,8 @@ test('stale VPS allowance and current inventory evidence remain separate from li
  assert.equal(result.provider_usage.fresh,false);assert.equal(result.provider_usage.enabled_providers,9);
  assert.equal(result.provider_usage.saved_allowance_count,1);assert.equal(result.provider_usage.current_exact_allowance_count,0);
  assert.equal(result.provider_admission.selectable_provider_count,null);
+ const failed=fixture();failed.usage.refresh={source:'registered_vps_usage_refresh_lease',state:'refresh_unconfirmed_backoff',last_attempt_at:now-600000,next_eligible_at:now+600000};
+ assert.deepEqual((await observePrivateHud({token,send:failed.send,clock:()=>now})).provider_usage.refresh,{state:'refresh_unconfirmed_backoff',last_attempt_at:now-600000,next_eligible_at:now+600000});
  const malformed=fixture();malformed.usage.connection_inventory[0].enabled_count=2;
  await assert.rejects(()=>observePrivateHud({token,send:malformed.send,clock:()=>now}),/private_hosted_usage_evidence_invalid/);
 });
