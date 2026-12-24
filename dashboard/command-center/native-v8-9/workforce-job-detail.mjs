@@ -40,7 +40,7 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
   if(info.job.usage)fields.push(['Recorded provider',info.job.usage.provider+'/'+info.job.usage.model],['Recorded tokens',info.job.usage.input+' input / '+info.job.usage.output+' output']);
   for(const [label,value] of fields){const row=make(doc,'div','rw-tool-row');row.append(make(doc,'strong','',label),make(doc,'span','',value));rows.append(row);}
   result.textContent=info.job.queueCancellable&&!info.job.saved?'Open queue controls':'Open saved result';
-  message.textContent='Exact private ledger read '+showTime(info.observedAt)+'. No new job or inference started.';
+  message.textContent=info.job.label==='Outcome unknown'?'Unknown outcome blocks new assignments; the exact review desk has the safe recovery controls. No replay or result is assumed.':'Exact private ledger read '+showTime(info.observedAt)+'. No new job or inference started.';
  }
  async function read(){
   if(!selected||!dialog.open||busy||typeof readWorkforce!=='function')return;
@@ -93,6 +93,14 @@ export function workforceEvidence(doc,now=Date.now()){
     typeof doc.enabled!=='boolean'||a?.source!=='read_only_private_D1'||!Number.isSafeInteger(a.observed_at)||
     Math.abs(now-a.observed_at)>300000||
     ![a.queued_jobs,a.running_or_uncertain,a.pending_reviews].every(numeric))return null;
+ // Aggregate in-flight includes both actual running work and unresolved
+ // attempts. Classify only when the bounded active rows strictly reconcile
+ // to the authoritative D1 count. Otherwise preserve the aggregate.
+ const activeRows=Array.isArray(doc.items)&&doc.items.length<=50?doc.items.filter(x=>x&&['running','uncertain'].includes(x.state)):null;
+ const knownActive=!!activeRows&&activeRows.length===a.running_or_uncertain&&new Set(activeRows.map(x=>x.id)).size===activeRows.length&&
+  activeRows.every(x=>typeof x.id==='string'&&ID.test(x.id)&&typeof x.title==='string'&&x.title.trim()&&x.title.length<=180&&typeof x.employee==='string'&&x.employee.trim()&&x.employee.length<=50&&
+   (x.state!=='uncertain'||x.output_sha256==null&&x.actual_model==null&&x.human_review==='not_recorded'));
+ const unknownJobs=knownActive?activeRows.filter(x=>x.state==='uncertain').map(x=>({id:x.id,title:x.title,employee:x.employee})):null;
  const h=doc.hosted_presence,r=doc.start_readiness;
  const transport=['hosted_omniroute','direct_gemini'].includes(doc.execution_transport)?doc.execution_transport:null;
  const contactAt=transport==='hosted_omniroute'&&h?.source==='authenticated_private_hosted_policy'&&
@@ -106,6 +114,7 @@ export function workforceEvidence(doc,now=Date.now()){
  const readiness=r?.source==='read_only_private_D1'&&r.observed_at===a.observed_at&&
   readinessKeys.every(k=>typeof r[k]==='boolean')&&r.stopped===!doc.enabled?r:null;
  return {enabled:doc.enabled,observedAt:a.observed_at,queued:a.queued_jobs,running:a.running_or_uncertain,reviews:a.pending_reviews,
+  unknownJobs,
   reviewLimit:numeric(a.pending_review_limit)&&a.pending_review_limit>0?a.pending_review_limit:null,
   recurring:typeof doc.recurring_execution_authorized==='boolean'?doc.recurring_execution_authorized:null,
   transport,contact,contactAt,readiness,...(attempts?{attempts}:{}),
@@ -126,6 +135,10 @@ export function runtimeEvidence(doc,now=Date.now()){
 /** A next action derived from authoritative evidence, not a dispatch toggle. */
 export function workforceNext(model){
  if(!model)return {title:'Check workforce',detail:'Private job state is unavailable. No activity is assumed.',action:'Open review desk'};
+ if(model.unknownJobs?.length){
+  const first=model.unknownJobs[0],more=model.unknownJobs.length-1;
+  return {title:'Unknown result blocks new assignments',detail:first.employee+' · '+first.title+(more?' · '+more+' more unknown outcome'+(more===1?'':'s'):'')+'. The provider outcome is unverified; use the recorded recovery controls without replay.',action:'Resolve unknown result',href:'/workforce-review.html#job-'+first.id};
+ }
  if(model.running>0)return {title:'Work in flight',detail:'Check the active or uncertain job before making changes.',action:'Inspect job status'};
  const reviewAction='Review '+model.reviews+' '+(model.reviews===1?'result':'results');
  if(model.readiness?.review_slot_available===false||
