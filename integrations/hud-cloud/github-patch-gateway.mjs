@@ -656,7 +656,16 @@ async function processDirectHudRequest(env,row,series,now,send){
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
   const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
-  if(reply.status!==202)return reply;
+  if(reply.status!==202){
+   // The other browser may have won the exact source insertion while this
+   // request was pinning the current public excerpt. Join its same-window
+   // canonical receipt now instead of reporting an unhelpful duplicate.
+   if(reply.body.error==='matching_source_already_attempted'){
+    const duplicate=await coalesceDirectSourceRequest(env.DB,row.id,row.session_sha256,series,now);
+    if(duplicate)return result(202,duplicate);
+   }
+   return reply;
+  }
   const {model,...receipt}=reply.body;
   return result(202,{...receipt,request_id:row.id,target:target.id,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free'});
  }catch(e){return result(409,{error:['patch_source_scope_invalid','patch_source_not_public_safe','hud_repair_target_unclear'].includes(e.message)?e.message:'patch_source_unavailable'});}
