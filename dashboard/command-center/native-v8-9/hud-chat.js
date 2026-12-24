@@ -1627,7 +1627,7 @@
         else if(omni)select.value=AUTO_ROUTE;
         else if(requestedSource==='gemini'&&models.includes('gemini-auto-free'))select.value='gemini-auto-free';
         else if(explicitGemini)select.value='';
-        stateLabel.textContent=omni?(reviewHost?models.length+' selectable model'+(models.length===1?'':'s')+' · free-route check on send · quota unknown':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
+        stateLabel.textContent=omni?(reviewHost?models.length+' selectable model'+(models.length===1?'':'s')+' · free-route check on send':'Mac bridge reported · '+models.length+' allowed routes · confirm a reply to verify use · optional local execution'):
           requestedSource==='gemini'?'Google key lists '+Math.max(0,models.length-(models.includes('gemini-auto-free')?1:0))+
              ' approved text routes · '+(info.verified_model_count??'unknown')+' recently verified · external quota UNKNOWN'+(explicitGemini?' · Smart unavailable; choose an exact model or Cloudflare AI':''):
           requestedSource==='groq'?'Groq cloud route available · no Mac required · remaining quota unverified':
