@@ -263,16 +263,19 @@
     const q=String(text||'').trim();
     if(sourceFollowup(q)&&previous){const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];}
     if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(q))return null;
-    // A report that Ask ROVOR refused to edit is itself a HUD bug, even
-    // when the user refers to the assistant as "it". Pin the chat-action
-    // scope without requiring them to repeat the menu name or diagnose it.
+    const asked=q.replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/i,'').replace(/^(?:use|ask|query|run through) (?:groq|gemini|google ai|open ?router|cloudflare(?: ai)?|nvidia|mistral|cohere|samba ?nova|hugging ?face|bazaar ?link)(?:\/\S+)? to /i,'');
+    if(/^(?:answer|write|draft|compose|summari[sz]e|translate|compare|recommend|brainstorm|tell me a story|imagine|pretend|roleplay|explain|describe)\b/i.test(asked)||
+       /^(?:make|build|create|design|implement|add) (?:me )?(?:a|an|one) (?:new )?(?:model|provider|file|document|project|website|page|app|script|story)\b/i.test(asked)&&! /\b(?:hud|ask rovor|existing workspace|our repo|my repo)\b/i.test(asked))return null;
+    if(/\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b.{0,60}\b(?:slow|laggy|lagging|unresponsive)\b/i.test(q)||
+       /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send','Fix HUD chat responsiveness: '+q];
+    // An explicit report of blocked editing is a HUD repair request.
     const refusal=/\b(?:said|told me|tells me|keeps saying|responded|says|claims?)\b/i.test(q)&&/\b(?:it|the (?:ai|chatbot|assistant)|ai|chatbot|assistant|chat)\s+(?:(?:still|just|again)\s+)*(?:can['’]t|cannot|won['’]t|is unable to)\s+(?:edit|change|modify)\s+(?:it|anything|(?:the |my )?hud|(?:the |my )?github)(?:\b|$)/i.test(q);
     if(refusal){const objective='Fix chat editing access: '+q;if(new TextEncoder().encode(objective).length<=500)return ['work-source','Send',objective];}
     if(/^(?:what|how|why|when|where|which|who|explain|describe)\b/i.test(q)&&! /\b(?:broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|can.t edit|cannot edit|won.t edit|edit selector|restricted actions|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck)\b/i.test(q))return null;
-    const subject=/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing|chat welcome|welcome heading|ask ai welcome|chat suggestions|suggested actions|prompt chips|connection status|ask ai status|chat status|tool status badges?|app status badges?|network metric values?|ai network metrics?|hud|css|keyboard|typing|viewport|iphone zoom|input focus|software keyboard|scroll(?:ing)?|jump to latest|jump button|latest message|composer|send button|return key|enter key|message input|model (?:selector|picker|dropdown)|chat (?:messages?|text|controls?|layout)|conversation text|message bubbles?|workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?|overview (?:heading|title|layout)|dashboard heading|job details?|task details?|workforce (?:job|task) (?:details?|inspector)|runtime (?:meter|display)|worker resource (?:meter|display)|github|repo(?:sitory)?|workspace|providers?|models?|quotas?|usage|employees?|workforce|artwork|gallery|files?|documents?|projects?|storage|navigation|search|dashboard|interface|screen|page|buttons?|controls?|menu|layout|sidebar|preview|filters?)\b/i.test(q);
+    const subject=/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|ask rovor|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing|chat welcome|welcome heading|ask ai welcome|chat suggestions|suggested actions|prompt chips|connection status|ask ai status|chat status|tool status badges?|app status badges?|network metric values?|ai network metrics?|hud|css|keyboard|typing|viewport|iphone zoom|input focus|software keyboard|scroll(?:ing)?|jump to latest|jump button|latest message|composer|send button|return key|enter key|message input|model (?:selector|picker|dropdown)|chat (?:messages?|text|controls?|layout)|conversation text|message bubbles?|workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?|overview (?:heading|title|layout)|dashboard heading|job details?|task details?|workforce (?:job|task) (?:details?|inspector)|runtime (?:meter|display)|worker resource (?:meter|display)|github|repo(?:sitory)?|workspace|providers?|models?|quotas?|usage|employees?|workforce|artwork|gallery|files?|documents?|projects?|storage|navigation|search|dashboard|interface|screen|page|buttons?|controls?|menu|layout|sidebar|preview|filters?)\b/i.test(q);
     const action=/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor)\b/i.test(q);
     const obstructed=/\b(?:please use|told me to use|asks me to use|keeps asking|requires?|cannot|can't|won't|should not have to|shouldn't have to)\b/i.test(q)&&/\b(?:edit selector|edit picker|task selector|choose a category|select a category|sign in as owner|restricted actions|chat editing access)\b/i.test(q);
-    const clearUi=/\b(?:hud|github|repo(?:sitory)?|workspace|dashboard|interface|screen|page|button|controls?|menu|layout|sidebar|preview|filters?|providers?|quotas?|usage|models?|chat|keyboard|typing|viewport|scroll(?:ing)?|composer|worker resource meter|job details?|task details?|activity list|task list|job list|employee list|workforce progress)\b/i.test(q);
+    const clearUi=/\b(?:hud|ask rovor|github|repo(?:sitory)?|workspace|dashboard|interface|screen|page|button|controls?|menu|layout|sidebar|preview|filters?|providers?|quotas?|usage|models?|chat|keyboard|typing|viewport|scroll(?:ing)?|composer|worker resource meter|job details?|task details?|activity list|task list|job list|employee list|workforce progress)\b/i.test(q);
     const malfunction=/\b(?:fix|repair|broken|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing)\b/i.test(q);
     return subject&&(action||obstructed)&&(clearUi||malfunction||obstructed)?['work-source','Send',q]:null;
   }
@@ -2121,7 +2124,12 @@
       if(!busy)send.disabled=!action&&(!ready||!!plan.error||!plan.routes.length);
       return plan;
     }
-    input.addEventListener('input',event=>{if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;if(busy)return;if(!event.isTrusted){updatePlan();return;}if(planFrame===null)planFrame=requestAnimationFrame(updatePlan);});
+    input.addEventListener('input',event=>{
+      if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;
+      if(busy)return;
+      if(!event.isTrusted){updatePlan();return;}
+      if(planFrame===null)planFrame=requestAnimationFrame(updatePlan);
+    });
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
     refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();}};
     sourceSelect.onchange=()=>{if(!busy){
