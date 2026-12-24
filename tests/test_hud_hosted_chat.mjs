@@ -520,3 +520,68 @@ test('diagnostic write failure does not prevent the real authenticated job from 
  assert.equal(reply.status,202);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs WHERE state=\'queued\'').get().n,1);
 });
+
+test('a short-lived Worker-admin grant activates only the exact signed existing browser once',async()=>{
+ const f=await enrolled(),login=await loginCookie(f),first=await connectBrowser(f,login),other=await connectBrowser(f,login);
+ const activate=(which,headers={},body={},now=NOW)=>handle(new Request(origin+'/api/hud/owner/activate/'+which,{method:'POST',headers,body:JSON.stringify(body)}),f.env,now);
+ const h={Cookie:first,Origin:origin},hOther={Cookie:other,Origin:origin};
+ const count=()=>f.sqlite.prepare('SELECT COUNT(*) n FROM hud_owner_device_activation').get().n;
+ const status=async(cookie,now=NOW)=>(await (await handle(new Request(origin+'/api/hud/owner/session',{headers:{Cookie:cookie}}),f.env,now)).json()).owner_authenticated;
+ assert.equal(await status(first),false);
+ assert.equal((await handle(new Request(origin+'/owner-activate'),f.env,NOW)).status,303);
+ const page=await handle(new Request(origin+'/owner-activate',{headers:{Cookie:login}}),f.env,NOW);
+ assert.equal(page.status,200);const html=await page.text();assert.match(html,/Activate owner access/);
+ for(const privateValue of [reader,owner,writer])assert(!html.includes(privateValue));
+ assert.equal((await activate('start',{})).status,401);
+ assert.equal((await activate('start',{Authorization:'Bearer '+reader,Origin:origin})).status,403);
+ assert.equal((await activate('start',{Cookie:login,Origin:origin})).status,403);
+ assert.equal((await activate('start',{Cookie:first,Origin:'https://other.invalid'})).status,403);
+ assert.equal(count(),0);
+ const started=await activate('start',h);assert.equal(started.status,200);const challenge=await started.json();
+ assert.match(challenge.challenge,/^[a-f0-9-]{36}$/);assert.equal(challenge.expires_at,NOW+300000);assert.match(challenge.grant_value,/^v1\.[a-f0-9-]{36}\.[0-9]{13}\.[a-f0-9]{64}$/);
+ assert.deepEqual(await (await activate('start',h)).json(),challenge);assert.equal(count(),1);
+ assert.equal((await activate('finish',h,{challenge:challenge.challenge})).status,403);
+ const second=await (await activate('start',hOther)).json();assert.notEqual(second.challenge,challenge.challenge);
+ f.env.HUD_OWNER_DEVICE_GRANT=challenge.grant_value.replace(String(challenge.expires_at),String(challenge.expires_at+1));
+ assert.equal((await activate('finish',h,{challenge:challenge.challenge})).status,403,'grant must not extend the real challenge');
+ f.env.HUD_OWNER_DEVICE_GRANT=challenge.grant_value;
+ assert.equal((await activate('finish',hOther,{challenge:challenge.challenge})).status,403,'other reader browser cannot claim matching admin grant');
+ assert.equal(await status(other),false);
+ // A database-only writer cannot substitute the other session into the
+ // approved row, even when possessing access to the challenge table.
+ const firstDigest=f.sqlite.prepare('SELECT session_sha256 FROM hud_owner_device_activation WHERE id=?').get(challenge.challenge).session_sha256;
+ const secondDigest=f.sqlite.prepare('SELECT session_sha256 FROM hud_owner_device_activation WHERE id=?').get(second.challenge).session_sha256;
+ f.sqlite.prepare('DELETE FROM hud_owner_device_activation WHERE id=?').run(second.challenge);
+ f.sqlite.prepare('UPDATE hud_owner_device_activation SET session_sha256=? WHERE id=?').run(secondDigest,challenge.challenge);
+ assert.equal((await activate('finish',hOther,{challenge:challenge.challenge})).status,403);
+ f.sqlite.prepare('UPDATE hud_owner_device_activation SET session_sha256=? WHERE id=?').run(firstDigest,challenge.challenge);
+ const finished=await activate('finish',h,{challenge:challenge.challenge});assert.equal(finished.status,204);
+ const cookies=finished.headers.getSetCookie();assert.equal(cookies.length,2);
+ const oc=cookies.find(x=>x.startsWith('rovor_hud_owner='));
+ assert.match(oc,/; Path=\/api\/hud\/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict$/);
+ assert(!oc.includes(owner));assert.match(cookies[0],/Max-Age=604800/);
+ const active=first+'; '+oc.split(';')[0];assert.equal(await status(active),true);assert.equal(await status(other),false);
+ assert.equal(await status(active,NOW+86400001),true,'owner remains signed in for the same window as reader');
+ assert.equal(await status(active,NOW+7*86400000),false,'owner expires at reader window');
+ assert.equal((await activate('finish',h,{challenge:challenge.challenge})).status,403,'grant consumed exactly once');
+ assert.equal((await activate('start',{Cookie:active,Origin:origin})).status,200);
+ assert.deepEqual(await (await activate('start',{Cookie:active,Origin:origin})).json(),{already_owner:true});
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,0,'activation never queues inference');
+ f.env.HUD_OWNER_DEVICE_GRANT=second.grant_value;
+ assert.equal((await activate('finish',hOther,{challenge:second.challenge},NOW+300001)).status,403,'expired exact grant cannot elevate');
+});
+test('normal owner login lasts the same seven days, and viewer sign-in still cannot elevate',async()=>{
+ const f=await enrolled(),ownerLogin=await loginCookie(f,owner);
+ const ownerCheck=async(cookie,now)=>(await (await handle(new Request(origin+'/api/hud/owner/session',{headers:{Cookie:cookie}}),f.env,now)).json()).owner_authenticated;
+ assert.equal(await ownerCheck(ownerLogin,NOW+86400001),true);
+ assert.equal(await ownerCheck(ownerLogin,NOW+7*86400000),false);
+ const near=NOW+6*86400000+1000;
+ const renew=await handle(new Request(origin+'/api/hud/owner/session',{headers:{Cookie:ownerLogin,'Sec-Fetch-Site':'same-origin'}}),f.env,near);
+ assert.equal((await renew.json()).owner_authenticated,true);assert.equal(renew.headers.getSetCookie().length,2);
+ const fresh=renew.headers.getSetCookie().map(x=>x.split(';')[0]).join('; ');
+ assert.equal(await ownerCheck(fresh,NOW+7*86400000+1),true);
+ const cross=await handle(new Request(origin+'/api/hud/owner/session',{headers:{Cookie:ownerLogin,'Sec-Fetch-Site':'cross-site'}}),f.env,near);assert.equal(cross.headers.getSetCookie().length,0);
+ const viewer=await loginCookie(f,reader);assert.equal(await ownerCheck(viewer,NOW),false);
+ const readOnly=await handle(new Request(origin+'/api/hud/owner/session',{headers:{Cookie:viewer}}),f.env,near);assert.equal(readOnly.headers.getSetCookie().length,0);
+ const denied=await handle(new Request('https://other-hud.example/api/hud/owner/activate/start',{method:'POST',headers:{Cookie:viewer,Origin:'https://other-hud.example'},body:'{}'}),f.env,NOW);assert.equal(denied.status,404);
+});
