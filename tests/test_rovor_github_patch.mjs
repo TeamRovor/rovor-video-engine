@@ -1090,13 +1090,15 @@ test('normal-key visual edit is published automatically after independent review
  const count=calls.length;assert.equal((await releaseNativeHudDraft(s.env,NOW+5,send)).state,'disabled_or_stopped');assert.equal(calls.length,count);
 });
 
-test('normal-key visual edit publishes after exact checks even when unrelated main commits advance',async()=>{
+test('durable natural-key visual edit publishes after exact checks even when unrelated main commits advance',async()=>{
  const nativePath='dashboard/command-center/native-v8-9/operator-workspace.css',source='.rw .rw-app-status{font-size:12px;color:#abc}\n',before=source.trim(),after=before.replace('12px','16px'),expected=source.replace(before,after);
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([nativePath]);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
- const scope=await previewHudChatEdit(s.env,{area:'app_status'},NOW,upstream(s,[],{source,sourcePath:nativePath}));
- const preview=scope.body;
- const created=await queueHudChatEdit(s.env,{area:'app_status',base_commit:preview.base_commit,blob_sha:preview.blob_sha,brief:'Make tool status badges more readable at 16px.',confirm:'authorize_public_hud_css_draft',snippet_sha256:preview.snippet_sha256},NOW,upstream(s,[],{source,sourcePath:nativePath}),'a'.repeat(64));
+ const {queueDirectHudRepair,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const session='a'.repeat(64);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+
+ const created=await queueDirectHudRepair(s.env,{text:'Make tool status badges more readable at 16px.',confirm:'assign_public_hud_source_v1'},session,NOW,upstream(s,[],{source,sourcePath:nativePath}));
  assert.equal(created.status,202,JSON.stringify(created.body));const id=created.body.job_id;
  const output=JSON.stringify({...proposal,change:{path:nativePath,blob_sha:blob,before,after}}),hash=digest(output),verdict='ACCEPT\nOnly the font-size changed.',whash=digest(verdict);
  db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=? WHERE id=?").run(output,hash,id);
@@ -1106,7 +1108,7 @@ test('normal-key visual edit publishes after exact checks even when unrelated ma
  usage.run(id,hash,NOW,'release-mike');usage.run('wr-'+id,whash,NOW,'release-walter');
  assert.equal((await queueGithubPatch(s.env,{job_id:id,output_sha256:hash},NOW)).status,202);
  assert.equal((await githubPatchTick(s.env,NOW,upstream(s,[],{source,expectedSource:expected,sourcePath:nativePath}))).state,'opened');
- db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+
  const row=db.prepare('SELECT * FROM hud_github_patch_jobs WHERE job_id=?').get(id);
  let draftFlag=true,merged=false,green=false,tampered=false,diverged=false;const calls=[];const advanced='6'.repeat(40);
  const finalSha='9'.repeat(40),finalTree='8'.repeat(40),headBlob='7'.repeat(40),protectedId=398705089;
@@ -1154,10 +1156,50 @@ test('normal-key visual edit publishes after exact checks even when unrelated ma
  assert.equal(db.prepare('SELECT commit_sha FROM hud_github_patch_applied_sources WHERE job_id=?').get(id).commit_sha,finalSha);
  assert.equal((await releaseNativeHudDraft(s.env,NOW+4,send)).state,'no_eligible_draft');
  assert.equal(db.prepare('SELECT deployment_run_id FROM hud_github_native_releases WHERE job_id=?').get(id).deployment_run_id,1002);
+ const receipt=await directHudRequestStatus(s.env,created.body.request_id,session);assert.equal(receipt.body.deployment_verified,true);assert.equal(receipt.body.main_applied,true);
  assert.equal(calls.filter(x=>x.url.endsWith('/merge')).length,1);
  assert.equal(calls.filter(x=>x.url.endsWith('/graphql')).length,1);
  db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
  const count=calls.length;assert.equal((await releaseNativeHudDraft(s.env,NOW+5,send)).state,'disabled_or_stopped');assert.equal(calls.length,count);
+});
+
+test('natural visual change waits durably and retains the exact curated CSS scope on one bounded correction',async()=>{
+ const {queueDirectHudRepair,directHudRepairTarget,directHudRequestStatus,maintainDirectHudRequests}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/hud-mobile.css',session='a'.repeat(64);
+ const source='#screen .drawer header{\n font-size:12px;\n padding:4px;\n}\n';
+ const req=text=>({confirm:'assign_public_hud_source_v1',text});
+ const firstText='Make the HUD mobile header text more readable.',secondText='Improve mobile header spacing.';
+ assert.equal(directHudRepairTarget(firstText).id,'visual_header');
+ assert.equal(directHudRepairTarget(secondText).area,'header');
+ assert.equal(directHudRepairTarget('Improve the chat message font size').id,'visual_chat_messages');
+ assert.equal(directHudRepairTarget('Fix the keyboard covering the mobile header').id,'keyboard');
+ const s=setup(),db=s.sqlite,calls=[];s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);enable(s);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ const send=upstream(s,calls,{source,sourcePath:path});
+ const first=await queueDirectHudRepair(s.env,req(firstText),session,NOW,send);
+ assert.equal(first.status,202,JSON.stringify(first.body));assert.equal(first.body.target,'visual_header');assert.equal(first.body.state,'queued');
+ const firstJob=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(first.body.job_id);
+ assert.match(firstJob.prompt,/Change only the value of one existing styling property/);
+ const firstArea=db.prepare('SELECT area,session_sha256,request_sha256 FROM hud_github_patch_chat_edits WHERE job_id=?').get(first.body.job_id);
+ assert.equal(firstArea.area,'header');assert.equal(firstArea.session_sha256,session);
+ assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(first.body.job_id).snippet,source.trimEnd());
+ const second=await queueDirectHudRepair(s.env,req(secondText),session,NOW+1,send);
+ assert.equal(second.status,202);assert.equal(second.body.state,'waiting');assert.equal(second.body.job_id,null);
+ assert.equal((await directHudRequestStatus(s.env,second.body.request_id,session)).body.state,'waiting');
+ assert.equal((await directHudRequestStatus(s.env,second.body.request_id,'b'.repeat(64))).status,404);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(first.body.job_id);
+ const retry=await maintainDirectHudRequests(s.env,NOW+2,send);
+ assert.equal(retry.status,202,JSON.stringify(retry.body));assert.notEqual(retry.body.job_id,first.body.job_id);
+ const retryArea=db.prepare('SELECT area,request_sha256 FROM hud_github_patch_chat_edits WHERE job_id=?').get(retry.body.job_id);
+ assert.equal(retryArea.area,'header');assert.notEqual(retryArea.request_sha256,firstArea.request_sha256);
+ assert.match(db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(retry.body.job_id).prompt,/"corrective_attempt":1/);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id=?").run(retry.body.job_id);
+ const next=await maintainDirectHudRequests(s.env,NOW+3,send);
+ assert.equal(next.status,202,JSON.stringify(next.body));
+ assert.equal((await directHudRequestStatus(s.env,second.body.request_id,session)).body.job_id,next.body.job_id);
+ assert.equal((await directHudRequestStatus(s.env,first.body.request_id,session)).body.state,'blocked');
+ assert(!calls.some(x=>x.method==='POST'&&!x.url.endsWith('/access_tokens')));
 });
 
 test('natural keyboard complaint pins real source, checks standing and STOP, and queues only a code patch',async()=>{

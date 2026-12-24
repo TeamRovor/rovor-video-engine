@@ -2039,7 +2039,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2620,7 +2620,7 @@
         recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
         updatePlan();return;
       }
-      const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source',trimmed=(sourceRepair?intent[2]:text).trim();
+      const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source'||edit,trimmed=(intent[0]==='work-source'?intent[2]:text).trim();
       if((edit||sourceRepair)&&new TextEncoder().encode(trimmed).length>500){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
       const rpc=async(path,data)=>{
         const r=await fetch('/api/hud/chat/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -2642,14 +2642,6 @@
           }else if(r.state==='blocked'||r.state==='expired'){
             recordWorkExchange(text,'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,r.request_id);
           }else throw Error('work_unconfirmed');
-        }else if(edit){
-          const area=intent[2],p=await rpc('edit-preview',{area});
-          if(p.area!==area||typeof p.snippet!=='string'||!p.snippet||p.github_written!==false||p.provider_called!==false||
-             !/^[a-f0-9]{40}$/.test(p.base_commit||'')||! /^[a-f0-9]{40}$/.test(p.blob_sha||'')||! /^[a-f0-9]{64}$/.test(p.snippet_sha256||''))throw Error('source_mismatch');
-          r=await rpc('edit-queue',{area,base_commit:p.base_commit,blob_sha:p.blob_sha,snippet_sha256:p.snippet_sha256,brief:trimmed,confirm:'authorize_public_hud_css_draft'});
-          if(r.state!=='queued'||!/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')||r.snippet_sha256!==p.snippet_sha256||r.github_written!==false)throw Error('work_unconfirmed');
-          try{localStorage.setItem('rovor-last-hud-edit-v1',r.job_id);}catch{}
-          recordWorkExchange(text,'Assigned to Mike. The current public HUD source is pinned; the cloud worker will propose and independently review the change. Follow its actual progress below.',r.job_id);
         }else{
           r=await rpc('work-queue',{text:trimmed,confirm:'assign_public_typed_work_v1'});
           if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee)||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work'||r.execution_started!==false)))throw Error('work_unconfirmed');
