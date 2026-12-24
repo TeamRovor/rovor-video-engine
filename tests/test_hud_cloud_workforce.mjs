@@ -38,6 +38,24 @@ function setup(){
   HUD_READER_TOKEN:reader,HUD_WRITER_TOKEN:writer};
  return {db,DB,env};
 }
+test('unknown hosted attempt exposes only the authorized route and lease, never a receipt or credential',async()=>{
+ const s=setup();
+ assert.equal((await intake(s.DB,packet,now)).status,201);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(now+1000,now+76000,job.id);
+ const candidate='groq/openai/gpt-oss-20b',digest='f'.repeat(64),connection='private-connection-not-to-expose',authorized=now+1000,expires=authorized+120000;
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(job.id,digest,expires,candidate,'groq','openai/gpt-oss-20b',connection,authorized);
+ const expected={source:'authorized_hosted_claim',requested_route:candidate,provider:'groq',authorized_at:authorized,lease_expires_at:expires,lease_expired:true};
+ const report=(await status(s.DB,expires+1,true)).body,record=report.items.find(x=>x.id===job.id),detail=(await draft(s.DB,job.id)).body;
+ assert.deepEqual(record.hosted_attempt,expected);assert.deepEqual(detail.hosted_attempt,expected);
+ for(const row of [record,detail]){
+  assert.equal(row.state,'uncertain');assert.equal(row.output_sha256,null);
+  for(const key of ['claim_route','claim_provider','claim_authorized_at','claim_expires_at','lease_digest','connection_id'])assert(!Object.hasOwn(row,key),key);
+  assert(!JSON.stringify(row).includes(digest));assert(!JSON.stringify(row).includes(connection));
+ }
+ s.db.prepare("UPDATE hud_hosted_workforce_claims SET route='groq/bad route' WHERE job_id=?").run(job.id);
+ assert.equal((await status(s.DB,expires+1,true)).body.items.find(x=>x.id===job.id).hosted_attempt,undefined);
+ assert.equal((await draft(s.DB,job.id)).body.hosted_attempt,undefined);
+});
 function approved(s){
  s.db.prepare('INSERT INTO hud_gemini_model_health(model,last_success_at,success_count) VALUES(?,?,1)')
   .run(model,now-1000);

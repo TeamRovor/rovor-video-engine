@@ -3,6 +3,15 @@
 const ID=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const validAt=(value,now)=>Number.isSafeInteger(value)&&value>0&&value<=now+5000;
 const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=1000000000;
+function authorizedAttempt(raw,now){
+ const a=raw?.hosted_attempt;
+ if(a?.source!=='authorized_hosted_claim'||!['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].includes(a.provider)||
+   typeof a.requested_route!=='string'||!a.requested_route.startsWith(a.provider+'/')||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(a.requested_route.slice(a.provider.length+1))||
+   !validAt(a.authorized_at,now)||!Number.isSafeInteger(a.lease_expires_at)||a.lease_expires_at<=a.authorized_at||a.lease_expires_at-a.authorized_at>120000||
+   typeof a.lease_expired!=='boolean')return null;
+ return a;
+}
+
 export function workforceJobDetails(document,selected,now,validateTimeline){
  if(!selected||!ID.test(selected.id||'')||typeof validateTimeline!=='function')return null;
  const timeline=validateTimeline(document,now);
@@ -17,7 +26,8 @@ export function workforceJobDetails(document,selected,now,validateTimeline){
  const reroutes=count(raw.hosted_requeues)?raw.hosted_requeues:null;
  const lastRefusal=validAt(raw.hosted_latest_429_at,now)?raw.hosted_latest_429_at:null;
  const retry=Number.isSafeInteger(raw.rate_retry_not_before)&&raw.rate_retry_not_before>0&&raw.rate_retry_not_before<=now+7*86400000?raw.rate_retry_not_before:null;
- return {job,observedAt:timeline.observedAt,times,rateLimited,reroutes,lastRefusal,retry};
+ const attempt=authorizedAttempt(raw,now);
+ return {job,observedAt:timeline.observedAt,times,rateLimited,reroutes,lastRefusal,retry,...(attempt?{attempt}:{})};
 }
 export function mountWorkforceJobInspector({doc,win,root,make,button,linked,readWorkforce,now,validateTimeline,isDestroyed,openResult}){
  const dialog=make(doc,'dialog','rw-job-inspector');dialog.setAttribute('aria-label','Recorded employee assignment');
@@ -33,6 +43,10 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
   if(!info){state.textContent='Current exact assignment unavailable.';message.textContent='This bounded recent ledger cannot confirm the assignment. Open the complete review desk.';return;}
   state.textContent=info.job.employee+' · '+info.job.label;
   const fields=Object.entries(info.times).map(([label,at])=>[label,showTime(at)]);
+  if(info.attempt){
+   fields.push(['Authorized route (not a confirmed response)',info.attempt.requested_route],
+     ['Authorized at',showTime(info.attempt.authorized_at)],['Lease', (info.attempt.lease_expired?'Expired · ':'Expires · ')+showTime(info.attempt.lease_expires_at)]);
+  }
   if(info.rateLimited!==null&&info.rateLimited>0)fields.push(['Recorded rate-limit refusals',String(info.rateLimited)]);
   if(info.reroutes!==null&&info.reroutes>0)fields.push(['Recorded reroutes',String(info.reroutes)]);
   if(info.lastRefusal!==null)fields.push(['Last refusal',showTime(info.lastRefusal)]);

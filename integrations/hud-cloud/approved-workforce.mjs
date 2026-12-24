@@ -24,6 +24,21 @@ const REPO='https://github.com/TeamRovor/rovor-video-engine';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const validId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(id);
 const verifiedCount=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,15})$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
+const ATTEMPT_PROVIDERS=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface']);
+// This is the authorized claim, NOT a provider completion receipt. Never
+// expose lease digests, connection IDs, credentials or extra private data.
+function projectAuthorizedAttempt(row,now){
+ const {claim_route:route,claim_provider:provider,claim_authorized_at:authorizedAt,claim_expires_at:expiresAt,...safe}=row;
+ const unknown= safe.state==='uncertain'||safe.state==='running'||safe.error_code==='owner_closed_unknown_result';
+ if(unknown&&safe.output_sha256==null&&ATTEMPT_PROVIDERS.has(provider)&&typeof route==='string'&&route.startsWith(provider+'/')&&
+    /^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(route.slice(provider.length+1))&&
+    Number.isSafeInteger(authorizedAt)&&authorizedAt>0&&authorizedAt<=now+5000&&
+    Number.isSafeInteger(expiresAt)&&expiresAt>authorizedAt&&expiresAt-authorizedAt<=120000){
+  safe.hosted_attempt={source:'authorized_hosted_claim',requested_route:route,provider,authorized_at:authorizedAt,lease_expires_at:expiresAt,lease_expired:expiresAt<=now};
+ }
+ return safe;
+}
+
 // Shared authoritative predicate for START and its read-only readiness.
 // Legacy direct Gemini owner PASS remains valid. An OmniRoute draft must
 // have a matching authorized claim and an immutable exact hard-$0 receipt;
@@ -416,6 +431,7 @@ export async function status(db,now=Date.now(),hosted=false){
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
     r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
+    c.route AS claim_route,c.provider AS claim_provider,c.authorized_at AS claim_authorized_at,c.expires_at AS claim_expires_at,
     lim.limit_source AS rate_limit_source,lim.retry_not_before AS rate_retry_not_before,lim.hint_kind AS rate_hint_kind,
     (SELECT COUNT(*) FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id) AS hosted_429_receipts,
     (SELECT COUNT(*) FROM hud_hosted_retry_history h WHERE h.job_id=j.id) AS hosted_requeues,
@@ -466,7 +482,7 @@ export async function status(db,now=Date.now(),hosted=false){
     standing_plan:{active:plan?.active===1&&plan.expires_at>now,
       expires_at:plan?.active===1?plan.expires_at:null,
       source:'fresh_github_discovery',max_attempts_per_rolling_day:daily,
-      max_pending_reviews:MAX_PENDING_REVIEWS},items:rows.results||[],
+      max_pending_reviews:MAX_PENDING_REVIEWS},items:(rows.results||[]).map(row=>projectAuthorizedAttempt(row,now)),
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],
       last_tick:(ticks.results||[])[0]||null},
     task_source:'trusted_approved_canonical_queue',
@@ -483,14 +499,16 @@ export async function draft(db,id){
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
     sp.commit_sha AS superseded_commit,sp.observed_at AS superseded_at,sp.reason AS superseded_reason,
-    r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error
+    r.closed_at AS unknown_closed_at,r.original_state AS unknown_original_state,r.original_error_code AS unknown_original_error,
+    c.route AS claim_route,c.provider AS claim_provider,c.authorized_at AS claim_authorized_at,c.expires_at AS claim_expires_at
     FROM hud_cloud_workforce_jobs j LEFT JOIN hud_workforce_all_usage u
     ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
     LEFT JOIN hud_github_patch_applied_sources ap ON ap.job_id=j.id AND ap.output_sha256=j.output_sha256
     LEFT JOIN hud_github_patch_superseded_sources sp ON sp.job_id=j.id AND sp.output_sha256=j.output_sha256
     LEFT JOIN hud_hosted_uncertain_closures r ON r.job_id=j.id
+    LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
     WHERE j.id=?`).bind(id).first();
-  return row?{status:200,body:row}:{status:404,body:{error:'job_not_found'}};
+  return row?{status:200,body:projectAuthorizedAttempt(row,Date.now())}:{status:404,body:{error:'job_not_found'}};
  }catch{return {status:503,body:{error:'private_workforce_store_unavailable'}};}
 }
 
