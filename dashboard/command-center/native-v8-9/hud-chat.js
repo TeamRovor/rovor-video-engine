@@ -650,7 +650,8 @@
   let history=[],busy=false,controller=null,ready=false,source='gemini',currentId=null;
   let sessions=[];
   try{sessions=JSON.parse(localStorage.getItem(SESSIONS_KEY)||'[]').filter(s=>s&&typeof s.id==='string'&&Array.isArray(s.history)).slice(0,16);}catch{}
-  if(sessions.length){currentId=sessions[0].id;history=sessions[0].history;}else{
+  if(sessions.length){let selected;try{selected=localStorage.getItem(SESSIONS_KEY+'_active');}catch{}
+    const active=sessions.find(s=>s.id===selected)||sessions[0];currentId=active.id;history=active.history;}else{
     currentId=crypto.randomUUID();sessions=[{id:currentId,title:'New conversation',source:'gemini',model:null,history:[]}];
   }
   // Prior single-chat history remains on this device but new sessions have isolated histories.
@@ -658,8 +659,17 @@
   const save=()=>{try{
     const active=sessions.find(s=>s.id===currentId);if(active)active.history=history.slice(-MAX_KEPT);
     localStorage.setItem(SESSIONS_KEY,JSON.stringify(sessions.slice(0,16)));
+    localStorage.setItem(SESSIONS_KEY+'_active',currentId);
     historyPersistenceFailed=false;
   }catch{historyPersistenceFailed=true;}};
+
+  // Never evict a conversation, an unsent draft, or a pending receipt to open another.
+  function conversationSlot(sessions,currentId,history,currentDraft,otherDraft){
+    if(sessions.length<16)return {removeId:null};
+    const empty=sessions.find(s=>s.id===currentId?history.length===0&&currentDraft==='':
+      Array.isArray(s.history)&&s.history.length===0&&typeof otherDraft==='function'&&otherDraft(s.id)==='');
+    return empty?{removeId:empty.id}:null;
+  }
 
   function bindLatestControl(log,button){
     const update=()=>{button.hidden=log.scrollHeight-log.clientHeight-log.scrollTop<=80;};
@@ -1466,7 +1476,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;flushDraft();save();retryDraft=null;currentId=s.id;history=s.history.slice();restoreDraft();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
+        b.onclick=()=>{if(busy)return;flushDraft();save();retryDraft=null;currentId=s.id;history=s.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -2788,8 +2798,14 @@
       controller.abort(); // Already running: only stops this device waiting.
     };
     clear.onclick=()=>{if(busy)return;history=[];save();redraw();};
-    newChat.onclick=()=>{if(busy)return;flushDraft();save();retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];restoreDraft();
-      sessions.unshift({id:currentId,title:'New conversation',source:reviewHost?'omniroute':sourceSelect.value,model:reviewHost?AUTO_ROUTE:select.value||null,history:[]});sessions=sessions.slice(0,16);
+    const reserveConversation=()=>{
+      const slot=conversationSlot(sessions,currentId,history,input.value,drafts?id=>drafts.get(id):reviewHost?null:()=> '');
+      if(!slot){stateLabel.textContent='16 conversations saved. Clear an unused conversation to open another; existing chats and drafts are preserved.';return false;}
+      if(slot.removeId!==null)sessions=sessions.filter(s=>s.id!==slot.removeId);
+      return true;
+    };
+    newChat.onclick=()=>{if(busy)return;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];restoreDraft();
+      sessions.unshift({id:currentId,title:'New conversation',source:reviewHost?'omniroute':sourceSelect.value,model:reviewHost?AUTO_ROUTE:select.value||null,history:[]});
       if(reviewHost){workspaceRouteIntent=null;if(ready&&readySource==='omniroute'&&Array.from(select.options).some(o=>o.value===AUTO_ROUTE)){select.value=AUTO_ROUTE;updatePlan();}else load();}
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};
     drawSessions();
@@ -2833,10 +2849,10 @@
         return false;
       }
       if(typeof text!=='string'||!text.trim()||text.length>5200)return false;
-      save();currentId=crypto.randomUUID();history=[];
+      flushDraft();save();if(!reserveConversation())return false;currentId=crypto.randomUUID();history=[];
       const title=kind==='website'?'ROVOR website inspection':kind==='search-discovery'?'ROVOR search discovery':kind==='plan'?'ROVOR public mission':'ROVOR public source';
       sessions.unshift({id:currentId,title,source:'omniroute',model:null,history:[]});
-      sessions=sessions.slice(0,16);workspaceRouteIntent=null;panel.dataset.sideOpen='false';
+      workspaceRouteIntent=null;panel.dataset.sideOpen='false';
       sourceSelect.value='omniroute';input.value=text;save();drawSessions();redraw();
       input.dispatchEvent(new Event('input',{bubbles:true}));load();updatePlan();
       if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
@@ -2846,9 +2862,7 @@
     window.ROVOR_HUD_CHAT.restoreConversation=text=>{
       const a=parseConversationArchive(text);
       if(!reviewHost||busy||input.value.trim()||!a)return false;
-      const empty=sessions.length>=16?sessions.find(s=>s.id===currentId?!history.length:!s.history.length):null;
-      if(sessions.length>=16&&!empty)return false;
-      save();if(empty)sessions=sessions.filter(s=>s.id!==empty.id);currentId=crypto.randomUUID();
+      flushDraft();save();if(!reserveConversation())return false;currentId=crypto.randomUUID();
       history=a.messages.map(m=>m.role==='user'?{role:'user',content:m.content,...(m.local_only===true?{work_request:true}:{})}:
         {role:'assistant',content:m.content,outcome:m.state==='reply'?'archived':'archived_status',...(m.state==='reply'?{}:{archive_state:m.state})});
       sessions.unshift({id:currentId,title:a.title,source:'omniroute',model:null,history:[]});

@@ -431,6 +431,21 @@ test('a full browser storage does not silently pretend chat history was saved',(
  fail=false;state.save();assert.equal(state.isFailed(),false);
  assert.match(src,/Chat history is not saving on this device/);
 });
+test('conversation capacity cannot evict saved history, pending requests or draft-only sessions',()=>{
+ const start=src.indexOf('  function conversationSlot('),end=src.indexOf('  function bindLatestControl',start);
+ const slot=vm.runInNewContext(src.slice(start,end)+'\nconversationSlot');
+ const rows=Array.from({length:16},(_,i)=>({id:String(i),history:[{role:'user',content:'saved '+i}]}));
+ rows[15].history=[];const current=rows[3].history;
+ assert.equal(slot(rows,'3',current,'',id=>id==='15'?'unsent draft':''),null);
+ assert.equal(slot(rows,'3',current,'',null),null,'unknown drafts are not treated as empty');
+ assert.equal(slot(rows,'3',current,'',()=> '').removeId,'15');
+ assert.equal(slot(rows,'15',[],'unsent active text',()=> ''),null);
+ assert.equal(slot(rows,'15',[],'',()=> '').removeId,'15');
+ assert.equal(slot(rows.slice(0,15),'3',current,'draft',null).removeId,null);
+ assert.match(src,/flushDraft\(\);save\(\);if\(!reserveConversation\(\)\)return/);
+ assert.match(src,/localStorage.getItem\(SESSIONS_KEY\+'_active'\)/);
+ assert.match(src,/localStorage.setItem\(SESSIONS_KEY\+'_active',currentId\)/);
+});
 test('only an exact terminal 429 from the latest hosted user turn can prepare a retry',()=>{
  const start=src.indexOf('  const AUTO_ROUTE='),end=src.indexOf('  // A pin is a local UI preference',start);
  const eligibility=vm.runInNewContext(src.slice(start,end)+'\nrateLimitedPrompt');
