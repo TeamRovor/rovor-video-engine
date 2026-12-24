@@ -1523,6 +1523,8 @@ async function main(){
   assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-receipt").length'),1,'one accepted response replaces the pending placeholder');
   assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-receipt")].some(e=>e.textContent.includes("7 tokens · $0"))'));
   assert.deepEqual(submittedPayload,{model,messages:[{role:'user',content:'Native explicit test prompt'}],context:false,confirm_send:'selected_hosted_provider_v1'});
+  assert(await evaluate('const b=document.querySelector("#rvc .rvc-export-reply");b.click();const d=document.querySelector(".rvc-sheet[open]");const copy=d.querySelector("textarea");const matches=copy.value.includes("Confirmed mocked backend response.");copy.value="My edited copy";copy.dispatchEvent(new Event("input"));d.close();b.click();const kept=copy.value==="My edited copy";d.close();return matches&&kept&&!document.querySelector("#rvc-log").textContent.includes("My edited copy")'));
+  assert.equal(submits,4);
   console.log('PASS native owner Ask AI: exact consent and selected route, no attached private context, one response receipt.');
   await evaluate('document.querySelector("#rvc .rvc-save-text").click();return true');
   await waitFor(()=>evaluate('return document.querySelector(".rw").dataset.rwView==="files"&&!document.querySelector(".rw-owner-create").hidden'),'model response staged in private Files');
@@ -1595,6 +1597,10 @@ async function main(){
   assert.equal(editQueues,1,'history cannot queue another job');assert.equal(submits,4,'history cannot invoke inference');
   await evaluate('document.querySelector("#rvc .rvc-edit-heading button").click();return true');
 
+  assert(await evaluate('const button=document.querySelector(".rvc-create");button.click();const d=document.querySelector(".rvc-sheet[open]");const brief=d.querySelector("textarea");brief.value="Explain what the HUD does in 15 seconds.";brief.dispatchEvent(new Event("input"));const ok=d.querySelector("pre").textContent.includes(brief.value)&&d.scrollWidth<=d.clientWidth+1;d.close();return ok'));
+  assert.equal(submits,4,'previewing a brief is local');
+  assert(await evaluate('const look=document.querySelector(".rvc-look");look.children[1].click();const changed=document.documentElement.dataset.rovorLook==="graphite";look.children[0].click();return changed&&document.documentElement.dataset.rovorLook==="default"'));
+  assert.equal(editQueues,1,'appearance does not queue an edit');
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
