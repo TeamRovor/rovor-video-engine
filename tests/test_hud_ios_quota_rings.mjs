@@ -343,11 +343,11 @@ test('Mistral cloud minute headers render accurate rings without falsifying acco
 });
 
 
-test('Cloudflare workload explicitly links owner PASS/FAIL to private Site without pretending to save reviews',()=>{
+test('Cloudflare workload explicitly links PASS/FAIL to the current private review desk without pretending to save reviews',()=>{
  const html=board().render(null,false,cloud());
  assert.match(html,/OWNER PASS \/ FAIL REVIEWS/);
  assert.match(html,/read-only and cannot save owner decisions/);
- assert.match(html,/https:\/\/rovor-private-hud\.mm98z652cq\.chatgpt\.site\//);
+ assert.match(html,/https:\/\/rovor-hud-telemetry\.rovordigital\.workers\.dev\/workforce-review\.html/);assert.doesNotMatch(html,/chatgpt\.site/);
  assert.match(html,/rel="noopener noreferrer"/);
  assert.doesNotMatch(html,/<button[^>]*>PASS<\/button>/);
 });
