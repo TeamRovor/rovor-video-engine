@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,validArtworkProvenance,searchDiscoveryEvidence} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
-import {hostedAdmissionEvidence,deriveHostedAtlas,measuredHostedLimits} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
+import {hostedAdmissionEvidence,deriveHostedAtlas,measuredHostedLimits,boundGeminiProjectLimits} from '../dashboard/command-center/native-v8-9/mission-atlas.mjs';
 import {websiteLinkEvidence,websitePageEvidence} from '../dashboard/command-center/native-v8-9/studio-web-links.mjs';
 import {artworkFeedbackCategory,ARTWORK_ENVELOPE_CODES} from '../integrations/hud-cloud/artwork-lane.mjs';
 const ORIGIN='https://rovor-hud-telemetry.rovordigital.workers.dev';
@@ -14,7 +14,7 @@ const at=(x,now)=>Number.isSafeInteger(x)&&x>0&&x<=now+5000;
 const nativeAreas=new Map([['Improve tool connection status legibility','app_status'],['Make fallback conversation text match focused chat size','chat_messages'],['Improve fallback chat connection status legibility','chat_status'],['Make provider allowance readings easier to read','provider_allowance'],['Make provider model metadata easier to read','provider_model_metadata'],['Improve readability of saved file metadata','file_metadata']]);
 const artStates=['artwork_disabled_or_account_unbound','artwork_entitlement_or_stop_hold','artwork_storage_or_preflight_unavailable','recipe_invalid','brand_reference_invalid','idle_or_safety_limited','artwork_claim_unconfirmed','artwork_generated','failed','uncertain','artwork_result_unconfirmed','review_image_unconfirmed','review_safety_limited','shortlisted','rejected','unconfirmed','review_result_unconfirmed','review_recovered','artwork_tick_unconfirmed'];
 const diagnostics=['accepted','missing_text','empty','review_too_long','label_line_count','duplicate_or_embedded_label','duplicate_label','embedded_label','unexpected_label_or_line','unexpected_intro','unlabeled_after_score_or_verdict','score_missing_or_invalid','reason_missing','verdict_conflict','positive_use_missing','review_schema','score_or_verdict_invalid','reason_length_or_type','use_length_or_type','text_control_characters','response_digest_unconfirmed'];
-const paths=new Set(['/api/hud/release','/api/hud/workforce/status','/api/hud/omniroute/route-admission','/api/hud/workforce/github-patch','/api/hud/tools/artwork','/api/hud/tools/website-link','/api/hud/tools/search-discovery','/api/hud/omniroute/hosted-usage?view=summary']);
+const paths=new Set(['/api/hud/release','/api/hud/workforce/status','/api/hud/omniroute/route-admission','/api/hud/workforce/github-patch','/api/hud/tools/artwork','/api/hud/tools/website-link','/api/hud/tools/search-discovery','/api/hud/omniroute/hosted-usage?view=summary','/api/hud/provider-catalogs']);
 const imagePath=/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/;
 export async function observePrivateHud({token,send=fetch,clock=Date.now,expectedRelease=null,pause=delay}={}){
  if(expectedRelease!==null&&!SHA.test(expectedRelease))throw Error('release_expectation_invalid');
@@ -39,7 +39,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  // After deployment, a valid older edge isolate must not produce an
  // apparent current-release receipt. Scheduled observation has no expected
  // SHA and continues to report exactly the marker it really reads.
- const [release,work,route,patch,art,web,discovery,usage]=await Promise.all([releaseRead(),...[...paths].filter(path=>path!=='/api/hud/release').map(path=>read(path,path.endsWith('/artwork')?100000:60000))]);
+ const [release,work,route,patch,art,web,discovery,usage,catalog]=await Promise.all([releaseRead(),...[...paths].filter(path=>path!=='/api/hud/release').map(path=>read(path,path.endsWith('/artwork')?100000:60000))]);
  const now=clock(),timeline=workforceTimeline(work,now),model=workforceEvidence(work,now),admission=hostedAdmissionEvidence(route,now);
  // Verify actual direct registered-gateway evidence independently of model
  // availability and the former Site. Log counts/age only, never raw quotas,
@@ -50,6 +50,9 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
     usage.detail_mode!=='summary'||!Array.isArray(usage.model_details)||usage.model_details.length!==0||
     (!absent&&(atlas.source!==usage.source||Object.hasOwn(usage,'connection_inventory')&&!atlas.connectionInventory)))
    throw Error('private_hosted_usage_evidence_invalid');
+ if(catalog?.source!=='cloudflare_site_catalog_bridge'||catalog.mac_required!==false)throw Error('private_provider_catalog_evidence_invalid');
+ const gemini=boundGeminiProjectLimits(catalog,now),geminiState=catalog.gemini_project_limits?.state;
+ const safeGeminiState=['verified_limits','no_exact_limits','binding_unverified','permission_denied','metadata_unavailable','project_mismatch','response_unavailable','stopped','not_checked'].includes(geminiState)?geminiState:null;
  const refresh=usage.refresh??null;
  if(refresh!==null&&(refresh.source!=='registered_vps_usage_refresh_lease'||
   !['stopped','not_attempted','last_refresh_confirmed','refresh_pending_or_unconfirmed','refresh_unconfirmed_backoff','unknown_lease'].includes(refresh.state)||
@@ -98,6 +101,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    enabled_providers:atlas.connectionInventory?.enabled??null,unknown_enabled_providers:atlas.connectionInventory?.enabledUnknown??null,
    saved_allowance_count:atlas.source?atlas.rows.reduce((sum,p)=>sum+p.limits.length,0):null,
    current_exact_allowance_count:atlas.source?measuredHostedLimits(atlas,now).length:null,refresh:refresh?{state:refresh.state,last_attempt_at:refresh.last_attempt_at,next_eligible_at:refresh.next_eligible_at}:null},
+  gemini_project_limits:{state:gemini?'verified_limits':safeGeminiState==='verified_limits'?'response_unavailable':safeGeminiState,observed_at:gemini?.observedAt??null,exact_ceiling_count:gemini?.rows.length??0},
   native_writer_budget:n?{starts:n.starts,writes:n.writes,queued:n.queued,next_at:n.next_at}:null,native_public_release_prs:releases,native_readability_repairs:native,
   website_link:{in_progress:web.in_progress,actor:link?web.receipt.actor:null,state:link?.state??null,http_status:link?.status??null,observed_at:link?.observedAt??null},
   search_discovery:{in_progress:search.inProgress,actor:search.receipt?.actor??null,observed_at:search.receipt?.observedAt??null,files:search.receipt?.files.map(f=>({kind:f.kind,state:f.state,http_status:f.http_status,...(f.kind==="robots"&&f.state==="observed_robots"?{declares_site_sitemap:f.declares_site_sitemap,root_disallow_directive:f.root_disallow_directive}:{}),...(f.kind==="sitemap"&&f.state==="observed_sitemap"?{homepage_listed:f.homepage_listed,location_elements:f.location_elements}:{})}))??[]},

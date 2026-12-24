@@ -19,7 +19,7 @@ function fixture({expose='',tamper=false}={}){
  const usage={source:'hosted_omniroute_saved_usage',window:'retained_current_connections',connection_checks_excluded:true,observed_at:now-1000,detail_mode:'summary',model_details:[],
   providers:[{provider:'groq',calls:0,ok:0,tokens:0,limits:[{key:'requests_per_day',used:113,total:789, left:676,reset:null,currency:null}]}],
   connection_inventory:providers.map(provider=>({provider,connection_count:1,enabled_count:1}))};
- const payloads={'/api/hud/release':{source:'private_hud_release',release_sha:release},'/api/hud/workforce/status':work,'/api/hud/omniroute/route-admission':route,'/api/hud/workforce/github-patch':{source:'rovor_independent_github_patch',mac_required:false,merges_allowed:false,native_releases:[{pr_number:815,state:'merged',merge_sha:'f'.repeat(40),deployed_at:now-100, deployment_run_id:123,job_id:'private-release-id'}]},'/api/hud/tools/artwork':art,'/api/hud/tools/website-link':web,'/api/hud/tools/search-discovery':discovery,'/api/hud/omniroute/hosted-usage':usage};
+ const payloads={'/api/hud/release':{source:'private_hud_release',release_sha:release},'/api/hud/workforce/status':work,'/api/hud/omniroute/route-admission':route,'/api/hud/workforce/github-patch':{source:'rovor_independent_github_patch',mac_required:false,merges_allowed:false,native_releases:[{pr_number:815,state:'merged',merge_sha:'f'.repeat(40),deployed_at:now-100, deployment_run_id:123,job_id:'private-release-id'}]},'/api/hud/tools/artwork':art,'/api/hud/tools/website-link':web,'/api/hud/tools/search-discovery':discovery,'/api/hud/omniroute/hosted-usage':usage,'/api/hud/provider-catalogs':{source:'cloudflare_site_catalog_bridge',mac_required:false,gemini_project_limits:{source:'google_service_usage_bound_project_limits',state:'verified_limits',observed_at:now-500,limits:[{model:'gemini-3.5-flash-lite',unit:'requests',window:'minute',location:null,location_dimension:null,limit:34567}]}}};
  const send=async(url,init)=>{
   assert.equal(init.method,'GET');assert.equal(init.redirect,'manual');assert.equal(init.body,undefined);
   const path=new URL(url).pathname;assert.equal(new URL(url).origin,'https://rovor-hud-telemetry.rovordigital.workers.dev');
@@ -32,9 +32,10 @@ function fixture({expose='',tamper=false}={}){
 }
 test('only GETs, actual D1 receipts and exact original artwork verified, no private material or model calls in output',async()=>{
  const f=fixture(),result=await observePrivateHud({token,send:f.send,clock:()=>now});
- assert.equal(f.calls.length,18);
+ assert.equal(f.calls.length,20);
  assert.deepEqual(result.provider_usage,{observed_at:now-1000,age_ms:1000,fresh:true,reported_providers:1,configured_providers:9,enabled_providers:9,unknown_enabled_providers:0,saved_allowance_count:1,current_exact_allowance_count:1,refresh:null});
  assert(!JSON.stringify(result.provider_usage).includes('676'));
+ assert.deepEqual(result.gemini_project_limits,{state:'verified_limits',observed_at:now-500,exact_ceiling_count:1});assert(!JSON.stringify(result).includes('34567'));
  assert.equal(result.search_discovery.actor,'worker');assert.equal(result.search_discovery.files[0].declares_site_sitemap,true);assert.equal(result.search_discovery.files[1].homepage_listed,true);
  assert.deepEqual(result.website_link,{in_progress:false,actor:"worker",state:"http_error",http_status:404,observed_at:now-1000});
  assert.equal(result.workforce.outputs_30d,1);assert.equal(result.workforce.visible_receipts,1);
@@ -80,4 +81,14 @@ test('scheduled protected observer has no mutation credential or inference job a
  assert.match(workflow,/cron: "17,47 \* \* \* \*"/);assert.match(workflow,/ROVOR_HUD_READER_TOKEN/);
  assert.doesNotMatch(workflow,/WRITER_TOKEN|OWNER_TOKEN|CLOUDFLARE_API_TOKEN|wrangler deploy|permissions:\s*\n\s*contents: write/);
  assert.doesNotMatch(workflow.split('  observe:')[0],/secrets\./);
+});
+
+test('production release observation precedes browser demand and uses the exact deployed SHA',()=>{
+ const deploy=readFileSync(new URL('../.github/workflows/deploy-private-hud-cloudflare.yml',import.meta.url),'utf8');
+ const publish=deploy.indexOf('Publish original HUD and existing private secrets as one Worker version');
+ const observe=deploy.indexOf('Read latest private production receipts without inference or writes');
+ const browser=deploy.indexOf('Verify anonymous denial, authenticated original HUD, quota script, and D1 status');
+ assert(publish>=0&&observe>publish&&browser>observe);
+ assert.equal(deploy.match(/run: node \.\.\/\.\.\/tools\/rovor-private-live-readback\.mjs/g)?.length,1);
+ assert.match(deploy.slice(observe,browser),/ROVOR_EXPECTED_RELEASE_SHA: \$\{\{ github\.sha \}\}/);
 });

@@ -1,7 +1,7 @@
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {providerCards,providerLabels,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
+import {providerCards,providerLabels,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,boundGeminiProjectLimits,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {runWebsitePathTool,mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,workforceAutonomyText,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
@@ -586,15 +586,23 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  allowancePanel.append(allowanceRows,directAllowanceRows,allowanceMeta);
  network.append(allowancePanel);
  function paintDirectAllowance(){
-  win.clearTimeout(directTimer);directTimer=null;
-  const q=directOpenRouterAllowance(directDoc,now());directAllowanceRows.replaceChildren();directAllowanceRows.hidden=!q||hostedOpenRouterRead;
+  win.clearTimeout(directTimer);directTimer=null;let expiry=Infinity;
+  const q=directOpenRouterAllowance(directDoc,now()),gemini=boundGeminiProjectLimits(directDoc,now());directAllowanceRows.replaceChildren();directAllowanceRows.hidden=(!q||hostedOpenRouterRead)&&!gemini;
   if(q&&!hostedOpenRouterRead){
    const tile=make(doc,'article','rw-measured'),value=make(doc,'strong','rw-measured-value',q.left.toLocaleString()+' / '+q.total.toLocaleString()+' free requests left');
    const meter=make(doc,'meter','rw-direct-meter');meter.min=0;meter.max=q.total;meter.value=q.left;meter.setAttribute('aria-label','OpenRouter direct account free requests remaining');
    tile.append(make(doc,'h3','','OpenRouter · direct account'),value,meter,make(doc,'small','rw-source',q.used+' used · Reset '+time(q.reset)+' · Read '+time(q.observedAt)+' · Separate account reading; not proof of hosted model access.'));
    directAllowanceRows.append(tile);
-   directTimer=win.setTimeout(()=>paintDirectAllowance(),Math.max(100,Math.min(q.reset,q.observedAt+900001)-now()));
+   expiry=Math.min(expiry,q.reset,q.observedAt+900001);
   }
+  if(gemini){
+   const tile=make(doc,'article','rw-measured');tile.append(make(doc,'h3','','Gemini · bound project limits'));
+   for(const x of gemini.rows)tile.append(make(doc,'p','rw-source',x.limit.toLocaleString()+' '+(x.unit==='requests'?'requests':'input tokens')+' / '+x.window+(x.location?' · '+x.location:'')));
+   tile.append(make(doc,'small','rw-source','Google project ceilings · Read '+time(gemini.observedAt)+' · Remaining allowance unknown. Not new model permission.'));
+   directAllowanceRows.append(tile);
+   expiry=Math.min(expiry,gemini.observedAt+3600001);
+  }
+  if(Number.isFinite(expiry))directTimer=win.setTimeout(()=>paintDirectAllowance(),Math.max(100,expiry-now()));
  }
  function clearDirectAllowance(){directCtl?.abort();directCtl=null;win.clearTimeout(directTimer);directTimer=null;directDoc=null;directAllowanceRows.hidden=true;directAllowanceRows.replaceChildren();}
  async function loadDirectAllowance(force=false){

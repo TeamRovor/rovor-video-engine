@@ -163,7 +163,7 @@ async function main(){
     }
     if(route==='/api/hud/provider-catalogs'){
       const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>provider==='openrouter'?{provider,catalog_source:'direct_provider',status:'catalog_received',freshness:'fresh',direct_setup_blocker:null,free_model_daily_requests:{source:'authenticated_openrouter_key_free_model_daily_requests',scope:'provider_account',used:12,limit:50,remaining:38,observed_at:at,resets_at:(Math.floor(at/86400000)+1)*86400000}}:{provider});
-      return respond(res,{source:'cloudflare_site_catalog_bridge',mac_required:false,providers});
+      return respond(res,{source:'cloudflare_site_catalog_bridge',mac_required:false,providers,gemini_project_limits:{source:'google_service_usage_bound_project_limits',state:'verified_limits',observed_at:at,limits:[{model:'gemini-3.5-flash-lite',unit:'requests',window:'minute',location:null,location_dimension:null,limit:15}]}});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
       hostedUsageReads++;
@@ -764,6 +764,8 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("16 / 20 left; 4 used")&&document.querySelector("#rvc-log").textContent.includes("2 replies, 90 input / 120 output tokens at $0")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/usage?view=cloud")'),'natural exact provider allowance and usage link');
       await runAction('And OpenRouter?');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("38 / 50 left; 12 used")&&document.querySelector("#rvc-log").textContent.includes("Separate direct account")'),'direct account is explicitly separate from hosted model access');
+      await runAction('What is my Gemini quota?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Gemini verified project ceilings (not remaining allowance)")&&document.querySelector("#rvc-log").textContent.includes("15 requests / minute")'),'bound project ceilings are not represented as remaining');
       assert.equal(submits,0,'capacity questions use authenticated reads only');assert.equal(typedWorkSubmissions,0);
       const beforeUsageRefresh=usageRefreshes;
       await runAction('Refresh Groq quota');
@@ -1003,6 +1005,7 @@ async function main(){
     assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
     assert(await evaluate('return document.querySelector(".rw-measured-value").textContent.includes("16 / 20")'));
     await waitFor(()=>evaluate('return !document.querySelector(".rw-direct-allowance").hidden&&document.querySelector(".rw-direct-allowance").textContent.includes("38 / 50 free requests left")'),'fresh direct account counter in same native HUD');
+    assert(await evaluate('return document.querySelector(".rw-direct-allowance").textContent.includes("Gemini · bound project limits")&&document.querySelector(".rw-direct-allowance").textContent.includes("Remaining allowance unknown")&&document.querySelectorAll(".rw-direct-allowance meter").length===1'));
     assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.href.includes("chatgpt.site"))&&document.querySelector(".rw-direct-allowance").textContent.includes("not proof of hosted model access")'));
 
     assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),true,'provider list is visible without an extra click');
