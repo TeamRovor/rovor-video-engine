@@ -94,10 +94,9 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 // Keep the dynamically verified route alongside independently admitted static
 // accounts, never letting a static row override its exact live price proof.
 async function effectivePolicies(env,now){
- const dynamic=await bootstrapPolicy(env.DB,now),active=await bootstrapMode(env.DB);
+ const [dynamic,active]=await Promise.all([bootstrapPolicy(env.DB,now),bootstrapMode(env.DB)]);
  const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
- const groq=active&&!other.some(r=>r.provider==='groq')?await groqBinding(env):null;
- const gemini=active?await geminiBinding(env,now):null,bazaar=active?await bazaarPolicy(env,now):[];
+ const [groq,gemini,bazaar]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[]]);
  return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...bazaar,...other];
 }
 // Exact, already verified route capabilities match the native Smart selector.
@@ -201,8 +200,10 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
  return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
- const paused=await pausedProviders(db),eligible=verifiedRoutes(env,proofs,now,await effectivePolicies(env,now)).filter(p=>!paused.has(p.provider));
- const rows=(await db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()).results||[];
+ // Read independent current evidence together; every actual claim and
+ // authorization still rechecks control, holds and exact proof atomically.
+ const [paused,policies,held]=await Promise.all([pausedProviders(db),effectivePolicies(env,now),db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()]);
+ const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)),rows=held.results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 export async function verifiedHostedChatRoutes(env,proofs,now){
@@ -244,10 +245,10 @@ export async function policyResponse(env,now=Date.now()){
  // allowed key routes against this inventory and may rotate credentials if
  // entries disappear. Owner dispatch holds are enforced by availableRoutes
  // and the atomic claim/authorization gates, not by changing key inventory.
- const paused=await pausedProviders(env.DB),routes=await effectivePolicies(env,now);
- const blocked=routes.length?(await env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all()).results||[]:[];
- const active=await bootstrapMode(env.DB),enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active,open=await gate(env.DB);
- const textWork=active&&enabled&&open?await hostedDemand(env.DB,now):null;
+ const [paused,routes,active,open]=await Promise.all([pausedProviders(env.DB),effectivePolicies(env,now),bootstrapMode(env.DB),gate(env.DB)]);
+ const enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active;
+ const [holds,textWork]=await Promise.all([routes.length?env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all():null,active&&enabled&&open?hostedDemand(env.DB,now):null]);
+ const blocked=holds?.results||[];
  // The VPS exists to keep exact free-route readiness available without an
  // open browser. The old browser heartbeat expired after 100 seconds and
  // let the companion clear its catalogue even while the service was healthy.
@@ -291,18 +292,19 @@ export async function policyResponse(env,now=Date.now()){
 export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelUsage=false,browserChatUsage=false){
  try{
   if(!await bootstrapMode(env.DB))return value(404,{error:'hosted_admission_unavailable'});
-  const open=await gate(env.DB),routes=await effectivePolicies(env,now),paused=await pausedProviders(env.DB),catalog=await hostedChatCatalog(env.DB,now);
+  const [gateOpen,routes,paused,catalog]=await Promise.all([gate(env.DB),effectivePolicies(env,now),pausedProviders(env.DB),hostedChatCatalog(env.DB,now)]);
+  const open=gateOpen&&catalog.stopped!==true;
   if(!Array.isArray(routes)||routes.length>100)return value(503,{error:'hosted_admission_unavailable'});
   const catalogAt=open&&n(catalog.last_seen_at)&&catalog.last_seen_at<=now&&now-catalog.last_seen_at<=45000?catalog.last_seen_at:null;
   const advertised=new Set(catalogAt===null?[]:catalog.models);
-  const rows=(await env.DB.prepare(`SELECT connection_id,route,MAX(cooldown_until) AS cooldown_until
+  const holds=env.DB.prepare(`SELECT connection_id,route,MAX(cooldown_until) AS cooldown_until
     FROM (SELECT connection_id,route,cooldown_until FROM hud_hosted_workforce_rejections WHERE cooldown_until>?
       UNION ALL SELECT connection_id,route,cooldown_until FROM hud_hosted_chat_holds WHERE cooldown_until>?)
-    GROUP BY connection_id,route`).bind(now,now).all()).results||[];
+    GROUP BY connection_id,route`).bind(now,now).all();
   // Durable successful employee receipts stay useful even when idle
   // route proof expires. Count exact recorded outputs, not catalog entries,
   // history imported from another gateway, or human acceptance.
-  const completed=(await env.DB.prepare(`SELECT u.provider,${ownerModelUsage?"u.actual_model,":""}COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
+  const history=env.DB.prepare(`SELECT u.provider,${ownerModelUsage?"u.actual_model,":""}COUNT(*) AS outputs,MAX(j.finished_at) AS last_output_at,SUM(u.tokens_input) AS input_tokens,SUM(u.tokens_output) AS output_tokens
     FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
       AND j.output_sha256=u.output_sha256 AND j.actual_model=u.actual_model
     WHERE j.state='needs_review' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
@@ -310,15 +312,19 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
       AND j.created_at>0 AND j.started_at>=j.created_at AND j.finished_at>=j.started_at
       AND length(j.output_sha256)=64 AND j.output_sha256 NOT GLOB '*[^0-9a-f]*' AND length(u.actual_model)>0
       AND j.finished_at BETWEEN ? AND ? AND u.recorded_at=j.finished_at
-    GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all()).results||[];
-  const geminiSetup=await geminiSetupSummary(env,now),dispatches=await hostedProviderDispatches(env.DB,now);
+    GROUP BY u.provider${ownerModelUsage?",u.actual_model":""}`).bind(now-30*86400000,now).all();
+  const [holdRows,outputRows,geminiSetup,dispatches]=await Promise.all([holds,history,geminiSetupSummary(env,now),hostedProviderDispatches(env.DB,now)]);
+  const rows=holdRows.results||[],completed=outputRows.results||[];
   // Historical proof is informational only. Idle expiry must not turn a
   // previously verified provider into an apparently never-connected one.
   // Never promote these timestamps into effectivePolicies or route admission.
   const previous=(row)=>n(row?.activated_at)&&row.activated_at>0&&n(row?.verified_at)&&row.verified_at>0&&row.verified_at<=now?row.verified_at:null;
-  const [orHistory,cfHistory]=await Promise.all([
+  const [orHistory,cfHistory,presence,pendingChat,chatUsage]=await Promise.all([
    env.DB.prepare('SELECT activated_at,verified_at FROM hud_hosted_bootstrap_route WHERE id=1').first(),
-   env.DB.prepare('SELECT activated_at,verified_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').first()
+   env.DB.prepare('SELECT activated_at,verified_at FROM hud_hosted_cf_bootstrap_route WHERE id=1').first(),
+   env.DB.prepare('SELECT demand_until FROM hud_hosted_chat_presence WHERE id=1').first(),
+   env.DB.prepare("SELECT 1 pending FROM hud_hosted_chat_jobs WHERE state IN ('queued','running') LIMIT 1").first(),
+   browserChatUsage?hostedChatUsageSummary(env.DB,now):null
   ]);
   const historicalChecks={
    gemini:geminiSetup.last_binding_state==='verified'?geminiSetup.last_binding_checked_at:null,
@@ -350,11 +356,9 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    ?completed.map(r=>({provider:r.provider,model:r.actual_model,outputs:r.outputs,input_tokens:r.input_tokens,output_tokens:r.output_tokens,last_output_at:r.last_output_at})):null;
   // An observation after the last interactive lease expired demonstrates
   // that the registered VPS refreshed independently, not a browser probe.
-  const presence=await env.DB.prepare('SELECT demand_until FROM hud_hosted_chat_presence WHERE id=1').first();
-  const interactive=!!await env.DB.prepare("SELECT 1 pending FROM hud_hosted_chat_jobs WHERE state IN ('queued','running') LIMIT 1").first();
+  const interactive=!!pendingChat;
   const independent=open&&catalogAt!==null&&providers.some(r=>r.selectable_routes>0)&&!interactive&&
    Number.isSafeInteger(presence?.demand_until)&&presence.demand_until<catalogAt;
-  const chatUsage=browserChatUsage?await hostedChatUsageSummary(env.DB,now):null;
   return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false,
    catalog_readiness:{service_maintained:true,independent_current:independent},
    ...(chatUsage?{chat_recorded_usage:chatUsage}:{}),

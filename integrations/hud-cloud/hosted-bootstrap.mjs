@@ -24,8 +24,7 @@ async function checkPrice(send){
   p&&p.prompt==='0'&&p.completion==='0'&&Object.entries(p).every(([k,v])=>k==='discount'?v===0:(typeof v==='string'||typeof v==='number')&&/^0(?:\.0+)?$/.test(String(v)));
 }
 export async function bootstrapPolicy(db,now=Date.now()){
- const r=await db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first();
- const cf=await cloudflarePolicy(db,now);
+ const [r,cf]=await Promise.all([db.prepare('SELECT * FROM hud_hosted_bootstrap_route WHERE id=1').first(),cloudflarePolicy(db,now)]);
  if(!r||!r.activated_at||r.verified_at>now||now-r.verified_at>FRESH)return cf;
  return [{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:r.connection_id,connection_key_marker_sha256:r.marker},...cf];
 }
