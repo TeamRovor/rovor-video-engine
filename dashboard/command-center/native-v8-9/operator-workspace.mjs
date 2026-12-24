@@ -833,7 +833,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   finally{win.clearTimeout(timer);if(admissionCtl===ctl)admissionCtl=null;}
  }
 
- let routeCtl=null,routeTimer=null,routeDeadline=null,routeView=null;routeRows.hidden=true;
+ let routeCtl=null,routeTimer=null,routeDeadline=null,routeView=null,routeMisses=0;routeRows.hidden=true;
  if(typeof readChatRoutes==='function'&&typeof requestChatRoutes==='function'){
   connectionHub.append(routeStatus,routeRows,routeCheck);
  }
@@ -841,10 +841,17 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function clearLiveRoutes(){
   routeCtl?.abort();routeCtl=null;win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);routeTimer=null;routeDeadline=null;routeView=null;routeRows.replaceChildren();routeRows.hidden=true;routeCheck.disabled=false;atlas.setLiveRoutes(null);
  }
+ // Refresh the live model list only while the user is actually viewing it.
+ // Readiness wakes the existing VPS proof refresh; it never submits inference.
+ function scheduleVisibleRouteRefresh(ms){
+  win.clearTimeout(routeTimer);
+  routeTimer=win.setTimeout(()=>{routeTimer=null;if(current==='network'&&!doc.hidden&&!destroyed&&latestLedger?.enabled!==false&&!routeCtl)void loadLiveRoutes(false);},ms);
+ }
  function paintLiveRoutes(result){
   routeView=result;routeRows.replaceChildren();routeRows.hidden=true;win.clearTimeout(routeTimer);atlas.setLiveRoutes(result);
-  if(result?.state==='stopped'){routeStatus.textContent='STOP is active. No models can be selected.';return;}
-  if(result?.state!=='selectable'){routeStatus.textContent='No current route list. Check live models to wake the cloud gateway.';return;}
+  if(result?.state==='stopped'){routeMisses=0;routeStatus.textContent='STOP is active. No models can be selected.';return;}
+  if(result?.state!=='selectable'){routeStatus.textContent='Waiting for a verified model list · refreshes while this page is open.';routeMisses=Math.min(3,routeMisses+1);scheduleVisibleRouteRefresh(30000*routeMisses);return;}
+  routeMisses=0;
   const groups=groupLiveProviderRoutes(result,now());
   routeStatus.textContent=result.models.length+' selectable '+(result.models.length===1?'model':'models')+(groups?' across '+groups.providers+' provider'+(groups.providers===1?'':'s'):'')+' · checked '+time(result.observedAt)+' · quota not confirmed';
   routeRows.hidden=false;
@@ -853,7 +860,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    navigate('ai',model);
   },'rw-button rw-live-route'));
   if(result.models.length>12)routeRows.append(button(doc,'Browse all selectable models',()=>navigate('ai'),'rw-button'));
-  routeTimer=win.setTimeout(()=>{if(routeView===result)paintLiveRoutes(null);},Math.max(1,45001-(now()-result.observedAt)));
+  scheduleVisibleRouteRefresh(Math.max(1,45001-(now()-result.observedAt)));
  }
  async function loadLiveRoutes(explicit=false){
   if(typeof readChatRoutes!=='function'||typeof requestChatRoutes!=='function')return;
@@ -896,7 +903,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const modeMap=button(doc,'Network',()=>setMode('map'),'rw-mode'),modeList=button(doc,'List',()=>setMode('list'),'rw-mode');
  modes.append(modeMap,modeList);function setMode(mode){atlasRoot.dataset.mode=mode;modeMap.setAttribute('aria-pressed',String(mode==='map'));modeList.setAttribute('aria-pressed',String(mode==='list'));}
  setMode('list');atlasRoot.prepend(modes);
- atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
+ atlasLayout.append(atlasRoot,inspector);const directory=make(doc,'details','rw-connection-directory'),directorySummary=make(doc,'summary','','Connections & model catalog · 9 planned');directory.append(directorySummary,networkSummary,atlasLayout);directory.open=true;network.append(directory);const networkActions=make(doc,'div','rw-actions');networkActions.append(linked(doc,'Full hosted usage & refresh →','/usage?view=cloud'),button(doc,'Search hosted model catalog →',()=>atlas.openModels()),linked(doc,'Manage hosted OmniRoute →','/api/hud/owner/omniroute'),button(doc,'Additional model reports',()=>openNative('workload')),button(doc,'Ask a model →',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'));directory.append(networkActions,usageCard);
  const ai=views.get('ai'),aiShell=make(doc,'div','rw-ai-shell'),aiMount=make(doc,'div','rw-ai-mount');
  const aiResources=make(doc,'div','rw-ai-resources');
  aiResources.append(button(doc,'Describe a task in chat',()=>openTaskComposer()),button(doc,'Projects & shared plan',()=>navigate('projects')),
@@ -2619,7 +2626,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  win.addEventListener('popstate',followWorkspaceLocation);win.addEventListener('hashchange',followWorkspaceLocation);
  const openModelDirectory=()=>{if(destroyed||current!=='ai')return;navigate('network');directory.open=true;atlas.openModels();void refresh();};
  win.addEventListener('rovor:open-model-directory',openModelDirectory);
- const visible=()=>{if(!doc.hidden)void refresh();};
+ const visible=()=>{if(!doc.hidden){void refresh();if(current==='network'&&!routeCtl&&latestLedger?.enabled!==false){if(!routeView||routeView.state!=='selectable'||now()-routeView.observedAt>45000)void loadLiveRoutes(false);else scheduleVisibleRouteRefresh(Math.max(1,45001-(now()-routeView.observedAt)));}}};
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();
  const {chatAction,destroy:closeActions}=mountChatActions({doc,win,root,make,button,time,readWorkforce,renderLedger,now,navigate,showSystem,openAssignment:openTaskComposer,active:()=>!destroyed&&current==='ai',roles:workforceRoles.map(person=>person.name)});

@@ -1753,6 +1753,13 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")'),'busy source lane saves request and automatically links the eventual job');
   assert.equal(typedWorkPayload.text,complaint);assert.equal(submits,beforeRepair,'selector complaint never reaches model chat');
   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
+  const beforeControl=providerPauseWrites,beforeControlChat=submits;
+  for(const instruction of ['Pause Mistral','Resume Mistral']){
+    await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(instruction)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+    const result=instruction.startsWith('Pause')?'Mistral is paused for future hosted':'Mistral is resumed for free-eligibility';
+    await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes('+JSON.stringify(result)+')'),'typed existing-key provider control and readback');
+  }
+  assert.equal(providerPauseWrites,beforeControl+2);assert.equal(submits,beforeControlChat);assert.equal(providerPauseAt,null);
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
