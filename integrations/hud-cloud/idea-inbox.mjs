@@ -51,7 +51,7 @@ export async function listIdeas(db){
   }catch{return {status:503,body:{error:'idea_inbox_unavailable'}};}
 }
 
-// Owner-only full manual idea history. The existing combined recent reader
+// Authenticated browser manual idea history. The existing combined recent reader
 // inbox stays unchanged. These are saved ideas, never approved work packets.
 const IDEA_ID=/^[a-f0-9-]{36}$/i;
 export async function listSavedIdeas(db,params){
@@ -73,7 +73,7 @@ export async function listSavedIdeas(db,params){
  }catch{return {status:503,body:{error:'idea_inbox_unavailable'}};}
 }
 
-// Explicit per-idea owner action. Only the archive marker changes; the original
+// Explicit per-idea browser action. Only the archive marker changes; the original
 // text, intake limits, model queue, and automatic discovery remain untouched.
 export async function setIdeaArchive(db,body,now=Date.now()){
  if(!body||typeof body!=='object'||Array.isArray(body)||

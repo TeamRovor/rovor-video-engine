@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {generateKeyPairSync} from 'node:crypto';
 import {intake,control,status,draft,review,tick,queueNaturalWork,naturalWorkRole,cancelQueuedWorkforce} from '../integrations/hud-cloud/approved-workforce.mjs';
 import worker,{handle} from '../integrations/hud-cloud/worker.mjs';
-import {verifyWorkforce} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
+import {verifyWorkforce,verifyNormalBrowserWorkflows} from '../integrations/hud-cloud/verify-cloud-workforce.mjs';
 import {queueHostedOnce,planOwnerSelectedPilot,checkOperatorContext} from '../tools/cloud_gemini_workforce_control.mjs';
 
 const now=Date.parse('2026-11-11T02:05:00.000Z');
@@ -739,12 +739,13 @@ test('private artifact index searches beyond the status slice, pages tied timest
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,64);
 });
 
-test('private projects: reader access only, owner revisioned writes, idempotency, concurrent conflicts and verified artifact links',async()=>{
+test('private projects: normal browser revisioned writes, service reader access only, idempotency, concurrent conflicts and verified artifact links',async()=>{
  const s=setup(),owner='o'.repeat(40),route='/api/hud/projects';s.env.HUD_OWNER_TOKEN=owner;
  const fetcher=()=>{throw Error('no upstream or inference allowed')};
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,fetcher);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:reader})}),s.env,now,fetcher);
  assert.equal(login.status,204);
  const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const id=crypto.randomUUID(),request_id=crypto.randomUUID();
  const plan={id,request_id,base_revision:0,title:'Private fixture project',objective:'Private objective 🧪 <script>inert</script>',next_action:'Review source',priority:'high',stage:'draft',milestones:[{title:'Plan',done:false}],artifact:null};
  const write=(body,requestOrigin=origin,c=cookie)=>handle(new Request(origin+route,{method:'POST',headers:{Origin:requestOrigin,Cookie:c,'Content-Type':'application/json'},body:JSON.stringify(body)}),s.env,now,fetcher);
@@ -753,6 +754,9 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal((await handle(jsonRequest(route,writer),s.env,now,fetcher)).status,401);
  assert.equal((await handle(jsonRequest(route,reader,'POST',plan),s.env,now,fetcher)).status,403);
  assert.equal((await write(plan,'https://evil.invalid')).status,403);
+ assert.equal((await handle(new Request(origin+route,{method:'POST',headers:{Origin:origin,Cookie:cookie,'Sec-Fetch-Site':'cross-site','Content-Type':'application/json'},body:JSON.stringify(plan)}),s.env,now,fetcher)).status,403);
+ assert.equal((await handle(new Request(origin+'/api/hud/owner/documents',{headers:{Cookie:cookie}}),s.env,now,fetcher)).status,403,'ordinary planning does not expose restricted private files');
+
  assert.equal((await write({...plan,stage:'active'})).status,400);
  assert.equal((await write({...plan,title:'x'.repeat(121)})).status,400);
  assert.equal((await write({...plan,unknown:true})).status,400);
@@ -817,11 +821,12 @@ test('private projects: reader access only, owner revisioned writes, idempotency
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
 });
 
-test('private project knowledge preserves current owner decisions, rejects stale edits and exports a consistent inert handoff',async()=>{
+test('normal browser project knowledge preserves current decisions, rejects stale edits and exports a consistent inert handoff',async()=>{
  const s=setup(),owner='o'.repeat(40),base='/api/hud/projects',route=base+'/knowledge';s.env.HUD_OWNER_TOKEN=owner;
  const fetcher=()=>{throw Error('no upstream or inference allowed')};
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,fetcher);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:reader})}),s.env,now,fetcher);
  const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const project_id=crypto.randomUUID(),id=crypto.randomUUID(),plan={id:project_id,request_id:crypto.randomUUID(),base_revision:0,title:'PRIVATE project',objective:'Private objective',next_action:'Review source',priority:'high',stage:'draft',milestones:[{title:'Plan',done:false}],artifact:null};
  const write=(path,b,requestOrigin=origin,c=cookie)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:requestOrigin,Cookie:c,'Content-Type':'application/json'},body:JSON.stringify(b)}),s.env,now,fetcher);
  const read=path=>handle(jsonRequest(path,reader),s.env,now,fetcher);
@@ -980,11 +985,12 @@ test('canonical engineering handoff is pinned, bounded, public-only, and not exe
  }
 });
 
-test('project links exact tool report references without dispatch, snapshots in handoff and leaves original intact',async()=>{
+test('normal browser project links exact tool report references without dispatch, snapshots in handoff and leaves original intact',async()=>{
  const s=setup(),owner='o'.repeat(40),base='/api/hud/projects',route=base+'/reports';s.env.HUD_OWNER_TOKEN=owner;
  const fetcher=()=>{throw Error('no upstream or inference allowed')};
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,fetcher);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:reader})}),s.env,now,fetcher);
  const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const project_id=crypto.randomUUID(),plan={id:project_id,request_id:crypto.randomUUID(),base_revision:0,title:'Private project',objective:'Review website',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
  const write=(path,b,requestOrigin=origin)=>handle(new Request(origin+path,{method:'POST',headers:{Origin:requestOrigin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(b)}),s.env,now,fetcher);
  const read=path=>handle(jsonRequest(path,reader),s.env,now,fetcher);
@@ -1116,11 +1122,12 @@ test('project document references require owner, exact revision and immutable pr
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
 
-test('owner agenda uses only current incomplete dated milestones across projects, reader list unchanged',async()=>{
+test('normal browser agenda uses only current incomplete dated milestones across projects, reader list unchanged',async()=>{
  const s=setup(),owner='o'.repeat(40),route='/api/hud/projects';s.env.HUD_OWNER_TOKEN=owner;
  const noUpstream=()=>{throw Error('no inference or external call')};
- const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:owner})}),s.env,now,noUpstream);
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:reader})}),s.env,now,noUpstream);
  const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const req=(body)=>handle(new Request(origin+route,{method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)}),s.env,now,noUpstream);
  const plan=(title,milestones)=>({id:crypto.randomUUID(),request_id:crypto.randomUUID(),base_revision:0,title,objective:'PRIVATE objective',next_action:'',priority:'normal',stage:'draft',milestones,artifact:null});
  const milestone=(title,due_date,done=false)=>({title,due_date,done});
@@ -1188,4 +1195,30 @@ test('typed work HTTP requires the existing signed-in same-origin hosted browser
  assert.equal(queued.status,201);
  assert.equal((await queued.json()).employee,'Saul');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_chat_work_assignments').get().n,1);
+});
+
+
+test('protected ordinary-key probe reaches real action validation and refreshes only model readiness, never inference or jobs',async()=>{
+ const s=setup(),host='https://rovor-hud-telemetry.rovordigital.workers.dev';s.env.HUD_OWNER_TOKEN='o'.repeat(40);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ await control(s.DB,true);
+ const calls=[],send=(url,init)=>{assert(url.startsWith(host));calls.push([new URL(url).pathname,init.method]);
+  return handle(new Request(url,init),s.env,now,()=>{throw Error('probe must not use upstream');});};
+ let waits=0;
+ const result=await verifyNormalBrowserWorkflows({token:reader,send,clock:()=>now,polls:1,pause:async ms=>{
+  assert.equal(ms,5000);waits++;s.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(now,JSON.stringify(['groq/openai/gpt-oss-20b','gemini/gemini-3.5-flash-lite']));
+ }});
+ assert.equal(result.normal_key_continuation_verified,true);assert.equal(result.normal_key_project_ideas_verified,true);assert.equal(result.normal_key_website_tools_verified,true);
+ assert.equal(result.normal_key_inference_sent,false);assert.equal(result.normal_key_selectable_routes,2);assert.deepEqual(result.normal_key_selectable_providers,['gemini','groq']);
+ assert.equal(waits,1);assert.equal(calls.filter(x=>x[0]==='/api/hud/chat/ready').length,1);
+ assert(!calls.some(x=>x[0]==='/api/hud/chat/submit'||x[0]==='/api/hud/workforce/hosted/claim'));
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_chat_jobs').get().n,0);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_project_revisions').get().n,0);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_website_tool_receipts').get().n,0);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_idea_archive').get().n,0);
+ await control(s.DB,false);
+ const stopped=await verifyNormalBrowserWorkflows({token:reader,send,clock:()=>now,polls:1,pause:async()=>{throw Error('STOP must not poll');}});
+ assert.equal(stopped.normal_key_catalog_state,'stopped');assert.equal(stopped.normal_key_selectable_routes,0);
+ assert.equal(s.db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
 });

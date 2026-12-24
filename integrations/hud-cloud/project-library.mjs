@@ -116,7 +116,7 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
    ON r.id=h.id AND r.revision=h.revision ORDER BY r.updated_at DESC,r.id DESC LIMIT ${LIMIT}`).all();
  return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
 }
-// Historical plans are owner-only on the native route. No historical file,
+// Historical plans require the existing signed-in browser on the native route. No historical file,
  // knowledge, assignment or report contents/links are returned or restored.
 export async function readProjectRevision(db,params){
  const names=[...params.keys()].sort().join(','),id=params.get('id'),rev=params.get('revision'),current=params.get('current_revision');

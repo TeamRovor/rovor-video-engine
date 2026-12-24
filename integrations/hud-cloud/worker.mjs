@@ -1507,7 +1507,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       const result=await conceptFile(env.DB,match[1],match[2]);return result instanceof Response?result:response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects/revision'){
-      if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await readProjectRevision(env.DB,url.searchParams);return response(result.status,result.body);
     }
@@ -1530,14 +1530,14 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         return await readProjectReports(env.DB,id,Number(revision));
       }
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_report_link'});}
       return await changeProjectReport(env.DB,body,now);
     }
     if(url.pathname==='/api/hud/projects/knowledge'){
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))
-        return response(403,{error:'owner_access_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))
+        return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project_knowledge'});}
       const result=await changeProjectKnowledge(env.DB,body,now);return response(result.status,result.body);
     }
@@ -1551,18 +1551,18 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     }
     if(url.pathname==='/api/hud/projects/assignment'){
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))
-        return response(403,{error:'owner_access_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))
+        return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_assignment_link'});}
       const result=await changeProjectAssignment(env.DB,body,now);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects'){
       if(request.method==='GET'){
-        const result=await readProjects(env.DB,url.searchParams,now,!url.search&&await ownerSession(request,env,now));return response(result.status,result.body);
+        const result=await readProjects(env.DB,url.searchParams,now,!url.search&&await chatBrowser(request,env));return response(result.status,result.body);
       }
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))
-        return response(403,{error:'owner_access_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))
+        return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project'});}
       const result=await saveProject(env.DB,body,now);return response(result.status,result.body);
     }
@@ -1671,11 +1671,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       const result=await submitDiscovery(env.DB,body,now);
       return response(result.status,result.body);
     }
-    // Owner-private intake saves a reviewable idea only; it never dispatches
-    // models, writes GitHub, schedules jobs or bypasses the canonical feed.
+    // Private browser ideas are saved for later use; they never dispatch
+    // models, write GitHub, schedule jobs or bypass the canonical feed.
     if(url.pathname==='/api/hud/ideas/archive'){
       if(request.method!=='POST')return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
       if(url.search)return response(400,{error:'invalid_idea'});
       if(!request.headers.get('Content-Type')?.startsWith('application/json'))return response(415,{error:'json_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_idea'});}
@@ -1685,7 +1685,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method === 'GET'){
         if(url.search){
           if(!['saved','archived'].includes(url.searchParams.get('view')))return response(400,{error:'invalid_idea'});
-          if(!await ownerSession(request,env,now))return response(403,{error:'owner_access_required'});
+          if(!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
           const result=await listSavedIdeas(env.DB,url.searchParams);return response(result.status,result.body);
         }
         const result=await listIdeas(env.DB);

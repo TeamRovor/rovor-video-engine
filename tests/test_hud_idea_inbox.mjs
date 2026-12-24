@@ -21,6 +21,7 @@ const req=(method,path,body,auth=true,origin='https://hud.test')=>new Request('h
    ...(auth?{Cookie:'rovor_hud_reader='+TOKEN}:{}),
    ...(method==='POST'?{Origin:origin,'Content-Type':'application/json'}:{})
  },...(body===undefined?{}:{body:JSON.stringify(body)})});
+const bearer=(method,path,body)=>new Request('https://hud.test'+path,{method,headers:{Authorization:'Bearer '+TOKEN,...(method==='POST'?{Origin:'https://hud.test','Content-Type':'application/json'}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
 const idea={text:'Inspect the private HUD usage panel for a safe accuracy improvement.'};
 test('authenticated browser can store and read a private review-only idea without any model call',async()=>{
  const e=env();const upstream=async()=>{throw Error('no upstream or Mac call expected')};
@@ -98,7 +99,7 @@ test('Cloud intake errors do not claim a job was scheduled or approved',async()=
  assert.equal((await submitIdea(badDb,idea,NOW)).status,503);
  assert.equal((await listIdeas(badDb)).status,503);
 });
-test('owner saved ideas page separates manual ideas, retains older tied timestamps, and denies readers',async()=>{
+test('ordinary signed-in saved ideas page separates manual ideas, retains tied timestamps, and denies service bearer',async()=>{
  const e=env(),owner='o'.repeat(40);e.HUD_OWNER_TOKEN=owner;
  const upstream=()=>{throw Error('idea history must not use upstream');};
  const put=(id,at,text)=>e.DB.prepare("INSERT INTO hud_idea_inbox(id,created_at,content,state,source) VALUES(?,?,?,'pending_review','ask_rovor')").bind(id,at,text).run();
@@ -106,16 +107,17 @@ test('owner saved ideas page separates manual ideas, retains older tied timestam
  await e.DB.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES(?,?,1,?,?,1)").bind('bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb','fixture',NOW+1,'Automatic finding only').run();
  const path='/api/hud/ideas?view=saved';
  assert.equal((await handle(req('GET',path,undefined,false),e,NOW+10,upstream)).status,401);
- assert.equal((await handle(req('GET',path),e,NOW+10,upstream)).status,403);
+ assert.equal((await handle(bearer('GET',path),e,NOW+10,upstream)).status,403);
  const recent=await(await handle(req('GET','/api/hud/ideas'),e,NOW+10,upstream)).json();
  assert.equal(recent.items[0].source,'autonomous_discovery');assert.equal(recent.items.length,20);
- const login=await handle(new Request('https://hud.test/login',{method:'POST',headers:{Origin:'https://hud.test','Content-Type':'application/json'},body:JSON.stringify({token:owner})}),e,NOW+10,upstream);
+ const login=await handle(new Request('https://hud.test/login',{method:'POST',headers:{Origin:'https://hud.test','Content-Type':'application/json'},body:JSON.stringify({token:TOKEN})}),e,NOW+10,upstream);
  const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ assert.equal(login.status,204);assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const read=async suffix=>handle(new Request('https://hud.test'+path+suffix,{headers:{Cookie:cookie}}),e,NOW+10,upstream);
  const first=await(await read('')).json();assert.equal(first.source,'private_rovor_saved_ideas');assert.equal(first.execution_authorized,false);assert.equal(first.items.length,20);assert.equal(first.more,true);assert(first.items.every(x=>x.source==='ask_rovor'));
  const cursor='&'+new URLSearchParams({before_at:String(first.next.at),before_id:first.next.id}),second=await(await read(cursor)).json();
  assert.equal(second.items.length,5);assert.equal(second.more,false);assert.equal(second.next,null);assert.equal(new Set([...first.items,...second.items].map(x=>x.id)).size,25);
- assert.equal((await handle(req('GET',path+cursor),e,NOW+10,upstream)).status,403);
+ assert.equal((await handle(bearer('GET',path+cursor),e,NOW+10,upstream)).status,403);
  for(const invalid of ['&before_at=123','&before_at=1&before_id=invalid','&x=1','&view=saved'])assert.equal((await read(invalid)).status,400);
 });
 
@@ -130,7 +132,7 @@ test('Ask ROVOR exposes a separate Queue idea control, not model dispatch disgui
 });
 
 
-test('owner archives one manual idea reversibly without changing original content, other ideas, discovery or intake',async()=>{
+test('ordinary browser archives one manual idea reversibly without changing original content, other ideas, discovery or intake',async()=>{
  const e=env(),owner='o'.repeat(40);e.HUD_OWNER_TOKEN=owner;
  const upstream=()=>{throw Error('archive cannot call upstream');};
  const post=await handle(req('POST','/api/hud/ideas',idea),e,NOW,upstream);
@@ -139,17 +141,19 @@ test('owner archives one manual idea reversibly without changing original conten
  const beforeLimit=await e.DB.prepare('SELECT * FROM hud_idea_intake_limits').bind().first();
  const finding='bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
  await e.DB.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES(?,?,1,?,?,1)").bind(finding,'fixture',NOW,'Automatic finding only').run();
- const login=await handle(new Request('https://hud.test/login',{method:'POST',headers:{Origin:'https://hud.test','Content-Type':'application/json'},body:JSON.stringify({token:owner})}),e,NOW+6000,upstream);
+ const login=await handle(new Request('https://hud.test/login',{method:'POST',headers:{Origin:'https://hud.test','Content-Type':'application/json'},body:JSON.stringify({token:TOKEN})}),e,NOW+6000,upstream);
  const cookie=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ assert.equal(login.status,204);assert.match(cookie,/rovor_hud_reader=/);assert.doesNotMatch(cookie,/rovor_owner|owner_session/);
  const base='/api/hud/ideas',archive=base+'/archive';
  const run=(method,path,body,origin='https://hud.test')=>handle(new Request('https://hud.test'+path,{method,headers:{Cookie:cookie,...(method==='POST'?{Origin:origin,'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})}),e,NOW+6000,upstream);
  const body={id,action:'archive'};
  assert.equal((await handle(req('GET',base+'?view=archived',undefined,false),e,NOW)).status,401);
- assert.equal((await handle(req('GET',base+'?view=archived'),e,NOW)).status,403);
+ assert.equal((await handle(bearer('GET',base+'?view=archived'),e,NOW)).status,403);
  assert.equal((await handle(req('POST',archive,body,false),e,NOW)).status,401);
- assert.equal((await handle(req('POST',archive,body),e,NOW)).status,403);
+ assert.equal((await handle(bearer('POST',archive,body),e,NOW)).status,403);
  assert.equal((await handle(new Request('https://hud.test'+archive,{method:'POST',headers:{Authorization:'Bearer '+WRITER,Origin:'https://hud.test','Content-Type':'application/json'},body:JSON.stringify(body)}),e,NOW)).status,401);
  assert.equal((await run('POST',archive,body,'https://attacker.test')).status,403);
+ assert.equal((await handle(new Request('https://hud.test'+archive,{method:'POST',headers:{Cookie:cookie,Origin:'https://hud.test','Sec-Fetch-Site':'cross-site','Content-Type':'application/json'},body:JSON.stringify(body)}),e,NOW+6000,upstream)).status,403);
  for(const bad of [{id,action:'delete'},{id,action:'archive',text:'replace'},{id:'not-an-id',action:'archive'}])assert.equal((await run('POST',archive,bad)).status,400);
  assert.equal((await run('POST',archive,{id:finding,action:'archive'})).status,404);
  assert.equal((await run('POST',archive+'?x=1',body)).status,400);

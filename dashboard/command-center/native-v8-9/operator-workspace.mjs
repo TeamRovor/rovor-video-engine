@@ -1153,7 +1153,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(data?.source!=='private_d1_project_library'||data.project_id!==id||!rows||rows.some(x=>x.id===job_id)!==(action==='link'))throw Error('link_unconfirmed');
    paintAssignments(rows);assignmentPicker.hidden=true;assignmentNotice.textContent=action==='link'?'Assignment linked. No job dispatched.':'Link removed. The actual job is unchanged.';
   }catch(err){
-   if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed.':err?.message==='project_revision_conflict'?'Project changed in another session. Reopen it.':'Link change not confirmed. Reopen the project.';
+   if(!destroyed&&assignmentCtl===ctl)assignmentNotice.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to continue.':err?.message==='project_revision_conflict'?'Project changed in another session. Reopen it.':'Link change not confirmed. Reopen the project.';
   }finally{win.clearTimeout(timer);assignmentBusy=false;}
  }
  async function refreshAssignments(){
@@ -1239,7 +1239,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const data=await changeProjectReport({action,project_id:id,project_revision:revision,kind:x.kind,report_id:x.report_id,sha256:x.sha256},ctl.signal);
    if(destroyed||reportCtl!==ctl||projectCurrent?.id!==id||projectCurrent.revision!==revision)return;
    paintReportLinks(data,id,revision);reportPicker.hidden=true;reportNext=null;reportOlder.hidden=true;reportNotice.textContent=action==='link'?'Report attached. No model or scan was run.':'Reference removed. The saved report remains in Files.';
-  }catch(err){if(!destroyed&&reportCtl===ctl)reportNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed.':'Link not confirmed. Reopen the project or refresh reports.';}
+  }catch(err){if(!destroyed&&reportCtl===ctl)reportNotice.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to continue.':'Link not confirmed. Reopen the project or refresh reports.';}
   finally{win.clearTimeout(timer);reportBusy=false;}
  }
  const reportChoose=button(doc,'Find saved reports',()=>void chooseReports()),reportOlder=button(doc,'Older reports',()=>{if(reportNext)void chooseReports(reportNext);}),reportAdd=button(doc,'Attach selected report',()=>{if(!reportPicker.hidden&&reportPicker.value!=='')void updateReport('link',reportCandidates[Number(reportPicker.value)]);});
@@ -1296,7 +1296,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     (action==='delete'?!!saved:!saved||saved.revision!==body.base_revision+1||saved.kind!==body.kind||saved.title!==body.title||saved.body!==body.body))throw Error('knowledge_unconfirmed');
    paintKnowledge(notes);knowledgeCurrent=null;knowledgeDirty=false;knowledgeForm.hidden=true;knowledgeDeleteArmed=false;
    knowledgeNotice.textContent=action==='delete'?'Note removed.':'Private knowledge saved. No model or external service was contacted.';
-  }catch(err){if(!destroyed&&knowledgeCtl===ctl)knowledgeNotice.textContent=err?.message==='owner_access_required'?'Existing owner access is needed.':'Knowledge change not confirmed. Your edits remain; reopen if another session changed it.';}
+  }catch(err){if(!destroyed&&knowledgeCtl===ctl)knowledgeNotice.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to continue.':'Knowledge change not confirmed. Your edits remain; reopen if another session changed it.';}
   finally{win.clearTimeout(timer);knowledgeBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;}
  }
  knowledgeForm.addEventListener('input',()=>{knowledgeDirty=true;knowledgeDeleteArmed=false;knowledgeRemove.textContent='Remove note';});
@@ -1390,7 +1390,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(r?.source!=='private_d1_project_library'||!projectDetails(r.project)||r.project.id!==data.id||r.project.revision!==data.base_revision+1||JSON.stringify(r.project.milestones)!==JSON.stringify(data.milestones))throw Error('save_unconfirmed');
    const rows=projectAssignments(r.assignments,now()),notes=projectKnowledge(r.knowledge,now());if(!rows||!notes)throw Error('save_unconfirmed');
    if(!destroyed){renderProject(r.project,[{revision:r.project.revision,stage:r.project.stage,updated_at:r.project.updated_at},...projectHistoryRows.filter(x=>x.revision<r.project.revision)].slice(0,12),rows,notes);projectNotice.textContent='Saved revision '+r.project.revision+'. No job dispatched.';void loadProjects();}
-  }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='owner_access_required'?'Sign in with your existing owner access to save projects.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
+  }catch(err){if(!destroyed)projectNotice.textContent=err?.message==='browser_access_required'?'Use your existing HUD access key to save this project.':err?.message==='project_revision_conflict'?'Another session changed this project. Your edits are still here. Copy them before discarding and reopening.':err?.message==='artifact_unverified'?'The linked deliverable could not be verified. Choose another or unlink it.':'Save not confirmed. Retry the same edit or reopen the project.';}
   finally{win.clearTimeout(timer);projectBusy=false;for(const [x,disabled] of controls)x.disabled=disabled;projectStage.disabled=projectCurrent?.revision===0;milestoneAdd.disabled=milestonesList.children.length>=8;}
  });
  const newProjectButton=button(doc,'New project',newProject,'rw-button rw-primary');newProjectButton.disabled=typeof saveProject!=='function';

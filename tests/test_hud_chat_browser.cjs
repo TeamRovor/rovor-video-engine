@@ -725,7 +725,7 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("No hosted chat routes currently available")'),'legacy relay denied');
       assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),true);
       await evaluate('document.querySelector("#rvc textarea").value="Repair the real project workflow";document.querySelector("#rvc .rvc-queue-idea").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-feedback").textContent.includes("IDEA QUEUED")'),'cloud idea receipt');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-feedback").textContent.includes("IDEA SAVED")'),'cloud idea receipt');
       assert.equal(ideas.length,1);
       await evaluate('document.querySelector("#rvc .rvc-workspace-options").open=true;document.querySelector("#rvc .rvc-idea-inbox").open=true;return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-list").textContent.includes("Repair the real project workflow")'),'saved idea readback');
