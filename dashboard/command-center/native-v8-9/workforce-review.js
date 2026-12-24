@@ -114,7 +114,7 @@ async function refreshProviderCatalog(generation){
 
 const nativeClock=byId('native-clock'),nativeDetail=byId('native-detail'),standing=byId('standing-state');
 const validTokens=n=>Number.isSafeInteger(n)&&n>=0;
-function admissionGuidance(admission,now=Date.now()){
+function admissionGuidance(admission,now=Date.now(),hosted=false){
  const unavailable='Workforce capacity details are unavailable or stale. Refresh to check why work is waiting.';
  if(!admission||admission.source!=='read_only_private_D1'||
     admission.provider_admission_verified_by_this_read!==false||
@@ -134,7 +134,7 @@ function admissionGuidance(admission,now=Date.now()){
  };
  if(admission.observed_constraints.some(k=>!Object.hasOwn(reasons,k)))return unavailable;
  const parts=[`Latest workforce check: ${admission.rolling_day_attempts} of ${admission.rolling_day_limit} attempts in the last 24 hours; `+
-  `${admission.pending_reviews} of ${admission.pending_review_limit} reviews waiting; ${admission.queued_jobs} jobs queued; `+
+  `${hosted?admission.pending_reviews+' reviews waiting (review target '+admission.pending_review_limit+')':admission.pending_reviews+' of '+admission.pending_review_limit+' reviews waiting'}; ${admission.queued_jobs} jobs queued; `+
   `${admission.fresh_unattempted_discoveries} fresh discoveries.`];
  parts.push(...admission.observed_constraints.map(k=>reasons[k]));
  if(admission.observed_constraints.includes('rolling_day_attempt_limit')){
@@ -174,7 +174,7 @@ function startGuidance(data,authenticated,configured,now=Date.now()){
   ['prior_owner_pass','stopped','standing_inactive','queue_clear','review_slot_available','attempt_slot_available'].every(k=>typeof r[k]==='boolean');
  if(typeof data?.enabled!=='boolean'||!valid||r.stopped===data.enabled)return {canStart:false,note:'Refresh to verify the current workforce controls.'};
  if(data.enabled)return {canStart:false,note:r.standing_inactive?'STOP is off, but recurring work is not authorized. Stop before arming a new recurring window.':
-  !r.review_slot_available?'Authorized, but waiting for a review slot. Review one saved draft to resume.':
+  !r.review_slot_available&&data.execution_transport!=='hosted_omniroute'?'Authorized, but waiting for a review slot. Review one saved draft to resume.':
   !r.attempt_slot_available?'Authorized, but today’s attempt limit has been reached.':
   'New claims are authorized; route availability and task checks still apply.'};
  if(!authenticated)return {canStart:false,note:'Refresh the existing signed-in HUD to verify workforce access.'};
@@ -895,12 +895,14 @@ async function refresh(clearNotice=true){
   standing.title=data.recurring_execution_authorized===true?'Expires '+formatTime(data.standing_plan?.expires_at):
    'Recurring execution requires a reviewed PASS and standing owner authorization';
   const max=data.standing_plan?.max_pending_reviews;
+  const hosted=data.execution_transport==='hosted_omniroute';
   guidance.textContent=Number.isSafeInteger(max)&&max>0&&pendingCount>=max?
+   hosted?'Your review inbox has reached its review target. Scoped hosted work may continue when eligible; pending decisions remain available.':
    'Your review queue is full. ROVOR pauses new recurring jobs until you review a result. You can leave any uncertain result undecided.':
    pendingCount>0?'Read the result and decide whether it is useful. Your decision does not run code or publish anything.':
    'You have no outstanding decisions. New work will appear here as it is completed.';
   if(technicalCount)guidance.textContent+=' '+technicalCount+' interrupted job(s) need a technical decision.';
-  guidance.textContent+=' '+admissionGuidance(data.admission);
+  guidance.textContent+=' '+admissionGuidance(data.admission,Date.now(),hosted);
   jobs.textContent='';history.textContent='';
   const pendingLoads=[],evidenceLoads=[];
   const requested=/^#job-([a-z0-9][a-z0-9-]{0,149})$/.exec(location.hash)?.[1]||null;
