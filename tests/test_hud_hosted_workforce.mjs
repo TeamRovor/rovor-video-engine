@@ -436,9 +436,14 @@ test('only the exact admitted Cloudflare GLM route receives bounded low reasonin
 });
 
 test('Gemini route requires exact key/project lookup and a current unlinked billing account, never a listed-model assumption',async()=>{
- const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_FRESH_MS,geminiBinding,prepareGeminiBinding,verifyGeminiFreeProject}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
+ const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_FRESH_MS,geminiBinding,prepareGeminiBinding,verifyGeminiFreeProject,geminiSetupSummary,geminiConfigurationState}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
  const f=setup(),project='example-project',key='AIza'+'x'.repeat(35),number='123456789012',token='oauth-fixture-read-only';
  Object.assign(f.env,{GEMINI_MONITOR_PROJECT:project,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'monitor@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY-----fixture',GEMINI_API_KEY:key,ROVOR_HOSTED_GEMINI_MODEL:GEMINI_MODEL});
+ for(const [field,value,state] of [['ROVOR_HOSTED_GEMINI_MODEL','wrong','model_not_enabled'],['GEMINI_API_KEY','invalid','inference_key_format_unconfirmed'],['GEMINI_MONITOR_PROJECT','!','monitor_project_unconfigured'],['GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL','wrong','monitor_identity_unconfirmed'],['GEMINI_MONITOR_SERVICE_ACCOUNT_KEY','wrong','monitor_credential_unconfigured']]){
+  assert.equal(geminiConfigurationState({...f.env,[field]:value}),state);
+ }
+ assert.equal(geminiConfigurationState(f.env),'configured');
+ assert.deepEqual(await geminiSetupSummary(f.env,NOW),{configuration:'configured',last_binding_state:null,last_binding_checked_at:null});
  let paid=false,foreign=false,catalog=true,redirect=false,scopes=[],reads=[];
  const tokenProvider=async(e,send,now,scope)=>{assert.equal(e,f.env);scopes.push(scope);return token;};
  const send=async(url,opt)=>{const u=new URL(url);reads.push(u.origin+u.pathname);assert.equal(opt.method,'GET');assert.equal(opt.redirect,'manual');
@@ -457,13 +462,23 @@ test('Gemini route requires exact key/project lookup and a current unlinked bill
  await control(f.DB,true,null,NOW);
  assert.equal((await prepareGeminiBinding(f.env,{...body,connection_key_marker_sha256:'f'.repeat(64)},NOW,send,tokenProvider)).status,409);
  assert.equal(reads.length,0);
+ assert.equal((await geminiSetupSummary(f.env,NOW)).last_binding_state,'connection_identity_mismatch');
  foreign=true;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
  foreign=false;redirect=true;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
  redirect=false;catalog=false;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
  catalog=true;paid=true;assert.equal(await verifyGeminiFreeProject(f.env,NOW,send,tokenProvider),null);
  paid=false;
+ redirect=true;assert.equal((await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider)).status,409);
+ assert.equal((await geminiSetupSummary(f.env,NOW)).last_binding_state,'key_lookup_unavailable');
+ redirect=false;foreign=true;assert.equal((await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider)).status,409);
+ assert.equal((await geminiSetupSummary(f.env,NOW)).last_binding_state,'project_identity_mismatch');
+ foreign=false;catalog=false;assert.equal((await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider)).status,409);
+ assert.equal((await geminiSetupSummary(f.env,NOW)).last_binding_state,'model_not_listed');
+ catalog=true;
  const result=await prepareGeminiBinding(f.env,body,NOW,send,tokenProvider);
  assert.equal(result.status,200);assert.equal(result.body.inference_sent,false);assert.equal(result.body.route.route,GEMINI_ROUTE);
+ const setupReceipt=await geminiSetupSummary(f.env,NOW);assert.deepEqual(setupReceipt,{configuration:'configured',last_binding_state:'verified',last_binding_checked_at:NOW});
+ for(const sensitive of [key,project,body.connection_id,marker,token])assert(!JSON.stringify(setupReceipt).includes(sensitive));
  assert.equal(JSON.stringify(result).includes(key),false);
  assert.equal(JSON.stringify(result).includes(project),false);
  assert(scopes.includes('https://www.googleapis.com/auth/cloud-platform.read-only'));assert(scopes.includes('https://www.googleapis.com/auth/cloud-billing.readonly'));
@@ -490,6 +505,7 @@ test('Gemini route requires exact key/project lookup and a current unlinked bill
  assert.equal((await prepareGeminiBinding(f.env,body,NOW+1,send,tokenProvider)).status,200);
  paid=true;assert.equal((await prepareGeminiBinding(f.env,body,NOW+2,send,tokenProvider)).status,409);
  assert.equal(await geminiBinding(f.env,NOW+2),null,'failed current proof invalidates even a fresh old lease');
+ assert.equal((await geminiSetupSummary(f.env,NOW+2)).last_binding_state,'project_not_unbilled');
 });
 
 test('slow fresh account proof cannot consume the one authorized result window',async()=>{
