@@ -286,6 +286,60 @@
     if(intent?.[0]==='edit'||intent?.[0]==='github-edit'||intent?.[0]==='work')return ['work-detail','Send'];
     return null;
   }
+  // A clearly directed, reversible hosted control is processed locally in
+  // the existing signed-in browser. A model never chooses an action/provider.
+  function naturalHudControl(text){
+    const raw=String(text||'').trim().toLowerCase();
+    if(raw.endsWith('?')&&!/^(?:can|could|would) you\b/.test(raw))return null;
+    const q=raw.replace(/[.!?]+$/,'').replace(/\s+/g,' ')
+     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    const wf=/^(stop|start|resume) (?:the |my |our )?(?:rovor )?workforce(?: now| please)?$/.exec(q);
+    if(wf)return {kind:'workforce',action:wf[1]==='stop'?'stop':'start'};
+    const p=/^(pause|resume|stop using) (?:the |my |our )?(google gemini|gemini|groq|openrouter|open router|cloudflare(?: workers ai| ai)?|nvidia|mistral|cohere|sambanova|samba nova|hugging face|huggingface)(?: provider)?(?: for (?:hosted |future )?(?:jobs|workforce|chat))?(?: now| please)?$/.exec(q);
+    if(!p)return null;
+    const name=p[2],provider=name.startsWith('cloudflare')?'cloudflare-ai':name==='google gemini'?'gemini':name.replaceAll(' ','');
+    if(!PROVIDERS.some(x=>x[0]===provider))return null;
+    return {kind:'provider',provider,action:p[1]==='resume'?'resume':'pause'};
+  }
+  async function executeHudControl(intent,fetcher=fetch,clock=Date.now){
+    const rpc=async(path,body=null)=>{
+      const r=await fetcher(path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000),...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+      const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'control_unconfirmed');return d;
+    };
+    if(intent.kind==='provider'){
+      const read=async()=>{
+        const d=await rpc('/api/hud/omniroute/route-admission'),now=clock();
+        if(d.source!=='private_hosted_route_admission'||!Number.isSafeInteger(d.observed_at)||d.observed_at>now+5000||now-d.observed_at>120000||!Array.isArray(d.providers))throw Error('provider_state_unconfirmed');
+        const matches=d.providers.filter(x=>x.provider===intent.provider),r=matches[0];
+        if(matches.length!==1||!(r.owner_paused_at===null||Number.isSafeInteger(r.owner_paused_at)&&r.owner_paused_at>0&&r.owner_paused_at<=now+5000))throw Error('provider_state_unconfirmed');
+        return r.owner_paused_at;
+      };
+      const before=await read(),pause=intent.action==='pause',name=PROVIDERS.find(x=>x[0]===intent.provider)[1];
+      if((before!==null)===pause)return name+(pause?' is already paused for future hosted requests.':' is already resumed. Free eligibility, STOP and limits still apply.');
+      const value=await rpc('/api/hud/owner/omniroute-provider',{provider:intent.provider,action:intent.action,expected_paused_at:before,confirm:pause?'pause_one_hosted_provider':'resume_one_hosted_provider'});
+      if(value.source!=='private_hosted_provider_pause'||value.provider!==intent.provider||value.model_call_started!==false||value.global_stop_changed!==false||value.connection_changed!==false||
+       (pause?!Number.isSafeInteger(value.paused_at)||value.paused_at<=0:value.paused_at!==null)||await read()!==value.paused_at)throw Error('provider_state_unconfirmed');
+      return name+(pause?' is paused for future hosted employee and chat requests. The connection remains configured.':' is resumed for free-eligibility checks. STOP and account limits remain unchanged.');
+    }
+    if(intent.kind==='workforce'){
+      const read=async()=>{
+        const d=await rpc('/api/hud/workforce/status'),now=clock();
+        const observed=d.admission?.observed_at;
+        if(d.source!=='existing_cloudflare_hud_gemini_workforce'||d.mac_required!==false||d.admission?.source!=='read_only_private_D1'||!Number.isSafeInteger(observed)||observed>now+5000||now-observed>300000||typeof d.enabled!=='boolean'||typeof d.recurring_execution_authorized!=='boolean')throw Error('workforce_state_unconfirmed');
+        return d;
+      };
+      const prior=await read(),stop=intent.action==='stop';
+      if(stop&&prior.enabled===false&&prior.recurring_execution_authorized===false)return 'STOP is already active. No new workforce jobs can be claimed.';
+      if(!stop&&prior.enabled===true&&prior.recurring_execution_authorized===true)return 'The workforce is already enabled and its standing authorization is active.';
+      if(!stop&&(prior.enabled!==false||prior.start_readiness?.source!=='read_only_private_D1'||!['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>prior.start_readiness[k]===true)))throw Error('workforce_not_ready');
+      const saved=await rpc('/api/hud/owner/workforce',stop?{action:'stop'}:{action:'start',confirm:'authorize_7_day_discovery'}),after=await read(),now=clock();
+      if(stop){if(saved.enabled!==false||after.enabled!==false||after.recurring_execution_authorized!==false)throw Error('workforce_state_unconfirmed');return 'STOP confirmed. No new workforce claims can start; already submitted requests may finish.';}
+      if(saved.enabled!==true||saved.recurring_authorized!==true||after.enabled!==true||after.recurring_execution_authorized!==true||
+       !Number.isSafeInteger(saved.expires_at)||saved.expires_at<=now||after.standing_plan?.expires_at!==saved.expires_at)throw Error('workforce_state_unconfirmed');
+      return 'Workforce enabled through '+new Date(saved.expires_at).toLocaleString()+'. Existing free-route and bounded task checks still apply.';
+    }
+    throw Error('control_unconfirmed');
+  }
   // Live workspace questions stay within the authenticated HUD. Never attach
   // these private reads or their results to provider context or model history.
   function groundedIntent(text,previous=null){
@@ -1887,6 +1941,7 @@
     }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
+      const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
       const previousUser=[...history].reverse().find(m=>m.role==='user'&&naturalSourceIntent(m.content))?.content||'';
@@ -1901,7 +1956,7 @@
       const action=localIntent(input.value);
       send.textContent=action?.[1]||'Send';
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Assign sends your request and the selected public HUD rule to the free workforce. No secrets.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=currentPlan();
       // Keep the actual Smart choice visible in the single existing model
       // selector, even when the advanced Tools details are collapsed.
@@ -2425,6 +2480,12 @@
         stateLabel.textContent=result.unavailable?'Private read unavailable · nothing sent to a model.':'Private workspace response · no inference used.';
       }finally{setBusy(false);updatePlan();}
     }
+    async function submitHudControl(text,intent){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Checking and applying the requested HUD control…';
+      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';}
+      catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
+      finally{setBusy(false);updatePlan();}
+    }
     async function submitNaturalWork(text,intent){
       if(intent[0]==='work-detail'){
         recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
@@ -2472,6 +2533,7 @@
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy)return;
       const intent=localIntent(text);
       if(intent){
+        if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}

@@ -814,8 +814,7 @@ async function main(){
     await waitFor(()=>evaluate('return !document.querySelector(".rw-direct-allowance").hidden&&document.querySelector(".rw-direct-allowance").textContent.includes("38 / 50 free requests left")'),'fresh direct account counter in same native HUD');
     assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=network] a")].some(a=>a.href.includes("chatgpt.site"))&&document.querySelector(".rw-direct-allowance").textContent.includes("not proof of hosted model access")'));
 
-    assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),false);
-    await evaluate('document.querySelector(".rw-connection-directory summary").click();return true');
+    assert.equal(await evaluate('return document.querySelector(".rw-connection-directory").open'),true,'provider list is visible without an extra click');
     await evaluate('const b=[...document.querySelectorAll("'+provider+'")].find(x=>x.textContent.includes("Groq"));b.click();return true');
     assert(await evaluate('return document.querySelector(".rw .ma-inspector-title").textContent==="Groq" && document.querySelector(".rw .ma-limit-value").textContent.includes("16 / 20")'));
     await evaluate('document.querySelector(".ma-provider-guidance").open=true;return true');
@@ -1753,6 +1752,13 @@ async function main(){
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Your instruction is saved in the cloud")&&!!document.querySelector("#rvc-log a[href$=gc-patch-src-"+("e".repeat(40))+"]")'),'busy source lane saves request and automatically links the eventual job');
   assert.equal(typedWorkPayload.text,complaint);assert.equal(submits,beforeRepair,'selector complaint never reaches model chat');
   assert(await evaluate('return !document.querySelector("#rvc .rvc-edit-dialog").open'));
+  const beforeControl=providerPauseWrites,beforeControlChat=submits;
+  for(const instruction of ['Pause Mistral','Resume Mistral']){
+    await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(instruction)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+    const result=instruction.startsWith('Pause')?'Mistral is paused for future hosted':'Mistral is resumed for free-eligibility';
+    await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes('+JSON.stringify(result)+')'),'typed existing-key provider control and readback');
+  }
+  assert.equal(providerPauseWrites,beforeControl+2);assert.equal(submits,beforeControlChat);assert.equal(providerPauseAt,null);
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
   console.log('All model responses were mocked; real iOS Safari and private Mac inference remain unverified.');
