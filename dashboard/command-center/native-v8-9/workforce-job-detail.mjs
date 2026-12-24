@@ -210,6 +210,12 @@ export function mountChatActions({doc,win,root,make,button,time,readWorkforce,re
   if(!active())return false;
   if(action==='report')void openReport();
   else if(action==='work'){if(role&&!roles.includes(role))return false;openAssignment(role);}
+  else if(action==='github-edit'){
+   // Retain the unsent request locally. Source selection and approval happen
+   // in the existing review desk, with no model or GitHub write on navigation.
+   if(typeof role==='string'&&role.trim()&&role.length<=500)try{win.sessionStorage.setItem('rovor_github_edit_draft',role);}catch{}
+   win.location.assign('/workforce-review.html#patch-preparation');
+  }
   else if(action==='github'){navigate('system');showSystem('developer');}
   else if(action==='network')navigate('network');
   else if(['projects','files','website','creative','activity'].includes(action))navigate(action);

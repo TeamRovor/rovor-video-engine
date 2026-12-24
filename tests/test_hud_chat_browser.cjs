@@ -598,7 +598,7 @@ async function main(){
     await evaluate('document.querySelector("#rvc .rw-chat-history-done").click();return true');
     await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-mobile-menu").getAttribute("aria-expanded")==="false" && document.querySelector("#rvc .rvc-sidebar").inert'),'close conversation history '+width);
     assert.equal(submits,0,'history and tool navigation never sends inference');
-    assert.deepEqual(await evaluate('return [...document.querySelectorAll("#rvc .rvc-quick-action")].map(b=>b.dataset.action)'),["work","report","projects","edit"],'native welcome provides four actual operations');
+    assert.deepEqual(await evaluate('return [...document.querySelectorAll("#rvc .rvc-quick-action")].map(b=>b.dataset.action)'),["work","report","projects","edit","github-edit"],'native welcome provides five actual operations');
     assert(await evaluate('return [...document.querySelectorAll("#rvc .rvc-quick-action")].every(b=>b.getBoundingClientRect().height>=44&&b.scrollWidth<=b.clientWidth+2)'),'native welcome actions retain touch targets and fit');
     if(width===320){
       const before=canonicalSubmissions;

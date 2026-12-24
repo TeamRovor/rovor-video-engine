@@ -299,7 +299,7 @@ test('Smart adapts to the actual task and short follow-ups without invoking anot
 test('plain English workspace actions open real tools without forwarding the request to a model',()=>{
  const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
  const decide=vm.runInNewContext(src.slice(start,end)+'\nworkspaceIntent');
- for(const [request,action] of [['Show me my projects','projects'],['Please open my files','files'],['What are my employees working on?','report'],['Could you redesign my ROVOR HUD for mobile?','edit'],['Open my workforce','workforce'],['View my website','website'],['Show me my providers','network']]){
+ for(const [request,action] of [['Show me my projects','projects'],['Please open my files','files'],['What are my employees working on?','report'],['Could you redesign my ROVOR HUD for mobile?','edit'],['Open my workforce','workforce'],['View my website','website'],['Show me my providers','network'],['Edit GitHub to improve the chat composer','github-edit'],['Could you fix my repository navigation','github-edit']]){
   assert.equal(decide(request)?.[0],action,request);
  }
  for(const request of ['Explain how to open my files in JavaScript','Write a story about my projects','Compare Gemini and Groq','Do not edit my HUD'])assert.equal(decide(request),null,request);
@@ -307,7 +307,7 @@ test('plain English workspace actions open real tools without forwarding the req
   const action=decide(request);assert.equal(action?.[0],'work',request);assert.equal(action?.[2],role,request);
  }
  for(const request of ['Who is Mike?','Write a story about Hank','Ask Mike what he is doing','Give Mike feedback','Compare Walter and Hank'])assert.equal(decide(request),null,request);
- assert.match(src,/chatAction\(intent\[0\],intent\[2\]\|\|''\)\)\{if\(!intent\[2\]\)input\.value=''/);
+ assert.match(src,/if\(intent\[0\]==='github-edit'\)\{openGithubEdit\(text\);return;\}/);
  assert.match(src,/auto\.textContent=route\?'Smart/);
 });
 test('documented exact profiles only influence currently callable routes, not route admission',()=>{

@@ -274,7 +274,14 @@ let patchBusy=false,pageSize=20;
 const projectFragment=location.hash.startsWith('#project-assign/');
 const projectMatch=/^#project-assign\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/([1-9][0-9]{0,4})$/.exec(location.hash);
 const projectContext=byId('patch-project-context');
-let approvedProject=null,projectScrolled=false;
+let approvedProject=null,projectScrolled=false,patchScrolled=false,browserPaths=[];
+// A draft from Ask AI remains local until this explicit preview/review.
+if(location.hash==='#patch-preparation'&&!patchBrief.value){
+ try{const brief=sessionStorage.getItem('rovor_github_edit_draft');
+  if(brief&&brief.length<=500){patchBrief.value=brief;sessionStorage.removeItem('rovor_github_edit_draft');}
+ }catch{}
+}
+const patchAccess=()=>browserActive&&(!projectFragment||ownerActive);
 async function refreshAssignmentProject(){
  approvedProject=null;
  if(!projectFragment)return;
@@ -294,11 +301,11 @@ async function refreshAssignmentProject(){
 }
 
 function updatePatchButtons(){
- patchPreviewButton.disabled=patchBusy||!ownerActive||!patchConfigured||!patchPath.value;
+ patchPreviewButton.disabled=patchBusy||!patchAccess()||!patchConfigured||!patchPath.value;
  patchPrev.hidden=patchNext.hidden=!sourcePreview;
  patchPrev.disabled=patchBusy||!sourcePreview||sourcePreview.start_line<=1;
  patchNext.disabled=patchBusy||!sourcePreview||sourcePreview.end_line>=sourcePreview.total_lines;
- patchTaskButton.disabled=patchBusy||!ownerActive||!patchConfigured||!sourcePreview||!patchConsent.checked||
+ patchTaskButton.disabled=patchBusy||!patchAccess()||!patchConfigured||!sourcePreview||!patchConsent.checked||
   latestWorkforce?.enabled!==true||!patchBrief.value.trim()||(projectFragment&&!approvedProject);
 }
 function clearSourcePreview(){
@@ -310,7 +317,7 @@ patchPath.addEventListener('input',()=>{patchStart.value='1';patchEnd.value='20'
  patchBrief.addEventListener('input',()=>{patchConsent.checked=false;updatePatchButtons();});
 patchConsent.addEventListener('change',updatePatchButtons);
 async function previewPatchSource(preservePageSize=false){
- if(patchBusy||!ownerActive)return;
+ if(patchBusy||!patchAccess())return;
  clearSourcePreview();patchBusy=true;updatePatchButtons();
  patchPreparationStatus.textContent='Reading pinned source; no inference…';
  try{
@@ -335,9 +342,9 @@ patchPreviewButton.addEventListener('click',previewPatchSource);
 patchPrev.addEventListener('click',()=>{if(patchPrev.disabled||!sourcePreview)return;const end=sourcePreview.start_line-1;patchStart.value=String(Math.max(1,end-pageSize+1));patchEnd.value=String(end);void previewPatchSource(true);});
 patchNext.addEventListener('click',()=>{if(patchNext.disabled||!sourcePreview)return;const start=sourcePreview.end_line+1;patchStart.value=String(start);patchEnd.value=String(Math.min(sourcePreview.total_lines,start+pageSize-1));void previewPatchSource(true);});
 patchTaskButton.addEventListener('click',async()=>{
- if(patchTaskButton.disabled||!sourcePreview||!ownerActive||!patchConfigured||!patchConsent.checked||latestWorkforce?.enabled!==true||(projectFragment&&!approvedProject))return;
+ if(patchTaskButton.disabled||!sourcePreview||!patchAccess()||!patchConfigured||!patchConsent.checked||latestWorkforce?.enabled!==true||(projectFragment&&!approvedProject))return;
  const p=sourcePreview,selectedProject=approvedProject;patchBusy=true;updatePatchButtons();
- patchPreparationStatus.textContent='Saving exact owner-authorized source task…';
+ patchPreparationStatus.textContent='Saving exact reviewed source task…';
  try{
   const body={path:p.path,start_line:p.start_line,end_line:p.end_line,base_commit:p.base_commit,blob_sha:p.blob_sha,
     snippet_sha256:p.snippet_sha256,brief:patchBrief.value.trim(),confirm:'authorize_public_safe_patch_inference',...(selectedProject?{project:selectedProject}:{})};
@@ -414,14 +421,16 @@ function firstPrProgress(patch){
  }
 }
 async function refreshOwner(){
- ownerActive=false;ownerConfigured=false;browserActive=false;patchConfigured=false;let patch=null;
+ ownerActive=false;ownerConfigured=false;browserActive=false;patchConfigured=false;browserPaths=[];let patch=null;
  try{
   const session=await privateRequest('/api/hud/owner/session');
   ownerConfigured=session.configured===true;
   ownerActive=ownerConfigured&&session.owner_authenticated===true;
   browserActive=true;ownerSessionLabel.textContent='Signed in';
   patch=await privateRequest('/api/hud/workforce/github-patch');
-  patchConfigured=patch.configured===true&&Array.isArray(patch.allowed_paths)&&patch.allowed_paths.length>0;
+  browserPaths=Array.isArray(patch.browser_allowed_paths)?patch.browser_allowed_paths:[];
+  const allowed=ownerActive?patch.allowed_paths:browserPaths;
+  patchConfigured=patch.configured===true&&Array.isArray(allowed)&&allowed.length>0;
   const messages={
    disabled_by_owner:'GitHub draft PRs: disabled. Owner must enable ROVOR_GITHUB_PATCH_ENABLED in protected repository variables.',
    write_scope_unavailable:'GitHub draft PRs: requested, but the App lacks confirmed Contents + Pull requests write permission. The code-writing tool is locked; review and read-only discovery remain available.',
@@ -435,14 +444,15 @@ async function refreshOwner(){
   if(patch.readiness==='write_scope_verified_at_deployment'&&Number.isSafeInteger(patch.write_scope_verified_at))
    githubPatchReadiness.textContent+=' Verified '+formatTime(patch.write_scope_verified_at)+'.';
   const current=patchPath.value;patchPath.textContent='';
-  if(patchConfigured)for(const path of patch.allowed_paths){
+  if(patchConfigured)for(const path of allowed){
    if(typeof path!=='string')continue;
    const option=make('option','',path);option.value=path;patchPath.append(option);
   }
   if([...patchPath.options].some(x=>x.value===current))patchPath.value=current;
  }catch{ownerSessionLabel.textContent=browserActive?'Signed in':'HUD session could not be verified';
   githubPatchReadiness.textContent='GitHub draft PRs: private configuration could not be verified.';}
- patchPanel.hidden=!(ownerActive&&patchConfigured);patchOpenLink.hidden=patchPanel.hidden;patchOwnerLink.hidden=true;
+ patchPanel.hidden=!(patchAccess()&&patchConfigured);patchOpenLink.hidden=patchPanel.hidden;patchOwnerLink.hidden=true;
+ if(!patchPanel.hidden&&!patchScrolled&&location.hash==='#patch-preparation'){patchScrolled=true;patchPanel.scrollIntoView({block:'start'});}
  firstPrProgress(patch);
  await refreshAssignmentProject();
  clearSourcePreview();ownerButtons(latestWorkforce);updatePatchButtons();
@@ -976,7 +986,7 @@ async function refresh(clearNotice=true){
     if(awaiting)pendingLoads.push(()=>inspect(entry,card,inspectButton,generation));
     if(chosen===card&&!awaiting)chosenLoad=()=>inspect(entry,card,inspectButton,generation);
     if(!awaiting)card.append(receiptDetails(entry));
-    if(!awaiting&&ownerActive&&patchConfigured&&entry.human_review==='passed'&&entry.kind==='code_review'&&entry.id.startsWith('gc-patch-src-')){
+    if(!awaiting&&browserActive&&patchConfigured&&entry.human_review==='passed'&&entry.kind==='code_review'&&entry.id.startsWith('gc-patch-src-')){
      const actions=make('div','actions');
      const open=actionButton('Inspect reviewed patch',async()=>{
       open.disabled=true;
@@ -986,7 +996,7 @@ async function refresh(clearNotice=true){
           typeof saved.output!=='string'||await digest(saved.output)!==entry.output_sha256)
         throw Error('private_digest_mismatch');
        const proposal=JSON.parse(saved.output);
-       if(proposal.version!==1||!proposal.change||typeof proposal.change.path!=='string')
+       if(proposal.version!==1||!proposal.change||typeof proposal.change.path!=='string'||(!ownerActive&&!browserPaths.includes(proposal.change.path)))
         throw Error('not_patch_proposal');
        const panel=make('section','draft');
        panel.append(make('h4','','EXACT REVIEWED PATCH · '+proposal.change.path));

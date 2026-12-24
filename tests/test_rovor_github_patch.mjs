@@ -789,3 +789,38 @@ test('native workspace edit scope previews only explicit public rules and preser
  assert.equal(calls.filter(c=>c.method==='POST'&&c.url.endsWith('/pulls')).length,1);
  assert(!calls.some(c=>/merge|deploy/.test(c.url)));
 });
+
+test('normal signed-in HUD browser queues only explicitly approved frontend code, and code requires human review before a draft PR',async()=>{
+ const s=setup(),calls=[],origin='https://rovor-hud-telemetry.rovordigital.workers.dev';
+ const codePath='dashboard/command-center/native-v8-9/hud-chat.js',other='architecture/INTERNAL.md';
+ const text='export const label = "Old";\n',next='export const label = "New";\n';
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path,codePath,other]);
+ enable(s);
+ const send=upstream(s,calls,{source:text,expectedSource:next,sourcePath:codePath});
+ const login=await handle(new Request(origin+'/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({token:R})}),s.env,NOW,send);
+ assert.equal(login.status,204);
+ const cookies=login.headers.getSetCookie().filter(c=>!c.includes('Max-Age=0')).map(c=>c.split(';')[0]).join('; ');
+ const route='/api/hud/owner/patch-source',queue='/api/hud/owner/patch-task',body={path:codePath,start_line:1,end_line:1};
+ const post=(endpoint,data,headers={Cookie:cookies,Origin:origin})=>handle(new Request(origin+endpoint,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)}),s.env,NOW,send);
+ assert.deepEqual((await githubPatchStatus(s.env)).browser_allowed_paths,[path,codePath]);
+ assert.equal((await post(route,body,{Authorization:'Bearer '+R,Origin:origin})).status,403);
+ assert.equal((await post(route,body,{Cookie:cookies,Origin:'https://other.example'})).status,403);
+ assert.equal((await post(route,{...body,path:other})).status,403);
+ assert.equal((await post(route,{...body,path:'integrations/hud-cloud/worker.mjs'})).status,403);
+ assert.equal(calls.length,0);
+ const preview=await post(route,body);assert.equal(preview.status,200);const p=await preview.json();
+ assert.equal(p.snippet,text.trimEnd());assert.equal(p.provider_called,false);assert.equal(p.github_written,false);
+ const request={...body,base_commit:p.base_commit,blob_sha:p.blob_sha,snippet_sha256:p.snippet_sha256,brief:'Improve the exact label',confirm:'authorize_public_safe_patch_inference'};
+ assert.equal((await post(queue,{...request,project:{id:crypto.randomUUID(),revision:1}})).status,403);
+ assert.equal((await post(queue,{...request,snippet_sha256:'0'.repeat(64)})).status,409);
+ const result=await post(queue,request);assert.equal(result.status,202);const receipt=await result.json();assert.equal(receipt.github_written,false);
+ assert.equal(s.sqlite.prepare('SELECT count(*) n FROM hud_github_patch_jobs').get().n,0);
+ const proposal={version:1,base_commit:p.base_commit,title:'Improve label',summary:'Replace only the reviewed wording.',change:{path:codePath,blob_sha:p.blob_sha,before:'"Old"',after:'"New"'}};
+ const output=JSON.stringify(proposal),hash=digest(output);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET output=?,output_sha256=?,state='needs_review',human_review='not_recorded' WHERE id=?").run(output,hash,receipt.job_id);
+ assert.equal((await queueGithubPatch(s.env,{job_id:receipt.job_id,output_sha256:hash},NOW)).status,409);
+ s.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='passed',reviewed_at=? WHERE id=?").run(NOW,receipt.job_id);
+ assert.equal((await queueGithubPatch(s.env,{job_id:receipt.job_id,output_sha256:hash},NOW)).status,202);
+ assert.equal((await githubPatchTick(s.env,NOW,send)).state,'opened');
+ const pr=calls.find(c=>c.url.endsWith('/pulls'));assert.equal(pr.body.draft,true);assert.equal(pr.body.base,'main');
+});

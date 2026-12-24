@@ -228,13 +228,13 @@ h1{font-size:clamp(31px,3.5vw,47px);font-weight:650;margin:28px 0 7px}
 </section>
 
 </details>
-<section id="patch-preparation" class="job" hidden aria-label="Prepare an owner-scoped engineering task" style="margin-top:15px">
-<h2>Prepare the first source-change proposal</h2>
+<section id="patch-preparation" class="job" hidden aria-label="Prepare a reviewed GitHub source change" style="margin-top:15px">
+<h2>Prepare a GitHub source change</h2>
 <p id="patch-project-context" class="metadata" role="status" hidden></p>
 <p class="metadata">Read a small, exact source excerpt through ROVOR’s own GitHub App. Nothing is sent to a model until you explicitly authorize the excerpt and objective.</p>
 <label>Allowed file<select id="patch-path"></select></label>
 <div class="line-range"><label>First line<input id="patch-start-line" type="number" min="1" max="10000" value="1"></label><label>Last line<input id="patch-end-line" type="number" min="1" max="10000" value="20"></label></div>
-<label>Small improvement objective<textarea id="patch-brief" maxlength="500" rows="3" placeholder="Example: Make the mobile label more legible in this exact CSS excerpt without changing ROVOR’s design."></textarea></label>
+<label>Small improvement objective<textarea id="patch-brief" maxlength="500" rows="3" placeholder="Describe one concrete change to the selected source excerpt."></textarea></label>
 <div class="actions"><button id="patch-preview-button">Read exact source excerpt</button><button id="patch-prev" hidden disabled>Previous lines</button><button id="patch-next" hidden disabled>Next lines</button></div>
 <pre id="patch-preview-text" class="draft" hidden></pre>
 <label id="patch-consent-label" hidden><input id="patch-consent" type="checkbox"> I approve this exact excerpt (without the display line numbers) and objective as public-safe for an admitted free workforce model. They contain no credentials, client data or confidential code.</label>
