@@ -159,6 +159,7 @@ test('exact terminal ZIP is archived privately and survives remote expiration wi
  assert.equal(await archiveTerminalArtifact(s.env,time+20000,send),true);
  const archived=await readPublicTerminalTask(s.env,first.body.task_id,time+8*86400000,gh.send);
  assert.equal(archived.body.state,'complete');assert(!archived.body.artifact_url);assert.equal(archived.body.archive_url,'/api/hud/tools/terminal-file/'+first.body.task_id+'/'+sha);
+ const listed=await listPublicTerminalTasks(s.env,time+8*86400000);assert.equal(listed.body.items[0].state,'complete');assert.equal(listed.body.items[0].archive_url,archived.body.archive_url);assert.equal(listed.body.items[0].preview_url,archived.body.preview_url);assert.equal(listed.body.items[0].archive_attempts,1);assert.equal(listed.body.items[0].archive_state,'saved');
  const file=await terminalArchiveFile(s.env.DB,first.body.task_id,sha);
  assert.equal(file.headers.get('X-ROVOR-Artifact-SHA256'),sha);assert.deepEqual(Buffer.from(await file.arrayBuffer()),bytes);
  assert.equal(await archiveTerminalArtifact(s.env,time+21000,send),false);

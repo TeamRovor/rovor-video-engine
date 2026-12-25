@@ -1544,3 +1544,26 @@ test('one exact website schema correction is autonomously queued from the real o
  assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(parent).output,original);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,2);
 });
+
+test('actual website draft autonomously unlocks a real source-backed local SEO delivery task, without duplicate fetches or private project data',async()=>{
+ const {queueBusinessResearchNext}=await import('../integrations/hud-cloud/business-research-next.mjs');
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),id='a8c81b20-2dd6-4cf6-a839-881339d22901',parent='gc-biz-client-website-copy-v1',h='a'.repeat(40);
+ const copy=JSON.stringify({version:1,headline:'A clearer digital presence',subheadline:'Connect your services and inquiries in a focused site.',services:[{title:'Website design',description:'Create a focused page around a clear customer action.'},{title:'Brand content',description:'Organize approved content and visual identity.'}],cta:'Discuss your website',disclaimer:'Draft preview only. Scope, price and timeline are not agreed.'});
+ const sha=createHash('sha256').update(copy).digest('hex');
+ await saveProject(s.DB,{id,request_id:'a8c81b20-2dd6-4cf6-a839-881339d22902',base_revision:0,title:'Private project',objective:'Never disclose this private project goal',next_action:'',priority:'high',stage:'draft',milestones:[],artifact:null},now);
+ s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256) VALUES(?,'rovor-website-copy-package-v1','Jane','plan','Copy','Public task',?,'v2',?,?,?,'needs_review','free-model',?,?)").run(parent,h,now-3000,now-2000,now-1000,copy,sha);
+ s.db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,parent,now-3000);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)").run(parent,sha,'groq','groq/free-model','free-model',20,50,now-1000,'source-receipt');
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(parent,'d'.repeat(64),now,'groq/free-model','groq','free-model','fixture',now-2000);
+ s.db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run(h,now-5000,now+100000);
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ const raw='<main><p>With Local Business structured data, you can tell Google about business hours, different departments within a business, reviews</p><p>Validate your code using the Rich Results Test and fix any critical errors</p><p>Search results may display a prominent Google knowledge panel with details about a business that matched the query</p></main>';
+ let fetches=0;const send=async(url,opts)=>{assert.equal(url,'https://developers.google.com/search/docs/appearance/structured-data/local-business');assert.equal(opts.method,'GET');assert(!opts.headers.Authorization);fetches++;return new Response(raw,{headers:{'Content-Type':'text/html'}});};
+ assert.equal(await queueBusinessResearchNext(s.env,now,send),false);assert.equal(fetches,0);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ assert.equal(await queueBusinessResearchNext(s.env,now,send),true);assert.equal(fetches,1);
+ const j=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE id='gc-biz-local-website-seo-kit-v1'").get();
+ assert.equal(j.employee,'Hank');assert(j.prompt.includes(createHash('sha256').update(raw).digest('hex')));assert(j.prompt.includes('LocalBusiness markup'));assert(!j.prompt.includes('Never disclose'));
+ assert.equal(await hostedPriorityJob(s.DB,j.id),true);assert.equal(await queueBusinessResearchNext(s.env,now+1,send),false);assert.equal(fetches,1);
+});

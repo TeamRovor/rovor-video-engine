@@ -197,7 +197,7 @@ export async function readPublicTerminalTask(env,id,now=Date.now(),send=fetch){
 }
 export async function listPublicTerminalTasks(env,now=Date.now()){
  if(!validNow(now))return fail(400,'terminal_invalid_time');
- try{const {results}=await env.DB.prepare('SELECT * FROM hud_public_terminal_tasks_current ORDER BY created_at DESC LIMIT 12').all();
+ try{const {results}=await env.DB.prepare(withArchive+' ORDER BY t.created_at DESC LIMIT 12').all();
   return result(200,{source:'github_public_terminal_ledger',items:results.map(row=>receipt(row,now))});}
  catch{return fail(503,'terminal_ledger_unavailable');}
 }

@@ -6,6 +6,7 @@ import {terminalPreviewFile} from './terminal-preview.mjs';
 import {projectWebsitePreview} from './project-website-preview.mjs';
 import {requestBusinessWork} from './business-autonomy.mjs';
 import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
+import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
@@ -1977,7 +1978,7 @@ export default {
     return runCloudScheduledLanes({
       maintain:async()=>{
         const now=Date.now();await expireChat(env.DB,now);
-        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);await queueWebsiteCopyRepair(env,now);}catch{console.warn('initial_project_unconfirmed');}}
+        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);await queueWebsiteCopyRepair(env,now);await queueBusinessResearchNext(env,now);}catch{console.warn('initial_project_unconfirmed');}}
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),
