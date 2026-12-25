@@ -246,7 +246,8 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  // has not returned. No second worker and no replay of either request.
  priceAvailable=true;f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([second]);now+=241000;
  assert.deepEqual(await worker.listEligible(),[BOOTSTRAP_ROUTE,second.route]);
- assert.equal((await worker.runOnce()).state,'idle');
+ now+=26000;assert.equal((await worker.runOnce()).state,'idle');
+ assert.equal((await hostedChatCatalog(f.DB,now)).online,true,'refresh publishes the restored two-route catalog before the explicit chat');
  const otherJob='gc-parallel-fixture';
  f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(otherJob,'parallel-test','Hank','research','Public work','Draft the review.', 'a'.repeat(40),'v2',now);
  let signalStart,release;
