@@ -1,3 +1,4 @@
+import {businessQualityStatus} from './business-quality.mjs';
 // Private owner-managed project plans. Revisions are append-only. No job,
 // model, sharing, publishing, or provider calls occur on this path.
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -109,12 +110,12 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
  if(id){
   const r=await latest(db,id);if(!r)return ret(404,{error:'project_not_found'});
   const history=(await db.prepare('SELECT revision,stage,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all()).results;
-  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id)});
+  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db)}:{})});
  }
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h
    ON r.id=h.id AND r.revision=h.revision ORDER BY r.updated_at DESC,r.id DESC LIMIT ${LIMIT}`).all();
- return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
+ return ret(200,{source,observed_at:now,items:results.map(summary),capacity:LIMIT,...(results.some(r=>r.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')?{business_quality:await businessQualityStatus(db)}:{}),...(includeAgenda?{deadline_agenda:deadlineAgenda(results)}:{})});
 }
 // Historical plans require the existing signed-in browser on the native route. No historical file,
  // knowledge, assignment or report contents/links are returned or restored.

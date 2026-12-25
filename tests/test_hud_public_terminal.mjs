@@ -22,7 +22,7 @@ function fixture(enabled=1){
 function run(row,overrides={}){
  return {id:123,run_attempt:1,event:'repository_dispatch',head_branch:'main',path:'.github/workflows/business-ops.yml',display_title:'ROVOR terminal / '+row.operation+' / '+row.id,
   repository:{full_name:repo,private:false},head_repository:{full_name:repo},actor:{login:'rovor-cloud-workforce[bot]'},head_sha:head,
-  created_at:new Date(time).toISOString(),status:'completed',conclusion:'success',...overrides};
+  created_at:new Date(row.created_at).toISOString(),status:'completed',conclusion:'success',...overrides};
 }
 function artifact(row,overrides={}){
  return {id:432,name:'rovor-terminal-'+row.operation+'-'+row.id,expired:false,size_in_bytes:10000,digest:'sha256:'+'b'.repeat(64),
@@ -128,7 +128,7 @@ test('terminal native browser route accepts existing access cookie, requires exa
  assert.equal(denied.status,404);assert.equal(gh.dispatches.length,1);
 });
 
-test('autonomous brand package runs once on the existing active project and reconciles without browser or inference',async()=>{
+test('autonomous brand and follow-up motion packages each run once and reconcile without browser or inference',async()=>{
  const s=fixture(),gh=github(s);
  s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(head,time-1000,time+86400000*3);
  await maintainPublicTerminalTasks(s.env,time,gh.send);assert.equal(gh.dispatches.length,0);
@@ -136,7 +136,11 @@ test('autonomous brand package runs once on the existing active project and reco
  await maintainPublicTerminalTasks(s.env,time,gh.send);assert.equal(gh.dispatches.length,1);
  await maintainPublicTerminalTasks(s.env,time+15000,gh.send);
  assert.equal((await listPublicTerminalTasks(s.env,time+15001)).body.items[0].state,'complete');
- await maintainPublicTerminalTasks(s.env,time+86400000+1,gh.send);assert.equal(gh.dispatches.length,1);
+ await maintainPublicTerminalTasks(s.env,time+16000,gh.send);assert.equal(gh.dispatches.length,2);
+ assert.equal(gh.dispatches[1].client_payload.operation,'brand_motion_clip');
+ await maintainPublicTerminalTasks(s.env,time+32000,gh.send);
+ assert.equal((await listPublicTerminalTasks(s.env,time+33000)).body.items.filter(x=>x.state==='complete').length,2);
+ await maintainPublicTerminalTasks(s.env,time+86400000+1,gh.send);assert.equal(gh.dispatches.length,2);
 });
 
 test('exact terminal ZIP is archived privately and survives remote expiration without forwarding the App token or retrying a dispatch',async()=>{

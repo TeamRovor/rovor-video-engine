@@ -62,6 +62,8 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   linkedProjectVerified=detail.assignments.some(j=>j.id===detail.project.artifact?.id&&j.output_sha256===detail.project.artifact?.sha256&&j.state==='needs_review'&&DIGEST.test(j.output_sha256||''));
   const job=work.items.find(j=>j.id==='gc-biz-client-website-package-v1'&&j.employee==='Gus'&&['queued','running','uncertain','failed','needs_review'].includes(j.state));
   if(job&&detail.assignments.some(j=>j.id===job.id&&j.state===job.state))businessProject={state:job.state,positive_zero_cost_receipt:verifiedHostedWorkforceReceipt(job,clock())===true};
+  const q=detail.business_quality;
+  if(businessProject&&q&&['reviewing','independently_reviewed','needs_revision','unreviewable'].includes(q.state)&&num(q.parts)&&q.parts<=4&&num(q.accepted)&&q.accepted<=q.parts)businessProject.quality={state:q.state,parts:q.parts,accepted:q.accepted};
  }
  if(expectedRelease){
   const sample=work.items.find(j=>verifiedHostedWorkforceReceipt(j,clock())&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(j.id||'')&&DIGEST.test(j.output_sha256||''));
