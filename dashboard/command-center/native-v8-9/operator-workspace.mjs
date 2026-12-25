@@ -455,7 +455,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const controlSurfaces=[];
  const accessState=make(doc,'span','rw-source','Checking access…');
  const customize=button(doc,'Customize HUD',()=>{navigate('system');appearance.open=true;appearance.scrollIntoView({block:'start'});appearanceSummary.focus({preventScroll:true});});
- const accessRow=make(doc,'div','rw-actions'),signInAgain=linked(doc,'Sign in with your existing access key','/login');signInAgain.hidden=true;
+ const accessRow=make(doc,'div','rw-actions rw-home-access'),signInAgain=linked(doc,'Sign in with your existing access key','/login');signInAgain.hidden=true;
  accessRow.append(accessState,signInAgain,customize);views.get('overview').append(accessRow);
 
  // Keep common owner actions inside the workspace. The original links remain
@@ -551,8 +551,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   [button(doc,'Describe work',()=>openTaskComposer()),'M12 4v16M4 12h16','Give the workforce a task in chat'],
   [followInWorkspace(linked(doc,'Review output','/workforce-review.html'),()=>openWorkforceInbox()),'M4 7h16v13H4zM8 7V4h8v3M9 12l2 2 4-4','Inspect and approve results'],
   [button(doc,'AI providers',()=>navigate('network')),'M12 5v14M5 12h14M8 8l8 8M16 8l-8 8','Browse models and usage'],
-  mountChat?[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']:
-   [button(doc,'Files',()=>navigate('files')),'M3 5h7l2 3h9v12H3z','Find saved deliverables']
+  [button(doc,'Projects',()=>navigate('projects')),'M4 4h16v16H4zM8 8h8M8 12h8M8 16h5','Open saved projects'],
+  [button(doc,'Files',()=>navigate('files')),'M3 5h7l2 3h9v12H3z','Find saved deliverables'],
+  ...(mountChat?[[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']]:[])
  ];
  for(const [action,path,label] of quickItems){action.classList.add('rw-quick');const name=make(doc,'strong','',action.textContent);action.replaceChildren(icon(doc,path),name,make(doc,'small','',label));commandActions.append(action);}
  command.append(commandActions);
@@ -563,16 +564,16 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const actionPanel=make(doc,'div','rw-priority'),head=make(doc,'div','rw-priority-copy');
  const statusPill=make(doc,'span','rw-priority-status','Checking status');statusPill.setAttribute('role','status');
  head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Advanced source tools →','/workforce-review.html#first-pr','rw-button rw-alternative'));
- head.append(addWorkforceControls());actionPanel.append(head,overviewLedger);attention.append(actionPanel);
- const mission=make(doc,'div','rw-mission');mission.append(attention,command);overview.append(mission);
+ actionPanel.append(head,overviewLedger);attention.append(actionPanel);
+ const homeControls=addWorkforceControls();homeControls.classList.add('rw-home-controls');homeControls.setAttribute('role','group');homeControls.setAttribute('aria-label','Workforce controls');overview.append(homeControls,command,attention);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
- const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'AI models ready'),readSuccess=metric(doc,'Hosted employee outputs');
+ const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Selectable models'),readSuccess=metric(doc,'Hosted employee outputs');
  const readContactSub=make(doc,'small','rw-readout-note','Awaiting private contact'),readAISub=make(doc,'small','rw-readout-note','Only measured allowances'),readSuccessSub=make(doc,'small','rw-readout-note','Waiting for workforce ledger');
  readContact.root.append(readContactSub);readAI.root.append(readAISub);readSuccess.root.append(readSuccessSub);
  let homeRouteLastDemandAt=null;
  const homeModels=mountHomeRouteReadiness({doc,win,now,active:()=>!destroyed&&current==='overview',ledger:()=>latestLedger,
   readRoutes:readChatRoutes,requestRoutes:requestChatRoutes,parseRoutes:hostedRouteEvidence,value:readAI.value,note:readAISub,onDemand:at=>{homeRouteLastDemandAt=at;}});
- readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,mission);
+ readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,attention);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
  const totals=make(doc,'div','rw-metrics'),calls=metric(doc,'Logged calls'),ok=metric(doc,'Logged successes'),coverage=metric(doc,'Reported providers');
  totals.append(calls.root,ok.root,coverage.root);usageCard.append(totals);
