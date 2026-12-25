@@ -783,6 +783,7 @@ test('conversational progress and read questions select live private reads, not 
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
  for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity'],['Show me the latest artwork','artwork'],['How many images have they generated?','artwork'],['Why were our artworks rejected?','artwork']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
+ for(const q of ['What is a concise, friendly one-sentence follow-up asking a website or video client to confirm they can open the delivered files, without implying they have accepted the work?','Give me a quick one-line message about the client files','What would be a professional email about the project milestone?','Suggest a short message about AI providers'])assert.equal(decide(q),null,q);
  // Direct conversation with an actual employee must consult private evidence.
  for(const [q,employee,kind] of [
    ['Gus, what did you finish?','Gus','files'],
@@ -1225,6 +1226,7 @@ test('Smart favors fast verified routes for ordinary conversation and bounded on
  const prompt='Gus, what would be a strong one-sentence homepage call to action for ROVOR’s website and video editing services? Make it direct, with no invented claims.';
  assert.equal(plan(prompt,routes,auto,opts).routes[0],groq);
  assert.equal(plan('Hello Gus, how are you?',routes,auto,opts).routes[0],groq);
+ assert.equal(plan('Write one friendly sentence asking a client to confirm that their website or video download works, without implying approval.',routes,auto,opts).routes[0],groq,'ordinary short writing is fast even with an adjective between one and sentence');
  assert.equal(plan('Explain this architecture and analyze the tradeoffs thoroughly',routes,auto,opts).routes[0],glm);
  assert.equal(plan(prompt,routes,glm,opts).routes[0],glm,'manual exact selection remains respected');
  assert.equal(plan('Use '+glm+' to give a one-sentence answer',routes,auto,opts).routes[0],glm,'explicit requested route preserved');
