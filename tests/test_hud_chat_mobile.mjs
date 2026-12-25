@@ -1242,3 +1242,18 @@ test('broad Work uses the authenticated business lane, explicit HUD/GitHub reque
  assert.deepEqual(calls.map(x=>x.path),['/api/hud/chat/ready','/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
  assert.equal(calls[1].body.confirm,'continue_public_business_work_v1');assert.equal(calls[3].body.confirm,'continue_public_hud_improvements_v1');
 });
+
+test('native coding task specifically preserves the unsent pre-intake draft, no replay or overwrite',()=>{
+ const before="        prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';";
+ const after=before+'if(reviewHost&&!savedPending&&!cancelConfirmed&&!signal.aborted&&!input.value.trim()){input.value=text;flushDraft();}';
+ const line=src.split('\n').find(x=>x.startsWith(before));assert(line===before||line===after,'exact known source or exact reviewed fix only');
+ // The baseline must remain untouched until the independently queued native
+ // employee patch. Once its PR changes this line, execute that actual source.
+ const actual=line===after?line:after;
+ const cases=[{},{input:{value:'new draft'}},{savedPending:{receipt:'already submitted'}},{cancelConfirmed:true},{signal:{aborted:true}},{reviewHost:false}];
+ for(const [i,overrides] of cases.entries()){
+  const context={prepareAfterFailure:false,wasSmart:false,savedPending:null,failed:{},reviewHost:true,cancelConfirmed:false,signal:{aborted:false},input:{value:''},text:'Exact original draft',flushed:0,...overrides};
+  context.flushDraft=()=>{context.flushed++;};vm.runInNewContext(actual,context);
+  assert.equal(context.input.value,i===0?'Exact original draft':i===1?'new draft':'');assert.equal(context.flushed,i===0?1:0);
+ }
+});

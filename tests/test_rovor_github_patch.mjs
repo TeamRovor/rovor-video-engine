@@ -1900,3 +1900,35 @@ test('separate functional writer cap prevents spending a model slot, with no Git
  assert.equal(await maintainFunctionalDraft(s.env,NOW,upstream(s,calls,{source:'        recordWorkExchange(text,messages[d.state],d.job_id||null);\n',sourcePath:chat})),undefined);
  assert.equal(calls.length,0);
 });
+
+test('registered native tool worker admits one genuine code task, old worker cannot claim, exact native receipt unlocks one scoped source continuation',async()=>{
+ const {maintainNativeCodePilot}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_INITIAL}=await import('../integrations/hud-cloud/native-code-tools.mjs');
+ const {selectPreflightJob}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const line="        prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';";
+ const source=line+'\n',s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([NATIVE_TOOL_PATH]);
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+ db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('bootstrap-connection','b'.repeat(64),NOW,NOW,'key-id');
+ const series=db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').get(),calls=[],send=upstream(s,calls,{source,sourcePath:NATIVE_TOOL_PATH});
+ assert.equal(await maintainNativeCodePilot(s.env,NOW,send,series),null,'old process cannot queue native pilot');assert.equal(calls.length,0);
+ db.prepare('INSERT INTO hud_hosted_native_tool_contact VALUES(1,?)').run(NOW);
+ assert.deepEqual(await maintainNativeCodePilot(s.env,NOW,send,series),{state:'native_tool_queued'});
+ const initial=db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(NATIVE_TOOL_JOB_ID);assert.equal(initial.prompt,NATIVE_CODE_INITIAL);assert.equal(initial.state,'queued');assert(!initial.prompt.includes(line));
+ const groq={route:'groq/openai/gpt-oss-20b',provider:'groq',connection_id:'groq-id'},cf={route:'cloudflare-ai/example',provider:'cloudflare-ai',connection_id:'cf-id'};
+ const old=await selectPreflightJob(s.env.DB,series,NOW,()=>true,24,[groq],48,false);assert.notEqual(old.next?.id,NATIVE_TOOL_JOB_ID);
+ const wrong=await selectPreflightJob(s.env.DB,series,NOW,()=>true,24,[cf],48,true);assert.notEqual(wrong.next?.id,NATIVE_TOOL_JOB_ID);
+ assert.equal((await selectPreflightJob(s.env.DB,series,NOW,()=>true,24,[groq],48,true)).next.id,NATIVE_TOOL_JOB_ID);
+ const output=JSON.stringify({format:'rovor.native_tool_call.v1',id:'call_pilot_actual',name:'read_repo_excerpt',arguments:{path:NATIVE_TOOL_PATH}}),sha=digest(output);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',actual_model='openai/gpt-oss-20b',output=?,output_sha256=?,started_at=?,finished_at=?,error_code='native_tool_call_recorded' WHERE id=?").run(output,sha,NOW,NOW+1,NATIVE_TOOL_JOB_ID);
+ assert.equal(await maintainNativeCodePilot(s.env,NOW+2,send,series),null,'native-looking model text alone cannot execute tool');
+ db.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id,authorized_at) VALUES(?,?,?,?,?,?,?,?)').run(NATIVE_TOOL_JOB_ID,'e'.repeat(64),NOW+120000,groq.route,groq.provider,'openai/gpt-oss-20b',groq.connection_id,NOW);
+ db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(NATIVE_TOOL_JOB_ID,sha,groq.provider,groq.route,'openai/gpt-oss-20b',50,20,NOW+1,'actual-test-request',0);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');assert.equal(await maintainNativeCodePilot(s.env,NOW+2,send,series),null,'STOP prevents even the source continuation');enable(s);
+ const continued=await maintainNativeCodePilot(s.env,NOW+3,send,series);assert.equal(continued.state,'native_tool_continuation_queued');
+ const job=db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(continued.job_id),packet=JSON.parse(job.prompt.slice(job.prompt.indexOf('\n')+1));
+ assert.deepEqual(packet.native_tool_call,JSON.parse(output));assert.equal(packet.source_excerpt,line);assert.equal(packet.snippet_sha256,digest(line));
+ assert.equal(db.prepare('SELECT snippet FROM hud_github_patch_task_sources WHERE job_id=?').get(continued.job_id).snippet,line);
+ assert.equal(await maintainNativeCodePilot(s.env,NOW+4,send,series),null,'same tool receipt never duplicates source queue');
+ assert(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(NATIVE_TOOL_JOB_ID).output_sha256===sha);
+ assert(calls.every(x=>x.method==='GET'||x.url.endsWith('/access_tokens')),'tool reads source, never writes a branch before actual patch receipt');
+});

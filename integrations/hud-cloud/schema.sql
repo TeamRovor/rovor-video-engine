@@ -1083,3 +1083,9 @@ CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_scan (
  id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'))
 );
+
+-- Registered deployed portable worker capability, not inference proof. Existing
+-- canonical jobs/usage/source rows hold all actual native-tool receipts.
+CREATE TABLE IF NOT EXISTS hud_hosted_native_tool_contact (
+ id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL CHECK(observed_at>0)
+);
