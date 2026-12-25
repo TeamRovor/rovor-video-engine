@@ -19,6 +19,24 @@ export function groundedIntent(text,previous=null){
   const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
     .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) (?:you to\s+)?)+/,'');
   if(!q||/^(?:do not|don't|never)\b/.test(q))return null;
+  // Talking to an employee by name uses their actual private records for
+  // status/results, instead of asking a model to impersonate their work.
+  // Keep unrelated questions and instructions in the normal chat/action path.
+  const addressed=/^(?:(?:hey|hi|hello)\s+)?(walter|mike|jane|jesse|gale|gus|saul|hank)(?:\s*[:,]\s*|\s+)(.+)$/.exec(q);
+  if(addressed){
+    const employee=addressed[1][0].toUpperCase()+addressed[1].slice(1);
+    const question=addressed[2].replace(/^please\s+/,'');
+    if(/^(?:what (?:are|were) you (?:working on|doing)|what (?:is|was) your (?:current|latest) (?:task|assignment|status)|how (?:is|are) your (?:work|tasks|assignments) (?:going|progressing)|(?:show|check)(?: me)? your (?:status|current (?:task|assignment|work)))(?: (?:right )?now| today)?$/.test(question))
+      return {kind:'workforce',employee};
+    if(/^(?:what (?:did|have) you (?:finish(?:ed)?|complete(?:d)?|produce(?:d)?|deliver(?:ed)?|accomplish(?:ed)?)|what have you done)(?: today| so far| recently)?$/.test(question))
+      return {kind:'files',employee,preview:true,full:false};
+    if(/^(?:show(?: me)?|read|give me|what (?:is|was)|what's) your (?:(?:full|entire) )?(?:latest |last |most recent )?(?:result|output|deliverable|artifact|work|file)$/.test(question))
+      return {kind:'files',employee,preview:true,full:/\b(?:full|entire)\b/.test(question)};
+    if(/^(?:show(?: me)?|list|give me) your (?:saved )?(?:results|outputs|deliverables|artifacts|files)$/.test(question))
+      return {kind:'files',employee,preview:false,full:false};
+    if(/^(?:why (?:are|aren't|aren’t) you (?:idle|stopped|not working|not running|working|running)|why (?:have|haven't|haven’t) you (?:done nothing|done anything))(?: (?:right )?now)?$/.test(question)&&!/^why are you (?:working|running)$/.test(question))
+      return {kind:'workforce',employee,diagnose:true};
+  }
   if(/^(?:show|open|view) (?:the |my |our )?(?:rovor )?(?:project )?website (?:preview|draft)$/.test(q))return {kind:'website-preview'};
   // A narrow refresh-timing question is an authenticated GET, never a refresh command.
   if(/^(?:when (?:was|were|did|will|is|are) (?:my |our |the )?(?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowances?|quotas?)(?: (?:last|next))? (?:refresh(?:ed)?|update(?:d)?|read)(?: again)?|when (?:is|was) (?:the )?(?:last|next) (?:(?:hosted|provider|omniroute|vps) )?(?:usage|allowance|quota) refresh)$/.test(q))return {kind:'capacity',refreshStatus:true};
