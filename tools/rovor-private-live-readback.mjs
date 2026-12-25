@@ -55,16 +55,30 @@ export function verifyProjectPacket(bytes,detail){
  return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),bytes:bytes.length};
 }
 
+class PrivateReadFailure extends Error {
+ constructor(code,route,status,request_id){super(code);this.diagnostic={code,route,status,request_id};}
+}
 const imagePath=/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$/;
 export async function observePrivateHud({token,send=fetch,clock=Date.now,expectedRelease=null,pause=delay}={}){
  if(expectedRelease!==null&&!SHA.test(expectedRelease))throw Error('release_expectation_invalid');
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('reader_missing');
  const get=async(path,authorized)=>{if(!paths.has(path)&&!imagePath.test(path)&&!docxPath.test(path)&&!archivePath.test(path)&&!packagePath.test(path)&&!previewPath.test(path)&&!projectWebsitePath.test(path)&&!packetPath.test(path)&&path!==projectDetail)throw Error('route_invalid');return send(ORIGIN+path,{method:'GET',redirect:'manual',cache:'no-store',headers:authorized?{Authorization:'Bearer '+token}:{},signal:AbortSignal.timeout(12000)});};
  const read=async(path,limit=60000)=>{
-  const denied=await get(path,false);if(denied.status!==401)throw Error('anonymous_access_not_denied');await denied.body?.cancel().catch(()=>{});
-  const reply=await get(path,true);if(reply.status!==200)throw Error('private_read_unavailable');
-  const raw=await reply.text();if(raw.length>limit)throw Error('private_read_too_large');
-  return JSON.parse(raw);
+  // Diagnostics identify only fixed read surfaces. Never log dynamic IDs,
+  // response text, request headers, URL query values, or arbitrary errors.
+  const route=paths.has(path)?path.slice('/api/hud/'.length).split('?')[0].replaceAll('/','_'):'project_detail';
+  const reject=(code,reply=null)=>{
+   const status=Number.isInteger(reply?.status)&&reply.status>=100&&reply.status<=599?reply.status:null;
+   const ray=reply?.headers?.get('cf-ray');
+   throw new PrivateReadFailure(code,route,status,typeof ray==='string'&&/^[a-f0-9]{16}-[A-Z]{3}$/.test(ray)?ray:null);
+  };
+  let denied;try{denied=await get(path,false);}catch{return reject('anonymous_transport_unavailable');}
+  if(denied.status!==401)return reject('anonymous_access_not_denied',denied);await denied.body?.cancel().catch(()=>{});
+  let reply;try{reply=await get(path,true);}catch{return reject('private_transport_unavailable');}
+  if(reply.status!==200){await reply.body?.cancel().catch(()=>{});return reject('private_read_unavailable',reply);}
+  let raw;try{raw=await reply.text();}catch{return reject('private_read_unavailable',reply);}
+  if(raw.length>limit)return reject('private_read_too_large',reply);
+  try{return JSON.parse(raw);}catch{return reject('private_read_invalid_json',reply);}
  };
  // Use exact current private evidence, never infer availability from counts.
  const releaseRead=async()=>{
@@ -239,5 +253,5 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   artwork:{recent_rejection_categories:feedbackCategories,recent_image_formats:mimeCounts,artwork_count:art.artwork_count,recent_saved:saved.length,recent_reviewed:saved.filter(x=>['shortlisted','rejected'].includes(x.review_state)).length,shortlisted:art.shortlisted_count,attempt_count:art.review_attempt_count,format_failures:art.review_format_failures,recovered_count:art.review_recovered_count,latest_recovered_at:at(art.latest_review_recovered_at,now)?art.latest_review_recovered_at:null,unresolved_content_diagnosis:diagnostics.includes(art.unresolved_content_review_diagnosis)?art.unresolved_content_review_diagnosis:null,latest_review_envelope_diagnosis:ARTWORK_ENVELOPE_CODES.includes(art.latest_review_envelope_diagnosis)?art.latest_review_envelope_diagnosis:null,reservation_estimate:art.reserved_neuron_estimate_today,original_sample_verified:sampleVerified,last_tick_state:artStates.includes(art.last_tick?.state)?art.last_tick.state:null,last_tick_at:at(art.last_tick?.observed_at,now)?art.last_tick.observed_at:null}};
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN,expectedRelease:process.env.ROVOR_EXPECTED_RELEASE_SHA||null})));}catch{console.error('private_live_readback_failed');process.exitCode=1;}
+ try{console.log(JSON.stringify(await observePrivateHud({token:process.env.ROVOR_HUD_READER_TOKEN,expectedRelease:process.env.ROVOR_EXPECTED_RELEASE_SHA||null})));}catch(error){console.error('private_live_readback_failed');if(error instanceof PrivateReadFailure)console.error(JSON.stringify(error.diagnostic));process.exitCode=1;}
 }
