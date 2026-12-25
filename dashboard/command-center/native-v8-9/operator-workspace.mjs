@@ -122,6 +122,7 @@ export function verifiedHostedWorkforceReceipt(row,now=Date.now()){
   observedTime(row.created_at,now)&&observedTime(row.started_at,now)&&observedTime(row.finished_at,now)&&
   row.created_at<=row.started_at&&row.started_at<=row.finished_at;
 }
+function nativeToolStage(x){return x?.state==='needs_review'&&x.error_code==='native_tool_call_recorded'&&activityHash.test(x.output_sha256||'')&&(x.id==='gc-agent-code-tool-v1'||/^gc-native-src-[a-f0-9]{40}$/.test(x.id)||/^gc-native-(?:terminal|python)-[a-f0-9]{32}$/.test(x.id));}
 export function workforceTimeline(doc,now=Date.now()){
  if(!workforceEvidence(doc,now)||!observedTime(doc.admission.observed_at,now)||!Array.isArray(doc.items)||doc.items.length>50)return null;
  const seen=new Set(),rows=[];let hostedCount=0,hostedApplied=0;
@@ -139,13 +140,13 @@ export function workforceTimeline(doc,now=Date.now()){
    observedTime(x.finished_at,now)&&x.applied_at>=x.finished_at;
   const sourceSuperseded=saved&&['independent_header_repair','independent_functional_repair'].includes(x.superseded_reason)&&/^[a-f0-9]{40}$/.test(x.superseded_commit||'')&&observedTime(x.superseded_at,now)&&
    observedTime(x.finished_at,now)&&x.superseded_at>=x.finished_at;
-  const verifiedHosted=verifiedHostedWorkforceReceipt(x,now);
+  const verifiedHosted=verifiedHostedWorkforceReceipt(x,now),toolStage=verifiedHosted&&nativeToolStage(x);
   if(verifiedHosted){hostedCount++;if(sourceApplied)hostedApplied++;}
   const functionalRejected=verifiedHosted&&saved&&['unsupported_proposal','unsafe_metadata'].includes(x.functional_rejection)&&observedTime(x.functional_rejected_at,now)&&x.functional_rejected_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const correction=functionalRejected&&/^gc-patch-src-[a-f0-9]{40}$/.test(x.functional_corrective_job_id||'')?x.functional_corrective_job_id:null;
   const nativeResolved=verifiedHosted&&saved&&['proposal_invalid','review_preflight_failed','review_attempt_failed','independent_review_escalated'].includes(x.native_source_resolution)&&observedTime(x.native_source_resolved_at,now)&&x.native_source_resolved_at>=x.finished_at&&!sourceApplied&&!sourceSuperseded;
   const sourceWrite=saved&&verifiedHosted&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved?sourceWriteEvidence(x,now):null;
-  const needsDecision=saved&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
+  const needsDecision=saved&&!toolStage&&!sourceApplied&&!sourceSuperseded&&!functionalRejected&&!nativeResolved&&!sourceWrite&&x.human_review==='not_recorded'&&x.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(x.walter_state);
   const ownerVerdict=saved&&observedTime(x.reviewed_at,now)&&['passed','failed'].includes(x.human_review);
   const unavailable=x.state==='uncertain'||x.error_code==='owner_closed_unknown_result';
   let category='problem',label='Not completed';
@@ -157,6 +158,7 @@ export function workforceTimeline(doc,now=Date.now()){
   else if(functionalRejected){category='problem';label=correction?'Source proposal rejected · correction queued':'Source proposal rejected · no release';}
   else if(nativeResolved){category='problem';label='Source not applied · worker can continue';}
   else if(sourceWrite){category=['failed','uncertain'].includes(sourceWrite.state)?'problem':sourceWrite.state==='opened'?'result':'active';label=sourceWrite.label;}
+  else if(toolStage){category='result';label='Native tool stage · no owner decision';}
   else if(needsDecision){category='review';label='Needs your decision';}
   else if(saved&&ownerVerdict){category='result';label=x.human_review==='passed'?'Owner accepted':'Owner rejected';}
   else if(saved&&x.walter_verdict==='walter_accepted'){category='result';label='Walter reviewed';}
@@ -169,7 +171,7 @@ export function workforceTimeline(doc,now=Date.now()){
   const usage=saved&&typeof x.actual_model==='string'&&x.actual_model.length<=200&&typeof x.provider==='string'&&x.provider.length<=60&&
    numeric(x.tokens_input)&&x.tokens_input>0&&numeric(x.tokens_output)&&x.tokens_output>0?
    {model:x.actual_model,provider:x.provider,input:x.tokens_input,output:x.tokens_output}:null;
-  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved,usage,verifiedHosted,...(functionalRejected?{functionalRejected:true,correction}:{}),digest:saved?x.output_sha256:null,queueCancellable:x.state==='queued'&&x.owner_queue_cancel_ready===1,
+  rows.push({id:x.id,title:x.title,employee:x.employee,category,label,saved:saved&&!toolStage,usage,verifiedHosted,...(toolStage?{toolStage:true}:{}),...(functionalRejected?{functionalRejected:true,correction}:{}),digest:saved&&!toolStage?x.output_sha256:null,queueCancellable:x.state==='queued'&&x.owner_queue_cancel_ready===1,
    at:Math.max(x.created_at,x.started_at||0,x.finished_at||0,x.reviewed_at||0)});
  }
  return {observedAt:doc.admission.observed_at,hostedOutputs:{count:hostedCount,applied:hostedApplied,visibleJobs:rows.length},rows:rows.sort((a,b)=>b.at-a.at||a.id.localeCompare(b.id))};
@@ -296,6 +298,7 @@ export function projectKnowledge(rows,now=Date.now()){
  return rows;
 }
 function assignmentStatus(x){
+ if(nativeToolStage(x))return 'Native tool stage · no owner decision';
  if(x.error_code==='owner_cancelled_before_claim')return 'Cancelled by owner';
  if(x.native_source_resolution)return 'Not applied';
  return x.state==='failed'?(x.error_code==='chat_rate_limited'?'Provider rate limited':'Not completed'):
@@ -1017,7 +1020,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const row=make(doc,'div','rw-assignment-row'),name=make(doc,'span','rw-project-name');
    name.append(make(doc,'strong','',x.title),make(doc,'small','',x.employee+' · '+assignmentStatus(x)));
    const actions=make(doc,'span','rw-actions'),inspect=linked(doc,'Inspect','/workforce-review.html#job-'+x.id);
-   const saved=x.state==='needs_review'&&activityHash.test(x.output_sha256||'');
+   const saved=x.state==='needs_review'&&!nativeToolStage(x)&&activityHash.test(x.output_sha256||'');
    inspect.addEventListener('click',event=>{
     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0||typeof readWorkforceDraft!=='function')return;
     const live=lastTimeline?.rows.find(j=>j.id===x.id);
