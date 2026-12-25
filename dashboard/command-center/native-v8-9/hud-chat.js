@@ -190,6 +190,10 @@
     if(/^\s*(?:please\s+)?(?:debug|implement|refactor|fix (?:the |my )?(?:code|bug|script)|write (?:a |some )?(?:code|script|function|program))\b/.test(text))scores.code+=5;
     if(/^\s*(?:please\s+)?(?:summari[sz]e|translate|extract|convert|format|list)\b/.test(text))scores.speed+=5;
     if(/^\s*(?:please\s+)?(?:analy[sz]e|compare|diagnose|audit|investigate|evaluate)\b/.test(text))scores.reason+=4;
+    // Explicitly short output is interactive even when the prompt contains
+    // a brand or mentions a creative task. Preserve genuinely technical and
+    // analytical requests instead of sending them to a fast model blindly.
+    if(!scores.code&&!scores.reason&&/\b(?:one|single|1)[- ](?:sentence|line|phrase)|\bin (?:one|a single) (?:sentence|line)\b|\b(?:a few words|brief reply|short answer)\b/.test(text))scores.speed+=6;
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
     return ranked[0][1]>0?ranked[0][0]:'general';
   }
@@ -549,7 +553,10 @@
       if(category==='reason')points+=(reasoning?10:0)+(/120b|70b/.test(value)?3:0)+(/gemini|nemotron/.test(value)?3:0);
       if(category==='speed')points+=(compact?8:0)+(provider==='groq'?4:0);
       if(category==='creative')points+=(language?7:0)+(/gemma|gemini|mistral/.test(value)?4:0)+(specialist?-4:0);
-      if(category==='general')points+=(reasoning?4:0)+(language?4:0)+(compact?1:0);
+      // Default conversation needs a responsive model, not cumulative
+      // reasoning+language bonuses for a slow reasoning model. Explicit
+      // complex work is still scored separately above.
+      if(category==='general')points+=(reasoning||language?4:0)+(compact?2:0)+(provider==='groq'?2:0);
       const advisory=hosted&&Object.hasOwn(HOSTED_ROUTE_ADVICE,id)?HOSTED_ROUTE_ADVICE[id]:null;
       if(advisory?.primary.includes(category))points+=4;
       else if(advisory?.secondary.includes(category))points+=2;
