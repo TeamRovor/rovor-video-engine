@@ -490,7 +490,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     if(!restrictions.allowedModels.includes(r.route)||!restrictions.allowedConnections.includes(r.connection_id)||!await boundConnection(r,connections))continue;
     const listed=data.filter(m=>m?.id===r.route&&m.owned_by===r.provider&&(!m.type||m.type==='chat'));
     if(listed.length!==1)continue;
-    try{const proof=await connectionProof(r,connections);if(proof)routes.set(r.route,{...r,proof});}catch{}
+    try{const proof=await connectionProof(r,connections);if(proof)routes.set(r.route,{...r,proof,catalog_verified_at:now});}catch{}
    }
    if(advertise)await publish();safeLog('eligible_routes',routes.size);
   }catch(e){routes.clear();if(advertise)try{await publish();}catch{};
@@ -597,11 +597,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   }
   heldUntil=clock()+120000;return 'employee_rotation_exhausted';
  }
- async function hostedChat(){
-  if(!chatDemand||!routes.size)return 'idle';
-  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...routes.values()].map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
+ async function hostedChat(eligible=routes){
+  if(!chatDemand||!eligible.size)return 'idle';
+  let result;try{result=await rpc(PRIVATE+'chat-claim',{proofs:[...eligible.values()].map(r=>r.proof)});}catch{heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   if(result?.job===null)return 'idle';
-  const j=result?.job,r=routes.get(j?.model);
+  const j=result?.job,r=eligible.get(j?.model);
   if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   const lease={job_id:j.id,lease_token:j.lease_token},req=validatedRequest(j);
   let proof=null;
@@ -633,7 +633,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   lastRefresh=0;safeLog(wire.state==='complete'?'chat_completed':'chat_failed');return 'chat_'+wire.state;
  }
  let interactiveWaiting=null,interactiveVisible=false,fastMinute=-1,fastPolls=0,maintenanceDeferred=false;
- function nextPollDelay(){
+ function nextPollDelay(result=null){
+  // A real completed/definitively refused employee turn may have received
+  // an interactive message while its model was running. Check policy once
+  // immediately rather than imposing another normal idle polling interval.
+  if(config.bootstrap&&['employee_complete','employee_rate_limited','employee_failed'].includes(result?.state))return Math.min(config.poll,1000);
   if(!config.bootstrap||(!interactiveVisible&&interactiveWaiting!==true))return config.poll;
   const minute=Math.floor(clock()/60000);
   if(minute!==fastMinute){fastMinute=minute;fastPolls=0;}
@@ -684,9 +688,31 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // sandbox run when the current exact chat route can be authorized now.
     // Defer maintenance at most once; the next turn services it.
     const maintenanceDue=pythonAvailable&&policy.sandbox_demand===true||policy.bind_groq===true&&clock()>=nextGroqBind||policy.bind_gemini===true&&clock()>=nextGeminiBind;
-    if(workDemand==='idle'&&interactiveWaiting===true&&routes.size&&lastRefresh&&clock()-lastRefresh<40000&&(!maintenanceDue||!maintenanceDeferred)){
-     const immediate=await chat();
-     if(immediate!=='idle'){maintenanceDeferred=maintenanceDue;return {state:immediate};}
+    if(workDemand==='idle'&&interactiveWaiting===true&&routes.size&&(!maintenanceDue||!maintenanceDeferred)){
+     let eligible=routes;
+     if(!lastRefresh||clock()-lastRefresh>=40000){
+      // Finishing an employee invalidates the next full catalogue refresh,
+      // not all the independent still-fresh route proofs. Before serving an
+      // owner message, re-read the exact restricted key and current policy;
+      // never bootstrap unrelated providers while a valid chat can claim.
+      // The existing claim and fresh per-call authorization remain mandatory.
+      eligible=new Map();
+      const at=clock();
+      if(config.key&&keyExpires>at+600000&&Array.isArray(policy.routes)&&Array.isArray(policy.blocked_connections)&&Array.isArray(policy.paused_providers)){
+       let restriction=null;try{restriction=await keyPolicy(policy.routes);}catch{}
+       if(restriction)for(const [name,r] of routes){
+        const p=policy.routes.find(x=>x.route===name&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id&&x.connection_key_marker_sha256===r.connection_key_marker_sha256);
+        const observed=r.proof?.observed_at;
+        if(p&&count(observed)&&observed<=at&&at-observed<=60000&&count(r.catalog_verified_at)&&r.catalog_verified_at<=at&&at-r.catalog_verified_at<=60000&&
+           restriction.allowedModels.includes(name)&&restriction.allowedConnections.includes(r.connection_id)&&
+           !policy.blocked_connections.includes(r.connection_id)&&!policy.paused_providers.includes(r.provider))eligible.set(name,r);
+       }
+      }
+     }
+     if(eligible.size){
+      const immediate=await hostedChat(eligible);
+      if(immediate!=='idle'){maintenanceDeferred=maintenanceDue;return {state:immediate};}
+     }
     }
     maintenanceDeferred=false;
     if(pythonAvailable&&policy.sandbox_demand===true){
@@ -754,7 +780,7 @@ async function main(){
  if(process.env.ROVOR_BOOTSTRAP_ONLY==='1'){const list=await worker.listEligible();if(!list.length)throw Error('bootstrap_not_verified');return;}
  let stopping=false;
  process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
- while(!stopping){try{await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}if(!stopping)await sleep(worker.nextPollDelay());}
+ while(!stopping){let result=null;try{result=await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}if(!stopping)await sleep(worker.nextPollDelay(result));}
  await worker.clear();
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main().catch(()=>{console.error(JSON.stringify({event:'worker_configuration_invalid'}));process.exitCode=1;});
