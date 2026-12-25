@@ -223,3 +223,48 @@ export async function ensureRovorProjectFromVerifiedWork(db,now=Date.now()){
  if(result[1]?.meta?.changes!==1)throw Error('initial_project_link_unconfirmed');
  return {state:'created'};
 }
+
+// Promote the first actual client-onboarding deliverable into an active
+// private operations project. This derives from verified completed work,
+// not a blank project, user approval fiction, or a new model request.
+export const CLIENT_OPERATIONS_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1';
+export async function ensureClientOperationsFromVerifiedWork(db,now=Date.now()){
+ if(!Number.isSafeInteger(now)||now<=0)return {state:'invalid_time'};
+ if(await latest(db,CLIENT_OPERATIONS_PROJECT))return {state:'existing_project'};
+ const active=await db.prepare(`SELECT z.approved_at FROM hud_cloud_workforce_control c JOIN hud_cloud_workforce_series z ON z.id=1
+  WHERE c.id=1 AND c.enabled=1 AND z.active=1 AND z.approved_at<=? AND z.expires_at>?`).bind(now,now).first();
+ if(!active)return {state:'stopped_or_inactive'};
+ // Only a real recorded ordinary-client-work request and matching hosted
+ // receipt qualify. The title is the public-safe assignment already given
+ // to the employee; do not transmit private workspace identifiers.
+ const candidateSql=`SELECT j.id,j.output_sha256,j.output FROM hud_cloud_workforce_jobs j
+  JOIN hud_pending_typed_work p ON p.job_id=j.id AND p.employee=j.employee AND p.source_commit=j.source_commit AND p.state='queued'
+  JOIN hud_chat_work_assignments a ON a.job_id=j.id AND a.request_sha256=p.id AND a.session_sha256=p.session_sha256
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
+  WHERE j.id LIKE 'gc-chat-task-%' AND j.employee='Jane' AND j.kind='plan' AND j.state='needs_review' AND j.human_review<>'failed'
+  AND lower(j.title) LIKE 'prepare a client onboarding checklist for rovor website and video editing services%'
+  AND j.created_at BETWEEN ? AND ? AND j.finished_at BETWEEN j.created_at AND ?
+  AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.requested_model=u.provider||'/'||u.actual_model
+  AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id)`;
+ const candidate=await db.prepare(candidateSql+' ORDER BY j.finished_at DESC,j.id LIMIT 1').bind(active.approved_at,now,now).first();
+ if(!candidate)return {state:'no_verified_work'};
+ const artifact={id:candidate.id,sha256:candidate.output_sha256};
+ if(!ID.test(artifact.id)||!HASH.test(artifact.sha256)||typeof candidate.output!=='string'||!await verifiedArtifact(db,artifact)
+  ||!['scope','asset','rights','revision','delivery'].every(word=>candidate.output.toLowerCase().includes(word)))return {state:'no_verified_work'};
+ const id=CLIENT_OPERATIONS_PROJECT,request='1cefd927-4346-4b7e-8fe0-0c84b77a51a2';
+ const milestones=JSON.stringify([{title:'Reusable website and video client onboarding checklist delivered',done:true},{title:'Produce the reusable quote and asset-intake form',done:false},{title:'Build the client delivery and acceptance packet',done:false},{title:'Connect authorized private project assets and handoff workflow',done:false}]);
+ const add=db.prepare(`INSERT OR IGNORE INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,artifact_id,artifact_sha256,updated_at)
+  SELECT ?,1,?,'Client Delivery Operations','Turn ROVOR website and video services into a repeatable client onboarding and delivery workflow using real private assets, without inventing prices, clients or commitments.',
+   'Use Jane’s completed checklist to create the reusable intake form and delivery packet. Keep client work private until separately authorized.','high','active',?,?,?,?
+  WHERE NOT EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? OR lower(title)='client delivery operations')
+  AND (SELECT COUNT(*) FROM hud_project_revisions WHERE revision=1)<?
+  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
+  AND EXISTS(${candidateSql} AND j.id=? AND j.output_sha256=? AND j.output=?)`)
+ .bind(id,request,milestones,artifact.id,artifact.sha256,now,id,LIMIT,active.approved_at,now,active.approved_at,now,now,artifact.id,artifact.sha256,candidate.output);
+ const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(id,artifact.id,now);
+ const results=await db.batch([add,link]);
+ if(results[0]?.meta?.changes!==1)return {state:'not_created'};
+ if(results[1]?.meta?.changes!==1)throw Error('client_operations_link_unconfirmed');
+ return {state:'created',project_id:id};
+}

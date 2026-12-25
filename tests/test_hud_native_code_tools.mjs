@@ -113,5 +113,21 @@ test('portable authenticated policy heartbeat advertises exact native contract a
   return Response.json({enabled:false,stop_open:false,contact_recorded:true,runtime_recorded:true});
  }});
  assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
- assert.deepEqual(calls,[{url:HUD+'/api/hud/hosted-worker/policy',body:{runtime,native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:'rovor.native_direct_source.v2'},authorization:'Bearer '+writer}]);
+ assert.deepEqual(calls,[{url:HUD+'/api/hud/hosted-worker/policy',body:{runtime,native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:'rovor.native_direct_source.v2',native_terminal_contract:NATIVE_TERMINAL_FORMAT},authorization:'Bearer '+writer}]);
+});
+
+import {NATIVE_TERMINAL_FORMAT,nativeTerminalPrompt,nativeTerminalReceipt,prepareNativeTerminalRequest} from '../integrations/hud-cloud/native-terminal-tools.mjs';
+test('actual worker emits one real native terminal tool call receipt without sending a second inference',async()=>{
+ const operation='brand_asset_kit',job={id:'gc-native-terminal-'+'a'.repeat(32),prompt:nativeTerminalPrompt(operation)};
+ const native={format:NATIVE_TERMINAL_FORMAT,id:'call-terminal',name:'run_public_terminal_recipe',arguments:{operation}},d=doc();
+ d.choices[0].message.tool_calls=[{id:native.id,type:'function',function:{name:native.name,arguments:JSON.stringify(native.arguments)}}];
+ const result=await wire(job,d);
+ assert.equal(result.state,'employee_complete');assert.equal(result.requests.length,1);
+ assert.deepEqual(result.requests[0].tools[0].function.parameters.properties.operation.enum,[operation]);
+ assert.deepEqual(JSON.parse(result.results[0].output),native);
+ for(const argument of ['{"operation":"brand_ asset_kit"}','{"operation":"brand_asset_kit","command":"pwd"}','{"operation":"website_starter_kit"}','{"operation":"bad","operation":"brand_asset_kit"}']){
+  const bad=structuredClone(d);bad.choices[0].message.tool_calls[0].function.arguments=argument;assert.equal(nativeTerminalReceipt(bad,operation),null);
+ }
+ assert.equal(prepareNativeTerminalRequest(job,{...route,provider:'mistral'}),null);
+ assert.equal((await wire(job,d,{...header,'X-OmniRoute-Response-Cost':'0.000001'})).state,'employee_failed');
 });

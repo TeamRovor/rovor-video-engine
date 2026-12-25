@@ -1997,6 +1997,10 @@ test('normal-key source repair uses its own native tool stage and separate exact
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  db.prepare('INSERT INTO hud_native_direct_source_contact VALUES(1,?)').run(NOW);
+ s.env.ROVOR_HOSTED_WORKFORCE='1';
+ const groqPolicy={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-id',connection_key_marker_sha256:'f'.repeat(64),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+ s.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([groqPolicy]);
+ db.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([groqPolicy.route]));
  const text='Fix the mobile keyboard covering the chat composer.',req={confirm:'assign_public_hud_source_v1',text};
  const send=upstream(s,calls,{source,sourcePath:codePath}),created=await queueDirectHudRepair(s.env,req,session,NOW,send);
  assert.equal(created.status,202,JSON.stringify(created.body));assert.match(created.body.job_id,/^gc-native-src-[a-f0-9]{40}$/);const stage=created.body.job_id,rid=created.body.request_id;
@@ -2014,6 +2018,7 @@ test('normal-key source repair uses its own native tool stage and separate exact
  db.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id,authorized_at) VALUES(?,?,?,?,?,?,?,?)').run(stage,leaseHash,NOW+120000,route.route,route.provider,route.actual_model,route.connection_id,NOW);
  assert.equal((await finishHosted(s.env,{job_id:stage,lease_token:lease,...answer,output:JSON.stringify({...JSON.parse(answer.output),arguments:{path:'package.json'}})},NOW+1)).status,400);
  assert.equal((await finishHosted(s.env,{job_id:stage,lease_token:lease,...answer},NOW+1)).status,200);
+ db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,'[]');
  const moved=upstream(s,calls,{source,sourcePath:codePath,rebase:true});
  const next=await maintainDirectHudRequests(s.env,NOW+2,moved);assert.equal(next.status,202,JSON.stringify(next.body));assert.match(next.body.job_id,/^gc-patch-src-/);
  const status=await directHudRequestStatus(s.env,rid,session);assert.equal(status.body.job_id,next.body.job_id);assert.equal(db.prepare('SELECT continuation_job_id FROM hud_native_direct_source_stages WHERE stage_job_id=?').get(stage).continuation_job_id,next.body.job_id);
@@ -2022,4 +2027,46 @@ test('normal-key source repair uses its own native tool stage and separate exact
  assert.equal(db.prepare('SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=?').get(stage).output_sha256,digest(answer.output));
  await maintainDirectHudRequests(s.env,NOW+3,moved);assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_native_direct_source_stages WHERE request_id=?').get(rid).n,1);
  assert(calls.every(x=>x.method==='GET'||x.url.endsWith('/access_tokens')));
+});
+
+test('ordinary HUD source repair bypasses missing native admission and withdraws only provably uncalled native stage',async()=>{
+ const {queueDirectHudRepair,maintainDirectHudRequests,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {hostedSourceModes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const codePath='dashboard/command-center/native-v8-9/hud-chat.js',session='a'.repeat(64),source='before\n    const syncVisualViewport=()=>{\n      const vv=window.visualViewport;\n    };\nafter\n';
+ const groq={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-id',connection_key_marker_sha256:'f'.repeat(64),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+ const alt={...groq,route:'mistral/mistral-small-latest',provider:'mistral',actual_model:'mistral-small-latest',connection_id:'alt-id'};
+ const req={confirm:'assign_public_hud_source_v1',text:'Fix mobile keyboard covering the chat composer.'};
+ function configured(models){
+  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([codePath]);s.env.ROVOR_HOSTED_WORKFORCE='1';s.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([groq,alt]);
+  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
+  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
+  db.prepare('INSERT INTO hud_native_direct_source_contact VALUES(1,?)').run(NOW);
+  db.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify(models));
+  return {s,db,send:upstream(s,[],{source,sourcePath:codePath})};
+ }
+ const direct=configured([alt.route]);assert.deepEqual(await hostedSourceModes(direct.s.env,NOW),{native:false,ordinary:true,alternative:true});
+ const accepted=await queueDirectHudRepair(direct.s.env,req,session,NOW,direct.send);assert.equal(accepted.status,202);assert.match(accepted.body.job_id,/^gc-patch-src-/);
+ assert.equal(direct.db.prepare('SELECT COUNT(*) n FROM hud_native_direct_source_stages').get().n,0);
+ const awaiting=configured([groq.route,alt.route]);
+ const created=await queueDirectHudRepair(awaiting.s.env,req,session,NOW,awaiting.send);assert.match(created.body.job_id,/^gc-native-src-/);
+ const stage=created.body.job_id,id=created.body.request_id,before=awaiting.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(stage).prompt;
+ awaiting.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,JSON.stringify([alt.route]));
+ const fallback=await maintainDirectHudRequests(awaiting.s.env,NOW+1,awaiting.send);assert.equal(fallback.status,202);assert.match(fallback.body.job_id,/^gc-patch-src-/);
+ const retired=awaiting.db.prepare('SELECT state,error_code,prompt,output FROM hud_cloud_workforce_jobs WHERE id=?').get(stage);assert.equal(retired.state,'failed');assert.equal(retired.error_code,'native_route_unavailable_before_authorization');assert.equal(retired.prompt,before);assert.equal(retired.output,null);
+ assert.equal(awaiting.db.prepare('SELECT continuation_job_id FROM hud_native_direct_source_stages WHERE stage_job_id=?').get(stage).continuation_job_id,null);
+ assert.equal((await directHudRequestStatus(awaiting.s.env,id,session)).body.job_id,fallback.body.job_id);
+ const failed=configured([groq.route,alt.route]),failedId=(await queueDirectHudRepair(failed.s.env,req,session,NOW,failed.send)).body.job_id;
+ failed.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',error_code='hosted_claim_expired_before_authorization',started_at=?,finished_at=? WHERE id=?").run(NOW,NOW+1,failedId);
+ failed.db.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id) VALUES(?,?,?,?,?,?,?)').run(failedId,'c'.repeat(64),NOW+1,groq.route,groq.provider,groq.actual_model,groq.connection_id);
+ const definitive=await maintainDirectHudRequests(failed.s.env,NOW+2,failed.send);assert.equal(definitive.status,202);assert.match(definitive.body.job_id,/^gc-patch-src-/);
+ assert.equal(failed.db.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(failedId).authorized_at,null);
+ const unsafe=configured([groq.route,alt.route]),native=(await queueDirectHudRepair(unsafe.s.env,req,session,NOW,unsafe.send)).body.job_id;
+ unsafe.db.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id,authorized_at) VALUES(?,?,?,?,?,?,?,?)').run(native,'b'.repeat(64),NOW+120000,groq.route,groq.provider,groq.actual_model,groq.connection_id,NOW);
+ unsafe.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,JSON.stringify([alt.route]));
+ await maintainDirectHudRequests(unsafe.s.env,NOW+1,unsafe.send);assert.equal(unsafe.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(native).state,'queued');
+ assert.equal(unsafe.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'").get().n,0);
+ const stopped=configured([groq.route,alt.route]),staged=(await queueDirectHudRepair(stopped.s.env,req,session,NOW,stopped.send)).body.job_id;
+ stopped.db.prepare('UPDATE hud_hosted_chat_presence SET updated_at=?,models=? WHERE id=1').run(NOW+1,JSON.stringify([alt.route]));
+ stopped.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+ await maintainDirectHudRequests(stopped.s.env,NOW+1,stopped.send);assert.equal(stopped.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(staged).state,'queued');
 });

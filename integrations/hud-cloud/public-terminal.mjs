@@ -68,26 +68,40 @@ async function updateClaim(db,id,state,now,error=null){
 
 // Caller MUST apply the normal authenticated HUD write/origin policy. The
 // model itself never supplies the raw request, GitHub token or event data.
-export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false){
+// The optional linked receipt is supplied only by the trusted employee
+// reconciler. Its exact job and immutable usage join are rechecked in the
+// reservation and before the public dispatch, never accepted from a browser.
+const linkedTerminalSql=`EXISTS(SELECT 1 FROM hud_native_terminal_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id
+ JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at
+ WHERE n.id=? AND n.operation=? AND j.output_sha256=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
+ AND u.provider='groq' AND u.requested_model='groq/openai/gpt-oss-20b' AND u.actual_model='openai/gpt-oss-20b' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at)`;
+export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false,linked=null){
  if(autonomous&&!['brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(body?.operation))return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
    Object.keys(body).length!==1||!validOperation(body.operation))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
- const db=env.DB,operation=body.operation,id=nonce();
+ const db=env.DB,operation=body.operation,id=linked?.id??nonce();
+ if(linked&&(autonomous||!validId(id)||! /^[a-f0-9]{64}$/.test(linked.hash||'')))return fail(400,'terminal_invalid_operation');
+ const linkArgs=linked?[id,operation,linked.hash,now,now]:[];
  try{
   if(!await gate(db))return fail(409,'terminal_stopped');
-  const existing=await recent(db,operation,now);if(existing)return result(200,receipt(existing,now));
-  // Four fixed no-inference recipes, at most two attempts total per rolling day,
-  // one in flight. SQL checks STOP and all admission predicates atomically.
+  const existing=linked?await getRow(db,id):await recent(db,operation,now);if(existing)return existing.operation===operation?result(200,receipt(existing,now)):fail(409,'terminal_invalid_operation');
+  // Four fixed no-inference recipes, two regular attempts per rolling day
+  // plus one explicitly requested, independently verified native employee
+  // execution when regular capacity is spent. One in flight. Public-repo
+  // proof, STOP and exact linked receipt remain mandatory.
   const reservation=await db.prepare(`INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at)
    SELECT ?,?,'dispatching',?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation=? AND created_at>=?)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
-   AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<2
+   AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<${linked?3:2}
+   ${linked?" AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 t JOIN hud_native_terminal_requests n ON n.id=t.id WHERE t.created_at>=?)) AND "+linkedTerminalSql:''}
    ${autonomous?' AND '+activeBrandProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
-   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(autonomous?[now,operation]:[])).first();
+   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(autonomous?[now,operation]:[])).first();
   if(reservation?.id!==id){
-   const same=await recent(db,operation,now);if(same)return result(200,receipt(same,now));
+   const same=linked?await getRow(db,id):await recent(db,operation,now);if(same)return same.operation===operation?result(200,receipt(same,now)):fail(409,'terminal_invalid_operation');
    return fail(409,await gate(db)?'terminal_attempt_in_progress_or_cap':'terminal_stopped');
   }
  }catch{return fail(503,'terminal_ledger_unavailable');}
@@ -102,7 +116,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
    return result(409,receipt(await getRow(db,id),now));
   }
-  if(!await gate(db)||autonomous&&!await activeBrandProject(db,now,operation)){
+  if(!await gate(db)||autonomous&&!await activeBrandProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
    await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
    return result(409,receipt(await getRow(db,id),now));
   }

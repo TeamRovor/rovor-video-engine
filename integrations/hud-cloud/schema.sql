@@ -1174,3 +1174,14 @@ CREATE TABLE IF NOT EXISTS hud_native_direct_source_stages (
  attempt INTEGER NOT NULL CHECK(attempt IN (0,1)), continuation_job_id TEXT UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
  UNIQUE(request_id,attempt)
 );
+
+-- One explicit employee-native terminal request, bound to one immutable job
+-- and one preallocated public recipe ID. No private prompt enters GitHub.
+CREATE TABLE IF NOT EXISTS hud_native_terminal_contact(id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL CHECK(observed_at>0));
+CREATE TABLE IF NOT EXISTS hud_native_terminal_requests(
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ job_id TEXT NOT NULL UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')),
+ employee TEXT NOT NULL CHECK(employee IN ('Mike','Gus','Hank','Saul','Walter')),
+ created_at INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,expires_at INTEGER NOT NULL
+);

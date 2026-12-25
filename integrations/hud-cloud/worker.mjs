@@ -1,3 +1,4 @@
+import {queueNativeTerminal,readNativeTerminal,listNativeTerminal,maintainNativeTerminal} from './native-terminal.mjs';
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';
 import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
@@ -10,7 +11,7 @@ import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
-import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork} from './project-library.mjs';
+import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork} from './project-library.mjs';
 import {projectDeliveryPacket} from './project-delivery-packet.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {artifactDocx} from './artifact-docx.mjs';
@@ -1216,6 +1217,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         if(body?.runtime)try{runtimeRecorded=await recordHostedRuntime(env.DB,body.runtime,now);}catch{}
         if(body?.native_tool_contract==='rovor.native_tool_call.v1')try{await env.DB.prepare(`INSERT INTO hud_hosted_native_tool_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
         if(body?.native_direct_contract==='rovor.native_direct_source.v2')try{await env.DB.prepare(`INSERT INTO hud_native_direct_source_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
+        if(body?.native_terminal_contract==='rovor.native_terminal.v1')try{await env.DB.prepare(`INSERT INTO hud_native_terminal_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
         return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded});
       }
       return result;
@@ -1633,13 +1635,17 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'native_terminal_only'});
       if(!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       if(request.method==='GET'){
-        const result=url.pathname.endsWith('/terminal')?await listPublicTerminalTasks(env,now):await readPublicTerminalTask(env,url.pathname.slice('/api/hud/tools/terminal/'.length),now,fetcher);
+        let result;
+        if(url.pathname.endsWith('/terminal')){
+         result=await listPublicTerminalTasks(env,now);
+         if(result.status===200){const native=await listNativeTerminal(env,now,fetcher);const ids=new Set(native.map(x=>x.task_id));result.body.items=[...native,...result.body.items.filter(x=>!ids.has(x.task_id))].slice(0,12);}
+        }else{const id=url.pathname.slice('/api/hud/tools/terminal/'.length);result=await readNativeTerminal(env,id,now,fetcher)||await readPublicTerminalTask(env,id,now,fetcher);}
         return response(result.status,result.body);
       }
       if(request.method!=='POST'||!url.pathname.endsWith('/terminal'))return response(405,{error:'method_not_allowed'});
       if(request.headers.get('Origin')!==url.origin)return response(403,{error:'browser_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'terminal_invalid_operation'});}
-      const result=await startPublicTerminalTask(env,body,now,fetcher);return response(result.status,result.body);
+      const result=body&&Object.hasOwn(body,'employee')?await queueNativeTerminal(env,body,now,fetcher):await startPublicTerminalTask(env,body,now,fetcher);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/tools/artwork'){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'private_artwork_read_only'});
@@ -1830,6 +1836,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
           // It rechecks STOP, active request, the exact receipt and capacity.
           if(body?.job_id==='gc-agent-code-tool-v1'){
             try{defer(continueNativeCodePilotAfterResult(env,now,fetcher).catch(()=>{}));}catch{}
+          }else if(/^gc-native-terminal-[a-f0-9]{32}$/.test(body?.job_id||'')){
+            try{defer(maintainNativeTerminal(env,now,fetcher).catch(()=>{}));}catch{}
           }else if(/^gc-native-src-[a-f0-9]{40}$/.test(body?.job_id||'')){
             try{defer(maintainDirectHudRequests(env,now,fetcher).catch(()=>{}));}catch{}
           }
@@ -2004,7 +2012,7 @@ export default {
     return runCloudScheduledLanes({
       maintain:async()=>{
         const now=Date.now();await expireChat(env.DB,now);
-        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);await queueWebsiteCopyRepair(env,now);await queueBusinessResearchNext(env,now);}catch{console.warn('initial_project_unconfirmed');}}
+        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await ensureClientOperationsFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);await queueWebsiteCopyRepair(env,now);await queueBusinessResearchNext(env,now);}catch{console.warn('initial_project_unconfirmed');}}
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),
@@ -2012,7 +2020,7 @@ export default {
       record:(startedAt,finishedAt,result)=>
         Number.isSafeInteger(event?.scheduledTime)&&event.scheduledTime>0?
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
-      terminal:async()=>{const now=Date.now();await archiveTerminalArtifact(env,now);await maintainPublicTerminalTasks(env,Date.now());},
+      terminal:async()=>{const now=Date.now();await archiveTerminalArtifact(env,now);await maintainNativeTerminal(env,Date.now());await maintainPublicTerminalTasks(env,Date.now());},
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
         if(gate?.enabled===1)await Promise.allSettled([Promise.resolve(refreshCatalogBridge(env,Date.now())).finally(()=>refreshOpenRouterAccountQuota(env,Date.now())),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]);

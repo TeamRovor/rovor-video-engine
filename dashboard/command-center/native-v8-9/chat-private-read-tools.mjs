@@ -558,8 +558,10 @@ const terminalId=/^[a-f0-9]{32}$/;
 const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':op==='brand_raster_kit'?'ROVOR logo PNG and icon kit':null;
 function terminalReceipt(r){
  const name=terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
- if(r?.source!=='github_public_terminal'||!name||!terminalId.test(r.task_id||'')||r.inference_used!==false||r.external_publication!==false||
+ const employee=r?.source==='github_employee_terminal';
+ if((!employee&&r?.source!=='github_public_terminal')||!name||!terminalId.test(r.task_id||'')||(!employee&&r.inference_used!==false)||r.external_publication!==false||
   !['dispatching','submitted','running','uncertain','complete','failed','expired'].includes(r.state))throw Error('terminal_receipt_invalid');
+ if(employee&&(!['Mike','Gus','Hank','Saul','Walter'].includes(r.employee)||r.job_id!=='gc-native-terminal-'+r.task_id||typeof r.inference_used!=='boolean'||r.inference_used&&(r.provider!=='groq'||r.cost_usd!==0||!Number.isSafeInteger(r.tokens_input)||r.tokens_input<1||!Number.isSafeInteger(r.tokens_output)||r.tokens_output<1||!/^[a-f0-9]{64}$/.test(r.tool_call_sha256||''))||r.state==='complete'&&(!r.inference_used||!r.archive_url)))throw Error('terminal_employee_receipt_invalid');
  const links=[],run=typeof r.run_url==='string'&&r.run_url.startsWith(base)&&/^[1-9][0-9]*$/.test(r.run_url.slice(base.length))?r.run_url:null;
  if(run)links.push({label:'Open terminal run',href:run});
  if(r.state==='complete'){
@@ -571,13 +573,13 @@ function terminalReceipt(r){
  }
  const complete=r.state==='complete',ended=['complete','failed','expired'].includes(r.state);
  return {task_id:r.task_id,terminal:ended,unavailable:r.state==='uncertain',links,
-  text:name+': '+(complete?(r.archive_url?'The verified ZIP is saved in private HUD storage.':'Download the verified ZIP generated in the hosted terminal sandbox.')+' Nothing was published; no AI inference was used.':r.state==='expired'?'The recorded GitHub artifact has expired.':r.state==='failed'?'The fixed task did not deliver an artifact.':r.state==='uncertain'?'Dispatch or artifact confirmation is pending; nothing was retried.':'The terminal request is recorded. The cloud runner will create the ZIP; you can close the HUD. No inference is used.')};
+  text:(employee?r.employee+' · ':'')+name+': '+(complete?(r.archive_url?'The verified ZIP is saved in private HUD storage.':'Download the verified ZIP generated in the hosted terminal sandbox.')+(employee?' Nothing was published; the actual Groq tool call cost $0.':' Nothing was published; no AI inference was used.'):r.state==='expired'?'The recorded GitHub artifact has expired.':r.state==='failed'?'The fixed task did not deliver an artifact.':r.state==='uncertain'?'Dispatch or artifact confirmation is pending; nothing was retried.':employee?(r.inference_used?'The employee’s verified native tool call cost $0. Awaiting the actual sandbox artifact.':'Employee assignment is queued for the verified free Groq tool call. No model response yet.'):'The terminal request is recorded. The cloud runner will create the ZIP; you can close the HUD. No inference is used.')};
 }
 export async function runPublicTerminal(operation,fetcher=fetch){
  const path='/api/hud/tools/terminal',opts={method:operation?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),
-  ...(operation?{headers:{'Content-Type':'application/json'},body:JSON.stringify({operation})}:{})};
+  ...(operation?{headers:{'Content-Type':'application/json'},body:JSON.stringify(typeof operation==='object'?operation:{operation})}:{})};
  const response=await fetcher(path,opts),d=await response.json();
- if(d?.source==='github_public_terminal')return terminalReceipt(d);
+ if(d?.source==='github_public_terminal'||d?.source==='github_employee_terminal')return terminalReceipt(d);
  if(d?.source==='github_public_terminal_ledger'&&Array.isArray(d.items)&&d.items.length<=12){
   const rows=d.items.map(terminalReceipt);
   // Refresh the newest unfinished operation from GitHub, rather than report a
@@ -585,7 +587,7 @@ export async function runPublicTerminal(operation,fetcher=fetch){
   if(rows[0]&&!rows[0].terminal){const r=await fetcher(path+'/'+rows[0].task_id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)});rows[0]=terminalReceipt(await r.json());}
   return {text:rows.length?rows.map(r=>r.text).join('\n'):'No public terminal tasks are recorded yet.',links:rows.flatMap(r=>r.links).slice(0,5),...(rows[0]&&!rows[0].terminal?{task_id:rows[0].task_id,terminal:false}:{terminal:true}),unavailable:false};
  }
- const errors={terminal_stopped:'STOP is active. No terminal task was started.',terminal_attempt_in_progress_or_cap:'A fixed terminal task is already in flight or its daily cap was reached.',terminal_github_not_configured:'The existing GitHub App terminal scope is unavailable.'};
+ const errors={terminal_employee_unavailable_or_cap:'Employee terminal work is paused, the worker capability is unavailable, or its shared daily cap is reached. No new inference was sent.',terminal_stopped:'STOP is active. No terminal task was started.',terminal_attempt_in_progress_or_cap:'A fixed terminal task is already in flight or its daily cap was reached.',terminal_github_not_configured:'The existing GitHub App terminal scope is unavailable.'};
  return {text:errors[d?.error]||'The terminal request was not confirmed. Show terminal tasks to recover its original receipt; no retry was sent.',links:[],unavailable:true,terminal:true};
 }
 export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,delay=ms=>new Promise(r=>setTimeout(r,ms))){

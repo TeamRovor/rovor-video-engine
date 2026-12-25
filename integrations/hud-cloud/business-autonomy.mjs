@@ -2,7 +2,7 @@
 // project before internal source maintenance. No new queue, clock, external
 // message or model call here; existing authorized hosted claims execute work.
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {ensureRovorProjectFromVerifiedWork} from './project-library.mjs';
+import {ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork} from './project-library.mjs';
 import {queueInitialBusinessProject} from './approved-workforce.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
@@ -18,6 +18,7 @@ export async function requestBusinessWork(env,body,now=Date.now()){
   if(!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return ret(409,{error:'workforce_stopped'});
   if(!await db.prepare('SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first())return ret(409,{error:'standing_authorization_inactive'});
   const created=await ensureRovorProjectFromVerifiedWork(db,now);
+  const operations=await ensureClientOperationsFromVerifiedWork(db,now);
   const initial=await queueInitialBusinessProject(db,now);
   const review=await advanceBusinessQuality(db,now);
   const next=await queueNextBusinessProject(env,now);
@@ -30,7 +31,7 @@ export async function requestBusinessWork(env,body,now=Date.now()){
   const reviews=await db.prepare("SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs WHERE id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' AND state IN ('queued','running','uncertain')").first();
   const terminals=await db.prepare("SELECT COUNT(*) AS n FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain')").first();
   if(![counts?.total,counts?.active,counts?.saved,reviews?.n,terminals?.n].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('project_state_unconfirmed');
-  return ret(200,{source:'authorized_business_autonomy',state:initial||review?.queued||next||researched?'queued':counts.active||reviews.n||terminals.n?'already_working':created?.state==='created'?'project_created':project?'waiting':'no_current_project',project_present:!!project,
+  return ret(200,{source:'authorized_business_autonomy',state:initial||review?.queued||next||researched?'queued':counts.active||reviews.n||terminals.n?'already_working':(created?.state==='created'||operations?.state==='created')?'project_created':project?'waiting':'no_current_project',project_present:!!project,
    active_jobs:counts.active+reviews.n,active_terminal:terminals.n,saved_project_results:counts.saved,inference_started:false,mac_required:false});
  }catch{return ret(503,{error:'business_autonomy_unconfirmed'});}
 }
