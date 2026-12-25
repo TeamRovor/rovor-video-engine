@@ -213,6 +213,11 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
  }
  const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
+ if(routes.length>1&&['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'].includes(id)){
+  const previous=(await db.prepare('SELECT DISTINCT provider FROM hud_hosted_retry_history WHERE job_id=?').bind(id).all()).results||[];
+  const alternatives=routes.filter(r=>!previous.some(p=>p.provider===r.provider));
+  if(alternatives.length)routes=alternatives;
+ }
  const dispatches=routes.length>1?await hostedProviderDispatches(db,now):null;
  return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches);
 }
@@ -645,7 +650,7 @@ export async function findDueScopedRejection(db,now,approvedAt){
  return db.prepare(`SELECT j.id,j.prompt,c.lease_digest,c.route,c.provider,c.connection_id FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
  JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route
- WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?))) AND j.created_at>=? AND j.state='failed'
+ WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR (j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND ${initialBusinessProjectSql('j.id')} AND ${clientOperationsDispatchSql('j.id',now)})) AND j.created_at>=? AND j.state='failed'
  AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.human_review='not_recorded'
  AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
@@ -686,6 +691,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible){
    FROM hud_hosted_workforce_claims c JOIN hud_hosted_workforce_rejections r ON c.job_id=r.job_id AND r.route=c.route
    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
    WHERE c.job_id=? AND c.lease_digest=? AND j.state='failed' AND j.error_code='chat_rate_limited'
+    AND ${initialBusinessProjectSql('j.id')} AND ${clientOperationsDispatchSql('j.id',now)}
     AND instr(j.prompt,?)=0 AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs parent
       WHERE parent.id=j.task_id AND parent.id<>j.id AND instr(parent.prompt,?)>0)
     AND (SELECT COUNT(*) FROM (
