@@ -782,6 +782,8 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   // credential, output content, user-provided title or URL leaves this origin.
   download.href='/api/hud/workforce/artifact/'+entry.id+'/'+hash;
   download.download='rovor-'+entry.id+'.txt';download.rel='noreferrer';
+  const word=make('a','download-result','Download Word document (.docx)');
+  word.href=download.href+'/docx';word.download='rovor-'+entry.id+'.docx';word.rel='noreferrer';
   const awaiting=entry.human_review==='not_recorded'&&!sourceApplied(entry)&&!sourceSuperseded(entry);
   if(awaiting){
    box.append(make('div','review-note',context.criteria+' '+context.next));
@@ -834,7 +836,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
     },'defer');
     box.append(resume);resume.focus();
    },'defer');
-   choices.append(later,copy,download);
+   choices.append(later,copy,download,word);
    if(deferred.has(entry.id)){
     card.dataset.deferred='true';choices.hidden=true;
     const resume=actionButton('Resume review',()=>{
@@ -844,7 +846,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
     box.append(resume);
     feedback.textContent='Left undecided. No PASS or FAIL recorded.';
    }
-  }else choices.append(copy,download);
+  }else choices.append(copy,download,word);
   box.append(choices,feedback);card.append(box);inspectButton.remove();
  }catch(error){
   if(generation!==refreshGeneration||!card.isConnected)return;

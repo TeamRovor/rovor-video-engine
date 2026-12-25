@@ -2306,7 +2306,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const resultMeta=make(doc,'p','rw-source'),resultBody=make(doc,'pre','rw-source-excerpt'),resultNote=make(doc,'p','rw-source');resultNote.setAttribute('role','status');
  const resultActions=make(doc,'div','rw-actions'),resultSource=linked(doc,'Open applied source commit','#','rw-button'),resultUsage=make(doc,'p','rw-source');resultSource.hidden=resultUsage.hidden=true;resultSource.target='_blank';resultSource.rel='noopener noreferrer';
  const resultKeep=button(doc,'Keep work',()=>void decideNativeResult('passed'),'rw-button rw-primary'),resultReject=button(doc,'Reject work',()=>void decideNativeResult('failed'),'rw-button rw-stop-workforce'),resultCancel=button(doc,'Cancel queued task',()=>void cancelNativeQueued(),'rw-button rw-stop-workforce');
- const resultLater=button(doc,'Review later',()=>closeNativeResult()),resultDownload=linked(doc,'Download exact result','#','rw-button'),resultDesk=linked(doc,'Full review details','/workforce-review.html','rw-button');
+ const resultLater=button(doc,'Review later',()=>closeNativeResult()),resultDownload=linked(doc,'Download exact result','#','rw-button'),resultWord=linked(doc,'Download Word (.docx)','#','rw-button'),resultDesk=linked(doc,'Full review details','/workforce-review.html','rw-button');
  const resultEdit=button(doc,'Edit private copy',()=>{
   if(resultEdit.disabled||!resultJob?.saved)return;
   if(!preparePrivateTextFromChat(resultBody.textContent,'deliverable',resultJob.id)){
@@ -2314,7 +2314,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
   closeNativeResult();
  },'rw-button');
- resultBody.setAttribute('tabindex','0');resultDownload.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultEdit,resultSource,resultDesk);
+ resultBody.setAttribute('tabindex','0');resultDownload.download=resultWord.download='';resultActions.append(resultKeep,resultReject,resultCancel,resultLater,resultDownload,resultWord,resultEdit,resultSource,resultDesk);
  resultDialog.append(resultHeader,resultMeta,resultUsage,resultBody,resultNote,resultActions);root.append(resultDialog);
  let resultJob=null,resultLoaded=false,resultBusy=false,resultWriting=false,resultArmed=null,resultCtrl=null,resultReturn=null;
  const resultCanDecide=()=>resultLoaded&&!resultBusy&&typeof saveWorkforceDecision==='function'&&resultJob?.category==='review';
@@ -2327,7 +2327,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   resultReject.textContent=resultArmed==='failed'?'Confirm reject':'Reject work';
   resultCancel.hidden=resultJob?.queueCancellable!==true;resultCancel.disabled=!resultCanCancel();
   resultCancel.textContent=resultArmed==='cancel'?'Confirm cancellation':'Cancel queued task';
-  resultBody.hidden=!resultJob?.saved;resultEdit.hidden=!resultLoaded||!resultJob?.saved||!controlsOwner;resultEdit.disabled=resultEdit.hidden||resultBusy;resultDownload.hidden=!resultLoaded||!resultJob?.saved;resultLater.hidden=!resultJob?.saved;resultClose.disabled=resultLater.disabled=resultWriting;
+  resultBody.hidden=!resultJob?.saved;resultEdit.hidden=!resultLoaded||!resultJob?.saved||!controlsOwner;resultEdit.disabled=resultEdit.hidden||resultBusy;resultDownload.hidden=resultWord.hidden=!resultLoaded||!resultJob?.saved;resultLater.hidden=!resultJob?.saved;resultClose.disabled=resultLater.disabled=resultWriting;
  }
  async function verifiedResult(job,signal){
   const d=await readWorkforceDraft(job.id,signal);
@@ -2348,7 +2348,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   resultJob=job;resultReturn=trigger;resultLoaded=false;resultBusy=true;resultArmed=null;resultSource.hidden=resultUsage.hidden=true;resultSource.href='#';resultUsage.textContent='';
   resultDialog.setAttribute('aria-label',job.saved?'Employee result':'Queued employee assignment');
   resultTitle.textContent=job.title;resultMeta.textContent=job.employee+' · '+job.label;resultBody.textContent='';resultNote.textContent=job.saved?'Reading the exact saved result…':'Checking whether this assignment is still queued…';
-  resultDesk.href='/workforce-review.html#job-'+job.id;resultDownload.href=job.saved?'/api/hud/workforce/artifact/'+job.id+'/'+job.digest:'#';
+  resultDesk.href='/workforce-review.html#job-'+job.id;resultDownload.href=job.saved?'/api/hud/workforce/artifact/'+job.id+'/'+job.digest:'#';resultWord.href=job.saved?'/api/hud/workforce/artifact/'+job.id+'/'+job.digest+'/docx':'#';
   resultDialog.showModal();resultControls();
   const ctl=new AbortController();resultCtrl=ctl;const timer=win.setTimeout(()=>ctl.abort(),12000);
   try{

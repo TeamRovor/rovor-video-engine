@@ -20,6 +20,10 @@ const headers=token=>({Authorization:'Bearer '+token,Accept:'application/vnd.git
  'X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Public-Terminal'});
 const gate=async db=>(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;
 const configured=env=>env?.ROVOR_GITHUB_PATCH_ENABLED==='true'&&githubAppConfigured(env);
+const activeBrandProjectSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+ AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
+ AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`;
+const activeBrandProject=async(db,now)=>!!await db.prepare('SELECT 1 WHERE '+activeBrandProjectSql).bind(now).first();
 const getRow=(db,id)=>db.prepare('SELECT * FROM hud_public_terminal_tasks WHERE id=?').bind(id).first();
 
 async function boundedJson(response,max=MAX_BYTES){
@@ -55,7 +59,8 @@ async function updateClaim(db,id,state,now,error=null){
 
 // Caller MUST apply the normal authenticated HUD write/origin policy. The
 // model itself never supplies the raw request, GitHub token or event data.
-export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch){
+export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false){
+ if(autonomous&&body?.operation!=='brand_asset_kit')return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
    Object.keys(body).length!==1||!validOperation(body.operation))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
@@ -69,8 +74,9 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    SELECT ?,?,'dispatching',?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE operation=? AND created_at>=?)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
-   AND (SELECT COUNT(*) FROM hud_public_terminal_tasks WHERE created_at>=?)<2 RETURNING id`)
-   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY).first();
+   AND (SELECT COUNT(*) FROM hud_public_terminal_tasks WHERE created_at>=?)<2
+   ${autonomous?' AND '+activeBrandProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE operation='brand_asset_kit')":''} RETURNING id`)
+   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(autonomous?[now]:[])).first();
   if(reservation?.id!==id){
    const same=await recent(db,operation,now);if(same)return result(200,receipt(same,now));
    return fail(409,await gate(db)?'terminal_attempt_in_progress_or_cap':'terminal_stopped');
@@ -87,7 +93,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
    return result(409,receipt(await getRow(db,id),now));
   }
-  if(!await gate(db)){
+  if(!await gate(db)||autonomous&&!await activeBrandProject(db,now)){
    await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
    return result(409,receipt(await getRow(db,id),now));
   }
@@ -187,4 +193,21 @@ export async function listPublicTerminalTasks(env,now=Date.now()){
  try{const {results}=await env.DB.prepare('SELECT * FROM hud_public_terminal_tasks ORDER BY created_at DESC LIMIT 12').all();
   return result(200,{source:'github_public_terminal_ledger',items:results.map(row=>receipt(row,now))});}
  catch{return fail(503,'terminal_ledger_unavailable');}
+}
+
+// The existing scheduler reconciles actual submitted work without needing an
+// open browser. The owner's business-capabilities directive authorizes one
+// genuine public brand kit, not a recurring dispatch or a second scheduler.
+export async function maintainPublicTerminalTasks(env,now=Date.now(),send=fetch){
+ if(!validNow(now)||!configured(env))return;
+ const db=env.DB;
+ const pending=await db.prepare("SELECT id FROM hud_public_terminal_tasks WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=? ORDER BY created_at LIMIT 1").bind(now-DAY).first();
+ if(pending){await readPublicTerminalTask(env,pending.id,now,send);return;}
+ if(!await gate(db))return;
+ const initial=await db.prepare(`SELECT 1 AS eligible
+  WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
+   AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')
+  AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE operation='brand_asset_kit')`).bind(now).first();
+ if(initial?.eligible===1)await startPublicTerminalTask(env,{operation:'brand_asset_kit'},now,send,true);
 }

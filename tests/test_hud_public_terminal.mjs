@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {generateKeyPairSync} from 'node:crypto';
-import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,validTerminalRun,validTerminalArtifact} from '../integrations/hud-cloud/public-terminal.mjs';
+import {handle} from '../integrations/hud-cloud/worker.mjs';
+import {createSitesHandler} from '../integrations/hud-cloud/sites-adapter.mjs';
+import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,validTerminalRun,validTerminalArtifact,maintainPublicTerminalTasks} from '../integrations/hud-cloud/public-terminal.mjs';
 
 const time=Date.parse('2026-12-25T00:00:00.000Z'),repo='TeamRovor/rovor-video-engine',head='a'.repeat(40);
 const privateKey=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
@@ -107,4 +109,35 @@ test('STOP does not prevent read-only verification of an already submitted bound
  assert.equal((await readPublicTerminalTask(s.env,first.body.task_id,time+15000,gh.send)).body.state,'complete');
  assert.equal(gh.dispatches.length,1);
  assert.equal((await startPublicTerminalTask(s.env,{operation:'website_starter_kit'},time+16000,gh.send)).status,409);
+});
+
+test('terminal native browser route accepts existing access cookie, requires exact Origin and rejects raw bearer and legacy Site',async()=>{
+ const s=fixture(),gh=github(s),host='https://rovor-hud-telemetry.rovordigital.workers.dev',path='/api/hud/tools/terminal',reader='r'.repeat(40);
+ Object.assign(s.env,{HUD_READER_TOKEN:reader,HUD_WRITER_TOKEN:'w'.repeat(40)});
+ const req=(route,method,headers={},body=null,now=time)=>handle(new Request(host+route,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...headers},body:body?JSON.stringify(body):undefined}),s.env,now,gh.send);
+ const cookie={'Cookie':'rovor_hud_reader='+reader};
+ assert.equal((await req(path,'GET')).status,401);
+ assert.equal((await req(path,'GET',{Authorization:'Bearer '+reader})).status,403);
+ assert.equal((await req(path,'POST',{...cookie,Origin:'https://foreign.invalid'},{operation:'website_starter_kit'})).status,403);
+ assert.equal((await req(path,'POST',{...cookie,Origin:host},{operation:'website_starter_kit',private_text:'never'})).status,400);
+ const response=await req(path,'POST',{...cookie,Origin:host},{operation:'website_starter_kit'});
+ assert.equal(response.status,202);const submitted=await response.json();
+ assert.equal((await req(path,'GET',cookie)).status,200);
+ const read=await req(path+'/'+submitted.task_id,'GET',cookie,null,time+15000);assert.equal(read.status,200);assert.equal((await read.json()).state,'complete');
+ const legacy=createSitesHandler('');
+ const denied=await legacy(new Request('https://legacy.invalid'+path,{headers:{'oai-authenticated-user-id':'authenticated'}}),{});
+ assert.equal(denied.status,404);assert.equal(gh.dispatches.length,1);
+});
+
+test('autonomous brand package runs once on the existing active project and reconciles without browser or inference',async()=>{
+ const s=fixture(),gh=github(s);
+ s.db.exec(`CREATE TABLE hud_cloud_workforce_series(id INTEGER PRIMARY KEY,active INTEGER,expires_at INTEGER);
+ CREATE TABLE hud_project_revisions(id TEXT,revision INTEGER,stage TEXT);
+ INSERT INTO hud_cloud_workforce_series VALUES(1,1,${time+86400000*3});`);
+ await maintainPublicTerminalTasks(s.env,time,gh.send);assert.equal(gh.dispatches.length,0);
+ s.db.prepare('INSERT INTO hud_project_revisions VALUES(?,1,?)').run('a8c81b20-2dd6-4cf6-a839-881339d22901','draft');
+ await maintainPublicTerminalTasks(s.env,time,gh.send);assert.equal(gh.dispatches.length,1);
+ await maintainPublicTerminalTasks(s.env,time+15000,gh.send);
+ assert.equal((await listPublicTerminalTasks(s.env,time+15001)).body.items[0].state,'complete');
+ await maintainPublicTerminalTasks(s.env,time+86400000+1,gh.send);assert.equal(gh.dispatches.length,1);
 });

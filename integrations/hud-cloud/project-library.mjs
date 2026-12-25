@@ -169,3 +169,43 @@ export async function saveProject(db,b,now=Date.now()){
  const current=await latest(db,b.id);
  return ret(409,{error:current||b.base_revision>0?'project_revision_conflict':'project_capacity_reached'});
 }
+
+// The owner's ROVOR operating-system directive describes a real active
+// project, not a placeholder. When the private library is empty, retain
+// one independently deployed employee result as its first actual artifact.
+// Never replace an owner-created project, auto-revise a saved plan, queue
+// inference, or treat this project record as a completed deliverable.
+export async function ensureRovorProjectFromVerifiedWork(db,now=Date.now()){
+ if(!Number.isSafeInteger(now)||now<=0)return {state:'invalid_time'};
+ if(await db.prepare('SELECT 1 FROM hud_project_revisions LIMIT 1').first())return {state:'existing_project'};
+ const active=await db.prepare(`SELECT z.approved_at FROM hud_cloud_workforce_control c JOIN hud_cloud_workforce_series z ON z.id=1
+  WHERE c.id=1 AND c.enabled=1 AND z.active=1 AND z.expires_at>?`).bind(now).first();
+ if(!Number.isSafeInteger(active?.approved_at)||active.approved_at>now)return {state:'stopped_or_inactive'};
+ const candidateSql=`SELECT j.id,j.output_sha256
+  FROM hud_github_native_releases r
+  JOIN hud_cloud_workforce_jobs j ON j.id=r.job_id AND j.state='needs_review' AND j.human_review<>'failed'
+  JOIN hud_github_patch_applied_sources p ON p.job_id=j.id AND p.output_sha256=j.output_sha256 AND p.commit_sha=r.merge_sha
+  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+  JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||j.id AND w.revision=j.output_sha256 AND w.error_code='walter_accepted' AND w.state='needs_review' AND w.human_review<>'failed'
+  JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.recorded_at=w.finished_at AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0
+  WHERE r.state='merged' AND r.deployed_at BETWEEN ? AND ? AND r.deployment_run_id>0
+    AND j.created_at>=? AND j.created_at<=?`;
+ const candidate=await db.prepare(candidateSql+' ORDER BY r.deployed_at DESC,j.id LIMIT 1').bind(active.approved_at,now,active.approved_at,now).first();
+ const artifact=candidate?{id:candidate.id,sha256:candidate.output_sha256}:null;
+ if(!artifact||!ID.test(artifact.id)||!HASH.test(artifact.sha256)||!await verifiedArtifact(db,artifact))return {state:'no_verified_work'};
+ const id='a8c81b20-2dd6-4cf6-a839-881339d22901',request='a8c81b20-2dd6-4cf6-a839-881339d22902';
+ const milestones=JSON.stringify([{title:'First independently reviewed live employee source change',done:true},{title:'Verify free routing and useful account readings across existing providers',done:false},{title:'Verify employee terminal, research, document and project capabilities',done:false},{title:'Complete a client-ready business deliverable through the VPS workforce',done:false}]);
+ const add=db.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,artifact_id,artifact_sha256,updated_at)
+  SELECT ?,1,?,'ROVOR Digital Operating System','Develop an independently operating ROVOR digital company with the existing VPS, free-only providers, employee tools, private projects, and verifiable business deliverables. Preserve STOP and existing authorized access.',
+  'Use actual project-linked tasks to deliver client-ready work and extend verified employee capabilities.','high','draft',?,?,?,?
+  WHERE NOT EXISTS(SELECT 1 FROM hud_project_revisions)
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
+   AND EXISTS(${candidateSql} AND j.id=? AND j.output_sha256=?)
+  ON CONFLICT DO NOTHING`).bind(id,request,milestones,artifact.id,artifact.sha256,now,active.approved_at,now,active.approved_at,now,active.approved_at,now,artifact.id,artifact.sha256);
+ const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(id,artifact.id,now);
+ const result=await db.batch([add,link]);
+ if(result[0]?.meta?.changes!==1)return {state:'not_created'};
+ if(result[1]?.meta?.changes!==1)throw Error('initial_project_link_unconfirmed');
+ return {state:'created'};
+}
