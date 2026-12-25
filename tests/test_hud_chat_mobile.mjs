@@ -1220,6 +1220,16 @@ test('lost work acknowledgement normalization uses the same validated receipt sh
  assert.equal(workSubmissionReceipt({...patch,state:'queued',job_id:job},true),null);
 });
 
+test('Smart favors fast verified routes for ordinary conversation and bounded one-sentence outputs',()=>{
+ const plan=taskPlanner(),auto='__rovor_smart_route__',groq='groq/openai/gpt-oss-20b',gemini='gemini/gemini-3.5-flash-lite',glm='cloudflare-ai/@cf/zai-org/glm-4.7-flash',gemma='openrouter/google/gemma-4-31b-it:free',routes=[groq,gemini,glm,gemma],opts={hosted:true};
+ const prompt='Gus, what would be a strong one-sentence homepage call to action for ROVOR’s website and video editing services? Make it direct, with no invented claims.';
+ assert.equal(plan(prompt,routes,auto,opts).routes[0],groq);
+ assert.equal(plan('Hello Gus, how are you?',routes,auto,opts).routes[0],groq);
+ assert.equal(plan('Explain this architecture and analyze the tradeoffs thoroughly',routes,auto,opts).routes[0],glm);
+ assert.equal(plan(prompt,routes,glm,opts).routes[0],glm,'manual exact selection remains respected');
+ assert.equal(plan('Use '+glm+' to give a one-sentence answer',routes,auto,opts).routes[0],glm,'explicit requested route preserved');
+ assert.equal(plan(prompt,[gemini,glm,gemma],auto,opts).routes[0],gemini,'select only a currently eligible route');
+});
 test('Smart compares actual verified short reply medians only among equal-fit automatic routes',()=>{
  const a='groq/fast-a',b='groq/fast-b',unknown='groq/fast-c',stamp=Date.now()-1000;
  const samples=ms=>[1,2,3].map(i=>({id:'123e4567-e89b-42d3-a456-42661417400'+i,ms:ms+i,at:stamp}));
