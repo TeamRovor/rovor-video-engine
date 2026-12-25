@@ -82,6 +82,11 @@ export const mintGithubReadToken=(env,now=Date.now(),send=fetch)=>mintInstallati
  {contents:'read',issues:'read',pull_requests:'read',actions:'read'},now,send);
 export const mintGithubPatchToken=(env,now=Date.now(),send=fetch)=>mintInstallationToken(env,
  {contents:'write',pull_requests:'write'},now,send);
+// A repository_dispatch needs only Contents write; it is not an Actions write grant.
+export const mintGithubPublicTerminalToken=(env,now=Date.now(),send=fetch)=>mintInstallationToken(env,
+ {contents:'write'},now,send);
+export const mintGithubTerminalReadToken=(env,now=Date.now(),send=fetch)=>mintInstallationToken(env,
+ {actions:'read'},now,send);
 const routes=Object.freeze({runs:'/actions/runs?branch=main&status=failure&per_page=8',successes:'/actions/runs?branch=main&event=push&status=success&per_page=8',issues:'/issues?state=open&per_page=8',pulls:'/pulls?state=open&per_page=8'});
 export async function readGithubDiscovery(token,send=fetch){
  if(typeof token!=='string'||token.length<20)throw Error('github_installation_token_denied');
