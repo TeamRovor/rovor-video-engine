@@ -111,3 +111,19 @@ test('read-only observer refuses to combine status across a release change',asyn
  const send=async(url,init)=>new URL(url).pathname==='/api/hud/release'&&init.headers.Authorization&&++markers===2?Response.json({source:'private_hud_release',release_sha:'b'.repeat(40)}):f.send(url,init);
  await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now}),/release_changed_during_observation/);
 });
+
+test('native agent observer exposes only allowlisted proposal and independent review scalars',async()=>{
+ const f=fixture(),native={worker_contract_current:true,native_tool_call_verified:true,source_read_verified:true,tool_result_inference_verified:true,deployment_verified:false,initial_state:'needs_review',continuation_state:'needs_review',proposal_projection:'exact_functional_replacement',proposal_rejection:'unsupported_proposal',walter_state:'needs_review',walter_result:'walter_accepted',private_source:'never-log-source',job_id:'never-log-job'};
+ const send=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/workforce/github-patch'&&init.headers.Authorization){
+   const response=await f.send(url,init);return Response.json({...await response.json(),native_code_agent:native});
+  }
+  return f.send(url,init);
+ };
+ const result=(await observePrivateHud({token,send,clock:()=>now})).native_code_agent;
+ assert.equal(result.proposal_projection,'exact_functional_replacement');assert.equal(result.proposal_rejection,'unsupported_proposal');assert.equal(result.walter_state,'needs_review');assert.equal(result.walter_result,'walter_accepted');
+ assert(!JSON.stringify(result).includes('never-log'));
+ for(const field of ['proposal_projection','proposal_rejection','walter_state','walter_result'])native[field]='never-log-unrecognized';
+ const denied=(await observePrivateHud({token,send,clock:()=>now})).native_code_agent;
+ for(const field of ['proposal_projection','proposal_rejection','walter_state','walter_result'])assert.equal(denied[field],null);
+});

@@ -12,7 +12,7 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   // Exactly one default export is required; duplicated or unexpected shapes fail.
   const exportPositions = [...core.matchAll(/\nexport default \{/g)];
   const coreEnd = exportPositions.length === 1 ? core.slice(exportPositions[0].index) : '';
-  if (!coreEnd.includes('fetch(request, env) { return handle(request, env); }') ||
+  if (!coreEnd.includes('fetch(request, env, ctx) { return handle(request, env, Date.now(), fetch, undefined, typeof ctx?.waitUntil===\'function\'?promise=>ctx.waitUntil(promise):null); }') ||
       !coreEnd.trimEnd().endsWith('};')) throw Error('Unexpected source module shape');
   const adapterImport = "import {handle} from './worker.mjs';";
   if (adapter.split(adapterImport).length !== 2) throw Error('Unexpected source module shape');
@@ -127,9 +127,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const reviewEvidenceImport = "import {reviewEvidence} from './review-evidence.mjs';";
   if(core.split(reviewEvidenceImport).length!==2)throw Error('Unexpected review evidence import');
   const reviewEvidenceUnavailable = "const reviewEvidence=()=>({status:404,body:{error:'cloudflare_only'}});\n";
-  const githubPatchImport = "import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';";
+  const githubPatchImport = "import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,continueNativeCodePilotAfterResult,maintainDirectHudRequests,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';";
   if(core.split(githubPatchImport).length!==2)throw Error('Unexpected GitHub patch import');
-  const githubPatchUnavailable = "const queueGithubPatch=()=>({status:404,body:{error:'cloudflare_only'}}),githubPatchStatus=()=>({source:'cloudflare_only',configured:false,items:[]}),previewGithubPatchSource=queueGithubPatch,queueGithubPatchTask=queueGithubPatch,queueDirectHudRepair=queueGithubPatch,directHudBatchParts=()=>null,recoverDirectHudBatch=queueGithubPatch,directHudRequestStatus=queueGithubPatch,requestAutonomousHudWork=queueGithubPatch,queueOwnerPassedHostedPatch=()=>null,hudChatEditOptions=queueGithubPatch,previewHudChatEdit=queueGithubPatch,queueHudChatEdit=queueGithubPatch,hudChatEditStatus=queueGithubPatch,hudChatEditHistory=queueGithubPatch,browserPatchPath=()=>false;\n";
+  const githubPatchUnavailable = "const queueGithubPatch=()=>({status:404,body:{error:'cloudflare_only'}}),githubPatchStatus=()=>({source:'cloudflare_only',configured:false,items:[]}),previewGithubPatchSource=queueGithubPatch,queueGithubPatchTask=queueGithubPatch,queueDirectHudRepair=queueGithubPatch,directHudBatchParts=()=>null,recoverDirectHudBatch=queueGithubPatch,directHudRequestStatus=queueGithubPatch,requestAutonomousHudWork=queueGithubPatch,continueNativeCodePilotAfterResult=async()=>null,maintainDirectHudRequests=async()=>null,queueOwnerPassedHostedPatch=()=>null,hudChatEditOptions=queueGithubPatch,previewHudChatEdit=queueGithubPatch,queueHudChatEdit=queueGithubPatch,hudChatEditStatus=queueGithubPatch,hudChatEditHistory=queueGithubPatch,browserPatchPath=()=>false;\n";
   if(core.split(nativeDiscoveryImport).length!==2)throw Error('Unexpected native discovery import');
   const nativeDiscoveryUnavailable = "const nativeDiscoveryStatus=()=>({source:'cloudflare_only',configured:false,enabled:false});\n";
   const discoveryValidatorImport = "import {validateIdea} from './idea-inbox.mjs';";

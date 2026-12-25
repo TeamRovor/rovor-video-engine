@@ -452,12 +452,12 @@ export function workSubmissionReceipt(r,source){
  const request=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
  if(source){
   if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false)return null;
-  if(r.state==='queued'&&/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')){
+  if(r.state==='queued'&&/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')){
    const draft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
-   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,request);
+   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. The VPS employee will read the authorized source with its own tool and continue the code edit automatically. You can close the HUD.':'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,request);
   }
   if(r.state==='waiting'&&r.job_id===null)return out(r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,request);
-  if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')))return out(r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists. No new model request or duplicate edit was started.':'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,request);
+  if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')))return out(r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists. No new model request or duplicate edit was started.':'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,request);
   return null;
  }
  if(!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee)||r.execution_started!==false)return null;
@@ -489,7 +489,7 @@ export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fet
 export function sourceStatusReceipt(r,id){
     if(!/^[a-f0-9]{64}$/.test(id||'')||r?.request_id!==id||r.employee!=='Mike'||r.deliverable!=='source_patch'||r.github_written!==false||
       !['queued','waiting','blocked','expired'].includes(r.state))return null;
-    const job=/^gc-patch-src-[a-f0-9]{40}$/.test(r.job_id||'')?r.job_id:null;
+    const job=/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')?r.job_id:null;
     if(r.state==='queued'&&!job)return null;
     const pr=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0?r.pr_number:null;
     const live=r.state==='queued'&&r.deployment_verified===true&&(r.release_state==='merged'||r.main_applied===true);
@@ -502,6 +502,9 @@ export function sourceStatusReceipt(r,id){
     else if(r.patch_state==='opened')text='GitHub change saved · release not yet verified';
     else if(r.job_state==='failed'||r.job_state==='cancelled')text='Source attempt '+r.job_state+' · no confirmed change';
     else if(r.job_state==='uncertain')text='Source attempt outcome uncertain · no blind retry';
+    else if(job?.startsWith('gc-native-src-')&&r.job_state==='running')text='Mike is requesting the authorized repository source';
+    else if(job?.startsWith('gc-native-src-')&&r.job_state==='needs_review')text='Native source request recorded · continuing to the edit';
+    else if(job?.startsWith('gc-native-src-'))text='Assigned to Mike · native repository read queued';
     else if(r.job_state==='running')text='Mike is editing the pinned source';
     else if(r.job_state==='needs_review')text='Source proposal saved · independent review/release';
     else if(r.job_state==='succeeded')text='Source task finished · release not verified';
@@ -527,7 +530,7 @@ export async function readSourceStatuses(ids,fetcher=fetch){
 export function watchSourceRequest(id,container,statusLine,visible,job=null,prefix=''){
  let attempts=0,jobLink=null,prLink=null;
  const link=(label,href)=>{const a=container.ownerDocument.createElement('a');a.className='rvc-copy';a.textContent=label;a.href=href;container.append(a);return a;};
- if(/^gc-patch-src-[a-f0-9]{40}$/.test(job||''))jobLink=link('Follow this assignment','/workforce-review.html#job-'+job);
+ if(/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(job||''))jobLink=link('Follow this assignment','/workforce-review.html#job-'+job);
  const read=async()=>{
   if(!container.isConnected&&attempts>0)return;
   if(attempts>0&&!visible()){setTimeout(read,60000);return;}

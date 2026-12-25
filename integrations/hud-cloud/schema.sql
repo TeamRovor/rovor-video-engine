@@ -1160,3 +1160,17 @@ CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v3_retry_guard BEFORE U
  WHEN NEW.attempts>OLD.attempts AND EXISTS(SELECT 1 FROM hud_public_terminal_archives_v3 a WHERE a.task_id=OLD.task_id
  AND (a.state<>'pending' OR a.attempts<>OLD.attempts OR a.next_at<>OLD.next_at))
  BEGIN SELECT RAISE(ABORT,'terminal_v3_archive_retry_reserved'); END;
+
+-- Native source continuation lease; existing scheduled recovery handles lost completion wakes.
+CREATE TABLE IF NOT EXISTS hud_native_tool_read_lease (
+ id INTEGER PRIMARY KEY CHECK(id=1),lease_token TEXT NOT NULL CHECK(length(lease_token)=36),
+ expires_at INTEGER NOT NULL CHECK(expires_at>0)
+);
+
+-- Separate, versioned native direct source stage; original receipt is immutable.
+CREATE TABLE IF NOT EXISTS hud_native_direct_source_contact (id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL CHECK(observed_at>0));
+CREATE TABLE IF NOT EXISTS hud_native_direct_source_stages (
+ stage_job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id), request_id TEXT NOT NULL REFERENCES hud_direct_source_requests(id),
+ attempt INTEGER NOT NULL CHECK(attempt IN (0,1)), continuation_job_id TEXT UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
+ UNIQUE(request_id,attempt)
+);
