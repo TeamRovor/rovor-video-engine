@@ -24,6 +24,9 @@ export const HOSTED_BACKGROUND_DAILY=24,HOSTED_PRIORITY_DAILY=48;
 const MAX_HOSTED_DAILY=HOSTED_PRIORITY_DAILY;
 const clientOperationsIdsSql="('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1')";
 const clientOperationsProjectSql=id=>`EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN hud_project_revisions p ON p.id=l.project_id WHERE l.job_id=${id} AND l.project_id='1cefd927-4346-4b7e-8fe0-0c84b77a51a1' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage='active' AND p.request_id=CASE WHEN ${id}='gc-biz-client-operations-intake-v1' THEN '1cefd927-4346-4b7e-8fe0-0c84b77a51a2' ELSE '1cefd927-4346-4b7e-8fe0-0c84b77a51a3' END)`;
+// A parked business assignment must never take the next newly available
+// inference slot before an already-saved explicit user request is promoted.
+export const clientOperationsDispatchSql=(id,now)=>`(${id} NOT IN ${clientOperationsIdsSql} OR (NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>${Number.isSafeInteger(now)?now:0} AND z.expires_at>${Number.isSafeInteger(now)?now:0}) AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>${Number.isSafeInteger(now)?now:0} AND z.expires_at>${Number.isSafeInteger(now)?now:0})))`;
 export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_task_sources p WHERE p.job_id=${id} OR (${id} LIKE 'wr-gc-patch-src-%' AND p.job_id=substr(${id},4)))
  OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id})
@@ -216,8 +219,8 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,proje
 // override task affinity. No model calls, credentials, source attachments,
 // arbitrary tools, writes or private context enter at intake.
 export function naturalWorkRole(text){
- const q=String(text||'').trim().toLowerCase();
- const named=/^(?:(?:please\s+)?(?:assign|have|ask|tell|give)\s+(?:a (?:task|job) to |work to |employee )?)(walter|mike|jane|jesse|gale|gus|saul|hank)\b/.exec(q)?.[1]||/^(walter|mike|jane|jesse|gale|gus|saul|hank)[,:]\s*(?:please\s+)?(?:research|investigate|compare|write|draft|create|build|design|prepare|review|audit|fix|improve|edit|develop|analyze|analyse|produce|plan|find)\b/.exec(q)?.[1];
+ const q=String(text||'').trim().toLowerCase().replace(/^(?:(?:please|can you|could you|would you|i want you to|i need you to)\s+)+/,'');
+ const named=/^(?:(?:assign|have|ask|tell|give)\s+(?:a (?:task|job) to |work to |employee )?)(walter|mike|jane|jesse|gale|gus|saul|hank)\b/.exec(q)?.[1]||/^(walter|mike|jane|jesse|gale|gus|saul|hank)(?:[,:]\s*|\s+)(?:(?:please|can you|could you|would you)\s+)*(?:research|investigate|compare|write|draft|create|build|design|prepare|review|audit|fix|improve|edit|develop|analyze|analyse|produce|plan|find|check|update|outline)\b/.exec(q)?.[1];
  const title=v=>v[0].toUpperCase()+v.slice(1);
  if(named){
   const employee=title(named);
@@ -350,7 +353,7 @@ export async function maintainPendingTypedWork(env,now=Date.now(),send=fetch){
      EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state='uncertain')
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id LIKE 'gc-chat-task-%')<4
-     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?)+(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued'))<? AS ready`).bind(now-120000,now,now-DAY,now-DAY,MAX_HOSTED_DAILY).first();
+     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?)+(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id NOT IN ${clientOperationsIdsSql}))<? AS ready`).bind(now-120000,now,now-DAY,now-DAY,MAX_HOSTED_DAILY).first();
    if(available?.ready!==1)break;
    try{
     const started=Date.now(),clock=()=>now+Math.max(0,Date.now()-started);
@@ -379,7 +382,7 @@ export async function maintainPendingTypedWork(env,now=Date.now(),send=fetch){
     AND (? IS NULL OR (EXISTS(SELECT 1 FROM hud_pending_typed_work_projects x JOIN hud_project_revisions p ON p.id=x.project_id AND p.revision=x.project_revision WHERE x.request_id=? AND p.id=? AND p.revision=? AND p.stage<>'closed' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
       AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12))
     AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id LIKE 'gc-chat-task-%')<4
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?)+(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued'))<?`)
+    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?)+(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued' AND id NOT IN ${clientOperationsIdsSql}))<?`)
    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',admitAt,row.id,row.job_id,plan.approved_at,admitAt,plan.approved_at,plan.source_commit,admitAt,admitAt-120000,admitAt,project?.id??null,row.id,project?.id??null,project?.revision??null,project?.id??null,admitAt-DAY,admitAt-DAY,MAX_HOSTED_DAILY);
   const b=db.prepare('INSERT INTO hud_chat_work_assignments(job_id,session_sha256,request_sha256,approved_at) SELECT ?,?,?,? WHERE changes()=1').bind(row.job_id,row.session_sha256,row.id,row.created_at);
   const c=db.prepare("UPDATE hud_pending_typed_work SET state='queued',request_text=NULL WHERE id=? AND state='waiting' AND changes()=1").bind(row.id);
@@ -866,6 +869,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND (NOT ${requiresDirect} OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=j.id OR n.continuation_job_id=j.id) AND a.expires_at>${now} AND z.expires_at>${now}))
     AND (j.id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
     AND ${initialBusinessProjectSql('j.id')}
+    AND ${clientOperationsDispatchSql('j.id',now)}
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
@@ -887,9 +891,9 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
      OR EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id AND a.state='queued')
      OR EXISTS(SELECT 1 FROM hud_native_terminal_requests n WHERE n.job_id=j.id)
      OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id) THEN 1
-   WHEN j.id IN ${clientOperationsIdsSql} THEN 1
-   WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 2
-   WHEN j.id LIKE 'gc-rec-%' THEN 4 ELSE 3 END,j.created_at,j.id LIMIT 1`;
+   WHEN j.id IN ${clientOperationsIdsSql} THEN 2
+   WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 3
+   WHEN j.id LIKE 'gc-rec-%' THEN 5 ELSE 4 END,j.created_at,j.id LIMIT 1`;
  const args=[now-DAY,now-DAY,...(routeJSON===null?[daily]:[priorityDaily,daily])];
  let next=null,staleDiscarded=0,lastStaleId=null;
  for(let check=0;check<MAX_DISCOVERY_PREFLIGHTS_PER_TICK;check++){

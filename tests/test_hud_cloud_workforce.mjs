@@ -1194,6 +1194,9 @@ test('ordinary signed-in chat can queue a typed public task with automatic emplo
  const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Assign someone to draft a public marketing campaign brief.'};
  assert.deepEqual(naturalWorkRole(request.text),{employee:'Saul',kind:'plan'});
  assert.equal(naturalWorkRole('Have Hank audit the public release checklist').employee,'Hank');
+ assert.equal(naturalWorkRole('Mike, can you draft a public campaign brief?').employee,'Mike');
+ assert.equal(naturalWorkRole('Could you have Saul prepare a public release checklist?').employee,'Saul');
+
  assert.equal((await queueNaturalWork(s.env,request,session,now)).status,409);
  s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
  s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
@@ -1653,4 +1656,33 @@ test('client project adoption reports fixed failing phase without exposing D1 ex
  s.DB.prepare=original;s.DB.batch=async()=>{throw Error('PRIVATE SQL SENTINEL');};
  const result=await requestBusinessWork(s.env,{confirm:'continue_public_business_work_v1'},now+2);assert.equal(result.status,200);assert(result.body.stage_errors.includes('client_operations_batch_unconfirmed'));assert(!JSON.stringify(result.body).includes('PRIVATE'));
  s.DB.batch=originalBatch;const made=await ensureClientOperationsFromVerifiedWork(s.DB,now+3);assert.equal(made.state,'created');assert.equal((await ensureClientOperationsFromVerifiedWork(s.DB,now+4)).state,'existing_project');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions WHERE id=?').get(CLIENT_OPERATIONS_PROJECT).n,1);
+});
+
+test('one client delivery assignment persists at the rolling 48 cap, never claims, and yields the next available slot to a saved explicit request',async()=>{
+ const {advanceClientOperations,CLIENT_OPERATIONS_JOB_IDS}=await import('../integrations/hud-cloud/client-operations-next.mjs');
+ const {claimHosted,hostedDemand}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const s=setup(),session='b'.repeat(64),req={confirm:'assign_public_typed_work_v1',text:'Prepare a client onboarding checklist for ROVOR website and video editing services. Include scope, assets, rights, revisions and delivery.'};
+ const day=86400000,route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'fixture-connection',connection_key_marker_sha256:'c'.repeat(64),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+ s.env.ROVOR_HOSTED_WORKFORCE='1';s.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([route]);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const task=await queueNaturalWork(s.env,req,session,now);assert.equal(task.status,201);
+ const output='Client onboarding: scope, asset intake, rights, revisions and delivery.',hash=createHash('sha256').update(output).digest('hex');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model=?,output=?,output_sha256=? WHERE id=?").run(now,now+1,route.actual_model,output,hash,task.body.job_id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(task.body.job_id,'e'.repeat(64),now+120000,route.route,route.provider,route.actual_model,route.connection_id,now);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(task.body.job_id,hash,route.provider,route.route,route.actual_model,40,50,now+1,'fixture-client',0);
+ assert.equal((await ensureClientOperationsFromVerifiedWork(s.DB,now+2)).state,'created');
+ for(let i=0;i<47;i++){const id='gc-cap-fixture-'+i,at=i===0?now-day+1000:now-1000; s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review) VALUES(?,?,'Hank','plan','Prior attempt','Prior attempt',?,'v2',?,?,?,'failed','not_recorded')`).run(id,id,'a'.repeat(40),at-1,at,at+1);}
+ const [intakeId]=CLIENT_OPERATIONS_JOB_IDS;
+ const first=await requestBusinessWork(s.env,{confirm:'continue_public_business_work_v1'},now+3);assert.equal(first.status,200);assert.equal(first.body.state,'waiting_capacity');assert.equal(first.body.queued_project_jobs,1);assert.equal(first.body.in_flight_project_jobs,0);assert.equal(first.body.client_operations_state,'waiting_capacity');
+ assert.equal((await advanceClientOperations(s.env,now+4)).state,'waiting_capacity');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id IN (?,?)').get(...CLIENT_OPERATIONS_JOB_IDS).n,1);
+ const proof=at=>({route:route.route,connection_id:route.connection_id,connection_key_marker_sha256:route.connection_key_marker_sha256,observed_at:at});
+ assert.equal(await hostedDemand(s.DB,now+4),'idle');const capped=await claimHosted(s.env,{proofs:[proof(now+4)]},now+4);assert.equal(capped.body.job,null);assert.equal(s.db.prepare('SELECT state,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'queued');assert.equal(s.db.prepare('SELECT started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).started_at,null);
+ const user=await queueNaturalWork(s.env,{confirm:'assign_public_typed_work_v1',text:'Write a public business service brochure.'},session,now+5);assert.equal(user.status,202);assert.equal(user.body.state,'waiting');
+ const at=now+1001;const waiting=await claimHosted(s.env,{proofs:[proof(at)]},at);assert.equal(waiting.body.job,null,'parked assignment must yield to the saved unpromoted explicit request');
+ await maintainPendingTypedWork(s.env,at);const promoted=s.db.prepare('SELECT job_id,state FROM hud_pending_typed_work WHERE id=?').get(user.body.request_id);assert.equal(promoted.state,'queued');
+ assert.equal(await hostedDemand(s.DB,at),'pending');const chosen=await claimHosted(s.env,{proofs:[proof(at)]},at);assert.equal(chosen.body.job?.id,promoted.job_id);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'queued');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE started_at>=?').get(at-day).n,48,'no attempt above existing hard cap');
+ await control(s.DB,false,null,at+1);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'failed');
 });

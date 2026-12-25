@@ -161,7 +161,7 @@ test('definitive chat rate limit durably blocks that account for employee and ch
  assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
 });
 test('actual Railway loop with SQLite: explicit chat and employee queues both progress under sustained chat demand',async()=>{
- const f=await enrolled();let now=NOW,posts=0,auth=0;
+ const f=await enrolled();let now=NOW,posts=0,auth=0,catalogReads=0,chatClaims=0;
  const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
  let allowedModels=[],allowedConnections=[];
  const send=async(url,o)=>{
@@ -171,7 +171,7 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
    else if(op==='bootstrap')out=await prepareBootstrap(f.env,body,now,price);
    else if(op==='activate')out=await activateBootstrap(f.env,body,now);
    else if(op==='chat-bridge')out=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
-   else if(op==='chat-claim')out=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
+   else if(op==='chat-claim'){chatClaims++;out=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);}
    else if(op==='chat-authorize'){auth++;out=await authorizeHostedChat(f.DB,body,await verifiedHostedChatRoutes(f.env,[body.proof],now),now);}
    else if(op==='chat-result')out=await finishHostedChat(f.DB,body,now);
    else if(op==='claim')out=await claimHosted(f.env,body,now);
@@ -186,7 +186,7 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
   if(url.endsWith('/api/keys')&&o.method==='POST'){const b=JSON.parse(o.body);allowedModels=b.allowedModels;allowedConnections=b.allowedConnections;return Response.json({key,id:keyID},{status:201});}
   if(url.endsWith('/api/keys/'+keyID)&&o.method==='PATCH')return Response.json({});
   if(url.endsWith('/api/keys/'+keyID)&&o.method==='GET')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,modelAccessMode:'restricted',allowedModels,allowedConnections,allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});
-  if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter',type:'chat'}]});
+  if(url.endsWith('/v1/models?prefix=canonical')){catalogReads++;return Response.json({data:[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter',type:'chat'}]});}
   if(url.endsWith('/v1/chat/completions')){
    posts++;assert.equal(auth,posts);const b=JSON.parse(o.body);assert.equal(b.model,BOOTSTRAP_ROUTE);assert([prompt.messages[0].content,'Review the public example file.'].includes(b.messages.at(-1).content));assert.equal(o.headers['x-omniroute-connection'],conn);
    return Response.json({model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Fixture response'}}]},{headers:{'X-OmniRoute-Provider':'openrouter','X-OmniRoute-Model':model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-receipt-'+posts}});
@@ -194,10 +194,10 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
   throw Error('unexpected native operation');
  };
  const worker=createWorker(cfg,{send,clock:()=>now});assert.equal((await worker.runOnce()).state,'idle');
- assert.equal((await hostedChatCatalog(f.DB,now)).online,true,'fresh verified models without browser demand');
- await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);
+ assert.equal((await hostedChatCatalog(f.DB,now)).online,true,'fresh verified models without browser demand');assert.equal(chatClaims,0,'no empty chat claim');assert.equal(worker.nextPollDelay(),10000);
+ await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);assert.equal(chatClaims,0);for(let i=0;i<6;i++)assert.equal(worker.nextPollDelay(),3000);assert.equal(worker.nextPollDelay(),10000,'bounded visible-session burst');
  assert.equal((await hostedChatCatalog(f.DB,now)).online,true);const a=await enqueueHostedChat(f.DB,prompt,now,session);assert.equal(a.status,202);
- assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);
+ const priorCatalog=catalogReads;assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);assert.equal(catalogReads,priorCatalog,'queued chat uses current catalog and still gets separate authorization');
  assert.equal((await statusHostedChat(f.DB,a.body.job_id,now,session)).body.output,'Fixture response');
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
  // The earlier chat left the route rotation counter odd. Two continually
@@ -623,9 +623,15 @@ test('hosted Ask AI gives useful accurate workspace guidance and bounds verbose 
  const job=content=>({id:'123e4567-e89b-42d3-a456-426614174000',model:BOOTSTRAP_ROUTE,request:{model:BOOTSTRAP_ROUTE,context:false,messages:[{role:'user',content}]}});
  const normal=validatedRequest(job('Help me write a short message.'));
  assert.equal(normal.max_tokens,1024);
- assert.match(normal.messages[0].content,/show me my projects/);
- assert.match(normal.messages[0].content,/fix the HUD project list/);
- assert.match(normal.messages[0].content,/do not instruct the owner to use an edit selector or second sign-in/);
+ assert.match(normal.messages[0].content,/answer the message directly/);
+ assert.match(normal.messages[0].content,/without asking the owner to restate a request/);
+ assert.match(normal.messages[0].content,/never fabricate deployment/);
+ const first=job('Mike, what can we improve?');
+ assert.match(validatedRequest(first).messages[0].content,/addressing Mike, the ROVOR systems engineering role/);
+ first.request.messages.push({role:'assistant',content:'Consider quicker loading.'},{role:'user',content:'Tell me more.'});
+ assert.match(validatedRequest(first).messages[0].content,/addressing Mike/);
+ first.request.messages.push({role:'assistant',content:'Here are options.'},{role:'user',content:'ROVOR, write a message.'});
+ assert.doesNotMatch(validatedRequest(first).messages[0].content,/addressing Mike/);
  assert.match(normal.messages[0].content,/no direct system, repository, network, credential or background authority/);
  assert.equal(normal.messages[0].role,'system');
  assert.deepEqual(normal.messages[1],{role:'user',content:'Help me write a short message.'});

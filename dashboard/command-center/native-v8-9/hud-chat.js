@@ -72,9 +72,9 @@
     const match=provider==='bazaarlink'?['bazaarlink','BazaarLink']:PROVIDERS.find(([key])=>key===provider);
     return match?match[1]+' · Mac-advertised chat routes':'Other eligible routes (provider unverified)';
   }
-  // Retry only the explicit pre-enqueue session rejection. A timeout, network
-  // failure, malformed acknowledgement or any other status could hide an
-  // accepted job: never replay those sends or change the selected route.
+  // Retry only exact session-required or catalog-offline pre-enqueue
+  // rejection. The server gates both before writing any job. Interrupted,
+  // malformed or ambiguous acknowledgement never replays a send.
   async function submitChatIntake(payload,signal,recoverSession=null,fetcher=fetch){
     const body=JSON.stringify(payload);
     const post=async()=>{
@@ -85,8 +85,9 @@
       return {status:response.status,ack};
     };
     let result=await post();
-    if(recoverSession&&result.status===403&&result.ack?.error==='chat_session_required'){
-      await recoverSession();
+    if(recoverSession&&(result.status===403&&result.ack?.error==='chat_session_required'||result.status===503&&result.ack?.error==='omniroute_offline')){
+      try{await recoverSession();if(signal.aborted)throw Error('stopped_waiting');}
+      catch(e){throw Object.assign(Error(e?.message||'omniroute_offline'),{name:e?.name||'Error',preEnqueue:true});}
       result=await post();
     }
     return result;
@@ -267,6 +268,8 @@
     const asked=q.replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/i,'').replace(/^(?:use|ask|query|run through) (?:groq|gemini|google ai|open ?router|cloudflare(?: ai)?|nvidia|mistral|cohere|samba ?nova|hugging ?face|bazaar ?link)(?:\/\S+)? to /i,'');
     if(/^(?:answer|write|draft|compose|summari[sz]e|translate|compare|recommend|brainstorm|tell me a story|imagine|pretend|roleplay|explain|describe)\b/i.test(asked)||
        /^(?:make|build|create|design|implement|add) (?:me )?(?:a|an|one) (?:new )?(?:model|provider|file|document|project|website|page|app|script|story)\b/i.test(asked)&&! /\b(?:hud|ask rovor|existing workspace|our repo|my repo)\b/i.test(asked))return null;
+    // Pasted code and general examples are ordinary chat without an exact HUD target.
+    if(!/\b(?:hud|ask rovor|rovor dashboard|my (?:repo|workspace)|our (?:repo|workspace)|existing workspace|teamrovor)\b/i.test(q)&&(/\x60\x60\x60/.test(q)||/\b(?:example|hypothetical|fictional|sample|tutorial|in general|my (?:react|vue|angular|python|javascript|typescript|html|css) (?:app|project|website|code))\b/i.test(q)))return null;
     if(/\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b.{0,60}\b(?:slow|laggy|lagging|unresponsive)\b/i.test(q)||
        /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send','Fix HUD chat responsiveness: '+q];
     // An explicit report of blocked editing is a HUD repair request.
@@ -373,11 +376,11 @@
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
     if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
-    // Direct requests for a concrete business deliverable belong in the
-    // persistent employee queue, without requiring an employee name, menu,
-    // "task:" prefix or another message. General questions remain chat.
-    const named=/^(?:walter|mike|jane|jesse|gale|gus|saul|hank)[,:]?\s+(?:please\s+)?(?:review|check|fix|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|improve|update|audit|design|plan|compare)\b/.test(q);
-    const businessDeliverable=/^(?:create|write|draft|prepare|build|make|design|develop|outline|produce|compile|research|compare)\b/.test(q)&&
+    // Written answers belong in ordinary chat by default. Explicit employee
+    // instructions, assignments and requests to save a real deliverable use
+    // the workforce queue, without requiring menus or category selection.
+    const named=/^(?:walter|mike|jane|jesse|gale|gus|saul|hank)[,:]?\s+(?:(?:please|can you|could you|would you)\s+)*(?:review|check|fix|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|improve|update|audit|design|plan|compare|find|produce|develop)\b/.test(q);
+    const businessDeliverable=/^(?:create|write|draft|prepare|build|make|design|develop|outline|produce|compile|research|compare)\b/.test(q)&&/\b(?:save (?:it |this |that )?(?:as|to) (?:a |the |my |our )?(?:project|deliverable|private file|workforce result)|assign (?:it|this|that) to (?:an employee|the workforce)|have (?:the |my )?(?:employees|workforce) (?:do|handle|complete) (?:it|this|that))\b/.test(q)&&
       /\b(?:business plan|marketing (?:plan|campaign|strategy)|sales (?:proposal|plan|pitch|script)|client (?:proposal|brief|onboarding|intake)|service (?:proposal|brief|package)|project (?:brief|plan|proposal)|content (?:calendar|plan|strategy)|social media (?:plan|calendar|campaign)|competitor (?:research|analysis|comparison)|market research|pricing (?:plan|strategy|comparison)|seo (?:plan|audit|report)|website (?:copy|content|brief)|production (?:plan|schedule)|video (?:script|storyboard|brief)|outreach (?:draft|template|script))\b/.test(q);
     const explicit=named||businessDeliverable||/^(?:task\s*:\s*\S|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
       intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|summari[sz]e|improve|update|audit|design|plan|test|compare|take) )/.test(q);
@@ -1514,7 +1517,7 @@
       sessionsList.textContent='';
       sessions.forEach(s=>{const b=el('button',{type:'button',textContent:s.title, title:s.title});
         b.setAttribute('aria-current',String(s.id===currentId));
-        b.onclick=()=>{if(busy)return;flushDraft();save();retryDraft=null;currentId=s.id;history=s.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
+        b.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();retryDraft=null;currentId=s.id;history=s.history.slice();restoreDraft();save();panel.dataset.sideOpen='false';sourceSelect.value=reviewHost?'omniroute':['cloudflare','gemini','groq','omniroute'].includes(s.source)?s.source:'gemini';load();redraw();drawSessions();receiptPass=0;resumePendingReplies();};
         sessionsList.append(b);});
     };
     const welcome=()=>{
@@ -1704,7 +1707,7 @@
     const toggle=open=>{
       if(panel.dataset.open===String(open))return;
       panel.dataset.open=String(open);
-      if(!open){loadEpoch++;panel.dataset.sideOpen='false';closeModelSheet();}
+      if(!open){warmSend=null;loadEpoch++;panel.dataset.sideOpen='false';closeModelSheet();}
       fab.setAttribute('aria-expanded',String(open));
       if(open){
         if(!workspaceHost){priorOverflow=document.body.style.overflow;document.body.style.overflow='hidden';}
@@ -1887,7 +1890,7 @@
         providerList.textContent='';
       }
     }
-    let loadEpoch=0,readySource=null,activeCatalogTask=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null,choosingModel=false;
+    let loadEpoch=0,readySource=null,activeCatalogTask=null,workspaceRouteIntent=null,lastHostedProof=null,retryDraft=null,choosingModel=false,warmSend=null;
     // A recent exact registered route list is only a UI shortcut. The
     // existing enqueue endpoint still enforces STOP, admission and the
     // current route list, and the worker still authorizes exact inference.
@@ -1932,7 +1935,7 @@
       const previousModel=select.value;
       const keepReady=background&&ready&&readySource===requestedSource&&!!previousModel;
       if(!keepReady){
-        ready=false;send.disabled=busy||!localIntent(input.value);modelBrowse.disabled=true;closeModelSheet();
+        ready=false;send.disabled=busy||!!warmSend||!localIntent(input.value)&&!(reviewHost&&requestedSource==='omniroute'&&!!input.value.trim());modelBrowse.disabled=true;closeModelSheet();updatePlan();
         stateLabel.textContent='Checking '+requestedSource+' model availability…';
       }
       try{
@@ -2040,7 +2043,13 @@
       }
     }
     function currentPlan(message=reviewHost?input.value:input.value.trim()){
-      if(!ready||readySource!==sourceSelect.value)return {routes:[],error:reviewHost?'No callable hosted chat route. Save an idea or refresh availability.':'Check model availability first.'};
+      if(!ready||readySource!==sourceSelect.value){
+        if(reviewHost&&sourceSelect.value==='omniroute'&&message.trim()){
+          const packed=packHostedConversation([],message,'x'.repeat(200));if(packed.error)return {routes:[],error:packed.error,promptError:true};
+          return {routes:[],error:'Connecting to your available free models…',canWarm:true};
+        }
+        return {routes:[],error:reviewHost?'Connecting to your available free models…':'Check model availability first.'};
+      }
       if(reviewHost&&!select.value)return {routes:[],error:'Choose a hosted model to start a conversation.'};
       if(sourceSelect.value!=='omniroute')return {routes:Array.from(select.options).some(o=>!o.disabled&&o.value&&o.value===select.value)?[select.value]:[],reason:sourceSelect.value==='gemini'?'Google Gemini cloud · direct model, no Mac':sourceSelect.value==='groq'?'Groq cloud · direct model, no Mac':'Cloudflare AI · hosted model'};
       const retry=reviewHost&&select.value===AUTO_ROUTE&&retryDraft?.thread===currentId&&retryDraft.prompt===message&&history.at(-1)?.receipt===retryDraft.receipt;
@@ -2073,7 +2082,11 @@
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
       const project=naturalProjectAction(text);if(project)return project;
-      if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
+      if(naturalEvolutionIntent(text)){
+        const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees|workers)\b/i.test(text);
+        if(last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope)return null;
+        return ['work-evolve','Send'];
+      }
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit'||explicit?.[2]==='business-deliverable')return explicit;
       const status=sourceStatusIntent(text,history);if(status)return ['source-status','Send',status];
@@ -2093,7 +2106,7 @@
       rememberDraft();
       if(planFrame!==null){cancelAnimationFrame(planFrame);planFrame=null;}
       const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
-      put(send,action?.[1]||'Send');
+      put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
       if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=action?{routes:[]}:currentPlan();
@@ -2114,26 +2127,27 @@
         :plan.routes.length
           ?(reviewHost&&select.value===AUTO_ROUTE&&!input.value.trim()?'Smart · automatic model selection':(plan.routes.length===2?'Two-model review: ':'Selected route: ')+plan.routes.join(' + ')+' · '+plan.reason+(plan.smartAlternate?' · on confirmed 429, try '+plan.smartAlternate+' once':''))
           :sourceSelect.value==='gemini'?'Choose an exact Gemini model or switch to Cloudflare AI.':'No available route. Check model availability.');
-      if(!busy)send.disabled=!action&&(!ready||!!plan.error||!plan.routes.length);
+      if(!busy)send.disabled=!!warmSend||!action&&!plan.canWarm&&(!ready||!!plan.error||!plan.routes.length);
       return plan;
     }
     input.addEventListener('input',event=>{
       if(retryDraft&&input.value!==retryDraft.prompt)retryDraft=null;
+      if(warmSend&&input.value!==warmSend.text)warmSend=null;
       if(busy){rememberDraft();return;}
       if(!event.isTrusted){updatePlan();return;}
       if(planFrame===null)planFrame=requestAnimationFrame(updatePlan);
     });
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
     refreshButton.onclick=()=>{if(!busy){load({force:true});refreshProviderInventory();}};
-    sourceSelect.onchange=()=>{if(!busy){
+    sourceSelect.onchange=()=>{if(!busy){warmSend=null;
       repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
       teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;
       const active=sessions.find(s=>s.id===currentId);
       if(active){active.source=sourceSelect.value;active.model=null;save();}
       load();refreshProviderInventory();updatePlan();
     }};
-    select.onchange=()=>{
-      workspaceRouteIntent=null;retryDraft=null;
+    select.onchange=e=>{
+      if(e?.isTrusted)warmSend=null;workspaceRouteIntent=null;retryDraft=null;
       const active=sessions.find(s=>s.id===currentId);
       if(active){active.source=sourceSelect.value;active.model=select.value;save();}
       try{localStorage.setItem(KEY+'_model_'+sourceSelect.value,select.value);}catch{}
@@ -2304,9 +2318,9 @@
           let recoverSession=null;
           if(reviewHost){
             payload.context=false;payload.confirm_send='selected_hosted_provider_v1';
-            // Reuse proof up to 30s; guarded intake independently checks 45s. Go
-            // straight to the existing guarded intake (one fewer round trip).
-            // A stale/missing proof uses the original wake/check sequence.
+            // The guarded intake independently verifies current admission,
+            // STOP and selected route. Submit directly; only a definitive
+            // pre-enqueue rejection can reconnect the same immutable body.
             const refreshSelectedRoute=async()=>{
               const start=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal});
               if(start.status===401||start.status===403)throw Error('signed_in_browser_required');
@@ -2323,7 +2337,6 @@
               if(!currentHostedProof(available,target))throw Error('model_not_available');
               lastHostedProof=available;
             };
-            if(!currentHostedProof(lastHostedProof,target,Date.now(),30000))await refreshSelectedRoute();
             recoverSession=async()=>{
               renderText(bubble,'Reconnecting your private session · request not yet queued.');
               await refreshSelectedRoute();
@@ -2409,6 +2422,7 @@
           (hostedReceipt?'Verified reply · '+target+' · $0 inference':'RESPONSE CONFIRMED · requested route '+target+' · actual upstream identity not separately attested'):
           platform==='gemini'?'GOOGLE GEMINI CLOUD REPLY · '+resolvedModel+' · no Mac · per-model receipt recorded':'CLOUD MODEL RESPONSE RECEIVED · not an employee or Mac action';
       }catch(e){
+        if(reviewHost&&e?.preEnqueue===true)terminalReceipt=true;
         if(reviewHost&&(!savedPending||terminalReceipt||cancelConfirmed||!currentHostedProof(lastHostedProof,target)))lastHostedProof=null;
         const messages={
           credential_in_prompt:'Remove the credential or API key before sending.',hosted_chat_consent_required:'Select a model and explicitly send your conversation.',workforce_stopped:'STOP is active. No model call was sent.',signed_in_browser_required:'Sign in with your existing private HUD login first.',chat_session_required:'Private chat session could not reconnect. Refresh this workspace and send again.',
@@ -2785,7 +2799,20 @@
         stateLabel.textContent=pending.content;save();replaceRecordedMessage(pending);
       }finally{setBusy(false);updatePlan();}
     }
-    form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel)return;
+    // First Send can wait for the existing catalog automatically. The exact
+    // unsent draft stays visible; edits or changing conversation cancel it.
+    // Only the guarded intake can create a durable request.
+    async function sendWhenReady(text){
+      const token={text,thread:currentId,source:sourceSelect.value};warmSend=token;updatePlan();
+      stateLabel.textContent='Connecting to free models… your message will send when ready.';
+      try{
+        await load();
+        if(warmSend!==token||currentId!==token.thread||sourceSelect.value!==token.source||input.value!==text||localIntent(text)||busy||panel.dataset.open!=='true')return;
+        const plan=currentPlan(text);if(!ready||readySource!==token.source||plan.error||!plan.routes.length)return;
+        warmSend=null;input.value='';flushDraft();void ask(text,plan);
+      }finally{if(warmSend===token){warmSend=null;updatePlan();}}
+    }
+    form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel||warmSend)return;
       const intent=localIntent(text);
       if(intent){
         if(intent[0]==='terminal'){void submitTerminal(text,intent[2]);return;}
@@ -2805,7 +2832,7 @@
         if(window.ROVOR_OPERATOR_WORKSPACE.chatAction(intent[0],intent[2]||'')){if(!intent[2])input.value='';updatePlan();}
         return;
       }
-      const plan=currentPlan(text);if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';flushDraft();ask(text,plan);};
+      const plan=currentPlan(text);if(plan.canWarm){void sendWhenReady(text);return;}if(!ready||readySource!==sourceSelect.value||plan.error||!plan.routes.length)return;input.value='';flushDraft();ask(text,plan);};
     // Touch keyboards use Return for a newline. Sending always needs an
     // explicit tap; desktop keyboards retain Enter to send / Shift+Enter newline.
     const touchCompose=window.matchMedia('(pointer:coarse)').matches;
@@ -2870,7 +2897,7 @@
       if(slot.removeId!==null)sessions=sessions.filter(s=>s.id!==slot.removeId);
       return true;
     };
-    newChat.onclick=()=>{if(busy)return;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];restoreDraft();
+    newChat.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];restoreDraft();
       sessions.unshift({id:currentId,title:'New conversation',source:reviewHost?'omniroute':sourceSelect.value,model:reviewHost?AUTO_ROUTE:select.value||null,history:[]});
       if(reviewHost){workspaceRouteIntent=null;if(ready&&readySource==='omniroute'&&Array.from(select.options).some(o=>o.value===AUTO_ROUTE)){select.value=AUTO_ROUTE;updatePlan();}else load();}
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};

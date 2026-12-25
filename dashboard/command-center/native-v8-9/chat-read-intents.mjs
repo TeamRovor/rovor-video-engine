@@ -45,6 +45,10 @@ export function groundedIntent(text,previous=null){
   const artRead=artTopic&&(read||/^(?:my |our |the )?artwork$/.test(q)||/^why (?:was|were|did|is|are)\b/.test(q))||previous==='artwork'&&/^(?:why (?:was it|were they) rejected|what (?:did|does) (?:the )?review (?:say|mean)|(?:show me|and) (?:the )?(?:latest|last) one)$/.test(q);
   if(!read&&!bare&&!bareCapacity&&!artRead&&!/^(?:github|repo(?:sitory)?|main branch) (?:status|progress|changes|commits|activity)$/.test(q))return null;
   if(/\b(?:how does|how do i|in general|tutorial|example|sample|recommend|should i|would you recommend|explain)\b/.test(q)||/^what (?:is (?:a|an)|are) (?:ai )?(?:models?|providers?|projects?|employees?|files?|documents?|workforce|tasks?|queues?)$/.test(q))return null;
+  // Named providers and words like "tasks" or "files" do not imply a HUD
+  // read. General capability and instructional questions use normal chat.
+  if(/\b(?:supports?|supporting|capable of|function calling|tool calling|context window|architecture|parameters?|fine[- ]tun(?:e|ing)|for beginners|for a new (?:employee|project)|in python|in javascript|in typescript|in react|on linux|on windows|good (?:tasks|projects|models|providers)|how to|skills? for)\b/.test(q)&&
+     !/\b(?:my|our) (?:current|live|saved|remaining|active)|(?:currently|right now) (?:in|on) (?:my|our|the) (?:hud|workspace)|rovor (?:hud|workspace)\b/.test(q))return null;
   // Read the saved GitHub-main checkpoint; never interpret a repository
   // edit instruction or generic Git question as a private status request.
   if(/\b(?:github|repo(?:sitory)?|main branch|pull requests?|commits?|ci runs?)\b/.test(q)&&

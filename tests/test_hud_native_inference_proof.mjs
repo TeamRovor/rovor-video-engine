@@ -93,20 +93,23 @@ test('protected verifier checks anonymous denial and exact saved file bytes with
  const bytes=new TextEncoder().encode(output);
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
  const item={...job,output_sha256:digest,title:'Private test result',employee:'Mike',created_at:now-2000};
- const answer=({tamper=false,expose=false,exposeIndex=false,invalidIndex=false}={})=>verifyWorkforce({now,token,verifyArtifact:true,send:async(url,init)=>{
-   const isArtifact=url.includes('/artifact/'),isIndex=url.endsWith('/artifacts');
+ const answer=({tamper=false,expose=false,exposeIndex=false,invalidIndex=false,python=false}={})=>verifyWorkforce({now,token,verifyArtifact:true,send:async(url,init)=>{
+   const isArtifact=url.includes('/artifact/')||url.includes('/python-file/'),isIndex=url.endsWith('/artifacts');
+   const id=python?'gc-native-python-'+'a'.repeat(32):item.id;
    if(init.method==='POST'||!init.headers.Authorization){
     if(isIndex&&exposeIndex)return Response.json({});
     if(isArtifact&&expose)return new Response(output,{status:200});
     return new Response(null,{status:401});
    }
-   if(isIndex)return Response.json({source:'private_d1_artifact_index',observed_at:now,query:'',next:null,items:[{id:item.id,title:item.title,employee:item.employee,finished_at:item.finished_at,human_review:item.human_review,output_sha256:digest,bytes:bytes.length,...(invalidIndex?{prompt:'not allowed'}:{})}]});
+   if(isIndex)return Response.json({source:'private_d1_artifact_index',observed_at:now,query:'',next:null,items:[{id,title:item.title,employee:item.employee,finished_at:item.finished_at,human_review:item.human_review,output_sha256:digest,bytes:bytes.length,...(python?{artifact_type:'csv'}:{}),...(invalidIndex?{prompt:'not allowed'}:{})}]});
    if(isArtifact)return new Response(tamper?output+'tampered':output,{headers:{
-    'Content-Type':'text/plain; charset=utf-8','Content-Disposition':'attachment; filename="rovor-'+item.id+'.txt"',
-    'X-ROVOR-Output-SHA256':digest,'Cache-Control':'private, no-store'}});
+    'Content-Type':python?'text/csv; charset=utf-8':'text/plain; charset=utf-8','Content-Disposition':python?'attachment; filename="rovor-python-aaaaaaaa.csv"':'attachment; filename="rovor-'+item.id+'.txt"',
+    [python?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256']:digest,'Cache-Control':'private, no-store'}});
    return Response.json({...base,items:[item]});
  }});
  const proof=await answer();
+ assert.equal((await answer({python:true})).private_saved_artifact_verified,true);
+ await assert.rejects(()=>answer({python:true,tamper:true}),/saved_artifact_readback_digest_mismatch/);
  assert.equal(proof.private_saved_artifact_verified,true);
  assert.equal(proof.private_artifact_index_verified,true);assert.equal(proof.private_artifact_index_page_count,1);
  assert.ok(!JSON.stringify(proof).includes(output));
