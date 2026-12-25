@@ -178,6 +178,9 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  let pythonAvailable=false,pythonRepairAvailable=false,cfBootstrapVerified=false,cfProofCache=null,chatDemand=false,workDemand=null,preferChat=false;
  let routes=new Map(),lastRefresh=0,cookie='',cookieAt=0,rotation=0,busy=false,heldUntil=0,bootstrapAt=0,keyExpires=0,lastBootstrapAttempt=0,stopIdle=null,contactState=null,demandIdle=false;
  const cooldown=new Map();let runtimeRecordedAt=null;
+ // One process; at most one independently authorized foreground chat while
+ // an employee's separate provider is actually executing.
+ let activeEmployee=null,foregroundTask=null,foregroundReservedProvider=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  const hud=(path,body)=>{
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
@@ -568,7 +571,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const budget=employeeInferenceBudget(authorizationStarted,clock());
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
-   const answer=budget>=1000&&prepared?await execute(r,prepared.request,budget,prepared.mode):failure(prepared?'chat_upstream_failed':'invalid_receipt');rotation++;
+   let answer;
+   if(budget>=1000&&prepared){
+    activeEmployee=r;
+    try{answer=await execute(r,prepared.request,budget,prepared.mode);}
+    finally{activeEmployee=null;}
+   }else answer=failure(prepared?'chat_upstream_failed':'invalid_receipt');
+   rotation++;
    if(answer.http_status===429&&config.rotate){
     // A definitive 429 must be persisted before the authorized lease expires.
     // Existing proofs may rotate only within the server's 90s freshness bound
@@ -576,7 +585,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // refresh while holding an authorized lease: a slow refresh could turn a
     // known refusal into an unknown result that stops the entire queue.
     const at=clock();
-    const proofs=[...routes.values()].filter(p=>p.provider!==r.provider&&p.connection_id!==r.connection_id&&
+    const proofs=[...routes.values()].filter(p=>p.provider!==r.provider&&p.connection_id!==r.connection_id&&p.provider!==foregroundReservedProvider&&
      count(p.proof?.observed_at)&&p.proof.observed_at<=at&&at-p.proof.observed_at<=75000).map(p=>p.proof);
     lastRefresh=0;
     try{result=await rpc(PREFIX+'retry',{...lease,http_status:429,error:'chat_rate_limited',rate_limit:answer.rate_limit,proofs});}
@@ -615,6 +624,39 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
   return answer.state==='complete'?'chat_complete':'chat_failed';
+ }
+ // Foreground polling never starts a second worker, a new employee, or a
+ // provider request without an existing owner chat lease. Restrict it to
+ // the oldest eligible queued model on a different provider/connection.
+ function serviceForeground(){
+  if(!config.bootstrap||!activeEmployee||foregroundTask||clock()<heldUntil)return Promise.resolve('idle');
+  const employee=activeEmployee;
+  const work=(async()=>{
+   try{
+    const policy=await rpc(PREFIX+'policy',{});
+    if(activeEmployee!==employee||clock()<heldUntil||policy.enabled!==true||policy.stop_open!==true||policy.chat_demand!==true||policy.chat_waiting!==true||typeof policy.chat_waiting_model!=='string')return 'idle';
+    const r=routes.get(policy.chat_waiting_model),at=clock();
+    if(!r||r.provider===employee.provider||r.connection_id===employee.connection_id||!config.key||keyExpires<=at+600000||
+       !Array.isArray(policy.routes)||!Array.isArray(policy.blocked_connections)||!Array.isArray(policy.paused_providers)||
+       policy.blocked_connections.includes(r.connection_id)||policy.paused_providers.includes(r.provider)||
+       !count(r.proof?.observed_at)||r.proof.observed_at>at||at-r.proof.observed_at>60000||
+       !count(r.catalog_verified_at)||r.catalog_verified_at>at||at-r.catalog_verified_at>60000)return 'idle';
+    const p=policy.routes.find(x=>x.route===r.route&&x.provider===r.provider&&x.actual_model===r.actual_model&&x.connection_id===r.connection_id&&x.connection_key_marker_sha256===r.connection_key_marker_sha256);
+    if(!p)return 'idle';
+    const restriction=await keyPolicy(policy.routes);
+    if(activeEmployee!==employee||clock()<heldUntil||!restriction?.allowedModels.includes(r.route)||!restriction.allowedConnections.includes(r.connection_id))return 'idle';
+    // Reserve before any claim starts, so a concurrent definitive employee
+    // 429 cannot rotate into the chat provider. D1 also gates both lanes.
+    foregroundReservedProvider=r.provider;
+    const result=await hostedChat(new Map([[r.route,r]]));
+    if(result!=='idle')safeLog('foreground_chat_serviced');
+    return result;
+   }catch{return 'idle';}
+   finally{foregroundReservedProvider=null;}
+  })();
+  foregroundTask=work;
+  void work.finally(()=>{if(foregroundTask===work)foregroundTask=null;});
+  return work;
  }
  async function chat(){
   if(config.bootstrap)return hostedChat();
@@ -770,9 +812,16 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const chatFirst=preferChat;preferChat=!preferChat;
    if(!chatFirst){const a=await employee();if(a.startsWith('employee_'))return {state:a};return {state:await chat()};}
    const a=await chat();if(a!=='idle')return {state:a};return {state:await employee()};
-  }finally{busy=false;}
+  }finally{
+   // A finished employee can save its own receipt immediately. Do not start
+   // another turn or rotate the restricted key until an already-claimed
+   // foreground chat has also saved its exact result. Pending read-only
+   // policy checks cannot claim once activeEmployee is cleared.
+   if(foregroundReservedProvider&&foregroundTask)await foregroundTask;
+   busy=false;
+  }
  }
- return {runOnce,nextPollDelay,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
+ return {runOnce,nextPollDelay,serviceForeground,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
 }
 async function main(){
  const config=readConfig(process.env),worker=createWorker(config,{log:e=>console.log(JSON.stringify({...e,message:e.event}))});
@@ -780,7 +829,9 @@ async function main(){
  if(process.env.ROVOR_BOOTSTRAP_ONLY==='1'){const list=await worker.listEligible();if(!list.length)throw Error('bootstrap_not_verified');return;}
  let stopping=false;
  process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
+ const foregroundTimer=config.bootstrap?setInterval(()=>{if(!stopping)void worker.serviceForeground();},3000):null;
  while(!stopping){let result=null;try{result=await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}if(!stopping)await sleep(worker.nextPollDelay(result));}
+ if(foregroundTimer)clearInterval(foregroundTimer);
  await worker.clear();
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main().catch(()=>{console.error(JSON.stringify({event:'worker_configuration_invalid'}));process.exitCode=1;});
