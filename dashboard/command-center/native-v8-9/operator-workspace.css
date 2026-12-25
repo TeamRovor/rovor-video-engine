@@ -154,7 +154,7 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw-file-icon svg{width:24px;height:24px}
 .rw-file-name{display:flex;flex-direction:column;gap:5px;min-width:0;overflow-wrap:anywhere}
 .rw-file-name strong{font-size:15px;font-weight:650}
-.rw-file-name small{color:var(--rw-sub);font-size:12px}
+.rw-file-name small{color:var(--rw-sub);font-size:13px}
 .rw-file-actions{display:flex;flex-wrap:wrap;gap:7px}
 .rw-tool-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) auto;gap:10px;align-items:center;min-height:60px;border-top:1px solid #2d4052}
 .rw-tool-row strong{font-size:15px}
