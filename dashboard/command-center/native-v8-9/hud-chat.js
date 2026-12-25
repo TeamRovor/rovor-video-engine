@@ -989,6 +989,8 @@
 `}));
     const sessionsList=el('div',{className:'rvc-sessions'});
     const newChat=el('button',{type:'button',className:'rvc-new',textContent:'＋  New conversation'});
+    const quickNewChat=el('button',{type:'button',className:'rvc-quick-new',textContent:'＋',title:'New conversation',hidden:!reviewHost});
+    quickNewChat.setAttribute('aria-label','Start new chat');quickNewChat.onclick=()=>newChat.click();
     const exportChat=el('button',{type:'button',className:'rvc-export',textContent:'Export',title:'Download this conversation as text'});
     exportChat.setAttribute('aria-label','Export current conversation');
     const saveConversation=el('button',{type:'button',className:'rvc-export rvc-save-conversation',textContent:'Save chat to Files',title:'Prepare a resumable private conversation archive',hidden:true});
@@ -1135,7 +1137,7 @@
         el('small',{},'MULTI-MODEL INTELLIGENCE')),newChat,el('div',{className:'rvc-label'},'CONVERSATIONS'),sessionsList,
         exportChat,saveConversation,savedChats,el('small',{},'History is stored on this device. Save to Files to resume on another device. Imported text is not a verified model receipt.')),
       el('div',{className:'rvc-main'},
-        el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,clear,close),
+        el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,quickNewChat,clear,close),
         connectionBar,providerDetails,logShell,
         el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares your typed conversation with the selected model. An undelivered reply can be recovered on this browser for up to 24 hours. No files or HUD data are attached.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     panel.setAttribute('aria-label','ROVOR chat');
@@ -1413,6 +1415,8 @@
     const add=(cls,text,meta=null,target=log)=>{
       const n=el('div',{className:'rvc-msg '+cls});
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
+      // Older stored failures may contain an internal error code, not a user-facing explanation.
+      if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.';
       const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
       if(meta?.role==='assistant'&&meta.outcome==='local_read'){
         n.classList.add('rvc-work-message');
@@ -1668,7 +1672,7 @@
       }
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
+    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;quickNewChat.disabled=b;send.disabled=b||!ready;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
@@ -2137,8 +2141,9 @@
         }
       }
       const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':drafts?.notice()||'';
-      const notice=reviewHost&&!action&&(plan.promptError||plan.retryPrepared&&plan.error)?plan.error:storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':reviewHost&&!action&&plan.smartAlternate?'Smart may switch once to another free model only after a confirmed rate limit.':'');
-      promptNotice.hidden=!notice;put(promptNotice,notice);promptNotice.dataset.error=String(!!((plan.promptError||plan.retryPrepared&&plan.error)&&!action||storageNotice));
+      const visiblePlanError=reviewHost&&!action&&input.value.trim()&&!plan.canWarm&&plan.error;
+      const notice=visiblePlanError||storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':reviewHost&&!action&&plan.smartAlternate?'Smart may switch once to another free model only after a confirmed rate limit.':'');
+      promptNotice.hidden=!notice;put(promptNotice,notice);promptNotice.dataset.error=String(!!(visiblePlanError||storageNotice));
       routingNote.dataset.error=String(!action&&!!plan.error);
       put(routingNote,action?'Workspace action · works independently of chat-model readiness.':plan.error
         ?plan.error
@@ -2452,6 +2457,9 @@
           model_not_available:'Route unavailable or not verified eligible for free use.',
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
           chat_rate_limited:'The request limit has been reached.',
+          invalid_receipt:'The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.',
+          response_too_large:'The reply exceeded the safe output limit. Ask for a shorter answer.',
+          request_not_accepted:'The cloud worker did not accept this request. Check model availability before sending again.',
         };
         const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
         painter.cancel();
@@ -2916,7 +2924,7 @@
       if(slot.removeId!==null)sessions=sessions.filter(s=>s.id!==slot.removeId);
       return true;
     };
-    newChat.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];restoreDraft();
+    newChat.onclick=()=>{if(busy)return;warmSend=null;flushDraft();save();if(!reserveConversation())return;retryDraft=null;panel.dataset.sideOpen='false';currentId=crypto.randomUUID();history=[];input.value='';restoreDraft();
       sessions.unshift({id:currentId,title:'New conversation',source:reviewHost?'omniroute':sourceSelect.value,model:reviewHost?AUTO_ROUTE:select.value||null,history:[]});
       if(reviewHost){workspaceRouteIntent=null;if(ready&&readySource==='omniroute'&&Array.from(select.options).some(o=>o.value===AUTO_ROUTE)){select.value=AUTO_ROUTE;updatePlan();}else load();}
       save();drawSessions();redraw();if(!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});};
