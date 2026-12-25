@@ -340,6 +340,23 @@ test('normal signed-in browser queues a reviewed batch with exact private projec
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
 });
 
+test('normal chat catalog gives only current authorized employee provider hints, without hiding selectable models',async()=>{
+ const f=await enrolled(),viewer=await loginCookie(f),browser=await connectBrowser(f,viewer),headers={Cookie:browser,Origin:origin};
+ await publishHostedChat(f.DB,[route],NOW);
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('gc-busy-provider','active','Mike','code_review','Fixture','public prompt',?,'v1',?,'running')`).run('a'.repeat(40),NOW);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id) VALUES(?,?,?,?,?,?,?)').run('gc-busy-provider','b'.repeat(64),NOW+10000,route.route,route.provider,route.actual_model,route.connection_id);
+ const read=async(at=NOW)=>{const r=await browserReq(f,'models','GET',headers,{},at);assert.equal(r.status,200);return r.json();};
+ assert.deepEqual((await read()).employee_busy_providers,[]);
+ f.sqlite.prepare("UPDATE hud_hosted_workforce_claims SET authorized_at=? WHERE job_id='gc-busy-provider'").run(NOW);
+ const active=await read();assert.deepEqual(active.employee_busy_providers,[route.provider]);assert.equal(active.employee_busy_observed_at,NOW);
+ assert.deepEqual(active.models,[route.route]);assert.equal(active.online,true);assert.equal(active.job_id,undefined);assert.equal(active.connection_id,undefined);
+ assert.equal((await hostedChatCatalog(f.DB,NOW)).employee_busy_providers,undefined,'internal claim policy does not need extra query');
+ assert.deepEqual((await read(NOW+10001)).employee_busy_providers,[]);
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed' WHERE id='gc-busy-provider'").run();
+ assert.deepEqual((await read()).employee_busy_providers,[]);
+ await control(f.DB,false,null,NOW+1);
+ const stopped=await read(NOW+1);assert.equal(stopped.stopped,true);assert.deepEqual(stopped.models,[]);assert.equal(stopped.employee_busy_providers,undefined);
+});
 test('normal browser login can pause one hosted provider atomically without owner activation or changing STOP',async()=>{
  const f=await enrolled(),viewer=await loginCookie(f),path='/api/hud/owner/omniroute-provider';
  const req=(cookie,body,at=NOW,requestOrigin=origin,extra={})=>handle(new Request(origin+path,{method:'POST',headers:{Cookie:cookie,Origin:requestOrigin,...extra},body:JSON.stringify(body)}),f.env,at,()=>{throw Error('no external request permitted');});

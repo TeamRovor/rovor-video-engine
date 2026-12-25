@@ -482,7 +482,7 @@
     catch{return {text:'Private workspace read unverified. No model call.',links:[],unavailable:true};}
   }
   // Only currently advertised free-eligible routes can be selected.
-  function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
+  function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt='',employeeBusyProviders=[],employeeBusyRoutes=allowed} = {}) {
     let routes=[...new Set((Array.isArray(allowed)?allowed:[]).filter(
       id=>exactRoute(id)&&id!==AUTO_ROUTE))].slice(0,100);
     if(!routes.length)return {routes:[],reason:'No eligible OmniRoute routes reported',error:hosted?'No currently selectable hosted model. Check live routes.':'No currently advertised routes. Check the Mac bridge.'};
@@ -579,6 +579,16 @@
         const ranked=slots.map(i=>sorted[i]).sort((a,b)=>latency.get(a)-latency.get(b)||a.localeCompare(b));
         slots.forEach((at,i)=>{sorted[at]=ranked[i];});
       }
+    }
+    // Preserve explicit/manual choice and specialist tasks. For ordinary
+    // Smart messages, only switch before submission to another currently
+    // selectable model explicitly suited to quick/general chat.
+    if(hosted&&!manual&&!named.length&&['speed','general'].includes(category)&&
+      Array.isArray(employeeBusyProviders)&&employeeBusyProviders.includes(providerOf(sorted[0]))){
+      const at=sorted.findIndex(id=>!employeeBusyProviders.includes(providerOf(id))&&
+        Array.isArray(employeeBusyRoutes)&&employeeBusyRoutes.includes(id)&&
+        Object.hasOwn(HOSTED_ROUTE_ADVICE,id)&&HOSTED_ROUTE_ADVICE[id].primary.includes(category));
+      if(at>0)sorted.unshift(...sorted.splice(at,1));
     }
     const explicit=[];
     for(const provider of named.slice(0,!hosted&&allowTeam?2:1)){
@@ -1740,7 +1750,7 @@
           if(panel.dataset.open!=='true'||busy||document.hidden)return;
           if(reviewHost&&!document.hasFocus()&&!window.matchMedia('(pointer:coarse)').matches&&!window.matchMedia('(max-width:880px)').matches)return; // visible mobile Safari can report false focus
           if(reviewHost&&ready&&(input.value.trim()||!modelSheet.hidden)){
-            void refreshProof(5000).catch(()=>{});
+            void refreshProof(5000).then(()=>{if(!busy&&panel.dataset.open==='true')updatePlan();}).catch(()=>{});
             return;
           }
           if(!modelSheet.hidden||(!reviewHost&&input.value.trim()))return;
@@ -2079,7 +2089,10 @@
       const previous=retry?history.slice(0,-2):history;
       const allowed=Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value).filter(id=>!retry||id!==retryDraft.route);
       const previousPrompt=[...previous].reverse().find(m=>m.role==='user'&&conversationContext(m))?.content||'';
-      const plan=planRoutes(message,allowed,select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt});
+      const busyAge=Date.now()-lastHostedProof?.employee_busy_observed_at;
+      const employeeBusyProviders=reviewHost&&currentHostedProof(lastHostedProof)&&busyAge>=-5000&&busyAge<=30000&&
+        Array.isArray(lastHostedProof.employee_busy_providers)?lastHostedProof.employee_busy_providers:[];
+      const plan=planRoutes(message,allowed,select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt,employeeBusyProviders,employeeBusyRoutes:lastHostedProof?.models});
       if(retry&&plan.error)return {...plan,routes:[],retryPrepared:true,error:plan.error.includes('requested')?plan.error:'No other eligible free model is ready. Your full request remains in the composer.'};
       if(reviewHost&&message.trim()&&!plan.error&&plan.routes.length===1){
         const packed=packHostedConversation(previous,message,plan.routes[0]);

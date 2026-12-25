@@ -104,7 +104,7 @@ export async function hostedChatDemand(db,now){
  const d=await sql(db,'SELECT demand_until FROM hud_hosted_chat_presence WHERE id=1').first();
  return (Number.isSafeInteger(d?.demand_until)&&d.demand_until>=now)||!!await sql(db,"SELECT id FROM hud_hosted_chat_jobs WHERE state='queued' AND created_at>=? LIMIT 1",now-TTL).first();
 }
-export async function hostedChatCatalog(db,now){
+export async function hostedChatCatalog(db,now,{ownerHint=false}={}){
  const base={transport:'hosted_omniroute',mac_required:false,source:'registered_private_railway_chat',online:false,models:[],last_seen_at:null};
  const row=await sql(db,`SELECT c.enabled,p.updated_at,p.models FROM hud_cloud_workforce_control c
   LEFT JOIN hud_hosted_chat_presence p ON p.id=1 WHERE c.id=1`).first();
@@ -121,16 +121,26 @@ export async function hostedChatCatalog(db,now){
    UNION SELECT NULL AS route,provider FROM hud_hosted_provider_pause_state`,now,now).all()).results||[];
   const blocked=new Set(holds.map(r=>r.route)),paused=new Set(holds.map(r=>r.provider));
   const available=models.filter(m=>!blocked.has(m)&&!paused.has(m.split('/')[0]));
-  return {...base,online:available.length>0,models:distinct(available),last_seen_at:row.updated_at};
+  // A short-lived, provider-only hint for the normal owner UI. This is
+  // not permission to send and never hides an explicitly selectable route.
+  let busyHint={};
+  if(ownerHint&&available.length)try{
+   const active=(await sql(db,`SELECT DISTINCT c.provider FROM hud_hosted_workforce_claims c
+    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+    WHERE j.state='running' AND c.authorized_at IS NOT NULL AND c.expires_at>?`,now).all()).results||[];
+   const providers=distinct(active.map(r=>r.provider).filter(p=>available.some(m=>m.startsWith(p+'/'))));
+   busyHint={employee_busy_providers:providers,employee_busy_observed_at:now};
+  }catch{/* A missing hint never blocks chat or changes admission. */}
+  return {...base,online:available.length>0,models:distinct(available),last_seen_at:row.updated_at,...busyHint};
  }catch{return base;}
 }
 export async function readyHostedChat(db,now){
- if(!await gate(db))return ret(200,await hostedChatCatalog(db,now));
+ if(!await gate(db))return ret(200,await hostedChatCatalog(db,now,{ownerHint:true}));
  // Throttle owner view heartbeats. This is not an inference or authorization.
  await sql(db,`INSERT INTO hud_hosted_chat_presence(id,demand_until,updated_at,models) VALUES(1,?,NULL,'[]')
   ON CONFLICT(id) DO UPDATE SET demand_until=excluded.demand_until
   WHERE demand_until<excluded.demand_until-20000`,now+DEMAND).run();
- return ret(200,await hostedChatCatalog(db,now));
+ return ret(200,await hostedChatCatalog(db,now,{ownerHint:true}));
 }
 export async function publishHostedChat(db,routes,now){
  if(!Array.isArray(routes)||routes.length>100||routes.some(r=>!validRoute(r)))return ret(400,{error:'invalid_chat_catalog'});
