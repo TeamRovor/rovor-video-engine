@@ -783,7 +783,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   download.href='/api/hud/workforce/artifact/'+entry.id+'/'+hash;
   download.download='rovor-'+entry.id+'.txt';download.rel='noreferrer';
   const word=make('a','download-result','Download Word document (.docx)');
-  word.href=download.href+'/docx';word.download='rovor-'+entry.id+'.docx';word.rel='noreferrer';
+  word.href=download.getAttribute('href')+'/docx';word.download='rovor-'+entry.id+'.docx';word.rel='noreferrer';
   const awaiting=entry.human_review==='not_recorded'&&!sourceApplied(entry)&&!sourceSuperseded(entry);
   if(awaiting){
    box.append(make('div','review-note',context.criteria+' '+context.next));
