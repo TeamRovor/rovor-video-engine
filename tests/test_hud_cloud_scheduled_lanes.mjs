@@ -16,7 +16,7 @@ test('actual Cloudflare cron is wired to the isolated lanes without new scheduli
  assert.match(worker,/discover:\(\)=>nativeDiscoveryTick\(env,Date\.now\(\)\)/);
  assert.match(worker,/workforce:startedAt=>workforceTick\(env,startedAt\)/);
  assert.match(worker,/recordNativeTick\(env\.DB,event\.scheduledTime,startedAt,finishedAt,result\)/);
- assert.match(worker,/if\(gate\?\.enabled===1\)await Promise\.allSettled\(\[Promise\.resolve\(refreshCatalogBridge\(env,Date\.now\(\)\)\)\.finally\(\(\)=>refreshOpenRouterAccountQuota\(env,Date\.now\(\)\)\),scheduledHostedUsage\(env\.DB,Date\.now\(\)\),scheduledWebsiteInspection\(env,Date\.now\(\)\)\.then\(\(\)=>scheduledWebsiteLinkMaintenance\(env,Date\.now\(\)\)\),scheduledSearchDiscoveryAudit\(env,Date\.now\(\)\)\]\)/);
+ assert.match(worker,/await Promise\.allSettled\(\[maintainPublicTerminalTasks\(env,Date\.now\(\)\),\.\.\.\(gate\?\.enabled===1\?\[Promise\.resolve\(refreshCatalogBridge\(env,Date\.now\(\)\)\)\.finally\(\(\)=>refreshOpenRouterAccountQuota\(env,Date\.now\(\)\)\),scheduledHostedUsage\(env\.DB,Date\.now\(\)\),scheduledWebsiteInspection\(env,Date\.now\(\)\)\.then\(\(\)=>scheduledWebsiteLinkMaintenance\(env,Date\.now\(\)\)\),scheduledSearchDiscoveryAudit\(env,Date\.now\(\)\)\]:\[\]\)\]\)/);
  assert.match(worker,/patch:\(\)=>githubPatchTick\(env,Date\.now\(\)\)/);
 });
 

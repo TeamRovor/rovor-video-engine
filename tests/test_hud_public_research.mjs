@@ -11,7 +11,7 @@ const response=(v=PAGE,options={})=>new Response(v,{headers:{'Content-Type':'tex
 const clock=()=>NOW,allowed=async()=>true;
 function db(){
  let sqlite=new DatabaseSync(':memory:');
- sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/public-research-schema.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  return {prepare(sql){let args=[];return {
   bind(...v){args=v;return this;},async run(){return {meta:{changes:Number(sqlite.prepare(sql).run(...args).changes)}};},
   async first(){return sqlite.prepare(sql).get(...args);}

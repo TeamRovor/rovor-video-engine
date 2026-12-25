@@ -2048,6 +2048,12 @@
       }
       return plan;
     }
+    function naturalTerminalIntent(text){
+      const terminal=/^(?:please )?(?:(?:have|ask) (?:Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate) (?:the |a |our |ROVOR )?(website starter kit|brand (?:asset )?kit)[.!]?$/i.exec(text.trim());
+      if(terminal)return ['terminal','Build',/website/i.test(terminal[1])?'website_starter_kit':'brand_asset_kit'];
+      if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
+      return null;
+    }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
@@ -2055,10 +2061,7 @@
       const usageRefresh=naturalUsageRefresh(text);if(usageRefresh)return ['usage-refresh','Send',usageRefresh];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
-      const terminal=/^(?:please )?(?:(?:have|ask) (?:Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate) (?:the |a |our |ROVOR )?(website starter kit|brand (?:asset )?kit)[.!]?$/i.exec(text.trim());
-      if(terminal)return ['terminal','Build',/website/i.test(terminal[1])?'website_starter_kit':'brand_asset_kit'];
-      if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
-
+      const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
       const project=naturalProjectAction(text);if(project)return project;
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
