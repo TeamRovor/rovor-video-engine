@@ -721,3 +721,12 @@ test('home preserves prior dated model counts after a private read fails without
  await m.refresh();assert.equal(value.textContent,'—');assert.match(note.textContent,/Last verified 1 models/);assert.equal(demands,0,'unknown STOP never sends a readiness wake');
  m.clear(true);m.paint();assert.doesNotMatch(note.textContent,/Last verified/);
 });
+
+test('verified native source, terminal and Python tool calls are not owner decisions or raw downloadable results',()=>{
+ const exact={...draftJob,provider:'groq',transport:'hosted_omniroute',actual_model:'openai/gpt-oss-20b',requested_model:'groq/openai/gpt-oss-20b',error_code:'native_tool_call_recorded'};
+ for(const id of ['gc-agent-code-tool-v1','gc-native-src-'+'a'.repeat(40),'gc-native-terminal-'+'b'.repeat(32),'gc-native-python-'+'c'.repeat(32)]){
+  const row=workforceTimeline(timelineDoc([{...exact,id}]),now).rows[0];
+  assert.equal(row.toolStage,true);assert.equal(row.saved,false);assert.equal(row.digest,null);assert.match(row.label,/no owner decision/);assert.notEqual(row.category,'review');
+ }
+ assert.equal(workforceTimeline(timelineDoc([{...exact,id:'gc-ordinary'}]),now).rows[0].label,'Needs your decision');
+});

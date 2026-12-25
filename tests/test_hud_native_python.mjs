@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {nativePythonPrompt,nativePythonReceipt,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {nativePythonPrompt,nativePythonReceipt,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles} from '../integrations/hud-cloud/native-python.mjs';
 import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {selectPreflightJob} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -15,7 +15,7 @@ import {artifactPage} from '../dashboard/command-center/native-v8-9/operator-wor
 const NOW=1798161000000,HEAD='a'.repeat(40),PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',H= s=>createHash('sha256').update(s).digest('hex');
 const code="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['day','task'])\nfor day in range(1,3): w.writerow([day,'Plan'])\nprint(b.getvalue(),end='')";
 const files=Buffer.from('day,task\r\n1,Plan\r\n2,Plan\r\n'),route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test'};
-const native=()=>({choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_python',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'csv',code})}}]}}],model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10}});
+const native=(source=code)=>({choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_python',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'csv',code:source})}}]}}],model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10}});
 const hdr=new Headers({'X-OmniRoute-Provider':'groq','X-OmniRoute-Model':route.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-python'});
 function fixture(){
  const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
@@ -27,11 +27,11 @@ function fixture(){
  return {db,env:{DB}};
 }
 const body={artifact_type:'csv',brief:'Create a public ROVOR two-day content calendar.',employee:'Mike',confirm:'public_safe_python_v1',project:{id:PROJECT,revision:1}};
-async function actualModelReceipt(s,q){
+async function actualModelReceipt(s,q,source=code){
  const token='a'.repeat(64);
  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.job_id);
  s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.job_id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+2);
- const receipt=completionReceipt(native(),hdr,route,{kind:'native_python',artifact_type:'csv'});
+ const receipt=completionReceipt(native(source),hdr,route,{kind:'native_python',artifact_type:'csv'});
  assert.equal(receipt.state,'complete');
  assert.equal((await finishHosted(s.env,{job_id:q.job_id,lease_token:token,...receipt},NOW+3)).status,200);
  return receipt.output;
@@ -115,4 +115,53 @@ test('the shared global 48-attempt budget is unchanged; an admitted Python reque
  assert.equal((await selectPreflightJob(...a)).next,null);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).state,'queued');
  assert.equal((await queueNativePython(s.env,{...body,brief:'Another public task.'},NOW+1)).status,409);
  a[2]=NOW+1001;assert.equal((await selectPreflightJob(...a)).next.id,q.body.job_id);
+});
+
+test('one definite CSV source rejection can be corrected at the shared 48 cap; original attempt and tool receipt remain unchanged',async()=>{
+ const s=fixture(),bad="import csv, sys\noutput=csv.StringIO()\nwriter=csv.writer(output, quoting=csv.QUOTE_MINIMAL)\nwriter.writerow(['day','task'])\nwriter.writerow([1,'Plan'])\nprint(output.getvalue(),end='')";
+ const good=bad.replace('import csv, sys','import csv, io').replace('csv.StringIO()','io.StringIO()');
+ assert.equal(repairRejectedCsvSource(bad,'csv'),good);
+ const triple=String.fromCharCode(34).repeat(3);
+ for(const source of [bad+"\nprint(sys.version)",bad+"\nprint(io)",bad.replace("output=csv.StringIO()","output=csv.StringIO()\nother=csv.StringIO()"),triple+'\n'+bad+'\n'+triple])assert.equal(repairRejectedCsvSource(source,'csv'),null);
+ assert.equal(repairRejectedCsvSource(bad,'html'),null);
+ const q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ const tool=await actualModelReceipt(s,q.body,bad);
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;
+ assert(first);assert.equal(first.job_id,q.body.task_id);assert.equal(first.code_sha256,H(bad));
+ const rejection={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:first.job_id,code_sha256:first.code_sha256,artifact_type:'csv',state:'failed',error:'sandbox_source_rejected'};
+ assert.equal((await finishNativePython(s.env,{job_id:first.job_id,lease_token:first.lease_token,result:rejection},NOW+6)).status,200);
+ const original=s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id);
+ const add=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review) VALUES(?,?,'Mike','plan','Old attempt','Public fixture',?,'v2',?,?,?,'failed','not_recorded')");
+ for(let i=0;i<47;i++)add.run('gc-repair-budget-'+i,'budget-'+i,HEAD,NOW-10,NOW-10,NOW-9);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+ assert.equal((await claimNativePython(s.env,req,NOW+7)).body.job,null);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
+ assert.equal((await claimNativePython(s.env,req,NOW+8)).body.job,null,'old broker transport cannot consume correction');
+ const repairReq={...req,correction:'csv_stdlib_v1'};
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+8)).body.job,null,'missing fresh broker repair marker');
+ s.db.prepare('INSERT INTO hud_native_python_correction_contact VALUES(1,?)').run(NOW+8);
+ const repaired=(await claimNativePython(s.env,repairReq,NOW+8)).body.job;
+ assert(repaired);assert.notEqual(repaired.job_id,first.job_id);assert.equal(repaired.code,good);assert.equal(repaired.code_sha256,H(good));
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+9)).body.job,null);
+ const result={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:repaired.job_id,code_sha256:repaired.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')};
+ assert.equal((await finishNativePython(s.env,{job_id:repaired.job_id,lease_token:repaired.lease_token,result},NOW+10)).status,200);
+ assert.deepEqual(s.db.prepare('SELECT * FROM hud_native_python_attempts WHERE id=?').get(q.body.task_id),original);
+ const saved=await readNativePython(s.env,q.body.task_id,NOW+11);assert.equal(saved.body.state,'complete');assert.equal(saved.body.original_code_sha256,H(bad));assert.equal(saved.body.code_sha256,H(good));
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).output,tool);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,1);
+ assert.equal((await claimNativePython(s.env,repairReq,NOW+12)).body.job,null);
+ const file=await nativePythonFile(s.env.DB,q.body.task_id,H(files));assert.deepEqual(Buffer.from(await file.arrayBuffer()),files);
+ const p=await projectPythonFiles(s.env.DB,PROJECT);assert.equal(p[0].artifact_sha256,H(files));
+ const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+12,false);assert.equal(packet.status,200);
+ const verify=verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[],python_files:p});
+ assert.equal(verify.python_files,1);
+});
+test('uncertain prior Python attempt never gets correction',async()=>{
+ const s=fixture(),bad="import csv, sys\noutput=csv.StringIO()\nprint(output.getvalue())";
+ const q=await queueNativePython(s.env,body,NOW);await actualModelReceipt(s,q.body,bad);
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},first=(await claimNativePython(s.env,req,NOW+5)).body.job;
+ assert(first);const r={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:first.job_id,code_sha256:first.code_sha256,artifact_type:'csv',state:'uncertain',error:'sandbox_attempt_unconfirmed'};
+ assert.equal((await finishNativePython(s.env,{job_id:first.job_id,lease_token:first.lease_token,result:r},NOW+6)).status,200);
+ assert.equal((await claimNativePython(s.env,req,NOW+7)).body.job,null);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_native_python_corrections').get().n,0);
 });

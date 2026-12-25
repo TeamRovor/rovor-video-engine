@@ -47,7 +47,7 @@ SAFE_ATTRIBUTES = set("""append extend insert remove pop clear copy count index 
  strip lstrip rstrip replace upper lower capitalize title casefold startswith endswith
  find rfind center ljust rjust zfill isalpha isdigit isdecimal isalnum isspace
  isnumeric maketrans translate format encode decode writer writerow writerows reader
- DictWriter DictReader writeheader StringIO BytesIO write getvalue seek tell truncate
+ DictWriter DictReader writeheader QUOTE_MINIMAL StringIO BytesIO write getvalue seek tell truncate
  dumps loads escape Decimal Fraction Counter defaultdict deque namedtuple
  mean median mode stdev variance quantiles fmean sqrt ceil floor trunc exp log log10
  sin cos tan radians degrees pi e factorial gcd lcm hypot isfinite prod comb perm
@@ -272,7 +272,7 @@ class Broker:
         self.db.execute("CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,code_sha TEXT NOT NULL,kind TEXT NOT NULL,result TEXT)")
     def handle(self, request):
         if request == {"format": FORMAT, "op": "hello"}:
-            return {"format":FORMAT,"ready":True,"image":self.image}
+            return {"format":FORMAT,"ready":True,"image":self.image,"csv_stdlib_v1":True}
         if not isinstance(request,dict) or set(request)!={"format","op","job_id","code","code_sha256","artifact_type"} or request["format"]!=FORMAT or request["op"]!="execute":
             return {"format":FORMAT,"error":"invalid_request"}
         job, code, code_sha, kind = (request[k] for k in ("job_id","code","code_sha256","artifact_type"))

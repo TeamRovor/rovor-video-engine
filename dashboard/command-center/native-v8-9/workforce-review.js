@@ -531,7 +531,7 @@ async function digest(text){
 }
 function sourceApplied(entry){return entry.state==='needs_review'&&/^[a-f0-9]{40}$/.test(entry.applied_commit||'')&&Number.isSafeInteger(entry.applied_at)&&entry.applied_at>0;}
 function sourceSuperseded(entry){return entry.state==='needs_review'&&entry.superseded_reason==='independent_header_repair'&&/^[a-f0-9]{40}$/.test(entry.superseded_commit||'')&&Number.isSafeInteger(entry.superseded_at)&&entry.superseded_at>0;}
-function nativeToolReceipt(entry){return entry.state==='needs_review'&&entry.error_code==='native_tool_call_recorded'&&SHA.test(entry.output_sha256||'')&&(entry.id==='gc-agent-code-tool-v1'||/^gc-native-src-[a-f0-9]{40}$/.test(entry.id));}
+function nativeToolReceipt(entry){return entry.state==='needs_review'&&entry.error_code==='native_tool_call_recorded'&&SHA.test(entry.output_sha256||'')&&(entry.id==='gc-agent-code-tool-v1'||/^gc-native-src-[a-f0-9]{40}$/.test(entry.id)||/^gc-native-(?:terminal|python)-[a-f0-9]{32}$/.test(entry.id));}
 function needsOwner(entry){
  return !nativeToolReceipt(entry)&&entry.state==='needs_review'&&!sourceApplied(entry)&&!sourceSuperseded(entry)&&entry.human_review==='not_recorded'&&
   entry.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(entry.walter_state);
@@ -549,6 +549,11 @@ function actionButton(label,handler,extra=''){
 // All labels are derived from the saved task kind/ID, not model claims.
 // The source link is generated from the validated numeric discovery key.
 function reviewContext(entry){
+ if(nativeToolReceipt(entry)&&/^gc-native-(?:terminal|python)-/.test(entry.id))return {type:'Native artifact tool stage',title:entry.title,
+  why:'The employee made an actual bounded tool request.',
+  completed:'An immutable native tool-call receipt was recorded. Its separate execution and actual file require their own verification.',
+  benefit:'The authorized sandbox creates an editable private file without another owner decision.',
+  concerns:'The tool call alone is not a completed file.',decision:'No decision required.',next:'Check the verified artifact when available.',criteria:'No owner review is required for the intermediate call.'};
  if(nativeToolReceipt(entry))return {type:'Native repository tool',title:entry.title,
   why:'The employee made a real, bounded source-read tool call.',
   completed:'An immutable native tool request receipt was recorded; the source continuation runs automatically.',
@@ -763,9 +768,19 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   if(generation!==refreshGeneration||!card.isConnected)return;
   const oldWarning=card.querySelector('.draft-load-error');if(oldWarning)oldWarning.remove();
   const context=reviewContext(entry),box=make('section','draft');
-  box.append(make('h4','','What '+entry.employee+' delivered'));
+  box.append(make('h4','',nativeToolReceipt(entry)?'Verified native tool stage':'What '+entry.employee+' delivered'));
   if(nativeToolReceipt(entry)){
-   box.append(make('p','metadata','Verified native tool call; the authorized source continuation needs no owner decision.'),renderOutput(draft.output));
+   box.append(make('p','metadata','This is an immutable tool-call receipt, not a deliverable or an owner-review action.'));
+   const match=/^gc-native-(python|terminal)-([a-f0-9]{32})$/.exec(entry.id);
+   if(match)try{
+    const [,kind,id]=match,r=await privateRequest('/api/hud/tools/'+kind+'/'+id),sha=r.artifact_sha256,href=kind==='python'?r.artifact_url:r.archive_url;
+    if(generation!==refreshGeneration||!card.isConnected)return;
+    if(r.source===(kind==='python'?'private_python_artifact':'github_employee_terminal')&&r.job_id===entry.id&&r.task_id===id&&r.tool_call_sha256===hash&&r.state==='complete'&&r.inference_used===true&&r.cost_usd===0&&SHA.test(sha||'')&&href==='/api/hud/tools/'+kind+'-file/'+id+'/'+sha){
+     const link=make('a','download-result','Download verified file');link.href=href;link.download='';link.rel='noreferrer';box.append(link);
+    }else box.append(make('p','metadata','Actual artifact is not yet confirmed. No completed file is assumed.'));
+   }catch{box.append(make('p','metadata','Artifact status is unavailable. No completed file is assumed.'));}
+   else box.append(make('p','metadata','The authorized source continuation is separate and requires no owner decision.'));
+   card.querySelector(':scope > .receipt-details')?.remove();box.append(receiptDetails(entry,hash));card.append(box);inspectButton.remove();return;
   }else{
   box.append(make('p','employee-report-caution','This is the employee’s exact AI-generated report. Its proposed benefits, diagnoses and conclusions have not been independently verified.'));
   const sections=modelSections(draft.output);

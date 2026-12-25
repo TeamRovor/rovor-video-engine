@@ -17,6 +17,7 @@ export function sandboxRPC(body,{connect=createConnection,timeout=22000}={}){
   sock.once('close',()=>close(Error('sandbox_closed')));
  });
 }
-export async function sandboxReady(call=sandboxRPC){
- try{const r=await call({op:'hello'},{timeout:5000});return r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;}catch{return false;}
+export async function sandboxCapabilities(call=sandboxRPC){
+ try{const r=await call({op:'hello'},{timeout:5000}),ready=r?.format===PYTHON_SANDBOX_FORMAT&&r.ready===true&&r.image===PYTHON_IMAGE;return {ready,repair:ready&&r.csv_stdlib_v1===true};}catch{return {ready:false,repair:false};}
 }
+export async function sandboxReady(call=sandboxRPC){return (await sandboxCapabilities(call)).ready;}

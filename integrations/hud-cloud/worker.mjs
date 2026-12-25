@@ -1227,7 +1227,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         let sandboxDemand=false;
         if(body?.native_python_contract==='rovor.native_python.v1'&&body?.native_python_image==='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391'&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com')try{
          await env.DB.prepare(`INSERT INTO hud_native_python_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();
-         sandboxDemand=await pythonDemand(env.DB,now);
+         const repair=body.native_python_correction==='csv_stdlib_v1';
+         if(repair)await env.DB.prepare(`INSERT INTO hud_native_python_correction_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();
+         sandboxDemand=await pythonDemand(env.DB,now,repair);
         }catch{}
         return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{})});
       }
