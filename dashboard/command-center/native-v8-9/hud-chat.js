@@ -302,6 +302,13 @@
     const entry=specific?[...history].reverse().find(m=>m?.role==='assistant'&&(/^[a-f0-9]{64}$/.test(m.source_request||'')||batch(m))):latest;
     return batch(entry)?entry.source_requests:/^[a-f0-9]{64}$/.test(entry?.source_request||'')?entry.source_request:null;
   }
+  // A natural follow-up in this conversation reads the exact preceding
+  // typed assignment, never starts another one or sends its receipt to AI.
+  function typedStatusIntent(text,history){
+    if(!/^(?:did you (?:finish|complete)(?: (?:it|that|the (?:task|assignment)))?|(?:is|was) (?:it|that|the (?:task|assignment)) (?:done|finished|complete|ready)|(?:how(?:'s| is) (?:it|that|the (?:task|assignment)) going)|(?:show(?: me)?|open|read|give me) (?:it|(?:the|that) (?:result|deliverable|output|assignment))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim()))return null;
+    const last=history.at(-1);
+    return last?.role==='assistant'&&['work_queued','work_notice'].includes(last.outcome)&&/^[a-f0-9]{64}$/.test(last.typed_request||'')?last.typed_request:null;
+  }
   // Explicit image commands use the existing Cloudflare artwork lane. No
   // regular chat inference, model fan-out, payment or selection dialog.
   function naturalArtworkIntent(text){
@@ -2090,6 +2097,7 @@
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit'||explicit?.[2]==='business-deliverable')return explicit;
       const status=sourceStatusIntent(text,history);if(status)return ['source-status','Send',status];
+      const typedStatus=typedStatusIntent(text,history);if(typedStatus)return ['typed-status','Read assignment',typedStatus];
       const prior=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
       const why=/^\s*why\b/i.test(text)?groundedIntent(text,prior):null;
       if(why?.diagnose)return ['grounded-read','Read workspace',why];
@@ -2108,7 +2116,7 @@
       const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2820,6 +2828,7 @@
         if(intent[0]==='usage-refresh'){void submitUsageRefresh(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
         if(intent[0]==='source-status'){void submitSourceStatus(text,intent[2]);return;}
+        if(intent[0]==='typed-status'){recordWorkExchange(text,'Checking the original saved assignment. No new work was sent.',null,null,null,null,intent[2]);updatePlan();return;}
         if(intent[0]==='web-tool'){void submitWebsiteTool(text,intent[2]);return;}
         if(intent[0]==='work-artwork'){void submitArtwork(text,intent[2]);return;}
         if(intent[0]==='project-create'){void submitProjectCreate(text,intent[2]);return;}
