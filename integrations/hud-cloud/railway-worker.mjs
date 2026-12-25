@@ -632,7 +632,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   try{const done=await rpc('/api/hud/chat/result/'+j.id,wire);if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   lastRefresh=0;safeLog(wire.state==='complete'?'chat_completed':'chat_failed');return 'chat_'+wire.state;
  }
- let interactiveWaiting=null,interactiveVisible=false,fastMinute=-1,fastPolls=0;
+ let interactiveWaiting=null,interactiveVisible=false,fastMinute=-1,fastPolls=0,maintenanceDeferred=false;
  function nextPollDelay(){
   if(!config.bootstrap||(!interactiveVisible&&interactiveWaiting!==true))return config.poll;
   const minute=Math.floor(clock()/60000);
@@ -679,6 +679,16 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // Keep the registered worker's policy contact and STOP current during the
     // full hold, but absolutely no binding, catalog, claim or inference.
     if(holding){routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;interactiveWaiting=null;interactiveVisible=false;return {state:'reconciling_previous_claim'};}
+    chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;interactiveWaiting=typeof policy.chat_waiting==='boolean'?policy.chat_waiting:null;interactiveVisible=policy.chat_visible===true;
+    // Do not make the owner wait for unrelated account discovery or a new
+    // sandbox run when the current exact chat route can be authorized now.
+    // Defer maintenance at most once; the next turn services it.
+    const maintenanceDue=pythonAvailable&&policy.sandbox_demand===true||policy.bind_groq===true&&clock()>=nextGroqBind||policy.bind_gemini===true&&clock()>=nextGeminiBind;
+    if(workDemand==='idle'&&interactiveWaiting===true&&routes.size&&lastRefresh&&clock()-lastRefresh<40000&&(!maintenanceDue||!maintenanceDeferred)){
+     const immediate=await chat();
+     if(immediate!=='idle'){maintenanceDeferred=maintenanceDue;return {state:immediate};}
+    }
+    maintenanceDeferred=false;
     if(pythonAvailable&&policy.sandbox_demand===true){
      try{
       const work=await rpc(PRIVATE+'python-claim',{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,...(pythonRepairAvailable?{correction:'csv_stdlib_v1'}:{})}),j=work?.job;
@@ -698,7 +708,6 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       }
      }catch{heldUntil=clock()+120000;return {state:'python_result_unconfirmed'};}
     }
-    chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;interactiveWaiting=typeof policy.chat_waiting==='boolean'?policy.chat_waiting:null;interactiveVisible=policy.chat_visible===true;
     if(policy.bind_groq===true&&clock()>=nextGroqBind)await bindGroq();
     if(policy.bind_gemini===true&&clock()>=nextGeminiBind)await bindGemini();
     // Idle means Cloudflare has no presently claimable work, not that the
@@ -723,12 +732,6 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     }
     if(demandIdle)safeLog('worker_gateway_refresh_resumed');
     demandIdle=false;
-   }
-   // An actual first waiting chat can use still-current cached routes before
-   // the expensive all-provider refresh. The private claim and independent
-   // selected-route authorization remain authoritative; stale proof is denied.
-   if(config.bootstrap&&workDemand==='idle'&&interactiveWaiting===true&&routes.size&&lastRefresh&&clock()-lastRefresh<40000){
-    const immediate=await chat();if(immediate!=='idle')return {state:immediate};
    }
    if(!lastRefresh||clock()-lastRefresh>=25000)await refresh();
    // A confirmed empty interactive queue needs no extra claim request. Keep

@@ -161,13 +161,13 @@ test('definitive chat rate limit durably blocks that account for employee and ch
  assert.equal((await claimHostedChat(f.DB,[],NOW)).body.job,null);
 });
 test('actual Railway loop with SQLite: explicit chat and employee queues both progress under sustained chat demand',async()=>{
- const f=await enrolled();let now=NOW,posts=0,auth=0,catalogReads=0,chatClaims=0;
+ const f=await enrolled();let now=NOW,posts=0,auth=0,catalogReads=0,chatClaims=0,providerReads=0,bindDue=false;
  const cfg=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'d'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
- let allowedModels=[],allowedConnections=[];
+ let allowedModels=[],allowedConnections=[],events=[];
  const send=async(url,o)=>{
   if(url.includes('/api/hud/hosted-worker/')){
    const op=url.split('/').at(-1),body=JSON.parse(o.body);let out;
-   if(op==='policy'){out=await policyResponse(f.env,now);out.body.contact_recorded=true;}
+   if(op==='policy'){out=await policyResponse(f.env,now);out.body.contact_recorded=true;out.body.bind_groq=bindDue;}
    else if(op==='bootstrap')out=await prepareBootstrap(f.env,body,now,price);
    else if(op==='activate')out=await activateBootstrap(f.env,body,now);
    else if(op==='chat-bridge')out=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
@@ -181,7 +181,7 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
    return Response.json(out.body,{status:out.status});
   }
   if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
-  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:conn,provider:'openrouter',isActive:true,apiKey:mask}]});
+  if(url.endsWith('/api/providers')){providerReads++;return Response.json({connections:[{id:conn,provider:'openrouter',isActive:true,apiKey:mask}]});}
   if(url.includes('/api/models/catalog?'))return Response.json({catalog:{openrouter:{models:[{id:BOOTSTRAP_ROUTE,type:'chat'}]}}});
   if(url.endsWith('/api/keys')&&o.method==='POST'){const b=JSON.parse(o.body);allowedModels=b.allowedModels;allowedConnections=b.allowedConnections;return Response.json({key,id:keyID},{status:201});}
   if(url.endsWith('/api/keys/'+keyID)&&o.method==='PATCH')return Response.json({});
@@ -193,11 +193,11 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
   }
   throw Error('unexpected native operation');
  };
- const worker=createWorker(cfg,{send,clock:()=>now});assert.equal((await worker.runOnce()).state,'idle');
+ const worker=createWorker(cfg,{send,clock:()=>now,log:e=>events.push(e.event)});assert.equal((await worker.runOnce()).state,'idle');
  assert.equal((await hostedChatCatalog(f.DB,now)).online,true,'fresh verified models without browser demand');assert.equal(chatClaims,0,'no empty chat claim');assert.equal(worker.nextPollDelay(),10000);
  await readyHostedChat(f.DB,now);assert.equal((await worker.runOnce()).state,'idle');assert.equal(posts,0);assert.equal(chatClaims,0);for(let i=0;i<6;i++)assert.equal(worker.nextPollDelay(),3000);assert.equal(worker.nextPollDelay(),10000,'bounded visible-session burst');
  assert.equal((await hostedChatCatalog(f.DB,now)).online,true);const a=await enqueueHostedChat(f.DB,prompt,now,session);assert.equal(a.status,202);
- const priorCatalog=catalogReads;assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);assert.equal(catalogReads,priorCatalog,'queued chat uses current catalog and still gets separate authorization');
+ bindDue=true;const priorCatalog=catalogReads,priorProviders=providerReads;assert.equal((await worker.runOnce()).state,'chat_complete');assert.equal(posts,1);assert.equal(catalogReads,priorCatalog,'queued chat uses current catalog and still gets separate authorization');assert.equal(providerReads-priorProviders,1,'waiting chat uses the selected-route proof before unrelated Groq binding');
  assert.equal((await statusHostedChat(f.DB,a.body.job_id,now,session)).body.output,'Fixture response');
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,0);
  // The earlier chat left the route rotation counter odd. Two continually
@@ -207,7 +207,7 @@ test('actual Railway loop with SQLite: explicit chat and employee queues both pr
  assert.equal(b.status,202);assert.equal(c.status,202);
  const job='gc-fair-queue-fixture';
  assert.equal((await intake(f.DB,{approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id:job,task_id:'fair-queue-fixture',employee:'Hank',kind:'research',title:'Review public example',prompt:'Review the public example file.',source_commit:'a'.repeat(40),data_class:'public_repository'}},now)).status,201);
- const states=[(await worker.runOnce()).state,(await worker.runOnce()).state];
+ assert(!events.includes('groq_connection_unconfirmed'));const states=[(await worker.runOnce()).state,(await worker.runOnce()).state];assert(events.includes('groq_connection_unconfirmed'),'deferred Groq binding runs on the next dispatch turn');
  assert(states.includes('employee_complete'),JSON.stringify(states));
  assert(states.includes('chat_complete'),JSON.stringify(states));
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(job).state,'needs_review');
