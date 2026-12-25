@@ -653,6 +653,12 @@ test('workforce chooses fit among exact available free routes and prefers an ind
  assert.equal(chooseHostedTaskRoute(mike,[cf,groq,gemini],null,proven,recentInvalid),cf,'review affinity does not change other work');
 
  assert.equal(chooseHostedTaskRoute({employee:'Saul',kind:'plan'},[groq,openrouter]),openrouter);
+ const hank={employee:'Hank',kind:'research'},gus={employee:'Gus',kind:'plan'};
+ assert.equal(chooseHostedTaskRoute(hank,[gemini,groq,cf,openrouter],null,null,null,dispatches),openrouter,'routine research can use an independently admitted comparable idle route');
+ assert.equal(chooseHostedTaskRoute(gus,[groq,gemini,openrouter],null,null,null,dispatches),openrouter,'routine business planning distributes real work across current free providers');
+ assert.equal(chooseHostedTaskRoute(hank,[gemini,groq,cf],null,null,null,dispatches),gemini,'no route can be invented when idle provider is not admitted');
+ assert.equal(chooseHostedTaskRoute(hank,[gemini,openrouter],null,null,null,new Map([['gemini',6],['openrouter',4]])),gemini,'small load difference preserves best task affinity');
+ assert.equal(chooseHostedTaskRoute(hank,[gemini,openrouter],null,null,null,null),gemini,'unknown activity retains best task affinity');
  assert.equal(chooseHostedTaskRoute(mike,[]),null);
 });
 

@@ -265,11 +265,29 @@ const CLEAN_LAYOUT=Object.freeze({
  portrait:'one isolated flat white reference mark in the upper third, uninterrupted empty graphite lower half, faint remote ice-blue light.',
  square:'one isolated centered flat white reference mark, broad uninterrupted graphite margins, faint remote ice-blue light.'
 });
+// A defined use determines layout rather than a vague request for "premium".
+// Keep treatments behind and away from all mark geometry. Feedback removes
+// distracting treatments entirely; never ask for effects and their absence
+// in the same prompt, and never relay untrusted reviewer instructions.
+const ART_DIRECTION=Object.freeze({
+ 'launch-visual':'matte graphite launch cover with a narrow blue horizon line',
+ 'website-hero':'website header with a single low-contrast blue gradient',
+ 'social-poster':'vertical campaign cover with a subtle graphite gradient',
+ 'production-card':'portfolio cover with a narrow blue light band near the outer edge',
+ 'motion-reference':'a sharply frozen static motion-design keyframe with a thin blue edge accent',
+ 'editorial-brand':'editorial cover with a quiet navy vignette',
+ 'service-card':'service portfolio card with a subtle charcoal tonal transition',
+ 'identity-study':'brand identity cover with restrained graphite tonal variation'
+});
 const brandedPrompt=(recipe,feedback)=>{
+ const base=' Use input image 0 as the exact logo reference. Preserve the mark proportions and details; do not redesign it. No other text, people, third-party brands or private information.';
+ if(recipe.key.startsWith('manual-'))return recipe.prompt+base;
+ const layout=CLEAN_LAYOUT[recipe.aspect];
  const concept=feedback?.category==='logo_fidelity'?
   'A premium '+recipe.key.replaceAll('-',' ')+' with graphite backdrop, ice-blue light behind a clearly isolated flat white reference mark and empty space.':
-  feedback?.category==='composition'?'A premium '+recipe.key.replaceAll('-',' ')+': '+CLEAN_LAYOUT[recipe.aspect]:recipe.prompt;
- return concept+' Use input image 0 as the exact logo reference. Preserve the mark proportions and details; do not redesign it. No other text, people, third-party brands or private information.'+(feedback?' '+FEEDBACK[feedback.category]:'');
+  feedback?'A premium '+recipe.key.replaceAll('-',' ')+': '+layout:
+  'A '+ART_DIRECTION[recipe.key]+': '+layout;
+ return concept+base+(feedback?' '+FEEDBACK[feedback.category]:' Crisp solid-white mark; no perspective, glow or texture on it.');
 };
 export function scheduledArtworkPrompt(slot,category=null){
  if(!Number.isSafeInteger(slot)||slot<0||category!==null&&!Object.hasOwn(FEEDBACK,category))return null;

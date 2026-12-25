@@ -1,0 +1,101 @@
+import {verifyProjectPacket} from '../tools/rovor-private-live-readback.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
+const project='a8c81b20-2dd6-4cf6-a839-881339d22901',other='a8c81b20-2dd6-4cf6-a839-881339d22911';
+const doc='a8c81b20-2dd6-4cf6-a839-881339d22921',otherDoc='a8c81b20-2dd6-4cf6-a839-881339d22922';
+const now=1798161000000,hash=b=>createHash('sha256').update(b).digest('hex');
+const output=Buffer.from('Actual saved employee handoff — keep the scope factual.\n');
+const document=Buffer.from('Exact linked private text\n');
+const terminal='b'.repeat(32);
+// Exact small existing ZIP fixture with one plain text member.
+const archive=Buffer.from('UEsDBBQAAAAAAAAAIQCCidH3BQAAAAUAAAAIAAAAZGVtby50eHRIZWxsb1BLAQIUAxQAAAAAAAAAIQCCidH3BQAAAAUAAAAIAAAAAAAAAAAAAACAAQAAAABkZW1vLnR4dFBLBQYAAAAAAQABADYAAAArAAAAAAA=','base64');
+function fixture(){
+ const sqlite=new DatabaseSync(':memory:');
+ sqlite.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ const p=sqlite.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,artifact_id,artifact_sha256,updated_at)
+ VALUES(?,1,?,'ROVOR delivery project','Deliver a private website package','Review saved outputs','high','active','[{"title":"Intake","done":true}]',?,?,?)`);
+ p.run(project,'project-fixture','gc-delivery',hash(output),now-3000);p.run(other,'private-unrelated',null,null,now-4000);
+ const job=sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review,reviewed_at)
+ VALUES(?,?,'Jane','plan','A project output','SENSITIVE PROMPT',?,'v2',?,?,?,'needs_review','free-model',?,?,?,?)`);
+ const receipt=sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)');
+ const link=sqlite.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)');
+ for(const [id,body,state,linked,usage] of [
+  ['gc-delivery',output,'passed',true,true],['gc-draft',Buffer.from('Draft result'),'not_recorded',true,true],
+  ['gc-unverified',Buffer.from('UNVERIFIED PRIVATE RESULT'),'not_recorded',true,false],
+  ['gc-rejected',Buffer.from('REJECTED PRIVATE RESULT'),'failed',true,true],
+  ['gc-unrelated',Buffer.from('UNRELATED PRIVATE RESULT'),'passed',false,true]
+ ]){
+  const sha=hash(body);job.run(id,id,'a'.repeat(40),now-3000,now-2000,now-1000,body.toString(),sha,state,state==='not_recorded'?null:now);
+  if(usage)receipt.run(id,sha,'groq','groq/free-model','free-model',20,45,now-1000,'req-'+id,0);
+  if(linked)link.run(project,id,now-3000);
+ }
+ const docs=sqlite.prepare('INSERT INTO hud_owner_documents(id,name,bytes,sha256,content_b64,created_at) VALUES(?,?,?,?,?,?)');
+ docs.run(doc,'client-intake.md',document.length,hash(document),document.toString('base64'),now-2000);
+ const unlinked=Buffer.from('UNRELATED PRIVATE DOCUMENT');docs.run(otherDoc,'other.txt',unlinked.length,hash(unlinked),unlinked.toString('base64'),now-2000);
+ sqlite.prepare('INSERT INTO hud_project_document_links VALUES(?,?,?,?)').run(project,doc,hash(document),now-1000);
+ sqlite.prepare(`INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at,artifact_id,artifact_bytes,artifact_digest)
+ VALUES(?,'website_starter_kit','complete',?,?,?,?,?)`).run(terminal,now-2000,now-1000,1,archive.length,'sha256:'+hash(archive));
+ sqlite.prepare(`INSERT INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64)
+ VALUES(?,?,?,?,1,?,'saved',?,?)`).run(terminal,1,hash(archive),archive.length,now-1000,now-1000,archive.toString('base64'));
+ const db={prepare(sql){assert.match(sql,/^(?:SELECT|WITH) /);const stmt=sqlite.prepare(sql);return {bind(...args){return {all:()=>({results:stmt.all(...args)})}}};},
+  async batch(q){sqlite.exec('BEGIN');try{const r=q.map(x=>x.all());sqlite.exec('COMMIT');return r;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
+ return {sqlite,db};
+}
+function members(b){
+ const out=new Map();let off=0;
+ while(b.readUInt32LE(off)===0x04034b50){
+  assert.equal(b.readUInt16LE(off+8),0);
+  const n=b.readUInt16LE(off+26),x=b.readUInt16LE(off+28),size=b.readUInt32LE(off+18),name=b.subarray(off+30,off+30+n).toString(),start=off+30+n+x;
+  out.set(name,b.subarray(start,start+size));off=start+size;
+ }
+ assert.equal(b.readUInt32LE(off),0x02014b50);return out;
+}
+test('actual current project snapshot packages exact linked files and hosted results plus manifest, without mutating D1',async()=>{
+ const f=fixture(),r=await projectDeliveryPacket(f.db,project,1,now,true);
+ assert(r instanceof Response);assert.equal(r.status,200);assert.equal(r.headers.get('Content-Type'),'application/zip');
+ const b=Buffer.from(await r.arrayBuffer());assert.equal(r.headers.get('X-ROVOR-Packet-SHA256'),hash(b));
+ const m=members(b),manifest=JSON.parse(m.get('MANIFEST.json').toString());
+ assert.deepEqual(m.get('employee/gc-delivery.txt'),output);assert.deepEqual(m.get('documents/'+doc+'.md'),document);
+ assert.deepEqual(m.get('terminal/'+terminal+'.zip'),archive);
+ assert(m.get('PROJECT-BRIEF.txt').toString().includes('Deliver a private website package'));
+ assert.equal(manifest.verified_employee_results,2);
+ assert.equal(manifest.entries.filter(x=>x.job_id==='gc-delivery').length,1);
+ assert.equal(manifest.entries.find(x=>x.job_id==='gc-draft').review,'unreviewed_draft');
+ assert.equal(manifest.entries.find(x=>x.job_id==='gc-delivery').hosted_receipt.cost_usd,0);
+ for(const e of manifest.entries){assert.equal(hash(m.get(e.path)),e.sha256);assert.equal(m.get(e.path).length,e.bytes);}
+ assert.deepEqual(manifest.omitted.map(x=>x.id).sort(),['gc-rejected','gc-unverified']);
+ for(const forbidden of ['SENSITIVE PROMPT','UNVERIFIED PRIVATE RESULT','REJECTED PRIVATE RESULT','UNRELATED PRIVATE RESULT','UNRELATED PRIVATE DOCUMENT'])
+  assert(!b.includes(Buffer.from(forbidden)));
+ assert.deepEqual(b,Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now,true)).arrayBuffer()));
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,5);
+});
+test('unrelated project cannot collect ROVOR outputs, archives or owner documents and stale revision is rejected',async()=>{
+ const f=fixture(),r=await projectDeliveryPacket(f.db,other,1,now),m=members(Buffer.from(await r.arrayBuffer()));
+ assert.deepEqual([...m.keys()],['README.txt','MANIFEST.json','PROJECT-BRIEF.txt']);
+ assert.equal((await projectDeliveryPacket(f.db,project,2,now)).status,409);
+ assert.equal((await projectDeliveryPacket(f.db,'invalid',1,now)).status,400);
+});
+test('a mutated output, document or archive independently fails closed rather than packaging changed bytes',async()=>{
+ for(const sql of ["UPDATE hud_cloud_workforce_jobs SET output=output||' ' WHERE id='gc-delivery'",
+  "UPDATE hud_owner_documents SET content_b64='dGFtcGVyZWQ=' WHERE id='"+doc+"'",
+  "UPDATE hud_public_terminal_archives SET content_b64='dGFtcGVyZWQ='"]){
+  const f=fixture();f.sqlite.exec(sql);const r=await projectDeliveryPacket(f.db,project,1,now,true);assert.equal(r.status,409,sql);
+ }
+});
+test('removed owner document is not included; unavailable linkage is explicitly counted',async()=>{
+ const f=fixture();f.sqlite.prepare("UPDATE hud_owner_documents SET deleted_at=?,name='',content_b64='',bytes=0 WHERE id=?").run(now,doc);
+ const r=await projectDeliveryPacket(f.db,project,1,now,true),m=members(Buffer.from(await r.arrayBuffer()));
+ assert(!m.has('documents/'+doc+'.md'));assert.equal(JSON.parse(m.get('MANIFEST.json')).unavailable_document_links,1);
+});
+
+ test('ordinary project access creates usable packet without reading owner-only document table',async()=>{
+ const f=fixture(),prepare=f.db.prepare;f.db.prepare=sql=>{assert.doesNotMatch(sql,/hud_owner_documents|hud_project_document_links/);return prepare(sql);};
+ const r=await projectDeliveryPacket(f.db,project,1,now);assert.equal(r.status,200);const m=members(Buffer.from(await r.arrayBuffer()));assert(m.has('employee/gc-delivery.txt'));assert(m.has('terminal/'+terminal+'.zip'));assert(!m.has('documents/'+doc+'.md'));assert.equal(JSON.parse(m.get('MANIFEST.json').toString()).owner_document_access,false);
+ const bytes=Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now)).arrayBuffer()),detail={project:{id:project,revision:1,artifact:{id:'gc-delivery',sha256:hash(output)}},assignments:[{id:'gc-delivery',output_sha256:hash(output),state:'needs_review'},{id:'gc-draft',output_sha256:hash(Buffer.from('Draft result')),state:'needs_review'}],terminal_files:[{id:terminal,sha256:hash(archive),bytes:archive.length}]};
+ const proof=verifyProjectPacket(bytes,detail);assert.deepEqual(proof,{verified:true,employee_files:2,terminal_files:1,bytes:bytes.length});
+ const tamper=Buffer.from(bytes);tamper[tamper.indexOf(output)]^=1;assert.throws(()=>verifyProjectPacket(tamper,detail),/private_project_packet_unverified/);
+});
