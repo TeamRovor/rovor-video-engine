@@ -1,3 +1,4 @@
+import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
@@ -126,14 +127,15 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
  const requestId=headers.get('X-OmniRoute-Request-Id'),text=doc?.choices?.[0]?.message?.content;
  if(!requestId||! /^[A-Za-z0-9._:-]{1,160}$/.test(requestId))return 'request_id_missing';
  if(mode==='native_read')return nativeCodeReceiptEnvelope(doc)?null:'native_tool_call_invalid';
- if(mode==='native_continuation'&&(doc?.choices?.length!==1||doc.choices[0]?.finish_reason==='tool_calls'||doc.choices[0]?.message?.tool_calls?.length||doc.choices[0]?.message?.function_call))return 'native_tool_call_invalid';
+ if(mode?.kind==='native_direct_read')return nativeDirectReceiptEnvelope(doc,mode.path)?null:'native_tool_call_invalid';
+ if((mode==='native_continuation'||mode?.kind==='native_direct_continuation')&&(doc?.choices?.length!==1||doc.choices[0]?.finish_reason==='tool_calls'||doc.choices[0]?.message?.tool_calls?.length||doc.choices[0]?.message?.function_call))return 'native_tool_call_invalid';
  if(typeof text!=='string'||!text.trim())return 'response_text_missing';
  return null;
 }
 export function completionReceipt(doc,headers,route,mode=null){
  if(completionReceiptProblem(doc,headers,route,mode))return failure('invalid_receipt');
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
- const text=mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
+ const text=mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):mode?.kind==='native_direct_read'?JSON.stringify(nativeDirectReceiptEnvelope(doc,mode.path)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
@@ -527,7 +529,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const start=config.rotate?rotation%options.length:0;
   const order=[...options.slice(start),...options.slice(0,start)];
   let result;
-  try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof),...(config.bootstrap&&config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT}:{})});}catch{heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
+  try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof),...(config.bootstrap&&config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT}:{})});}catch{heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
   if(result?.job===null)return result.state;
   // Each 429 yields a fresh durable lease and is distinct from an uncertain
   // request. It never retries the same connection or bypasses STOP.
@@ -539,7 +541,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const authorizationStarted=clock();
    let auth;try{auth=await rpc(PREFIX+'authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'employee_authorization_unconfirmed';}
    if(auth.authorized!==true)return 'employee_not_authorized';
-   const prepared=await employeeNativeRequest(j,r);
+   const prepared=DIRECT_NATIVE_JOB.test(j.id)||j.id.startsWith('gc-patch-src-')&&j.prompt.includes('\"native_direct_source_v2\":true')?await prepareNativeDirectRequest(j,r):await employeeNativeRequest(j,r);
    const budget=employeeInferenceBudget(authorizationStarted,clock());
    // No provider request if the result reserve cannot be preserved.
    if(budget<1000)safeLog('employee_lease_budget_exhausted');
@@ -621,7 +623,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     let policy=null;
     try{
      const timestamp=clock(),runtime=runtimeRecordedAt===null||timestamp-runtimeRecordedAt>=60000?sampleRuntime():null;
-     policy=await rpc(PREFIX+'policy',{...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT}:{})});
+     policy=await rpc(PREFIX+'policy',{...(runtime?{runtime}:{}),...(config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT}:{})});
      if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
     }catch{}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){

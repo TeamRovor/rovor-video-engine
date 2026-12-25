@@ -29,7 +29,7 @@ import {nativeDiscoveryTick,nativeDiscoveryStatus} from './native-github-discove
 import {runCloudScheduledLanes} from './scheduled-lanes.mjs';
 import {repoCatchupStatus,refreshRepoCatchup} from './repo-catchup.mjs';
 import {reviewEvidence} from './review-evidence.mjs';
-import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
+import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,continueNativeCodePilotAfterResult,maintainDirectHudRequests,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
   draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork,typedWorkRequestStatus,typedWorkRequestId,validOwnerAssignmentProject,queueInitialBusinessProject}
@@ -1132,7 +1132,7 @@ async function recoverWorkSubmission(env,b,session,now){
  }catch{return bad(503,'work_lookup_unconfirmed');}
 }
 
-export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms))) {
+export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);
   if(url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&url.pathname==='/access/continue'&&request.method==='GET')
     return new Response(ACCESS_CONTINUE_PAGE,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'origin','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}});
@@ -1207,7 +1207,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(!allowed.has(op))return response(404,{error:'unknown_private_worker_operation'});
       const inner=new Request(url.origin+'/api/hud/workforce/hosted/'+op,{method:'POST',
         headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
-      const result=await handle(inner,env,now,fetcher);
+      const result=await handle(inner,env,now,fetcher,artworkWait,defer);
       // A successful policy call from the registered scoped companion proves
       // contact with Cloudflare only. Never count it as a model/job receipt.
       if(op==='policy'&&result.ok){
@@ -1215,6 +1215,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         let runtimeRecorded=false;
         if(body?.runtime)try{runtimeRecorded=await recordHostedRuntime(env.DB,body.runtime,now);}catch{}
         if(body?.native_tool_contract==='rovor.native_tool_call.v1')try{await env.DB.prepare(`INSERT INTO hud_hosted_native_tool_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
+        if(body?.native_direct_contract==='rovor.native_direct_source.v2')try{await env.DB.prepare(`INSERT INTO hud_native_direct_source_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
         return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded});
       }
       return result;
@@ -1821,7 +1822,19 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       else if(operation==='claim')result=await claimHosted(env,body,now,fetcher);
       else if(operation==='authorize')result=await authorizeHosted(env,body,now);
       else if(operation==='retry')result=await retryHosted(env,body,now);
-      else if(operation==='result')result=await finishHosted(env,body,now);
+      else if(operation==='result'){
+        result=await finishHosted(env,body,now);
+        if(typeof defer==='function'&&result.status===200&&result.body?.accepted===true&&body.state==='complete'){
+          // Tool result accepted durably: let the same authoritative queue
+          // read the pinned source now, rather than waiting for another cron.
+          // It rechecks STOP, active request, the exact receipt and capacity.
+          if(body?.job_id==='gc-agent-code-tool-v1'){
+            try{defer(continueNativeCodePilotAfterResult(env,now,fetcher).catch(()=>{}));}catch{}
+          }else if(/^gc-native-src-[a-f0-9]{40}$/.test(body?.job_id||'')){
+            try{defer(maintainDirectHudRequests(env,now,fetcher).catch(()=>{}));}catch{}
+          }
+        }
+      }
       else return response(404,{error:'not_found'});
       return response(result.status,result.body);
     }
@@ -1978,7 +1991,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
 }
 
 export default {
-  fetch(request, env) { return handle(request, env); },
+  fetch(request, env, ctx) { return handle(request, env, Date.now(), fetch, undefined, typeof ctx?.waitUntil==='function'?promise=>ctx.waitUntil(promise):null); },
   // Reuse the EXISTING Cloudflare 5-minute cron. Workforce STOP starts
   // disabled in D1, and only fresh independently verified Gemini replies
   // can admit one owner-approved job. No GitHub-to-private-Site HTTP needed.

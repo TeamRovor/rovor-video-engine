@@ -373,7 +373,13 @@
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
     if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
-    const explicit=/^(?:task\s*:\s*\S|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
+    // Direct requests for a concrete business deliverable belong in the
+    // persistent employee queue, without requiring an employee name, menu,
+    // "task:" prefix or another message. General questions remain chat.
+    const named=/^(?:walter|mike|jane|jesse|gale|gus|saul|hank)[,:]?\s+(?:please\s+)?(?:review|check|fix|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|improve|update|audit|design|plan|compare)\b/.test(q);
+    const businessDeliverable=/^(?:create|write|draft|prepare|build|make|design|develop|outline|produce|compile|research|compare)\b/.test(q)&&
+      /\b(?:business plan|marketing (?:plan|campaign|strategy)|sales (?:proposal|plan|pitch|script)|client (?:proposal|brief|onboarding|intake)|service (?:proposal|brief|package)|project (?:brief|plan|proposal)|content (?:calendar|plan|strategy)|social media (?:plan|calendar|campaign)|competitor (?:research|analysis|comparison)|market research|pricing (?:plan|strategy|comparison)|seo (?:plan|audit|report)|website (?:copy|content|brief)|production (?:plan|schedule)|video (?:script|storyboard|brief)|outreach (?:draft|template|script))\b/.test(q);
+    const explicit=named||businessDeliverable||/^(?:task\s*:\s*\S|assign\s+(?:someone|an employee|the workforce)\b|(?:have|ask|tell) (?:the |my )?(?:workers|workforce|employees)\b)/.test(q)||
       intent?.[0]==='work'&&!!intent[2]&&/(?: to |(?:review|check|fix|examine|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|summari[sz]e|improve|update|audit|design|plan|test|compare|take) )/.test(q);
     const edit=intent?.[0]==='edit'||intent?.[0]==='github-edit'||explicit||
       /^(?:edit|fix|change|improve|update|redesign|make)\b/.test(q);
@@ -381,7 +387,7 @@
     const area=edit?suggestEditArea(q,areas):null;
     const visual=/\b(?:font|text size|readability|legibility|readable|padding|spacing|contrast|colour|color|font size|font-size|line height|alignment|border|rounded|size|layout|easier to tap)\b/.test(q);
     if(area&&visual&&/\b(?:edit|fix|change|improve|update|redesign|make|increase|reduce|adjust)\b/.test(q))return ['work-edit','Assign edit',area];
-    if(explicit)return ['work-text','Assign task'];
+    if(explicit)return ['work-text','Assign task',...(businessDeliverable?['business-deliverable']:[])];
     if(intent?.[0]==='edit'||intent?.[0]==='github-edit'||intent?.[0]==='work')return ['work-detail','Send'];
     return null;
   }
@@ -1393,7 +1399,7 @@
         n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
-          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-patch-src-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
+          else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
           else if(/^Open GitHub change #[1-9][0-9]*$/.test(link?.label||'')&&link.href==='https://github.com/TeamRovor/rovor-video-engine/pull/'+link.label.split('#')[1])n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(/^Open (?:main )?commit [a-f0-9]{12}$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/commit\/[a-f0-9]{40}$/.test(link.href||'')&&link.href.split('/').at(-1).startsWith(link.label.split(' ').at(-1)))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(meta.local_kind==='artwork'&&/^(?:Open latest saved artwork|Open saved artwork [2-4])$/.test(link?.label||'')&&/^\/api\/hud\/tools\/concept-image\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/[a-f0-9]{64}$/.test(link.href||'')){
@@ -1445,7 +1451,7 @@
             }catch{statusLine.textContent='Saved request · current artwork status unavailable';}
             if(n.isConnected&&attempts<42)setTimeout(read,attempts<12?5000:30000);
           };void read();
-        }else if(/^gc-(?:patch-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
+        }else if(/^gc-(?:patch-src|native-src|chat-task)-[a-f0-9]{40}$/.test(meta.work_id||'')){
           n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+meta.work_id,textContent:'Follow this assignment'}));
         }
       }else if(meta&&meta.role==='assistant'&&meta.outcome){
@@ -2068,7 +2074,7 @@
       const project=naturalProjectAction(text);if(project)return project;
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
-      if(explicit?.[0]==='work-edit')return explicit;
+      if(explicit?.[0]==='work-edit'||explicit?.[2]==='business-deliverable')return explicit;
       const status=sourceStatusIntent(text,history);if(status)return ['source-status','Send',status];
       const previous=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
       const diagnosis=/^\s*why\b/i.test(text)?groundedIntent(text,previous):null;

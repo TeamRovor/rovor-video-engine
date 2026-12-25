@@ -113,5 +113,5 @@ test('portable authenticated policy heartbeat advertises exact native contract a
   return Response.json({enabled:false,stop_open:false,contact_recorded:true,runtime_recorded:true});
  }});
  assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
- assert.deepEqual(calls,[{url:HUD+'/api/hud/hosted-worker/policy',body:{runtime,native_tool_contract:NATIVE_CODE_FORMAT},authorization:'Bearer '+writer}]);
+ assert.deepEqual(calls,[{url:HUD+'/api/hud/hosted-worker/policy',body:{runtime,native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:'rovor.native_direct_source.v2'},authorization:'Bearer '+writer}]);
 });
