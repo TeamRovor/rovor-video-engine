@@ -1401,7 +1401,7 @@
             n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
-          else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable)$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-file\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
@@ -2049,11 +2049,11 @@
       return plan;
     }
     function naturalTerminalIntent(text){
-      const terminal=/^(?:please )?(?:(?:have|ask) (?:Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate) (?:the |a |our |ROVOR )?(website starter kit|brand (?:asset )?kit)[.!]?$/i.exec(text.trim());
-      if(terminal)return ['terminal','Build',/website/i.test(terminal[1])?'website_starter_kit':'brand_asset_kit'];
-      if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
-      return null;
-    }
+  const terminal=/^(?:please )?(?:(?:have|ask) (?:Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip)[.!]?$/i.exec(text.trim());
+  if(terminal)return ['terminal','Build',/website/i.test(terminal[1])?'website_starter_kit':/kit/i.test(terminal[1])?'brand_asset_kit':'brand_motion_clip'];
+  if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
+  return null;
+ }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
@@ -2416,7 +2416,7 @@
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
           chat_rate_limited:'The request limit has been reached.',
         };
-        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'The connection was interrupted. Checking the original request automatically, without sending it again.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering the original request without sending it again.':('No confirmed model reply: '+(e.message||'unknown'))));
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;

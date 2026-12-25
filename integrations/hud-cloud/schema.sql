@@ -1037,3 +1037,36 @@ CREATE TABLE IF NOT EXISTS hud_public_terminal_tasks (
  run_id INTEGER,commit_sha TEXT,artifact_id INTEGER,artifact_bytes INTEGER,artifact_digest TEXT,artifact_expires_at INTEGER,error_code TEXT
 );
 CREATE INDEX IF NOT EXISTS hud_public_terminal_operation ON hud_public_terminal_tasks(operation,created_at);
+
+-- Forward-only terminal schema upgrade: the previous table remains intact
+-- as legacy evidence. All current operations use one authoritative table.
+-- Seed prior rows once, and mirror late writes from a previous live isolate
+-- until the protected rollout finishes. No old rows or artifacts are deleted.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_tasks_current (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip')),
+ state TEXT NOT NULL CHECK(state IN ('dispatching','submitted','running','uncertain','complete','failed')),
+ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+ run_id INTEGER,commit_sha TEXT,artifact_id INTEGER,artifact_bytes INTEGER,artifact_digest TEXT,artifact_expires_at INTEGER,error_code TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_public_terminal_current_operation ON hud_public_terminal_tasks_current(operation,created_at);
+INSERT OR IGNORE INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code) SELECT id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code FROM hud_public_terminal_tasks;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_legacy_insert_guard BEFORE INSERT ON hud_public_terminal_tasks
+ WHEN EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE id=NEW.id OR (operation=NEW.operation AND created_at>=NEW.created_at-86400000) OR (state IN ('dispatching','submitted','running','uncertain') AND created_at>=NEW.created_at-86400000))
+ OR (SELECT COUNT(*) FROM hud_public_terminal_tasks_current WHERE created_at>=NEW.created_at-86400000)>=2
+ BEGIN SELECT RAISE(ABORT,'terminal_current_lane_active'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_legacy_insert AFTER INSERT ON hud_public_terminal_tasks
+ BEGIN INSERT OR IGNORE INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code) VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_legacy_update AFTER UPDATE ON hud_public_terminal_tasks
+ BEGIN INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code) VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code)
+ ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at,run_id=excluded.run_id,commit_sha=excluded.commit_sha,artifact_id=excluded.artifact_id,artifact_bytes=excluded.artifact_bytes,artifact_digest=excluded.artifact_digest,artifact_expires_at=excluded.artifact_expires_at,error_code=excluded.error_code WHERE hud_public_terminal_tasks_current.operation=excluded.operation AND hud_public_terminal_tasks_current.updated_at<=excluded.updated_at; END;
+
+-- Bounded private preservation of exact completed terminal ZIP bytes.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archives (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_current(id),
+ artifact_id INTEGER NOT NULL,sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 22 AND 131072),
+ attempts INTEGER NOT NULL CHECK(attempts BETWEEN 0 AND 3),next_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','saved')),saved_at INTEGER,content_b64 TEXT,
+ CHECK((state='pending' AND saved_at IS NULL AND content_b64 IS NULL) OR (state='saved' AND saved_at IS NOT NULL AND content_b64 IS NOT NULL))
+);

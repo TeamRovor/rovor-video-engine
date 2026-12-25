@@ -67,6 +67,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';
+  const terminalArchiveImport="import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';";
+  if(core.split(terminalArchiveImport).length!==2)throw Error('Unexpected terminal archive import');
+  const terminalArchiveUnavailable='const archiveTerminalArtifact=__cloudflareOnlyWorkforce,terminalArchiveFile=__cloudflareOnlyWorkforce;\n';
   const terminalImport="import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';";
   if(core.split(terminalImport).length!==2)throw Error('Unexpected terminal import');
   const terminalUnavailable='const startPublicTerminalTask=__cloudflareOnlyWorkforce,readPublicTerminalTask=__cloudflareOnlyWorkforce,listPublicTerminalTasks=__cloudflareOnlyWorkforce,maintainPublicTerminalTasks=__cloudflareOnlyWorkforce;\n';
@@ -155,9 +158,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + terminalUnavailable + docxUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + terminalUnavailable + terminalArchiveUnavailable + docxUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(canonicalAssignmentImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(terminalImport, '').replace(docxImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(terminalImport, '').replace(terminalArchiveImport, '').replace(docxImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +

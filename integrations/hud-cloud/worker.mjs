@@ -1,4 +1,5 @@
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';
+import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
@@ -1599,11 +1600,17 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
     }
+    if(url.pathname.startsWith('/api/hud/tools/terminal-file/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_file_only'});
+      const match=/^\/api\/hud\/tools\/terminal-file\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(!match)return response(400,{error:'invalid_archive_reference'});
+      return await terminalArchiveFile(env.DB,match[1],match[2])||response(404,{error:'terminal_archive_unavailable'});
+    }
     if(url.pathname==='/api/hud/tools/terminal-summary'){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_summary_only'});
       const result=await listPublicTerminalTasks(env,now);
       if(result.status!==200)return response(result.status,result.body);
-      return response(200,{source:'private_terminal_summary',items:result.body.items.map(t=>({operation:t.operation,state:t.state,run_url:t.run_url??null,artifact_url:t.artifact_url??null,artifact_bytes:t.artifact_bytes??null,expires_at:t.expires_at??null}))});
+      return response(200,{source:'private_terminal_summary',items:result.body.items.map(t=>({operation:t.operation,state:t.state,run_url:t.run_url??null,artifact_url:t.artifact_url??null,artifact_bytes:t.artifact_bytes??null,archive_url:t.archive_url??null,expires_at:t.expires_at??null}))});
     }
     if(url.pathname==='/api/hud/tools/terminal'||url.pathname.startsWith('/api/hud/tools/terminal/')){
       if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'native_terminal_only'});
@@ -1961,7 +1968,7 @@ export default {
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        await Promise.allSettled([maintainPublicTerminalTasks(env,Date.now()),...(gate?.enabled===1?[Promise.resolve(refreshCatalogBridge(env,Date.now())).finally(()=>refreshOpenRouterAccountQuota(env,Date.now())),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]:[])]);
+        await Promise.allSettled([maintainPublicTerminalTasks(env,Date.now()).then(()=>archiveTerminalArtifact(env,Date.now())),...(gate?.enabled===1?[Promise.resolve(refreshCatalogBridge(env,Date.now())).finally(()=>refreshOpenRouterAccountQuota(env,Date.now())),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]:[])]);
       },
       patch:()=>githubPatchTick(env,Date.now()),
       artwork:()=>observeArtworkTick(env,Date.now())

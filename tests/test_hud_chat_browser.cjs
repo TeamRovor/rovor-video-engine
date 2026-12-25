@@ -182,8 +182,8 @@ async function main(){
     }
     if(route==='/api/hud/tools/concept-images')return respond(res,{source:'private_d1_concept_images',observed_at:Date.now(),items:fixtureConcepts,next:null,saved_count:fixtureConcepts.length,saved_limit:100,attempts_rolling_day:fixtureConcepts.length,attempt_limit:12,hold_until:0,stop_open:conceptEnabled});
     if(route==='/api/hud/tools/terminal'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{operation:'website_starter_kit'});terminalFixtureCalls++;
-      return respond(res,{source:'github_public_terminal',task_id:'a'.repeat(32),operation:'website_starter_kit',state:'complete',inference_used:false,external_publication:false,run_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',artifact_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456',artifact_sha256:'b'.repeat(64),source_commit:'c'.repeat(40)});
+      let raw='';for await(const part of req)raw+=part.toString();const operation=JSON.parse(raw).operation;assert(['website_starter_kit','brand_motion_clip'].includes(operation));terminalFixtureCalls++;
+      return respond(res,{source:'github_public_terminal',task_id:'a'.repeat(32),operation,state:'complete',inference_used:false,external_publication:false,...(operation==='brand_motion_clip'?{archive_url:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64)}:{}),run_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123',artifact_url:'https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456',artifact_sha256:'b'.repeat(64),source_commit:'c'.repeat(40)});
     }
     if(route==='/api/hud/tools/artwork-request'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);assert.equal(b.confirm_public_prompt,'cloudflare_free_brand_artwork_v1');assert(conceptEnabled);conceptSubmits++;
@@ -2071,6 +2071,9 @@ async function main(){
   const terminalModelBefore=submits;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Have Gus build a website starter kit";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(async()=>terminalFixtureCalls===1&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("verified ZIP")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="https://github.com/TeamRovor/rovor-video-engine/actions/runs/123/artifacts/456")'),'natural terminal command opens actual verified artifact link without model');
+  assert.equal(submits,terminalModelBefore);
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Render a ROVOR logo animation";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+  await waitFor(async()=>terminalFixtureCalls===2&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("saved in private HUD storage")&&[...document.querySelectorAll("#rvc-log a")].some(a=>a.getAttribute("href")==="/api/hud/tools/terminal-file/"+"a".repeat(32)+"/"+"b".repeat(64))'),'natural media request opens verified private ZIP, not model');
   assert.equal(submits,terminalModelBefore);
 
   const projectsBeforeChat=fixtureProjects.size,projectTasksBefore=typedWorkSubmissions,projectModelBefore=submits;
