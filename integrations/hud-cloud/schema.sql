@@ -184,6 +184,10 @@ CREATE INDEX IF NOT EXISTS hud_cloud_workforce_artifacts
  ON hud_cloud_workforce_jobs(finished_at DESC,id DESC) WHERE state='needs_review';
 CREATE INDEX IF NOT EXISTS hud_cloud_workforce_attempts
  ON hud_cloud_workforce_jobs(started_at);
+-- Idle VPS polls check outstanding GitHub discovery evidence against task IDs.
+-- Keep that existence check indexed as immutable job history grows.
+CREATE INDEX IF NOT EXISTS hud_cloud_workforce_task
+ ON hud_cloud_workforce_jobs(task_id);
 
 -- Exact native owner confirmation for a single public canonical packet.
 -- Kept separate so STOP can retire unstarted native one-shot assignments.
