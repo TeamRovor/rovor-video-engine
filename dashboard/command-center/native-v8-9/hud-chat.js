@@ -309,6 +309,10 @@
     const last=history.at(-1);
     return last?.role==='assistant'&&['work_queued','work_notice'].includes(last.outcome)&&/^[a-f0-9]{64}$/.test(last.typed_request||'')?last.typed_request:null;
   }
+  function savedWorkIntent(text,history){
+    const source=sourceStatusIntent(text,history);if(source)return ['source-status','Send',source];
+    const typed=typedStatusIntent(text,history);return typed?['typed-status','Read assignment',typed]:null;
+  }
   // Explicit image commands use the existing Cloudflare artwork lane. No
   // regular chat inference, model fan-out, payment or selection dialog.
   function naturalArtworkIntent(text){
@@ -2096,8 +2100,7 @@
       }
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit'||explicit?.[2]==='business-deliverable')return explicit;
-      const status=sourceStatusIntent(text,history);if(status)return ['source-status','Send',status];
-      const typedStatus=typedStatusIntent(text,history);if(typedStatus)return ['typed-status','Read assignment',typedStatus];
+      const saved=savedWorkIntent(text,history);if(saved)return saved;
       const prior=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
       const why=/^\s*why\b/i.test(text)?groundedIntent(text,prior):null;
       if(why?.diagnose)return ['grounded-read','Read workspace',why];
