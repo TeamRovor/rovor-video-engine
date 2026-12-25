@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE,recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {status} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,hostedDemand,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from '../integrations/hud-cloud/hosted-workforce.mjs';
-import {publishHostedChat,hostedChatCatalog,claimHostedChat} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
+import {publishHostedChat,hostedChatCatalog,claimHostedChat,enqueueHostedChat,authorizeHostedChat,finishHostedChat} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
 const NOW=Date.parse('2026-12-22T08:26Z'),MODEL='google/gemma-4-31b-it:free',connection='fixture-connection',mask='sk-or-v1****1234';
@@ -136,7 +136,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  const second={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-fixture',connection_key_marker_sha256:secondMarker,
  hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
  f.env.ROVOR_HOSTED_WORKFORCE='1';f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([second]);
- let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[],nativeReads=0,policyReads=0,omitDemand=false;
+ let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[],nativeReads=0,catalogReads=0,policyReads=0,omitDemand=false;
  const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
  const all=[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter'},{id:second.route,owned_by:second.provider},{id:'groq/not-approved',owned_by:'groq'}];
  const send=async(url,opt)=>{
@@ -147,6 +147,8 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
    else if(op==='policy'){policyReads++;r=await policyResponse(f.env,now);if(omitDemand)delete r.body.work_demand;}
    else if(op==='chat-bridge')r=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
    else if(op==='chat-claim')r=await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,body.proofs,now),now);
+   else if(op==='chat-authorize')r=await authorizeHostedChat(f.DB,body,await verifiedHostedChatRoutes(f.env,[body.proof],now),now);
+   else if(op==='chat-result')r=await finishHostedChat(f.DB,body,now);
    else if(op==='claim')r=await claimHosted(f.env,body,now);
    else if(op==='authorize')r=await authorizeHosted(f.env,body,now);
    else if(op==='retry')r=await retryHosted(f.env,body,now);
@@ -170,6 +172,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
    return Response.json({...k.policy,key:k.secret.slice(0,8)+'****'+k.secret.slice(-4),isActive:true,isBanned:false});
   }
   if(url.endsWith('/v1/models?prefix=canonical')){
+   catalogReads++;
    const k=[...keys.values()].find(x=>'Bearer '+x.secret===opt.headers.Authorization);assert(k);
    return Response.json({data:all.filter(m=>k.policy.allowedModels.includes(m.id))});
   }
@@ -213,15 +216,25 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  // restart or model/key permission change. Leave room for real 429 rotation.
  f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET started_at=? WHERE id LIKE 'gc-budget-%'").run(now-86400001);
  assert.equal((await policyResponse(f.env,now)).body.work_demand,'pending');
-  assert.equal((await worker.runOnce()).state,'employee_complete');assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route]);assert(nativeReads>idleReads);
+  const done=await worker.runOnce();assert.equal(done.state,'employee_complete');assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route]);assert(nativeReads>idleReads);
+  assert.equal(worker.nextPollDelay(done),1000,'check the owner queue immediately after a definitive employee result');
  assert.equal(f.sqlite.prepare('SELECT provider FROM hud_hosted_workforce_usage WHERE job_id=?').get(job).provider,'groq');
+ // A real owner request arrives immediately after the employee's successful
+ // rotation. Recheck key restriction and per-call connection/lease instead
+ // of waiting for an unrelated full model/provider bootstrap.
+ now+=1000;const catalogBefore=catalogReads;
+ const q=await enqueueHostedChat(f.DB,{model:second.route,context:false,confirm_send:'selected_hosted_provider_v1',messages:[{role:'user',content:'Summarize the public service offering.'}]},now,'a'.repeat(64));
+ assert.equal(q.status,202);assert.equal((await worker.runOnce()).state,'chat_complete');
+ assert.equal(catalogReads,catalogBefore,'waiting exact owner chat did not reload the full model catalogue after employee completion');
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_hosted_chat_jobs WHERE id=?').get(q.body.job_id).state,'complete');
+ assert.deepEqual(posts,[BOOTSTRAP_ROUTE,second.route,second.route]);
  priceAvailable=false;now+=241000;
  assert.deepEqual(await worker.listEligible(),[second.route]);
  assert.deepEqual(created,[[BOOTSTRAP_ROUTE,second.route],[second.route]]);assert.deepEqual(retired,['key-1']);
  // Revoking the independent policy cannot preserve its eligibility.
  f.env.ROVOR_HOSTED_ROUTE_POLICY='[]';
  assert.deepEqual(await worker.listEligible(),[]);
- assert.equal(posts.length,2);
+ assert.equal(posts.length,3);
 });
 
 test('registered worker runtime samples are exact, bounded, throttled and read back during STOP',async()=>{
