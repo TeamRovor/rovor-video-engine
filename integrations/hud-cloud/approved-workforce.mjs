@@ -822,7 +822,7 @@ export async function review(db,body,now=Date.now()){
   const result=await db.prepare(`UPDATE hud_cloud_workforce_jobs
     SET human_review=?,reviewed_at=?
     WHERE id=? AND state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'gc-native-src-%'
+      AND id NOT LIKE 'gc-native-src-%' AND id<>'gc-agent-code-tool-v1'
       AND output_sha256=? AND LENGTH(output_sha256)=64
       AND NOT EXISTS(SELECT 1 FROM hud_functional_repair_rejections fr WHERE fr.job_id=hud_cloud_workforce_jobs.id AND fr.output_sha256=hud_cloud_workforce_jobs.output_sha256)
       AND NOT EXISTS(SELECT 1 FROM hud_github_functional_superseded_sources sr WHERE sr.job_id=hud_cloud_workforce_jobs.id AND sr.output_sha256=hud_cloud_workforce_jobs.output_sha256)

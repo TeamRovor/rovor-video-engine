@@ -1635,6 +1635,12 @@ for(const mobile of [false,true])test((mobile?'explicit safe mobile visual':'exp
   for(const changed of [before.replace('80','10000'),before.replace('<=','>'),before.replace('80','120').replace('hidden','disabled'),before.replace('80','fetch("https://x")')])assert(!directPresentationReleaseChange({path,before,after:changed},packet));
   assert(!directPresentationReleaseChange({path,before,after},{...packet,objective:'Change access permissions'}));
   assert(!directPresentationReleaseChange({path,before,after},{...packet,source_excerpt:before}));
+  const viewport={source_excerpt:"    const syncVisualViewport=()=>{\n        document.activeElement===input&&vv.scale===1&&window.innerHeight-vv.height>100);\n    };",objective:'Improve the HUD iPhone keyboard and composer threshold'};
+  const local={path,before:'window.innerHeight-vv.height>100',after:'window.innerHeight-vv.height>80'};
+  assert(directPresentationReleaseChange(local,viewport),'the native minimal expression is the same bounded full-line change');
+  assert(!directPresentationReleaseChange({...local,after:'window.innerHeight-vv.height>800'},viewport));
+  assert(!directPresentationReleaseChange({...local,after:'window.innerHeight-vv.height<80'},viewport));
+  assert(!directPresentationReleaseChange(local,{...viewport,source_excerpt:viewport.source_excerpt+'\n'+local.before}));
  }
  const s=setup(),db=s.sqlite;enable(s);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);const wall=Math.max(NOW,Date.now()),session='a'.repeat(64);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),wall,wall,'fixture-key');
