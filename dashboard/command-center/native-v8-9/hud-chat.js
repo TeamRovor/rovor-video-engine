@@ -313,9 +313,16 @@
     const last=history.at(-1);
     return last?.role==='assistant'&&['work_queued','work_notice'].includes(last.outcome)&&/^[a-f0-9]{64}$/.test(last.typed_request||'')?last.typed_request:null;
   }
+  const terminalTaskId=id=>typeof id==='string'&&/^(?:py-)?[a-f0-9]{32}$/.test(id);
+  function terminalStatusIntent(text,history){
+    const last=history.at(-1);
+    if(last?.role!=='assistant'||last.outcome!=='local_read'||last.local_kind!=='terminal'||!terminalTaskId(last.terminal_task))return null;
+    return /^(?:did you (?:finish|complete)(?: (?:it|that|the file))?|(?:is|was) (?:it|that|the (?:file|spreadsheet|result|deliverable)) (?:done|finished|complete|ready)|(?:show(?: me)?|open|read|give me|download|check) (?:it|(?:the|that) (?:file|spreadsheet|result|deliverable|output|status))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim())?last.terminal_task:null;
+  }
   function savedWorkIntent(text,history){
     const source=sourceStatusIntent(text,history);if(source)return ['source-status','Send',source];
-    const typed=typedStatusIntent(text,history);return typed?['typed-status','Read assignment',typed]:null;
+    const typed=typedStatusIntent(text,history);if(typed)return ['typed-status','Read assignment',typed];
+    const terminal=terminalStatusIntent(text,history);return terminal?['terminal','Read file',{task_id:terminal}]:null;
   }
   // Explicit image commands use the existing Cloudflare artwork lane. No
   // regular chat inference, model fan-out, payment or selection dialog.
@@ -1448,6 +1455,11 @@
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
+        if(meta.local_kind==='terminal'&&terminalTaskId(meta.terminal_task)&&(meta.terminal_pending===true||meta.terminal_unconfirmed===true)){
+          const check=el('button',{className:'rvc-copy',type:'button',textContent:'Check existing file or run'});
+          check.onclick=()=>void checkTerminalReceipt(meta,check,true);
+          n.append(check);
+        }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
         n.classList.add('rvc-work-message');
         if(meta.work_lookup){
@@ -1635,6 +1647,8 @@
       if(!reviewHost||busy||document.hidden||panel.dataset.open!=='true')return;
       // The original local transcript contains only already-submitted receipt IDs.
       // Read at most two visible pending receipts per pass; never submit again.
+      const pendingTerminal=[...history].reverse().find(item=>item.outcome==='local_read'&&item.local_kind==='terminal'&&item.terminal_pending===true&&terminalTaskId(item.terminal_task));
+      if(pendingTerminal)void checkTerminalReceipt(pendingTerminal);
       const now=Date.now(),items=history.filter(item=>item.outcome==='pending'&&hostedJobId(item.receipt)&&
         exactRoute(item.model)&&Number.isSafeInteger(item.submittedAt||item.recordedAt)&&now-(item.submittedAt||item.recordedAt)<(item.resume_reply===true?86400000:600000));
       for(const item of items.slice(-2))void checkStoredReply(item,null);
@@ -2794,11 +2808,30 @@
         recordWorkExchange(text,'The request outcome is not yet confirmed. Checking its original receipt without sending a second generation.',null,null,id);
       }finally{setBusy(false);updatePlan();}
     }
+    const terminalChecks=new Set();
+    async function checkTerminalReceipt(item,button=null,manual=false){
+      const id=item?.terminal_task;if(!terminalTaskId(id)||!history.includes(item)||terminalChecks.has(id)||(!manual&&item.terminal_pending!==true))return;
+      const thread=currentId,visible=()=>thread===currentId&&history.includes(item)&&panel.dataset.open==='true'&&!document.hidden;
+      terminalChecks.add(id);if(button){button.disabled=true;button.textContent='Checking…';}
+      const update=value=>{
+        if(!visible()||value.task_id!==id)return;
+        item.terminal_pending=!value.terminal;item.terminal_unconfirmed=!!value.unavailable;
+        finishPrivateRead(item,value);
+      };
+      try{
+        const tools=await import('/chat-private-read-tools.mjs'),result=await tools.readPublicTerminal(id);
+        update(result);
+        if(!result.terminal&&visible())await tools.pollPublicTerminal(id,visible,update);
+      }catch{if(button&&visible())button.textContent='Status unavailable · check again';}
+      finally{terminalChecks.delete(id);if(button){button.disabled=false;if(button.textContent==='Checking…')button.textContent='Check existing file or run';}}
+    }
     async function submitTerminal(text,operation){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the private terminal lane…';
-      try{const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);recordPrivateRead(text,result,'terminal');const pending=history.at(-1);
-        if(result.task_id&&!result.terminal)void tools.pollPublicTerminal(result.task_id,()=>history.includes(pending),value=>finishPrivateRead(pending,value));
-      }catch{recordPrivateRead(text,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover the original result; no retry was sent.',unavailable:true},'terminal');}
+      try{const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);
+        const id=result.task_id;recordPrivateRead(text,result,'terminal',terminalTaskId(id)?{terminal_task:id,terminal_pending:!result.terminal,terminal_unconfirmed:!!result.unavailable}:{});
+        const pending=history.at(-1);
+        if(terminalTaskId(id)&&!result.terminal)void checkTerminalReceipt(pending);
+      }catch{recordPrivateRead(text,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover its original result; no retry was sent.',unavailable:true},'terminal',terminalTaskId(operation?.task_id)?{terminal_task:operation.task_id,terminal_pending:true,terminal_unconfirmed:true}:{});}
       finally{setBusy(false);updatePlan();}
     }
     async function submitProjectCreate(text,plan){

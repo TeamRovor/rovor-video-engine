@@ -599,25 +599,35 @@ async function requestPython(op,fetcher){
  return {text:'The Python assignment was not admitted. Use a public-safe task without credentials or private details; the exact VPS capability, current approval and shared free caps must be open.',unavailable:true,terminal:true};
 }
 
+export async function readPublicTerminal(id,fetcher=fetch){
+ const python=/^py-[a-f0-9]{32}$/.test(id||'');if(!python&&!terminalId.test(id||''))throw Error('terminal_id_invalid');
+ const r=await fetcher(python?'/api/hud/tools/python/'+id.slice(3):'/api/hud/tools/terminal/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)});
+ if(!r.ok)throw Error('terminal_status_unconfirmed');
+ const receipt=python?pythonReceipt(await r.json()):terminalReceipt(await r.json());
+ if(receipt.task_id!==id)throw Error('terminal_receipt_mismatch');
+ return receipt;
+}
 export async function runPublicTerminal(operation,fetcher=fetch){
+ if(operation?.task_id)return readPublicTerminal(operation.task_id,fetcher);
  if(operation?.python)return requestPython(operation,fetcher);
+ if(!operation){
+  const read=async(path,source,decode)=>{const r=await fetcher(path,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error('terminal_status_unconfirmed');const d=await r.json();if(d?.source!==source||!Array.isArray(d.items)||d.items.length>12)throw Error('terminal_ledger_invalid');return d.items.map(decode);};
+  const [files,terminal]=await Promise.allSettled([read('/api/hud/tools/python','private_python_artifact_ledger',pythonReceipt),read('/api/hud/tools/terminal','github_public_terminal_ledger',terminalReceipt)]);
+  const rows=[...(files.status==='fulfilled'?files.value:[]),...(terminal.status==='fulfilled'?terminal.value:[])];
+  const text=(files.status==='rejected'?'Editable file receipts unavailable.\n':'')+(terminal.status==='rejected'?'Terminal receipts unavailable.\n':'')+(rows.length?rows.map(r=>r.text).join('\n'):'No verified tasks found.');
+  return {text,links:rows.flatMap(r=>r.links).slice(0,5),terminal:true,unavailable:files.status==='rejected'||terminal.status==='rejected'};
+ }
+
  const path='/api/hud/tools/terminal',opts={method:operation?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),
   ...(operation?{headers:{'Content-Type':'application/json'},body:JSON.stringify(typeof operation==='object'?operation:{operation})}:{})};
  const response=await fetcher(path,opts),d=await response.json();
  if(d?.source==='github_public_terminal'||d?.source==='github_employee_terminal')return terminalReceipt(d);
- if(d?.source==='github_public_terminal_ledger'&&Array.isArray(d.items)&&d.items.length<=12){
-  const rows=d.items.map(terminalReceipt);
-  // Refresh the newest unfinished operation from GitHub, rather than report a
-  // stale saved ledger as a current run result.
-  if(rows[0]&&!rows[0].terminal){const r=await fetcher(path+'/'+rows[0].task_id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)});rows[0]=terminalReceipt(await r.json());}
-  return {text:rows.length?rows.map(r=>r.text).join('\n'):'No public terminal tasks are recorded yet.',links:rows.flatMap(r=>r.links).slice(0,5),...(rows[0]&&!rows[0].terminal?{task_id:rows[0].task_id,terminal:false}:{terminal:true}),unavailable:false};
- }
  const errors={terminal_employee_unavailable_or_cap:'Employee terminal work is paused, the worker capability is unavailable, or its shared daily cap is reached. No new inference was sent.',terminal_stopped:'STOP is active. No terminal task was started.',terminal_attempt_in_progress_or_cap:'A fixed terminal task is already in flight or its daily cap was reached.',terminal_github_not_configured:'The existing GitHub App terminal scope is unavailable.'};
  return {text:errors[d?.error]||'The terminal request was not confirmed. Show terminal tasks to recover its original receipt; no retry was sent.',links:[],unavailable:true,terminal:true};
 }
 export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,delay=ms=>new Promise(r=>setTimeout(r,ms))){
  const python=/^py-[a-f0-9]{32}$/.test(id||'');if(!python&&!terminalId.test(id||''))return;
  for(let i=0;i<12;i++){await delay(12000);if(!visible())return;
-  try{const r=await fetcher(python?'/api/hud/tools/python/'+id.slice(3):'/api/hud/tools/terminal/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)}),receipt=python?pythonReceipt(await r.json()):terminalReceipt(await r.json());if(receipt.terminal){confirmed(receipt);return;}}catch{}
+  try{const receipt=await readPublicTerminal(id,fetcher);if(receipt.terminal){confirmed(receipt);return;}}catch{}
  }
 }
