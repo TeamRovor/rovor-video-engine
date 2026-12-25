@@ -1055,6 +1055,18 @@ test('natural source repair and local follow-up recognize complaints but not ord
 
 });
 
+test('ordinary same-conversation employee follow-ups read only the preceding exact typed assignment',()=>{
+ const start=src.indexOf('  function typedStatusIntent('),end=src.indexOf('  // Explicit image commands',start);
+ const decide=vm.runInNewContext(src.slice(start,end)+'\n;typedStatusIntent');
+ const id='b'.repeat(64),entry={role:'assistant',outcome:'work_notice',typed_request:id};
+ for(const prompt of ['Did you finish?','Is it done?','Show me the result','Open it','How is the assignment going?','What is its status?'])
+  assert.equal(decide(prompt,[{role:'user',content:'Gus, draft a quote'},entry]),id,prompt);
+ assert.equal(decide('Write another quote',[entry]),null);
+ assert.equal(decide('Show me the result',[entry,{role:'assistant',outcome:'complete'}]),null);
+ assert.equal(decide('Did you finish?',[{...entry,typed_request:'invalid'}]),null);
+ assert.match(src,/const typedStatus=typedStatusIntent\(text,history\)/);
+ assert.match(src,/if\(intent\[0\]==='typed-status'\)\{recordWorkExchange\(text,[^\n]+intent\[2\]\)/);
+});
 test('consecutive natural repair follow-ups retain the last substantive instruction and status reads use only its exact receipt',()=>{
  const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
  const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.previous=previousSourceUser;this.status=sourceStatusIntent;this.repair=naturalSourceIntent;',c);
