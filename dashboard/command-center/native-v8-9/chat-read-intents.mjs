@@ -55,6 +55,11 @@ export function groundedIntent(text,previous=null){
   // Restrict these to questions or read/list requests about real HUD data.
   // Generic coding/educational prompts (e.g. "how do I build a queue?")
   // remain regular chat.
+  // Asking for wording is ordinary conversation even when the copy mentions
+  // real files, employees, projects or providers. Do not substitute a private
+  // status report just because those nouns occur in the example.
+  if(/^(?:what (?:is|would be|would make)|what's|give me|suggest|recommend) (?:a|an|one) (?:[a-z0-9-]+[, ]+){0,5}(?:sentence|line|phrase|wording|caption|tagline|headline|message|email|text|follow-up|draft|reply|description|copy)\b/.test(q))return null;
+  if(/^(?:(?:what (?:is|would be)|what's) (?:a|the) (?:good|best|better|simple|practical|effective) way to|what are (?:the )?(?:benefits|pros and cons|advantages|disadvantages) of)\b/.test(q))return null;
   const read=/^(?:what|where|which|who|how (?:many|much|is|are|far)|is|are|do (?:we|i)|have (?:we|i)|show|list|check|tell me|give me|and)\b/.test(q)||
     /^read (?:(?:my |our |the )?(?:(?:full|entire) )?(?:latest|last|most recent) (?:(?:saved|workforce|employee) )?|(?:walter|mike|jane|jesse|gale|gus|saul|hank)(?:['’]s)? (?:(?:full|entire) )?(?:latest |last )?)(?:result|output|deliverable|artifact|work|file)$/.test(q);
   const bare=/^(?:(?:my|our|the) )?(?:projects?|milestones?|deadlines?|employees?|workers?|workforce|tasks?|jobs?|reviews?|queue|providers?|models?|usage|quotas?|capacity|allowances?|files?|documents?|deliverables?|artifacts?)$/.test(q);
