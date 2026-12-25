@@ -4,7 +4,7 @@ import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
-import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql} from './approved-workforce.mjs';
+import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,hostedBlockingJobSql,hostedQueuedOrBlockingSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
@@ -238,7 +238,7 @@ export async function hostedDemand(db,now){
   const expired=await db.prepare(`SELECT 1 AS found FROM hud_hosted_workforce_claims c
     JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE j.state='running' AND c.expires_at<=? LIMIT 1`).bind(now).first();
   if(expired)return 'reconcile';
-  const blocked=await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') LIMIT 1").first();
+  const blocked=await db.prepare(`SELECT 1 AS found FROM hud_cloud_workforce_jobs blocker WHERE ${hostedBlockingJobSql('blocker')} LIMIT 1`).bind(now).first();
   if(blocked)return 'idle';
   let pending=!!await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first();
   let priority=!!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.state='queued' AND ${hostedPriorityJobSql('j.id')} LIMIT 1`).first();
@@ -395,7 +395,8 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   ]);
   // Never replay a lost claim. If the durable lease was never authorized,
   // there was no possible provider call; consume only that job and let the
-  // queue progress. An authorized expired lease remains uncertain and blocks.
+  // queue progress. An authorized expired lease remains immutable uncertain;
+  // only an independent next task may proceed after its result window.
   await db.batch([
    db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='hosted_claim_expired_before_authorization'
     WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=? AND authorized_at IS NULL)`).bind(now,now),
@@ -426,14 +427,14 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id<>'gc-biz-client-website-copy-v1' AND id<>'gc-biz-client-website-copy-schema-v1' AND id<>'gc-biz-local-website-seo-kit-v1' AND id<>'gc-agent-code-tool-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
      AND (id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))
      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
-     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
+     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs blocker WHERE ${hostedBlockingJobSql('blocker')})
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE (r.cooldown_until>? OR r.job_id=?)
        AND (r.connection_id=? OR r.route=? OR (r.job_id=? AND r.provider=?)))`)
-     .bind(now,id,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
+     .bind(now,id,now,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
@@ -619,7 +620,7 @@ export async function findDueScopedRejection(db,now,approvedAt){
  AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id)
- AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs blocker WHERE ${hostedQueuedOrBlockingSql('blocker')})
  AND instr(j.prompt,?)=0
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs parent WHERE parent.id=j.task_id
    AND parent.id<>j.id AND instr(parent.prompt,?)>0)
@@ -631,7 +632,7 @@ export async function findDueScopedRejection(db,now,approvedAt){
  AND (SELECT COUNT(*) FROM hud_hosted_retry_history WHERE job_id=j.id)<2
  AND r.rejected_at + CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_retry_history WHERE job_id=j.id)
  THEN 900000 ELSE 300000 END<=?
- ORDER BY r.rejected_at LIMIT 1`).bind(approvedAt,now,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,now).first();
+ ORDER BY r.rejected_at LIMIT 1`).bind(approvedAt,now,now,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,now).first();
 }
 export async function retryScopedRejection(db,now,approvedAt,eligible){
  // Requeue only if an independently admitted, ready route would be usable
@@ -665,14 +666,14 @@ export async function retryScopedRejection(db,now,approvedAt,eligible){
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
     AND r.rerouted=0 AND r.cooldown_until<=?
-    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs blocker WHERE ${hostedQueuedOrBlockingSql('blocker')})
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage WHERE job_id=j.id)
     AND NOT EXISTS(SELECT 1 FROM hud_direct_source_attempt_outcomes o WHERE o.job_id=j.id)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections other
       WHERE (other.cooldown_until>? OR other.job_id=?)
       AND NOT (other.job_id=? AND other.route=? AND other.rerouted=0 AND other.cooldown_until<=?)
       AND (other.connection_id=? OR other.route=? OR (other.job_id=? AND other.provider=?)))`)
-    .bind(now,id,key,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,approvedAt,now,now,
+    .bind(now,id,key,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,approvedAt,now,now,now,
       now,id,id,prior.route,now,ready.connection_id,ready.route,id,ready.provider),
   db.prepare(`DELETE FROM hud_hosted_workforce_rejections WHERE job_id=? AND rerouted=0 AND changes()=1
    AND route=(SELECT route FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(id,id),

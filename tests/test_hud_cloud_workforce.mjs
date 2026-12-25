@@ -1325,6 +1325,30 @@ test('typed task is durably saved while VPS unavailable; the normal cloud tick p
  assert.match(s.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(after.body.job_id).prompt,/public digital services brochure/);
  await maintainPendingTypedWork(s.env,now+4);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
 });
+test('typed admission waits through a live unknown result window then promotes an independent job without touching original',async()=>{
+ const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Have Hank draft a public release checklist.'};
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ await intake(s.DB,packet,now-100000);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='chat_upstream_unavailable' WHERE id=?").run(now-90000,now-1000,job.id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id,authorized_at) VALUES(?,?,?,?,?,?,?,?)')
+ .run(job.id,'d'.repeat(64),now+31000,'groq/openai/gpt-oss-20b','groq','openai/gpt-oss-20b','test-connection',now-89000);
+ const before=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id),claim=s.db.prepare('SELECT * FROM hud_hosted_workforce_claims WHERE job_id=?').get(job.id);
+ const result=await queueNaturalWork(s.env,request,session,now);
+ assert.equal(result.body.state,'waiting');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ await maintainPendingTypedWork(s.env,now+30999);
+ assert.equal((await typedWorkRequestStatus(s.env,result.body.request_id,session)).body.state,'waiting');
+ await maintainPendingTypedWork(s.env,now+31001);
+ const after=await typedWorkRequestStatus(s.env,result.body.request_id,session);
+ assert.equal(after.body.state,'queued');assert.equal(after.body.job_state,'queued');
+ assert.notEqual(after.body.job_id,job.id);
+ assert.deepEqual(s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(job.id),before);
+ assert.deepEqual(s.db.prepare('SELECT * FROM hud_hosted_workforce_claims WHERE job_id=?').get(job.id),claim);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
+});
+
 test('typed backlog cannot bypass STOP; unstarted requests are retired without replay',async()=>{
  const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Have Hank write a public release checklist.'};
  s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');

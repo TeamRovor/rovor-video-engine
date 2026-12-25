@@ -1,12 +1,12 @@
 import './test_hud_native_code_tools.mjs';
-import {chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches,hostedDemand,closeHostedUncertain,findDueScopedRejection} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {handle} from '../integrations/hud-cloud/worker.mjs';
-import {intake,control,tick} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {intake,control,tick,status,selectPreflightJob} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {createWorker,readConfig,completionReceipt,completionReceiptProblem,providerRequest,employeeInferenceBudget} from '../integrations/hud-cloud/railway-worker.mjs';
 import {readHostedRateLimit,normalizeHostedRateLimit} from '../integrations/hud-cloud/hosted-rate-limit.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
@@ -242,12 +242,87 @@ test('an expired never-authorized claim is consumed without blocking the next jo
  assert.equal(abandoned.state,'failed');assert.equal(abandoned.error_code,'hosted_claim_expired_before_authorization');
  assert.equal((await f.request(path+'authorize',{job_id:id,lease_token:first.lease_token,proof:proof(rule,NOW+120001)})).status,409);
  const a=await(await f.request(path+'authorize',{job_id:second,lease_token:next.lease_token,proof:proof(rule,NOW+120001)})).json();
- assert.equal(a.authorized,true);f.setNow(NOW+240002);await f.enqueue(3);
- const blocked=(await(await f.request(path+'claim',{proofs:[proof(rule,NOW+240002)]})).json());
- assert.equal(blocked.job,null);
+ assert.equal(a.authorized,true);f.setNow(NOW+240002);const third=await f.enqueue(3);
+ assert.equal(await hostedDemand(f.DB,NOW+240002),'reconcile');
+ const nextIndependent=(await(await f.request(path+'claim',{proofs:[proof(rule,NOW+240002)]})).json()).job;
+ assert.equal(nextIndependent.id,third);
  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(second).state,'uncertain');
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,0);
  assert.equal(f.posts.length,0);
+ assert.equal((await f.request(path+'authorize',{job_id:second,lease_token:next.lease_token,proof:proof(rule,NOW+240002)})).status,409);
+});
+
+test('live authorized unknown blocks until its lease expires, then independent work proceeds without replay or receipt rewrite',async()=>{
+ const f=setup(),first=await f.enqueue(1),second=await f.enqueue(2),third=await f.enqueue(3);
+ await control(f.DB,true,null,NOW);
+ const j=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
+ assert.equal(j.id,first);
+ const lease={job_id:first,lease_token:j.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...lease,proof:proof()})).json()).authorized,true);
+ f.setNow(NOW+1000);
+ assert.equal((await f.request(path+'result',{...lease,state:'uncertain',error:'chat_upstream_unavailable'})).status,200);
+ const old=f.sqlite.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(first);
+ const oldClaim=f.sqlite.prepare('SELECT * FROM hud_hosted_workforce_claims WHERE job_id=?').get(first);
+ assert.equal(old.state,'uncertain');
+ assert.equal(await hostedDemand(f.DB,NOW+1000),'idle');
+ assert.equal((await(await f.request(path+'claim',{proofs:[proof(rule,NOW+1000)]})).json()).job,null);
+ // Merely waiting until a prior result deadline does not manufacture a
+ // provider receipt or change the immutable unknown job.
+ f.setNow(NOW+120001);
+ assert.equal(await hostedDemand(f.DB,NOW+120001),'pending');
+ const readback=(await status(f.DB,NOW+120001,true)).body;
+ assert.equal(readback.items.find(x=>x.id===first).state,'uncertain');
+ assert.equal(readback.admission.running_or_uncertain,1);assert.equal(readback.admission.rolling_day_attempts,1);
+ assert(!readback.admission.observed_constraints.includes('running_or_uncertain_claim'));
+ const next=(await(await f.request(path+'claim',{proofs:[proof(rule,NOW+120001)]})).json()).job;
+ assert.equal(next.id,second);
+ assert.equal(await hostedDemand(f.DB,NOW+120001),'idle','running still blocks independent third job');
+ assert.equal((await(await f.request(path+'claim',{proofs:[proof(rule,NOW+120001)]})).json()).job,null);
+ const newLease={job_id:second,lease_token:next.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...newLease,proof:proof(rule,NOW+120001)})).json()).authorized,true);
+ assert.equal((await f.request(path+'result',{...newLease,state:'complete',provider:rule.provider,actual_model:rule.actual_model,requested_model:rule.route,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'independent-receipt',output:'Actual independent draft'})).status,200);
+ assert.equal((await f.request(path+'result',{...lease,state:'complete',provider:rule.provider,actual_model:rule.actual_model,requested_model:rule.route,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'stale-result',output:'Never accepted'})).status,409);
+ assert.equal((await f.request(path+'retry',{...lease,http_status:429,error:'chat_rate_limited',proofs:[proof(rule2,NOW+120001)]})).status,409);
+ assert.equal((await f.request(path+'authorize',{...lease,proof:proof(rule,NOW+120001)})).status,409);
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(first),old);
+ assert.deepEqual(f.sqlite.prepare('SELECT * FROM hud_hosted_workforce_claims WHERE job_id=?').get(first),oldClaim);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(first).n,0);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(second).n,1);
+ assert.equal(await findDueScopedRejection(f.DB,NOW+120001,NOW),null,'unknown is not definitive scoped 429');
+ assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(third).state,'queued');
+});
+
+test('STOP restart (including writer pilot) still requires original hosted unknown explicitly closed',async()=>{
+ const f=setup(),id=await f.enqueue(1);await control(f.DB,true,null,NOW);
+ const j=(await(await f.request(path+'claim',{proofs:[proof()]})).json()).job;
+ const lease={job_id:id,lease_token:j.lease_token};
+ assert.equal((await(await f.request(path+'authorize',{...lease,proof:proof()})).json()).authorized,true);
+ f.setNow(NOW+1000);assert.equal((await f.request(path+'result',{...lease,state:'uncertain',error:'chat_upstream_unavailable'})).status,200);
+ // Give standing START its independent historical PASS prerequisite so
+ // this 409 specifically proves the unresolved original remains blocking.
+ const pass='gc-past-owner-pass';const packet={approval:'trusted_canonical_owner_approval_v1',revision:'v2',job:{id:pass,task_id:'past-owner-pass',employee:'Hank',kind:'research',title:'Past owner PASS',prompt,source_commit:'a'.repeat(40),data_class:'public_repository'}};
+ await intake(f.DB,packet,NOW-200000);const digest='d'.repeat(64);
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model=?,output='verified',output_sha256=?,human_review='passed',reviewed_at=? WHERE id=?").run(NOW-200000,NOW-199000,'gemini-3.5-flash-lite',digest,NOW-198000,pass);
+ f.setNow(NOW+120001);await control(f.DB,false,null,NOW+120001);
+ assert.equal((await control(f.DB,true,null,NOW+120001)).status,409);
+ assert.equal((await control(f.DB,true,'a'.repeat(40),NOW+120001)).status,409);
+ assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control').get().enabled,0);
+ assert.equal((await closeHostedUncertain(f.DB,id,NOW+120002)).status,200);
+ const closed=f.sqlite.prepare('SELECT state,error_code FROM hud_cloud_workforce_jobs WHERE id=?').get(id);
+ assert.equal(closed.state,'failed');assert.equal(closed.error_code,'owner_closed_unknown_result');
+ assert.equal((await control(f.DB,true,'a'.repeat(40),NOW+120003)).status,200);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_uncertain_closures WHERE job_id=?').get(id).n,1);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,0);
+});
+
+test('unknown without a trustworthy expired hosted claim and native direct selector remain fail-closed',async()=>{
+ const f=setup(),old=await f.enqueue(1);await f.enqueue(2);await control(f.DB,true,null,NOW);
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET state='uncertain',started_at=?,finished_at=?,error_code='response_or_receipt_uncertain' WHERE id=?").run(NOW-240000,NOW-100000,old);
+ assert.equal(await hostedDemand(f.DB,NOW),'idle');
+ assert.equal((await(await f.request(path+'claim',{proofs:[proof()]})).json()).job,null);
+ // A mismatched authorization or missing expiry does not relax a legacy
+ // unknown; direct-native selection always retains the strict old gate.
+ assert.equal((await selectPreflightJob(f.DB,null,NOW,async()=>({state:'actionable'}))).next,null);
 });
 
 test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceiling',async()=>{
