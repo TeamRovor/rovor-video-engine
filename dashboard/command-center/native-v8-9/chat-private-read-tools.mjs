@@ -367,9 +367,9 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     const results=await Promise.all(kinds.map(async kind=>{
       try{
         if(kind==='website-preview'){
-          const id='a8c81b20-2dd6-4cf6-a839-881339d22901',job='gc-biz-client-website-copy-v1';
+          const id='a8c81b20-2dd6-4cf6-a839-881339d22901';
           const d=await get('/api/hud/projects?id='+id),v=d?.website_preview;
-          if(d?.source!=='private_d1_project_library'||d.project?.id!==id||v?.job_id!==job||!/^[a-f0-9]{64}$/.test(v.sha256||'')||v.href!=='/api/hud/projects/website-preview/'+id+'/'+job+'/'+v.sha256)return {text:'The employee-built private website preview is not yet verified. Its project work continues automatically.',unavailable:true};
+          if(d?.source!=='private_d1_project_library'||d.project?.id!==id||!['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(v?.job_id)||!/^[a-f0-9]{64}$/.test(v.sha256||'')||v.href!=='/api/hud/projects/website-preview/'+id+'/'+v.job_id+'/'+v.sha256)return {text:'The employee-built private website preview is not yet verified. Its project work continues automatically.',unavailable:true};
           return {text:'The website draft is built from Jane’s exact saved employee result. It is private, editable at the source, and has not been published.',links:[{label:'Open website preview',href:v.href}]};
         }
         if(kind==='workforce'||kind==='projects'){

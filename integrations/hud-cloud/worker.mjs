@@ -4,6 +4,8 @@ import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
 import {terminalPreviewFile} from './terminal-preview.mjs';
 import {projectWebsitePreview} from './project-website-preview.mjs';
+import {requestBusinessWork} from './business-autonomy.mjs';
+import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
@@ -1428,7 +1430,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       }
       if(url.pathname==='/api/hud/chat/evolve'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_autonomy_request'});}
-        const work=await requestAutonomousHudWork(env,data,now,fetcher);return response(work.status,work.body);
+        const work=data?.confirm==='continue_public_business_work_v1'?await requestBusinessWork(env,data,now):await requestAutonomousHudWork(env,data,now,fetcher);return response(work.status,work.body);
       }
       if(url.pathname==='/api/hud/chat/work-lookup'&&request.method==='POST'){
         let data;try{data=await boundedJSON(request);}catch{return response(400,{error:'invalid_work_lookup'});}
@@ -1975,7 +1977,7 @@ export default {
     return runCloudScheduledLanes({
       maintain:async()=>{
         const now=Date.now();await expireChat(env.DB,now);
-        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);}catch{console.warn('initial_project_unconfirmed');}}
+        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);await queueWebsiteCopyRepair(env,now);}catch{console.warn('initial_project_unconfirmed');}}
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),

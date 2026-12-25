@@ -1506,3 +1506,41 @@ test('the actual ROVOR project exposes its exact saved terminal asset as private
  assert.deepEqual(result.body.terminal_files,[{id:task,operation:'brand_asset_kit',sha256:sha,bytes:120,saved_at:now+2,href:'/api/hud/tools/terminal-file/'+task+'/'+sha,preview:'/api/hud/tools/terminal-preview/'+task+'/'+sha}]);
  assert(!JSON.stringify(result.body).includes('fixture'));
 });
+
+test('ordinary broad business Work prioritizes the real existing project, exact queue admission and STOP, with no new model call',async()=>{
+ const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),id='a8c81b20-2dd6-4cf6-a839-881339d22901',request={confirm:'continue_public_business_work_v1'};
+ await saveProject(s.DB,{id,request_id:'a8c81b20-2dd6-4cf6-a839-881339d22902',base_revision:0,title:'ROVOR project',objective:'Business work',next_action:'',priority:'high',stage:'draft',milestones:[],artifact:null},now);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ assert.equal((await requestBusinessWork(s.env,request,now)).status,409);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const first=await requestBusinessWork(s.env,request,now);assert.equal(first.status,200);assert.equal(first.body.state,'queued');assert.equal(first.body.inference_started,false);assert.equal(first.body.active_jobs,1);
+ const existing=await requestBusinessWork(s.env,request,now+1);assert.equal(existing.body.state,'already_working');assert.equal(existing.body.active_jobs,1);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id='gc-biz-client-website-package-v1'").get().n,1);
+ assert.equal((await requestBusinessWork(s.env,{confirm:'continue_public_business_work_v1',shell:'fake'},now+2)).status,400);
+});
+
+test('one exact website schema correction is autonomously queued from the real original without overwriting or repeating it',async()=>{
+ const {queueWebsiteCopyRepair}=await import('../integrations/hud-cloud/website-copy-repair.mjs');
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),id='a8c81b20-2dd6-4cf6-a839-881339d22901',parent='gc-biz-client-website-copy-v1',repair='gc-biz-client-website-copy-schema-v1',h='a'.repeat(40);
+ const original='Hero: A clearer digital presence. Services: Websites and branding. CTA: Discuss your website.';
+ const sha=createHash('sha256').update(original).digest('hex');
+ await saveProject(s.DB,{id,request_id:'a8c81b20-2dd6-4cf6-a839-881339d22902',base_revision:0,title:'ROVOR project',objective:'Business work',next_action:'',priority:'high',stage:'draft',milestones:[],artifact:null},now);
+ s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256) VALUES(?,?,'Jane','plan','Website copy','Public task',?,'v2',?,?,?,'needs_review',?,?,?)").run(parent,'rovor-website-copy-package-v1',h,now-3000,now-2000,now-1000,'openai/gpt-oss-20b',original,sha);
+ s.db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,parent,now-3000);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)").run(parent,sha,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',200,50,now-1000,'original-receipt');
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(parent,'d'.repeat(64),now,'groq/openai/gpt-oss-20b','groq','openai/gpt-oss-20b','groq-connection',now-2000);
+ s.db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run(h,now-5000,now+100000);
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ assert.equal(await queueWebsiteCopyRepair(s.env,now),false);s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ assert.equal(await queueWebsiteCopyRepair(s.env,now),true);
+ const queued=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(repair);
+ assert.equal(queued.revision,sha);assert.equal(queued.state,'queued');assert(queued.prompt.endsWith(original));assert.equal(await hostedPriorityJob(s.DB,repair),true);
+ assert.equal(await queueWebsiteCopyRepair(s.env,now+1),false);
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(parent).output,original);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,2);
+});
