@@ -301,6 +301,9 @@ test('a definitive client operations 429 resumes the same active linked job with
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(id).n,1);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_rate_limit_evidence WHERE job_id=?').get(id).n,1);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,0);
+ f.setNow(at);
+ const claimed=(await(await f.request(path+'claim',{proofs:[proof(rule2,at),proof(rule,at)]})).json()).job;
+ assert.equal(claimed.id,id);assert.equal(claimed.route.provider,rule.provider,'prefer a different admitted route after the definitive rejection');
  assert.deepEqual(f.posts,[]);
 });
 
