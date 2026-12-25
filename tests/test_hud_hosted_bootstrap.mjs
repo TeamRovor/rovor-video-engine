@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,bootstrapPolicy,BOOTSTRAP_ROUTE,recordHostedContact,hostedPresence} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
-import {status} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {status,freshDiscovery} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,hostedDemand,verifiedHostedChatRoutes,hostedRouteAdmissionSummary} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {publishHostedChat,hostedChatCatalog,claimHostedChat,enqueueHostedChat,authorizeHostedChat,finishHostedChat} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {createWorker,readConfig} from '../integrations/hud-cloud/railway-worker.mjs';
@@ -452,4 +452,21 @@ test('portable hosted worker requires the exact VPS console and explicit instanc
  const base={ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',ROVOR_WORKER_INSTANCE_ID:'rovor-vps-worker'};
  assert.equal(readConfig(base).serviceId,'rovor-vps-worker');
  for(const bad of [{WORKER_CONSOLE_ORIGIN:'http://omni.rovordigital.com'},{WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com.evil.example'},{WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com/'},{ROVOR_WORKER_INSTANCE_ID:''},{RAILWAY_SERVICE_ID:'fake'},{WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app'}])assert.throws(()=>readConfig({...base,...bad}),/private_console_reference_required/);
+});
+
+test('idle discovery deduplication uses the task index instead of rescanning immutable history',async()=>{
+ const f=setup(),db=f.sqlite;
+ const job=db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Hank','research','Fixture','Draft',?,'v2',?,'failed')");
+ for(let i=0;i<200;i++)job.run('gc-index-'+i,i<188?'old-task-'+i:'cloud-discovery-issue-'+(i-188),'a'.repeat(40),NOW);
+ const entry=db.prepare("INSERT INTO hud_auto_discovery_inbox(id,discovery_key,day_id,created_at,content,priority) VALUES(?,?,?,?,?,?)");
+ for(let i=0;i<12;i++)entry.run('fixture-'+i,'issue-'+i,Math.floor(i/6),NOW-i*1000,'{}',1);
+ let sql,binds;
+ const capture={prepare(q){sql=q;const stmt=f.DB.prepare(q);return {bind(...args){binds=args;return stmt.bind(...args);}};}};
+ assert.equal(await freshDiscovery(capture,NOW),null,'all existing findings already attempted');
+ const indexed=db.prepare('EXPLAIN QUERY PLAN '+sql).all(...binds).map(r=>r.detail).join('\n');
+ assert.match(indexed,/SEARCH j USING COVERING INDEX hud_cloud_workforce_task/);
+ assert.doesNotMatch(indexed,/SCAN j/);
+ entry.run('fresh','issue-13',2,NOW,'{}',4);
+ assert.deepEqual({...await freshDiscovery(capture,NOW)},{discovery_key:'issue-13',priority:4});
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,200,'read only');
 });
