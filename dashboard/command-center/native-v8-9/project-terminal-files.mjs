@@ -20,9 +20,9 @@ export function mountProjectTerminalFiles({doc,make,linked}){
     r.href!=='/api/hud/tools/terminal-file/'+r.id+'/'+r.sha256||r.preview!=='/api/hud/tools/terminal-preview/'+r.id+'/'+r.sha256||
     !Number.isSafeInteger(r.bytes)||r.bytes<22||r.bytes>131072)continue;
    const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions');
-   const preview=linked(doc,'Open preview',r.preview,'rw-button'),download=linked(doc,'Download ZIP',r.href,'rw-button');
-   preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';
-   actions.append(preview,download);card.append(make(doc,'strong','',names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
+   const preview=linked(doc,'Open preview',r.preview,'rw-button'),download=linked(doc,'Download files (ZIP)',r.href.replace('/terminal-file/','/terminal-package/'),'rw-button'),receipt=linked(doc,'Original receipt ZIP',r.href,'rw-button');
+   preview.target='_blank';preview.rel='noopener noreferrer';download.rel=receipt.rel='noreferrer';download.download=receipt.download='';
+   actions.append(preview,download,receipt);card.append(make(doc,'strong','',names[r.operation]),make(doc,'small','',Math.ceil(r.bytes/1024)+' KB · private verified archive'),actions);list.append(card);box.hidden=false;
   }
  }
  return {box,load,clear:()=>load([])};

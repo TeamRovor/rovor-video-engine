@@ -776,7 +776,8 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
     const [,kind,id]=match,r=await privateRequest('/api/hud/tools/'+kind+'/'+id),sha=r.artifact_sha256,href=kind==='python'?r.artifact_url:r.archive_url;
     if(generation!==refreshGeneration||!card.isConnected)return;
     if(r.source===(kind==='python'?'private_python_artifact':'github_employee_terminal')&&r.job_id===entry.id&&r.task_id===id&&r.tool_call_sha256===hash&&r.state==='complete'&&r.inference_used===true&&r.cost_usd===0&&SHA.test(sha||'')&&href==='/api/hud/tools/'+kind+'-file/'+id+'/'+sha){
-     const link=make('a','download-result','Download verified file');link.href=href;link.download='';link.rel='noreferrer';box.append(link);
+     const link=make('a','download-result','Download verified file');link.href=kind==='terminal'?href.replace('/terminal-file/','/terminal-package/'):href;link.download='';link.rel='noreferrer';box.append(link);
+     if(kind==='terminal'){const receipt=make('a','download-result','Original receipt ZIP');receipt.href=href;receipt.download='';receipt.rel='noreferrer';box.append(receipt);}
     }else box.append(make('p','metadata','Actual artifact is not yet confirmed. No completed file is assumed.'));
    }catch{box.append(make('p','metadata','Artifact status is unavailable. No completed file is assumed.'));}
    else box.append(make('p','metadata','The authorized source continuation is separate and requires no owner decision.'));

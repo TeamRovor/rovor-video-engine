@@ -156,7 +156,7 @@ export async function verifyTerminalPreview(outer,identity){
   receipt.source_assets[0].path!==LOGO_PATH||receipt.source_assets[0].sha256!==LOGO_SHA||await hash(inner.get('rovor-mark.svg'))!==LOGO_SHA)invalid();
  if(motion&&(!equalProfile(receipt.media)||!mp4Silent(inner.get(MOTION))))invalid();
  if(raster&&!verifiedRaster(receipt.raster,inner))invalid();
- return {operation,inner};
+ return {operation,inner,archive,archive_sha256};
 }
 const headers=(type,sha)=>new Headers({'Content-Type':type,'X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store',
  'Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox",
@@ -201,14 +201,29 @@ function videoResponse(bytes,range,h){
 // Normal browser route must enforce current same-origin auth before calling.
 // The only inputs are existing task ID, exact outer digest, and optional
 // standard byte range for the direct video player (including iPhone Safari).
-export async function terminalPreviewFile(db,id,sha,range=null){
+async function verifiedSavedTerminal(db,id,sha){
  if(!ID.test(id||'')||!HASH.test(sha||''))return null;
+ const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_v3 WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
+ if(!row||!Object.hasOwn(filesFor,row.operation)||!COMMIT.test(row.commit_sha||''))return null;
+ const saved=await terminalArchiveFile(db,id,sha);
+ if(!saved||saved.headers.get('X-ROVOR-Artifact-SHA256')!==sha)return null;
+ return verifyTerminalPreview(new Uint8Array(await saved.arrayBuffer()),{id,sha,operation:row.operation,commit:row.commit_sha});
+}
+// Return the inner, already validated recipe ZIP, not the Actions wrapper.
+// The original outer archive remains immutable and independently accessible.
+export async function terminalPackageFile(db,id,sha){
  try{
-  const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_v3 WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
-  if(!row||!Object.hasOwn(filesFor,row.operation)||!COMMIT.test(row.commit_sha||''))return null;
-  const saved=await terminalArchiveFile(db,id,sha);
-  if(!saved||saved.headers.get('X-ROVOR-Artifact-SHA256')!==sha)return null;
-  const {operation,inner}=await verifyTerminalPreview(new Uint8Array(await saved.arrayBuffer()),{id,sha,operation:row.operation,commit:row.commit_sha});
+  const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
+  const h=headers('application/zip',verified.archive_sha256);
+  h.set('X-ROVOR-Outer-Artifact-SHA256',sha);
+  h.set('Content-Disposition','attachment; filename="rovor-'+verified.operation+'.zip"');
+  return new Response(verified.archive,{headers:h});
+ }catch{return null;}
+}
+export async function terminalPreviewFile(db,id,sha,range=null){
+ try{
+  const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
+  const {operation,inner}=verified;
   if(operation==='brand_motion_clip'){
    // A direct binary media document needs its own same-origin byte range
    // playback; no HTML, inline script or sandbox-opaque media origin.

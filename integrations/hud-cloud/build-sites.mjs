@@ -88,9 +88,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const websitePreviewImport="import {projectWebsitePreview} from './project-website-preview.mjs';";
   if(core.split(websitePreviewImport).length!==2)throw Error('Unexpected website preview import');
   const websitePreviewUnavailable='const projectWebsitePreview=__cloudflareOnlyWorkforce;\n';
-  const terminalPreviewImport="import {terminalPreviewFile} from './terminal-preview.mjs';";
+  const terminalPreviewImport="import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';";
   if(core.split(terminalPreviewImport).length!==2)throw Error('Unexpected terminal preview import');
-  const terminalPreviewUnavailable='const terminalPreviewFile=__cloudflareOnlyWorkforce;\n';
+  const terminalPreviewUnavailable='const terminalPreviewFile=__cloudflareOnlyWorkforce,terminalPackageFile=__cloudflareOnlyWorkforce;\n';
   const terminalArchiveImport="import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';";
   if(core.split(terminalArchiveImport).length!==2)throw Error('Unexpected terminal archive import');
   const terminalArchiveUnavailable='const archiveTerminalArtifact=__cloudflareOnlyWorkforce,terminalArchiveFile=__cloudflareOnlyWorkforce;\n';

@@ -1,6 +1,7 @@
 // A bounded GET-only observer of the one existing private production HUD.
 // No worker tick, model call, provider credential, GitHub write or deploy.
 import {createHash} from 'node:crypto';
+import {readTerminalZip} from '../integrations/hud-cloud/terminal-preview.mjs';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {workforceTimeline,workforceEvidence,verifiedHostedWorkforceReceipt,validArtworkProvenance,searchDiscoveryEvidence} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
@@ -17,6 +18,7 @@ const diagnostics=['accepted','missing_text','empty','review_too_long','label_li
 const paths=new Set(['/api/hud/release','/api/hud/workforce/status','/api/hud/omniroute/route-admission','/api/hud/workforce/github-patch','/api/hud/tools/artwork','/api/hud/tools/website-link','/api/hud/tools/search-discovery','/api/hud/omniroute/hosted-usage?view=summary','/api/hud/provider-catalogs','/api/hud/projects','/api/hud/tools/terminal-summary']);
 const projectWebsitePath=/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/;
 const previewPath=/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/;
+const packagePath=/^\/api\/hud\/tools\/terminal-package\/[a-f0-9]{32}\/[a-f0-9]{64}$/;
 const archivePath=/^\/api\/hud\/tools\/terminal-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/;
 const docxPath=/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}\/docx$/;
 const projectDetail='/api/hud/projects?id=a8c81b20-2dd6-4cf6-a839-881339d22901';
@@ -57,7 +59,7 @@ const imagePath=/^\/api\/hud\/tools\/concept-image\/[a-f0-9-]{36}\/[a-f0-9]{64}$
 export async function observePrivateHud({token,send=fetch,clock=Date.now,expectedRelease=null,pause=delay}={}){
  if(expectedRelease!==null&&!SHA.test(expectedRelease))throw Error('release_expectation_invalid');
  if(typeof token!=='string'||token.length<32||/[\r\n]/.test(token))throw Error('reader_missing');
- const get=async(path,authorized)=>{if(!paths.has(path)&&!imagePath.test(path)&&!docxPath.test(path)&&!archivePath.test(path)&&!previewPath.test(path)&&!projectWebsitePath.test(path)&&!packetPath.test(path)&&path!==projectDetail)throw Error('route_invalid');return send(ORIGIN+path,{method:'GET',redirect:'manual',cache:'no-store',headers:authorized?{Authorization:'Bearer '+token}:{},signal:AbortSignal.timeout(12000)});};
+ const get=async(path,authorized)=>{if(!paths.has(path)&&!imagePath.test(path)&&!docxPath.test(path)&&!archivePath.test(path)&&!packagePath.test(path)&&!previewPath.test(path)&&!projectWebsitePath.test(path)&&!packetPath.test(path)&&path!==projectDetail)throw Error('route_invalid');return send(ORIGIN+path,{method:'GET',redirect:'manual',cache:'no-store',headers:authorized?{Authorization:'Bearer '+token}:{},signal:AbortSignal.timeout(12000)});};
  const read=async(path,limit=60000)=>{
   const denied=await get(path,false);if(denied.status!==401)throw Error('anonymous_access_not_denied');await denied.body?.cancel().catch(()=>{});
   const reply=await get(path,true);if(reply.status!==200)throw Error('private_read_unavailable');
@@ -83,12 +85,19 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  if(terminal?.source!=='private_terminal_summary'||!Array.isArray(terminal.items)||terminal.items.length>12)throw Error('private_terminal_summary_invalid');
  const terminalDeliverables=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&t.state==='complete'&&typeof t.run_url==='string'&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*$/.test(t.run_url)&&typeof t.artifact_url==='string'&&t.artifact_url.startsWith(t.run_url+'/artifacts/')&&/^[1-9][0-9]*$/.test(t.artifact_url.slice((t.run_url+'/artifacts/').length))&&num(t.artifact_bytes)&&t.artifact_bytes>0&&Number.isSafeInteger(t.expires_at)&&t.expires_at>clock()).map(t=>({operation:t.operation,artifact_url:t.artifact_url,artifact_bytes:t.artifact_bytes,expires_at:t.expires_at}));
  const savedTerminals=terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&t.state==='complete'&&archivePath.test(t.archive_url||'')&&num(t.artifact_bytes)&&t.artifact_bytes>=22&&t.artifact_bytes<=131072);
- let archiveSampleVerified=false,previewSampleVerified=false;
+ let archiveSampleVerified=false,previewSampleVerified=false,packageSampleVerified=false;
  if(savedTerminals[0]){
   const sample=savedTerminals[0],denied=await get(sample.archive_url,false);if(denied.status!==401)throw Error('anonymous_terminal_archive_exposed');await denied.body?.cancel().catch(()=>{});
   const reply=await get(sample.archive_url,true),bytes=Buffer.from(await reply.arrayBuffer()),sha=sample.archive_url.split('/').at(-1);
   if(reply.status!==200||reply.headers.get('Content-Type')!=='application/zip'||reply.headers.get('X-ROVOR-Artifact-SHA256')!==sha||bytes.length!==sample.artifact_bytes||createHash('sha256').update(bytes).digest('hex')!==sha)throw Error('terminal_archive_unverified');
   archiveSampleVerified=true;
+  // The actual saved outer receipt bounds the one-tap inner package bytes.
+  const packageHref=sample.archive_url.replace('/terminal-file/','/terminal-package/');
+  const deniedPackage=await get(packageHref,false);if(deniedPackage.status!==401)throw Error('anonymous_terminal_package_exposed');await deniedPackage.body?.cancel().catch(()=>{});
+  const kit=await get(packageHref,true),delivered=Buffer.from(await kit.arrayBuffer());
+  const nested=sample.operation+'.zip',outer=await readTerminalZip(bytes,{[nested]:131072,'receipt.json':8192}),receipt=JSON.parse(Buffer.from(outer.get('receipt.json')).toString('utf8')),expected=Buffer.from(outer.get(nested)),innerSha=createHash('sha256').update(expected).digest('hex');
+  if(kit.status!==200||kit.headers.get('Content-Type')!=='application/zip'||kit.headers.get('X-ROVOR-Outer-Artifact-SHA256')!==sha||kit.headers.get('X-ROVOR-Artifact-SHA256')!==innerSha||receipt.archive_sha256!==innerSha||!delivered.equals(expected))throw Error('terminal_package_unverified');
+  packageSampleVerified=true;
   if(sample.preview_url!==sample.archive_url.replace('/terminal-file/','/terminal-preview/'))throw Error('terminal_preview_reference_invalid');
   const deniedPreview=await get(sample.preview_url,false);if(deniedPreview.status!==401)throw Error('anonymous_terminal_preview_exposed');await deniedPreview.body?.cancel().catch(()=>{});
   const view=await get(sample.preview_url,true),rendered=Buffer.from(await view.arrayBuffer());
@@ -214,7 +223,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
  const discoveryCount=num(work.admission?.fresh_unattempted_discoveries)?work.admission.fresh_unattempted_discoveries:null;
 
  return {source:'read_only_private_production_observation',observed_at:now,live_release_sha:release.release_sha,mac_required:false,inference_sent:false,repository_written:false,
-  projects:{count:projects.items.length,initial_link_verified:linkedProjectVerified,delivery_packet:projectPacket},document_export_sample_verified:documentSampleVerified,business_project:businessProject,terminal:{count:terminal.items.length,archive_scan:terminal.archive_scan&&at(terminal.archive_scan.observed_at,now)&&['scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'].includes(terminal.archive_scan.state)?{state:terminal.archive_scan.state,observed_at:terminal.archive_scan.observed_at}:null,deliverables:terminalDeliverables,archive_evidence:terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&num(t.archive_attempts)&&t.archive_attempts<=3&&['pending','saved'].includes(t.archive_state)).map(t=>({operation:t.operation,attempts:t.archive_attempts,state:t.archive_state,stage:['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(t.archive_stage)?t.archive_stage:null})),archived_count:savedTerminals.length,archive_sample_verified:archiveSampleVerified,preview_sample_verified:previewSampleVerified},
+  projects:{count:projects.items.length,initial_link_verified:linkedProjectVerified,delivery_packet:projectPacket},document_export_sample_verified:documentSampleVerified,business_project:businessProject,terminal:{count:terminal.items.length,archive_scan:terminal.archive_scan&&at(terminal.archive_scan.observed_at,now)&&['scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'].includes(terminal.archive_scan.state)?{state:terminal.archive_scan.state,observed_at:terminal.archive_scan.observed_at}:null,deliverables:terminalDeliverables,archive_evidence:terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&num(t.archive_attempts)&&t.archive_attempts<=3&&['pending','saved'].includes(t.archive_state)).map(t=>({operation:t.operation,attempts:t.archive_attempts,state:t.archive_state,stage:['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(t.archive_stage)?t.archive_stage:null})),archived_count:savedTerminals.length,archive_sample_verified:archiveSampleVerified,preview_sample_verified:previewSampleVerified,package_sample_verified:packageSampleVerified},
   workforce:{observed_at:model.observedAt,enabled:model.enabled,contact_fresh:model.contact==='fresh',contact_at:model.contactAt,queued:model.queued,running_or_uncertain:model.running,pending_reviews:model.reviews,rolling_attempts:model.attempts?.used??null,rolling_attempt_limit:model.attempts?.limit??null,background_next_at:model.attempts?.backgroundNextAt??null,fresh_unattempted_discoveries:discoveryCount,source_waiting:model.sourceWaiting,typed_waiting:model.typedWaiting,outputs_30d:admission.rows.reduce((total,r)=>total+r.outputCount,0),visible_receipts:timeline.hostedOutputs.count,visible_applied:timeline.hostedOutputs.applied},
   provider_admission:{observed_at:admission.observedAt,catalog_observed_at:admission.catalogAt,independent_catalog_current:admission.independentCatalog,policy_providers:admission.rows.filter(r=>r.policy>0).length,selectable_provider_count:admission.catalogAt===null?null:admission.rows.filter(r=>r.state==='selectable').length,states:admission.rows.map(r=>({provider:r.provider,state:r.state,output_count_30d:r.outputCount}))},
   provider_usage:{observed_at:atlas.observedAt,age_ms:atlas.observedAt!==null&&now>=atlas.observedAt?now-atlas.observedAt:null,fresh:atlas.fresh,

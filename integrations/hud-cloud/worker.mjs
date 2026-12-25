@@ -4,7 +4,7 @@ import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,m
 import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
-import {terminalPreviewFile} from './terminal-preview.mjs';
+import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';
 import {projectWebsitePreview} from './project-website-preview.mjs';
 import {requestBusinessWork,maintainBusinessLanes} from './business-autonomy.mjs';
 import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
@@ -1640,6 +1640,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'python_public_task_required'});}
       const r=await queueNativePython(env,body,now);return response(r.status,r.body);
+    }
+    if(url.pathname.startsWith('/api/hud/tools/terminal-package/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_package_only'});
+      const match=/^\/api\/hud\/tools\/terminal-package\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(!match)return response(400,{error:'invalid_package_reference'});
+      return await terminalPackageFile(env.DB,match[1],match[2])||response(404,{error:'terminal_package_unavailable'});
     }
     if(url.pathname.startsWith('/api/hud/tools/terminal-preview/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_preview_only'});

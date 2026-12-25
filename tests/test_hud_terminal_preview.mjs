@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {terminalPreviewFile,readTerminalZip,verifyTerminalPreview,rasterPreviewResponse} from '../integrations/hud-cloud/terminal-preview.mjs';
+import {terminalPreviewFile,terminalPackageFile,readTerminalZip,verifyTerminalPreview,rasterPreviewResponse} from '../integrations/hud-cloud/terminal-preview.mjs';
 const ROOT=dirname(dirname(fileURLToPath(import.meta.url))),REV='f'.repeat(40),ID='a'.repeat(32);
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function crc32(data){let c=0xffffffff;for(const x of data){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
@@ -81,6 +81,25 @@ test('actual brand kit displays the byte-exact original SVG on a private dark pr
  }finally{s.sqlite.close();}
 });
 
+test('one-tap package delivers the byte-exact inner kit with original wrapper digest and no auth bypass',{skip:!python},async()=>{
+ const {handle}=await import('../integrations/hud-cloud/worker.mjs');
+ const kit=recipe('brand_asset_kit'),outer=wrap('brand_asset_kit',kit),s=fixture('brand_asset_kit',outer),token='r'.repeat(40);
+ const path='https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/tools/terminal-package/'+s.id+'/'+s.sha;
+ try{
+  const response=await terminalPackageFile(s.db,s.id,s.sha);assert(response);
+  assert.equal(response.headers.get('X-ROVOR-Artifact-SHA256'),hash(kit.inner));
+  assert.equal(response.headers.get('X-ROVOR-Outer-Artifact-SHA256'),s.sha);
+  assert.equal(response.headers.get('Content-Type'),'application/zip');assert.match(response.headers.get('Content-Disposition'),/^attachment;/);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()),kit.inner);
+  assert.equal((await handle(new Request(path),{DB:s.db,HUD_READER_TOKEN:token})).status,401);
+  const authorized=await handle(new Request(path,{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token});
+  assert.equal(authorized.status,200);assert.deepEqual(Buffer.from(await authorized.arrayBuffer()),kit.inner);
+  assert.equal((await handle(new Request(path+'?extra=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,405);
+  assert.equal(await terminalPackageFile(s.db,s.id,'e'.repeat(64)),null);
+  s.sqlite.prepare("UPDATE hud_public_terminal_tasks_v3 SET commit_sha=?").run('e'.repeat(40));
+  assert.equal(await terminalPackageFile(s.db,s.id,s.sha),null);
+ }finally{s.sqlite.close();}
+});
 test('actual rendered silent logo MP4 is returned byte-exact, including Safari single range and suffix requests',{skip:!(python&&ffmpeg&&raster)},async()=>{
  const kit=recipe('brand_motion_clip'),outer=wrap('brand_motion_clip',kit),s=fixture('brand_motion_clip',outer);
  try{
