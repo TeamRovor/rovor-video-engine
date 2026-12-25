@@ -2058,6 +2058,7 @@
       return plan;
     }
     function naturalTerminalIntent(text){
+ const py=/^(?:ask (\w+) to )?(?:make|create) (?:a )?(csv|html|svg) with python:\s*(.+)$/is.exec(text);if(py)return ['terminal','Build',{python:py[2],employee:py[1]||'Mike',brief:py[3]}];
   const terminal=/^(?:please )?(?:(?:have|ask) (Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip|brand raster kit|logo PNG kit|logo icon kit)[.!]?$/i.exec(text.trim());
   if(terminal){const operation=/website/i.test(terminal[2])?'website_starter_kit':/raster|PNG|icon/i.test(terminal[2])?'brand_raster_kit':/kit/i.test(terminal[2])?'brand_asset_kit':'brand_motion_clip';return ['terminal','Build',terminal[1]?{operation,employee:terminal[1][0].toUpperCase()+terminal[1].slice(1).toLowerCase()}:operation];}
   if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];

@@ -1,3 +1,4 @@
+import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql} from './native-python-tools.mjs';
 import {NATIVE_TERMINAL_JOB,NATIVE_TERMINAL_FORMAT,parseNativeTerminalPrompt,parseNativeTerminalReceipt,nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} from './native-direct-source.mjs';
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
@@ -204,7 +205,7 @@ export async function hostedProviderDispatches(db,now){
 }
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
- if(NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
+ if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
  let priorProvider=null;
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
   const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
@@ -425,7 +426,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
     WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
     WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
   if(plan?.active===1&&await bootstrapMode(db))await retryScopedRejection(db,now,plan.approved_at,eligible);
-  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT);
+  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE);
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   const id=picked.next.id,jobDaily=await hostedPriorityJob(db,id)?PRIORITY_DAILY:MAX_DAILY;
   // The global policy can include a previously rejected route after its
@@ -437,6 +438,8 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
     WHERE id=? AND state='queued'
      AND ${nativeTerminalAdmissionSql('hud_cloud_workforce_jobs.id',now)}
+     AND ${nativePythonAdmissionSql('hud_cloud_workforce_jobs.id',now)}
+     AND ${pythonExecutionIdleSql(now)}
      AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
      AND ${initialBusinessProjectSql('hud_cloud_workforce_jobs.id')}
      AND (NOT (id LIKE 'gc-native-src-%' OR (id LIKE 'gc-patch-src-%' AND instr(prompt,'\"native_direct_source_v2\":true')>0)) OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=hud_cloud_workforce_jobs.id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=hud_cloud_workforce_jobs.id OR n.continuation_job_id=hud_cloud_workforce_jobs.id) AND a.expires_at>? AND z.expires_at>?))
@@ -490,6 +493,8 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND ${initialBusinessProjectSql('hud_hosted_workforce_claims.job_id')}
     AND ${nativeTerminalAdmissionSql('hud_hosted_workforce_claims.job_id',now)}
+    AND ${nativePythonAdmissionSql('hud_hosted_workforce_claims.job_id',now)}
+    AND ${pythonExecutionIdleSql(now)}
     AND (NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=job_id AND (j.id LIKE 'gc-native-src-%' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_direct_source_v2\":true')>0))) OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=hud_hosted_workforce_claims.job_id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=hud_hosted_workforce_claims.job_id OR n.continuation_job_id=hud_hosted_workforce_claims.job_id) AND a.expires_at>? AND z.expires_at>?))
     AND ((job_id NOT LIKE 'gc-rec-%' AND job_id NOT LIKE 'gc-chat-task-%' AND job_id<>'gc-biz-client-website-package-v1' AND job_id<>'gc-biz-client-website-copy-v1' AND job_id<>'gc-biz-client-website-copy-schema-v1' AND job_id<>'gc-biz-local-website-seo-kit-v1' AND job_id<>'gc-agent-code-tool-v1' AND job_id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
     AND (job_id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_hosted_workforce_claims.job_id))
@@ -580,7 +585,8 @@ export async function finishHosted(env,body,now=Date.now()){
   if(c.job_id===NATIVE_TOOL_JOB_ID&&(c.route!=='groq/openai/gpt-oss-20b'||!parseNativeToolCall(body.output)))return value(400,{error:'invalid_exact_receipt'});
   if(DIRECT_NATIVE_JOB.test(c.job_id)){const stage=await db.prepare('SELECT j.prompt FROM hud_cloud_workforce_jobs j JOIN hud_native_direct_source_stages n ON n.stage_job_id=j.id WHERE j.id=?').bind(c.job_id).first();const pin=parseNativeDirectInitial(stage?.prompt);if(c.route!=='groq/openai/gpt-oss-20b'||!pin||!parseNativeDirectReceipt(body.output,pin.path))return value(400,{error:'invalid_exact_receipt'});}
   if(NATIVE_TERMINAL_JOB.test(c.job_id)){const stage=await db.prepare('SELECT j.prompt,n.operation FROM hud_cloud_workforce_jobs j JOIN hud_native_terminal_requests n ON n.job_id=j.id WHERE j.id=?').bind(c.job_id).first();if(c.route!=='groq/openai/gpt-oss-20b'||parseNativeTerminalPrompt(stage?.prompt)!==stage?.operation||!parseNativeTerminalReceipt(body.output,stage?.operation))return value(400,{error:'invalid_exact_receipt'});}
-  const error=(NATIVE_TERMINAL_JOB.test(c.job_id)||DIRECT_NATIVE_JOB.test(c.job_id)||c.job_id===NATIVE_TOOL_JOB_ID)?'native_tool_call_recorded':c.job_id.startsWith('wr-')?walterVerdict(body.output):null;
+  if(NATIVE_PYTHON_JOB.test(c.job_id)){const n=await db.prepare('SELECT j.prompt,n.artifact_type FROM hud_cloud_workforce_jobs j JOIN hud_native_python_requests n ON n.job_id=j.id WHERE j.id=?').bind(c.job_id).first();if(c.route!=='groq/openai/gpt-oss-20b'||parseNativePythonPrompt(n?.prompt)?.artifact_type!==n?.artifact_type||!parseNativePythonReceipt(body.output,n?.artifact_type))return value(400,{error:'invalid_exact_receipt'});}
+  const error=(NATIVE_PYTHON_JOB.test(c.job_id)||NATIVE_TERMINAL_JOB.test(c.job_id)||DIRECT_NATIVE_JOB.test(c.job_id)||c.job_id===NATIVE_TOOL_JOB_ID)?'native_tool_call_recorded':c.job_id.startsWith('wr-')?walterVerdict(body.output):null;
   // The lease may rotate while the output is being hashed or reviewed.
   // Tie the actual state change and receipt to the exact authorized attempt,
   // not merely to a still-running job with the same ID.
@@ -666,7 +672,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible){
   WHERE (cooldown_until>? OR job_id=?) AND NOT (job_id=? AND route=? AND rerouted=0 AND cooldown_until<=?)
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
- const nativeDirect=NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
+ const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
  const ready=eligible.find(p=>(!nativeDirect||p.route==='groq/openai/gpt-oss-20b')&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  await db.batch([

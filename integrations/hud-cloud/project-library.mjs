@@ -1,3 +1,4 @@
+import {projectPythonFiles} from './native-python.mjs';
 import {projectWebsitePreviewReference} from './project-website-preview.mjs';
 import {businessQualityStatus} from './business-quality.mjs';
 // Private owner-managed project plans. Revisions are append-only. No job,
@@ -123,7 +124,7 @@ export async function readProjects(db,params,now=Date.now(),includeAgenda=false)
  if(id){
   const r=await latest(db,id);if(!r)return ret(404,{error:'project_not_found'});
   const history=(await db.prepare('SELECT revision,stage,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all()).results;
-  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db),terminal_files:await projectTerminalFiles(db,id),website_preview:await projectWebsitePreviewReference(db,id,now)}:{})});
+  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),python_files:await projectPythonFiles(db,id),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db),terminal_files:await projectTerminalFiles(db,id),website_preview:await projectWebsitePreviewReference(db,id,now)}:{})});
  }
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h

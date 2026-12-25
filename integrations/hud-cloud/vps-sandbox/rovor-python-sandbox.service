@@ -1,0 +1,28 @@
+[Unit]
+Description=Bounded ROVOR Python Docker broker (no network or host shell)
+Requires=rovor-python-sandbox.socket docker.service
+After=docker.service
+[Service]
+Type=simple
+User=root
+Group=root
+EnvironmentFile=/etc/rovor-python-sandbox.conf
+ExecStart=/usr/bin/python3 -I -B /opt/rovor-python-sandbox/runner.py
+StateDirectory=rovor-python-sandbox
+StateDirectoryMode=0700
+RuntimeDirectory=rovor-python-sandbox
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=true
+TimeoutStopSec=15
+# Docker is reached only through the local daemon socket by root broker.
+# The worker only receives the separate restricted broker socket.
