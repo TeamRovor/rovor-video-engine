@@ -1,7 +1,7 @@
 // Broad normal-key "keep working" advances real private projects. Independent
 // bounded lanes share the same existing queue, standing scope, STOP and budget.
 import {bootstrapMode} from './hosted-bootstrap.mjs';
-import {ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,CLIENT_OPERATIONS_PROJECT} from './project-library.mjs';
+import {ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,CLIENT_OPERATIONS_PROJECT,CLIENT_OPERATIONS_ERRORS} from './project-library.mjs';
 import {queueInitialBusinessProject} from './approved-workforce.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
@@ -24,7 +24,7 @@ export async function maintainBusinessLanes(env,now=Date.now()){
   ['website_repair',()=>queueWebsiteCopyRepair(env,now)],
   ['research_next',()=>queueBusinessResearchNext(env,now)]
  ];
- for(const [stage,execute] of stages){try{results[stage]=await execute();}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
+ for(const [stage,execute] of stages){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
  return {results,errors};
 }
 export async function requestBusinessWork(env,body,now=Date.now()){
@@ -53,5 +53,5 @@ export async function requestBusinessWork(env,body,now=Date.now()){
  const queued=results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next;
  const created=results.system_project?.state==='created'||results.client_operations?.state==='created';
  return ret(200,{source:'authorized_business_autonomy',state:queued?'queued':active>0||terminals>0?'already_working':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
-  client_operations_state:results.client_operations_next?.state??null,active_jobs:active,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
+  client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
 }
