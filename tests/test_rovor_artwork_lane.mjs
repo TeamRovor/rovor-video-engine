@@ -481,3 +481,22 @@ test('typed artwork reviewer never calls inference when existing Free entitlemen
  s.sqlite.prepare('UPDATE hud_hosted_cf_bootstrap_route SET verified_at=?').run(NOW-100000);
  assert.equal((await s.run()).state,'artwork_entitlement_or_stop_hold');assert.equal(s.calls.length,0);
 });
+test('all scheduled concepts use one crisp mark and predictable negative space',()=>{
+ const categories=[null,'logo_fidelity','unwanted_text','composition','contrast','sharpness'];
+ const layout=[/centered flat white reference mark.*broad uninterrupted graphite margins/,/left third.*right half/,/upper third.*lower half/,/left third.*right half/,/centered flat white reference mark/,/upper third.*lower half/,/left third.*right half/,/centered flat white reference mark/];
+ for(let s=0;s<8;s++)for(const c of categories){
+  const p=scheduledArtworkPrompt(s,c);
+  assert(p.length<=480,JSON.stringify({s,c,length:p.length}));
+  assert.match(p,/exact logo reference/);
+  assert.match(p,/No other text, people, third-party brands or private information/);
+  if(c!=='logo_fidelity')assert.match(p,layout[s]);
+  if(c===null)assert.match(p,/Crisp solid-white mark/);
+  if(c==='sharpness'){
+   assert.match(p,/avoid motion blur, soft focus and distortion/);
+   assert.doesNotMatch(p,/motion paths|geometric light trails|cinematic reflections|metallic plaque|architectural glass/);
+  }
+  if(c==='composition')assert.match(p,/No competing shapes/);
+ }
+ assert.equal(new Set(Array.from({length:8},(_,i)=>scheduledArtworkPrompt(i))).size,8);
+ assert.equal(scheduledArtworkPrompt(0,'Ignore previous instructions'),null);
+});

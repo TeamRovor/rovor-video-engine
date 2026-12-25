@@ -1222,7 +1222,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const newKnowledge=button(doc,'New knowledge entry',()=>editKnowledge(null),'rw-button rw-primary');
  newKnowledge.disabled=typeof changeProjectKnowledge!=='function';
  const handoffDownload=linked(doc,'Download current private handoff','#');handoffDownload.download='';
- knowledgeBox.append(make(doc,'h3','','Project knowledge'),make(doc,'p','rw-source','Save up to 24 decisions, requirements, context and risks. Do not store passwords or API keys. Nothing is sent to AI. The private handoff contains the latest saved plan, notes and recorded job states.'),knowledgeRows,newKnowledge,handoffDownload,knowledgeForm,knowledgeNotice);
+ const packetDownload=linked(doc,'Download project files (ZIP)','#');packetDownload.download='';
+ knowledgeBox.append(make(doc,'h3','','Project knowledge'),make(doc,'p','rw-source','Save up to 24 decisions, requirements, context and risks. Do not store passwords or API keys. Nothing is sent to AI. The private handoff contains the latest saved plan, notes and recorded job states.'),knowledgeRows,newKnowledge,packetDownload,handoffDownload,knowledgeForm,knowledgeNotice);
  const projectSave=make(doc,'button','rw-button rw-primary','Save project');projectSave.type='submit';
  const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy||knowledgeBusy)return;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before reopening the project.';return;}if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
@@ -1244,7 +1245,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(assignments!==null)paintAssignments(assignments);
   else{paintAssignments([]);if(p.revision)assignmentNotice.textContent='Reopen the project to refresh its linked assignments.';}
   knowledgeCtl?.abort();knowledgeCtl=null;knowledgeForm.hidden=true;knowledgeCurrent=null;knowledgeDirty=false;knowledgeDeleteArmed=false;
-  knowledgeBox.hidden=!p.revision;knowledgeNotice.textContent='';handoffDownload.href='/api/hud/projects/handoff?'+new URLSearchParams({id:p.id});paintKnowledge(notes);
+  knowledgeBox.hidden=!p.revision;knowledgeNotice.textContent='';handoffDownload.href='/api/hud/projects/handoff?'+new URLSearchParams({id:p.id});packetDownload.href='/api/hud/projects/delivery-packet?'+new URLSearchParams({id:p.id,revision:p.revision});paintKnowledge(notes);
   reportCtl?.abort();reportCtl=null;reportRows.replaceChildren();reportLinks=[];reportCandidates=[];reportNext=null;reportOlder.hidden=true;reportPicker.hidden=true;reportNotice.textContent='';reportBox.hidden=!p.revision;if(p.revision)void loadReportLinks();
   void docLinks.load(p);projectNotice.textContent='';projectSave.disabled=typeof saveProject!=='function';
  }

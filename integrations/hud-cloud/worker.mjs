@@ -11,6 +11,7 @@ import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
 import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork} from './project-library.mjs';
+import {projectDeliveryPacket} from './project-delivery-packet.mjs';
 import {listArtifacts} from './artifact-library.mjs';
 import {artifactDocx} from './artifact-docx.mjs';
 import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';
@@ -1703,6 +1704,17 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project_knowledge'});}
       const result=await changeProjectKnowledge(env.DB,body,now);return response(result.status,result.body);
+    }
+    if(url.pathname==='/api/hud/projects/delivery-packet'){
+      if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_packet_only'});
+      const p=url.searchParams,id=p.get('id'),revision=p.get('revision');
+      if([...p.keys()].length!==2||!/^\d{1,5}$/.test(revision||''))return response(400,{error:'invalid_project_packet_reference'});
+      // All normal private readers retain existing project/artifact access.
+      // Linked owner-only documents are included only with an already valid
+      // owner browser session; no second sign-in is required for the packet.
+      const includeOwnerDocuments=await chatBrowser(request,env)&&await ownerSession(request,env,now);
+      const result=await projectDeliveryPacket(env.DB,id,Number(revision),now,includeOwnerDocuments);
+      return result instanceof Response?result:response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects/handoff'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});

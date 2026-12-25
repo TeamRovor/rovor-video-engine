@@ -1,0 +1,138 @@
+// Private owner download from one current transactional D1 snapshot. This is
+// an offline working packet, not client publication/acceptance. No writes,
+// inference, remote fetches, knowledge/prompt copying or arbitrary paths.
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[0-9a-f]{12}$/;
+const ID=/^[a-z0-9][a-z0-9-]{0,149}$/,TID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
+const ROVOR='a8c81b20-2dd6-4cf6-a839-881339d22901';
+const LIMIT=2*1024*1024,MAX_JOB=120000,MAX_DOC=16384,MAX_TERMINAL=131072;
+const NAME=/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}\.(?:txt|md|json)$/i;
+const enc=new TextEncoder(),positive=n=>Number.isSafeInteger(n)&&n>0;
+const digest=async b=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
+const ret=(status,error)=>({status,body:{error}});
+const clean=(s,max,min=1)=>typeof s==='string'&&s.length>=min&&s.length<=max&&!/[\x00-\x08\x0b-\x1f\x7f]/.test(s);
+function decode(raw,bytes,max){
+ if(typeof raw!=='string'||!positive(bytes)||bytes>max||raw.length!==Math.ceil(bytes/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))return null;
+ try{const s=atob(raw);if(s.length!==bytes||btoa(s)!==raw)return null;return Uint8Array.from(s,c=>c.charCodeAt(0));}catch{return null;}
+}
+const crcTable=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let b=0;b<8;b++)c=c&1?(0xedb88320^(c>>>1)):c>>>1;return c>>>0;});
+const crc32=b=>{let c=0xffffffff;for(const n of b)c=crcTable[(c^n)&255]^(c>>>8);return (c^0xffffffff)>>>0;};
+const header=(size,values)=>{const b=new Uint8Array(size),v=new DataView(b.buffer);for(const [o,n,bits] of values)bits===16?v.setUint16(o,n,true):v.setUint32(o,n,true);return b;};
+const join=parts=>{const out=new Uint8Array(parts.reduce((s,p)=>s+p.length,0));let off=0;for(const p of parts){out.set(p,off);off+=p.length;}return out;};
+// STORE ZIP with fixed timestamp, inert file names and no executable entries
+// other than exact nested previously verified terminal ZIPs (never unpacked).
+function zip(files){
+ const local=[],central=[];let off=0;
+ for(const [name,b] of files){
+  const fn=enc.encode(name),crc=crc32(b),size=b.length;
+  const l=header(30,[[0,0x04034b50],[4,20,16],[12,33,16],[14,crc],[18,size],[22,size],[26,fn.length,16]]);
+  const c=header(46,[[0,0x02014b50],[4,20,16],[6,20,16],[14,33,16],[16,crc],[20,size],[24,size],[28,fn.length,16],[42,off]]);
+  local.push(l,fn,b);central.push(c,fn);off+=l.length+fn.length+b.length;
+ }
+ const cd=join(central),end=header(22,[[0,0x06054b50],[8,files.length,16],[10,files.length,16],[12,cd.length],[16,off]]);
+ return join([...local,cd,end]);
+}
+const projectQuery=(db,id)=>db.prepare('SELECT id,revision,title,objective,next_action,priority,stage,milestones,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id);
+const jobsQuery=(db,id,revision)=>db.prepare(`WITH candidates AS (
+ SELECT job_id AS id,NULL AS expected_sha,0 AS chosen FROM hud_project_assignment_links WHERE project_id=?
+ UNION ALL SELECT artifact_id,artifact_sha256,1 FROM hud_project_revisions WHERE id=? AND revision=? AND artifact_id IS NOT NULL
+ ), refs AS (SELECT id,MAX(expected_sha) expected_sha,MAX(chosen) chosen FROM candidates GROUP BY id)
+ SELECT refs.id,refs.expected_sha,refs.chosen,j.id AS job_id,j.title,j.employee,j.state,j.human_review,j.source_commit,j.finished_at,j.output_sha256,
+ CASE WHEN j.state='needs_review' AND j.human_review<>'failed' AND length(j.output)<=30000
+  AND length(CAST(j.output AS BLOB))<=120000 THEN j.output END AS output,
+ u.provider,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
+ FROM refs LEFT JOIN hud_cloud_workforce_jobs j ON j.id=refs.id
+ LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256
+  AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+  AND length(u.request_id)>0 AND j.started_at BETWEEN 1 AND j.finished_at
+  AND u.requested_model=u.provider||'/'||u.actual_model
+ ORDER BY refs.chosen DESC,refs.id LIMIT 14`).bind(id,id,revision);
+const docsQuery=(db,id)=>db.prepare(`SELECT l.document_id id,l.sha256,d.name,d.bytes,
+ CASE WHEN d.bytes BETWEEN 1 AND 16384 AND length(d.content_b64)<=21848 THEN d.content_b64 END content_b64
+ FROM hud_project_document_links l JOIN hud_owner_documents d ON d.id=l.document_id AND d.sha256=l.sha256 AND d.deleted_at IS NULL
+ WHERE l.project_id=? ORDER BY l.linked_at DESC,l.document_id LIMIT 13`).bind(id);
+const docLinkCount=(db,id)=>db.prepare(`SELECT COUNT(*) n FROM hud_project_document_links l LEFT JOIN hud_owner_documents d
+ ON d.id=l.document_id AND d.sha256=l.sha256 AND d.deleted_at IS NULL WHERE l.project_id=? AND d.id IS NULL`).bind(id);
+const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at,
+ CASE WHEN a.bytes BETWEEN 22 AND 131072 AND length(a.content_b64)<=174764 THEN a.content_b64 END content_b64
+ FROM hud_public_terminal_tasks_current t JOIN hud_public_terminal_archives a ON a.task_id=t.id AND a.artifact_id=t.artifact_id
+ AND t.artifact_digest='sha256:'||a.sha256 AND t.artifact_bytes=a.bytes AND a.state='saved'
+ WHERE t.state='complete' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1)
+ AND ?=? AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip')
+ ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,id,ROVOR);
+function brief(p){
+ if(!p||!clean(p.title,120)||!clean(p.objective,1200)||!clean(p.next_action,400,0)||
+  !['draft','active','quality','review','closed'].includes(p.stage)||!['low','normal','high'].includes(p.priority)||!positive(p.updated_at))return null;
+ let m;try{m=JSON.parse(p.milestones);}catch{return null;}
+ if(!Array.isArray(m)||m.length>8||m.some(x=>!x||!clean(x.title,180)||typeof x.done!=='boolean'||
+  (x.due_date!==undefined&&!/^20\d\d-\d\d-\d\d$/.test(x.due_date))))return null;
+ return enc.encode('ROVOR DIGITAL — PRIVATE PROJECT BRIEF\n\n'+p.title+'\nProject ID: '+p.id+'\nRevision: '+p.revision+
+  '\nStage: '+p.stage+'\nPriority: '+p.priority+'\n\nOBJECTIVE\n'+p.objective+'\n\nNEXT ACTION\n'+(p.next_action||'Not recorded')+
+  '\n\nMILESTONES\n'+(m.map(x=>'- ['+(x.done?'x':' ')+'] '+x.title+(x.due_date?' (due '+x.due_date+')':'')).join('\n')||'None recorded')+
+  '\n\nThis is the exact current owner-entered plan, not a client agreement or acceptance receipt.\n');
+}
+export async function projectDeliveryPacket(db,projectId,revision,now=Date.now(),includeOwnerDocuments=false){
+ if(!UUID.test(projectId||'')||!positive(revision)||revision>10000||!positive(now))return ret(400,'invalid_project_packet_reference');
+ try{
+  const [p,j,t,...owner]=await db.batch([projectQuery(db,projectId),jobsQuery(db,projectId,revision),terminalQuery(db,projectId),...(includeOwnerDocuments===true?[docsQuery(db,projectId),docLinkCount(db,projectId)]:[])]);
+  const project=p.results?.[0],jobs=j.results,terminals=t.results,docs=owner[0]?.results??[],missing=owner[1]?.results?.[0]?.n??0;
+  if(!project)return ret(404,'project_not_found');
+  if(project.id!==projectId||project.revision!==revision)return ret(409,'project_revision_conflict');
+  const plan=brief(project);
+  if(!plan||project.updated_at>now||!Array.isArray(jobs)||jobs.length>13||!Array.isArray(docs)||docs.length>12||
+   !Array.isArray(terminals)||terminals.length>9||!Number.isSafeInteger(missing)||missing<0)return ret(409,'project_packet_evidence_invalid');
+  const files=[],entries=[],omitted=[];let total=0;
+  const add=async(path,b,receipt)=>{
+   if(total+b.length>LIMIT-65536)return false;
+   total+=b.length;files.push([path,b]);entries.push({path,bytes:b.length,sha256:await digest(b),...receipt});return true;
+  };
+  const omit=(kind,id,reason)=>omitted.push({kind,id,reason});
+  await add('PROJECT-BRIEF.txt',plan,{kind:'owner_project_brief',revision});
+  for(const r of jobs){
+   if(!ID.test(r.id||''))return ret(409,'project_packet_evidence_invalid');
+   if(r.job_id!==r.id||r.state!=='needs_review'||!['passed','not_recorded'].includes(r.human_review)){
+    omit('employee',r.id,'unfinished_rejected_or_unavailable');continue;
+   }
+   if(!HASH.test(r.output_sha256||'')||(r.chosen===1&&r.expected_sha!==r.output_sha256)||!COMMIT.test(r.source_commit||'')||
+    !positive(r.finished_at)||r.finished_at>now||r.recorded_at!==r.finished_at||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||
+    !clean(r.provider,80)||!clean(r.actual_model,180)||!clean(r.title,180)||!clean(r.employee,50)){
+    omit('employee',r.id,'hosted_receipt_unconfirmed');continue;
+   }
+   if(typeof r.output!=='string'||!r.output.trim()||r.output.length>30000)return ret(409,'project_packet_output_unavailable');
+   const b=enc.encode(r.output);
+   if(b.length>MAX_JOB||await digest(b)!==r.output_sha256)return ret(409,'project_packet_output_digest_mismatch');
+   if(!await add('employee/'+r.id+'.txt',b,{kind:'verified_employee_result',job_id:r.id,title:r.title,employee:r.employee,
+    review:r.human_review==='passed'?'kept':'unreviewed_draft',source_commit:r.source_commit,output_sha256:r.output_sha256,
+    hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.finished_at}}))
+    omit('employee',r.id,'packet_byte_limit');
+  }
+  for(const r of docs){
+   if(!UUID.test(r.id||'')||!HASH.test(r.sha256||'')||!NAME.test(r.name||''))return ret(409,'project_packet_document_invalid');
+   const b=decode(r.content_b64,r.bytes,MAX_DOC);
+   if(!b||await digest(b)!==r.sha256)return ret(409,'project_packet_document_digest_mismatch');
+   try{new TextDecoder('utf-8',{fatal:true}).decode(b);}catch{return ret(409,'project_packet_document_invalid');}
+   const ext=r.name.split('.').at(-1).toLowerCase();
+   if(!await add('documents/'+r.id+'.'+ext,b,{kind:'linked_owner_document',document_id:r.id,original_name:r.name,document_sha256:r.sha256}))
+    omit('document',r.id,'packet_byte_limit');
+  }
+  // Same existing association as the canonical project's terminal-file index.
+  // These archives are exact nested ZIPs, never extracted or executed here.
+  for(const r of terminals.slice(0,8)){
+   if(projectId!==ROVOR||!TID.test(r.id||'')||!HASH.test(r.sha256||'')||!positive(r.saved_at)||r.saved_at>now||
+    !['website_starter_kit','brand_asset_kit','brand_motion_clip'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
+   const b=decode(r.content_b64,r.bytes,MAX_TERMINAL);
+   if(!b||b.length<22||b[0]!==80||b[1]!==75||b[2]!==3||b[3]!==4||await digest(b)!==r.sha256)return ret(409,'project_packet_terminal_digest_mismatch');
+   if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))
+    omit('terminal',r.id,'packet_byte_limit');
+  }
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. terminal/ contains exact nested private archives associated with the canonical operating project only. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
+   project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
+   additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length},null,2)+'\n');
+  files.unshift(['README.txt',readme],['MANIFEST.json',manifest]);
+  const bytes=zip(files);if(bytes.length>LIMIT)return ret(409,'project_packet_byte_limit');
+  return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-project-'+projectId+'-r'+revision+'.zip"',
+   'X-ROVOR-Packet-SHA256':await digest(bytes),'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff',
+   'Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
+   'X-Robots-Tag':'noindex, nofollow, noarchive'}});
+ }catch{return ret(503,'private_project_packet_unavailable');}
+}

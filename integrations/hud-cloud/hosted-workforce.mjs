@@ -138,6 +138,18 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
    (dispatches.get(r.provider)??0)<(dispatches.get(best.provider)??0);
   if(next>score||lessLoaded){best=r;score=next;}
  }
+ // Routine business writing/research can use a comparable exact free route
+ // when the preferred route has already carried materially more work. This
+ // only ranks currently admitted, unheld routes; code and independent review
+ // retain strict capability and proven-review precedence. Attempt counts are
+ // not quota and do not override account, route or STOP verification.
+ if(!reviewer&&['research','creative','plan'].includes(kind)&&dispatches instanceof Map&&score>=2){
+  const preferredCount=dispatches.get(best.provider)??0;
+  const comparable=candidates.filter(r=>r!==best&&(WORK_AFFINITY[r.route]?.[kind]??0)>=Math.max(2,score-1)&&preferredCount-(dispatches.get(r.provider)??0)>=4);
+  for(const r of comparable){const count=dispatches.get(r.provider)??0,bestCount=dispatches.get(best.provider)??0;
+   if(count<bestCount||count===bestCount&&(WORK_AFFINITY[r.route]?.[kind]??0)>(WORK_AFFINITY[best.route]?.[kind]??0))best=r;
+  }
+ }
  return best;
 }
 // Private read-only history of exact review receipts. Both canonical
