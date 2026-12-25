@@ -365,6 +365,19 @@ test('Smart adapts to the actual task and short follow-ups without invoking anot
  assert.match(src,/else if\(explicitHosted\)select\.value=preferred&&exactRoute\(preferred\)&&preferred\.includes\('\/'\)\?'__rovor_unavailable__':AUTO_ROUTE;/);
  assert.match(src,/filter\(o=>!o\.disabled\)\.map\(o=>o\.value\)/);
 });
+test('Smart quick chat can avoid a live employee provider without changing explicit selection or specialist work',()=>{
+ const plan=taskPlanner(),auto='__rovor_smart_route__',groq='groq/openai/gpt-oss-20b',gemini='gemini/gemini-3.5-flash-lite',cf='cloudflare-ai/@cf/zai-org/glm-4.7-flash',bazaar='bazaarlink/qwen/qwen3.7-flash:free',routes=[groq,gemini,cf,bazaar];
+ const busy={hosted:true,employeeBusyProviders:['groq']},q='Give me one short sentence';
+ assert.equal(plan(q,routes,auto,{hosted:true}).routes[0],groq);
+ assert.equal(plan(q,routes,auto,busy).routes[0],gemini);
+ assert.equal(plan(q,routes,groq,busy).routes[0],groq);
+ assert.equal(plan('Use Groq to write a sentence',routes,auto,busy).routes[0],groq);
+ assert.equal(plan('Implement a robust API endpoint',routes,auto,busy).routes[0],plan('Implement a robust API endpoint',routes,auto,{hosted:true}).routes[0]);
+ assert.equal(plan(q,routes,auto,{...busy,employeeBusyRoutes:[groq,cf,bazaar]}).routes[0],groq);
+ assert.equal(plan(q,[groq,bazaar],auto,busy).routes[0],groq);
+ assert.equal(plan(q,routes,auto,{...busy,employeeBusyProviders:['groq','gemini']}).routes[0],groq);
+ assert.equal(plan("Do not use Gemini to give me one short sentence",routes,auto,busy).routes[0],groq);
+});
 test('plain English workspace actions open real tools without forwarding the request to a model',()=>{
  const start=src.indexOf('  function workspaceIntent('),end=src.indexOf('  // Only currently advertised free-eligible routes',start);
  const decide=vm.runInNewContext(src.slice(start,end)+'\nworkspaceIntent');

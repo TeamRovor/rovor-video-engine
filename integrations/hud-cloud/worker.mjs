@@ -1425,7 +1425,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
           await recordHostedChatTransition(env.DB,now,'submit_session_missing');
         return response(403,{error:'chat_session_required'});
       }
-      if(url.pathname==='/api/hud/chat/models'&&request.method==='GET')return response(200,await hostedChatCatalog(env.DB,now));
+      if(url.pathname==='/api/hud/chat/models'&&request.method==='GET')return response(200,await hostedChatCatalog(env.DB,now,{ownerHint:true}));
       // Explicit browser-directed visual drafts, no owner privileges or
       // arbitrary source access. The same worker, D1 and Github PR pipeline.
       if(url.pathname==='/api/hud/chat/edit-options'&&request.method==='GET')return response(200,hudChatEditOptions(env));
