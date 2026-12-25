@@ -1401,8 +1401,9 @@
             n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
-          else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-v1\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
@@ -2086,7 +2087,7 @@
       const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2696,19 +2697,12 @@
       }finally{setBusy(false);updatePlan();}
     }
     async function submitEvolution(text){
-      setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the autonomous workforce and current approved HUD source…';
-      try{
-        const ready=await fetch('/api/hud/chat/ready',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(8000)});
-        if(!ready.ok)throw Error('browser_session_required');
-        const r=await fetch('/api/hud/chat/evolve',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:'continue_public_hud_improvements_v1'}),signal:AbortSignal.timeout(30000)});
-        const d=await r.json().catch(()=>({}));
-        if(!r.ok){
-          stateLabel.textContent=d.error==='workforce_stopped'?'STOP is active. Type Start workforce to resume authorized work.':d.error==='standing_authorization_inactive'?'The current recurring work window is inactive.':'Autonomous scan could not be confirmed. Your instruction is preserved.';return;
-        }
-        if(d.source!=='authorized_hud_autonomy'||d.inference_started!==false||d.mac_required!==false||!['already_working','awaiting_review','queued','outcome_unknown','recently_scanned','waiting','no_new_exact_candidate'].includes(d.state)||d.job_id!==null&&!/^gc-patch-src-[a-f0-9]{40}$/.test(d.job_id||''))throw Error('autonomy_scan_unconfirmed');
-        const messages={already_working:'The workforce is already handling an exact HUD change. No duplicate assignment was created.',awaiting_review:'An employee produced a real source change. Its independent review is in progress; no duplicate assignment was created.',queued:'A real approved HUD improvement is queued. The workforce will continue in the cloud.',outcome_unknown:'An existing source attempt has an unknown outcome. No blind retry was started.',recently_scanned:'The autonomous source scanner checked recently. It remains active; no duplicate scan was started.',waiting:'The existing source lane is occupied or a result is awaiting its safe handoff. The scheduled worker will continue.',no_new_exact_candidate:'The approved HUD source was checked. No additional exact repair was queued right now, and the autonomous worker remains active.'};
-        recordWorkExchange(text,messages[d.state],d.job_id||null);if(d.state==='queued')setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
-      }catch{stateLabel.textContent='Autonomous scan was not confirmed. Your instruction is preserved.';}
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Advancing authorized business and engineering work…';
+      try{const result=await (await import('/chat-autonomy.mjs')).runAutonomyCommand(text);if(result.error){stateLabel.textContent=result.error;return;}
+        if(result.source)recordWorkExchange(text,result.text,result.job||null);
+        else recordPrivateRead(text,result,'business-autonomy');
+        if(result.queued)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
+      }catch{stateLabel.textContent='Autonomous work was not confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
     async function submitArtwork(text,intent){

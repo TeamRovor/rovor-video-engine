@@ -96,3 +96,19 @@ test('normal key opens the actual employee-built project preview and the natural
  assert.equal(answer.links[0].href,ref.href);assert.equal(answer.links[0].label,'Open website preview');
 });
 test('only an exact standalone JSON fence is normalized, never surrounding prose',()=>{assert.deepEqual(parseWebsiteCopy('\x60\x60\x60json\n'+output+'\n\x60\x60\x60'),copy);assert.equal(parseWebsiteCopy('Here is the result\n'+output),null);});
+
+test('one actual corrected Jane result can render while the original prose receipt stays immutable',async()=>{
+ const {projectWebsitePreviewReference,WEBSITE_PREVIEW_REPAIR_JOB,WEBSITE_PREVIEW_REPAIR_TASK}=await import('../integrations/hud-cloud/project-website-preview.mjs');
+ const f=fixture(),original='Existing public site copy, not JSON.',originalHash=createHash('sha256').update(original).digest('hex');
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_jobs SET output=?,output_sha256=? WHERE id=?').run(original,originalHash,job);
+ f.sqlite.prepare('UPDATE hud_hosted_workforce_usage SET output_sha256=? WHERE job_id=?').run(originalHash,job);
+ f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256) VALUES(?,?,'Jane','plan','Correction','Public task',?,?,?,?,?,'needs_review','free-model',?,?)").run(WEBSITE_PREVIEW_REPAIR_JOB,WEBSITE_PREVIEW_REPAIR_TASK,source,originalHash,now-900,now-800,now-500,output,sha);
+ f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,WEBSITE_PREVIEW_REPAIR_JOB,now-900);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(WEBSITE_PREVIEW_REPAIR_JOB,sha,'groq','groq/free-model','free-model',20,30,now-500,'repair-receipt',0);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(WEBSITE_PREVIEW_REPAIR_JOB,'e'.repeat(64),now+1000,'groq/free-model','groq','free-model','fixture-connection',now-800);
+ const ref=await projectWebsitePreviewReference(f.db,project,now);assert.equal(ref.job_id,WEBSITE_PREVIEW_REPAIR_JOB);
+ const p=await projectWebsitePreview(f.db,project,WEBSITE_PREVIEW_REPAIR_JOB,sha,now);assert(p instanceof Response);assert.match(await p.text(),/PRIVATE DRAFT PREVIEW/);
+ assert.equal(f.sqlite.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(job).output,original);
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET revision=? WHERE id=?").run('f'.repeat(64),WEBSITE_PREVIEW_REPAIR_JOB);
+ assert.equal((await projectWebsitePreview(f.db,project,WEBSITE_PREVIEW_REPAIR_JOB,sha,now)).status,409);
+});

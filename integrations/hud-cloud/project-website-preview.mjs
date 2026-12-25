@@ -3,6 +3,8 @@
 // the source job. A valid schema proves structure, not the truth of the copy.
 export const WEBSITE_PREVIEW_PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
 export const WEBSITE_PREVIEW_JOB='gc-biz-client-website-copy-v1';
+export const WEBSITE_PREVIEW_REPAIR_JOB='gc-biz-client-website-copy-schema-v1';
+export const WEBSITE_PREVIEW_REPAIR_TASK='rovor-website-copy-schema-v1';
 export const WEBSITE_PREVIEW_TASK='rovor-website-copy-package-v1';
 export const WEBSITE_COPY_DISCLAIMER='Draft preview only. Scope, price and timeline are not agreed.';
 const HASH=/^[a-f0-9]{64}$/,SOURCE=/^[a-f0-9]{40}$/;
@@ -36,7 +38,7 @@ body{margin:0;min-width:0;overflow-wrap:anywhere}.notice{background:#162b43;colo
 `;
 export function renderWebsitePreview(copy,receipt){
  if(!parseWebsiteCopy(JSON.stringify(copy)))throw Error('invalid_website_copy');
- if(receipt?.job_id!==WEBSITE_PREVIEW_JOB||!HASH.test(receipt.output_sha256||'')||!SOURCE.test(receipt.source_commit||''))throw Error('invalid_website_receipt');
+ if(![WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB].includes(receipt?.job_id)||!HASH.test(receipt.output_sha256||'')||!SOURCE.test(receipt.source_commit||''))throw Error('invalid_website_receipt');
  const cards=copy.services.map(s=>'<article class="card"><h3>'+esc(s.title)+'</h3><p>'+esc(s.description)+'</p></article>').join('');
  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>ROVOR Digital — private website preview</title><style>'+css+'</style></head><body>'+
   '<aside class="notice" role="note"><strong>PRIVATE DRAFT PREVIEW</strong><span>Employee-generated copy · not approved or published</span></aside><main class="site">'+
@@ -47,7 +49,7 @@ export function renderWebsitePreview(copy,receipt){
   '<section class="receipt" aria-label="Source verification"><p>Private source: '+esc(receipt.job_id)+' · employee Jane</p><p>Original output SHA-256: <code>'+esc(receipt.output_sha256)+'</code></p><p>Source commit: <code>'+esc(receipt.source_commit)+'</code></p><p>Source bytes verified; marketing assertions are not independently verified.</p></section></main></body></html>';
 }
 export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now()){
- if(projectId!==WEBSITE_PREVIEW_PROJECT||jobId!==WEBSITE_PREVIEW_JOB||!HASH.test(sha||'')||!Number.isSafeInteger(now)||now<=0)
+ if(projectId!==WEBSITE_PREVIEW_PROJECT||![WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB].includes(jobId)||!HASH.test(sha||'')||!Number.isSafeInteger(now)||now<=0)
   return ret(400,'invalid_website_preview_reference');
  try{
   const row=await db.prepare(`SELECT j.id,j.output,j.output_sha256,j.source_commit,j.finished_at
@@ -60,8 +62,9 @@ export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now(
    WHERE j.id=? AND j.task_id=? AND j.employee='Jane' AND j.kind='plan'
     AND j.state='needs_review' AND j.human_review<>'failed' AND j.output_sha256=?
     AND j.finished_at BETWEEN 1 AND ? AND j.started_at BETWEEN 1 AND j.finished_at
+    AND (?<>? OR EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs original JOIN hud_hosted_workforce_usage ou ON ou.job_id=original.id AND ou.output_sha256=original.output_sha256 AND ou.recorded_at=original.finished_at AND ou.cost_usd=0 AND ou.tokens_input>0 AND ou.tokens_output>0 WHERE original.id=? AND original.output_sha256=j.revision AND original.state='needs_review' AND original.human_review<>'failed'))
     AND length(u.provider)>0 AND length(u.request_id)>0 AND length(u.actual_model)>0`)
-   .bind(projectId,jobId,WEBSITE_PREVIEW_TASK,sha,now).first();
+   .bind(projectId,jobId,jobId===WEBSITE_PREVIEW_JOB?WEBSITE_PREVIEW_TASK:WEBSITE_PREVIEW_REPAIR_TASK,sha,now,jobId,WEBSITE_PREVIEW_REPAIR_JOB,WEBSITE_PREVIEW_JOB).first();
   if(!row||row.id!==jobId||row.output_sha256!==sha||!SOURCE.test(row.source_commit||'')||typeof row.output!=='string'||row.output.length>8000)
    return ret(409,'verified_website_copy_unavailable');
   const bytes=encoder.encode(row.output);
@@ -81,9 +84,12 @@ export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now(
 
 export async function projectWebsitePreviewReference(db,projectId,now=Date.now()){
  if(projectId!==WEBSITE_PREVIEW_PROJECT)return null;
- const row=await db.prepare("SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review'").bind(WEBSITE_PREVIEW_JOB).first();
- if(!HASH.test(row?.output_sha256||''))return null;
- const checked=await projectWebsitePreview(db,projectId,WEBSITE_PREVIEW_JOB,row.output_sha256,now);
- if(!(checked instanceof Response))return null;await checked.body?.cancel();
- return {job_id:WEBSITE_PREVIEW_JOB,sha256:row.output_sha256,href:'/api/hud/projects/website-preview/'+projectId+'/'+WEBSITE_PREVIEW_JOB+'/'+row.output_sha256};
+ for(const job of [WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB]){
+  const row=await db.prepare("SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review'").bind(job).first();
+  if(!HASH.test(row?.output_sha256||''))continue;
+  const checked=await projectWebsitePreview(db,projectId,job,row.output_sha256,now);
+  if(!(checked instanceof Response))continue;await checked.body?.cancel();
+  return {job_id:job,sha256:row.output_sha256,href:'/api/hud/projects/website-preview/'+projectId+'/'+job+'/'+row.output_sha256};
+ }
+ return null;
 }

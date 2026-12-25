@@ -22,7 +22,7 @@ const MAX_HOSTED_DAILY=HOSTED_PRIORITY_DAILY;
 export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_task_sources p WHERE p.job_id=${id} OR (${id} LIKE 'wr-gc-patch-src-%' AND p.job_id=substr(${id},4)))
  OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id})
- OR ((${id}='gc-biz-client-website-package-v1' OR ${id}='gc-biz-client-website-copy-v1' OR ${id} GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=CASE WHEN ${id}='gc-biz-client-website-copy-v1' THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901')))`;
+ OR ((${id}='gc-biz-client-website-package-v1' OR ${id}='gc-biz-client-website-copy-v1' OR ${id}='gc-biz-client-website-copy-schema-v1' OR ${id} GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=CASE WHEN ${id} IN ('gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1') THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901')))`;
 export async function hostedPriorityJob(db,id){
  return !!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.id=? AND ${hostedPriorityJobSql('j.id')}`).bind(id).first();
 }
@@ -107,7 +107,7 @@ const queuedOwnerCancellationSql=`j.state='queued' AND j.started_at IS NULL AND 
    OR (j.id LIKE 'gc-patch-src-%' AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
    OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id)
    OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
-   OR j.id='gc-biz-client-website-package-v1' OR j.id='gc-biz-client-website-copy-v1')
+   OR j.id='gc-biz-client-website-package-v1' OR j.id='gc-biz-client-website-copy-v1' OR j.id='gc-biz-client-website-copy-schema-v1')
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
@@ -451,7 +451,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     db.prepare("UPDATE hud_artwork_manual_requests SET state='cancelled' WHERE state='waiting'").bind(),
     db.prepare("UPDATE hud_pending_typed_work SET state='blocked',request_text=NULL,error_code='workforce_stopped' WHERE state='waiting'").bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,
-     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
+     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id='gc-biz-client-website-copy-schema-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
     // Explicit owner chats queued before STOP must not revive on a later START.
     db.prepare(`UPDATE hud_hosted_chat_jobs SET state='failed',error='workforce_stopped',request_body=NULL,finished_at=?
       WHERE state='queued' OR (state='running' AND authorized_at IS NULL)`).bind(now),
@@ -583,9 +583,9 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
 // Public-safe prompt contains no customer data, project text, credentials,
 // guessed prices, outreach or production publication. It cannot recur.
 export const INITIAL_BUSINESS_ID='gc-biz-client-website-package-v1';
-export const initialBusinessProjectSql=id=>`((${id}<>'gc-biz-client-website-package-v1' AND ${id}<>'gc-biz-client-website-copy-v1' AND ${id} NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(
+export const initialBusinessProjectSql=id=>`((${id}<>'gc-biz-client-website-package-v1' AND ${id}<>'gc-biz-client-website-copy-v1' AND ${id}<>'gc-biz-client-website-copy-schema-v1' AND ${id} NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(
  SELECT 1 FROM hud_project_assignment_links l JOIN hud_project_revisions p ON p.id=l.project_id
- WHERE l.job_id=CASE WHEN ${id}='gc-biz-client-website-copy-v1' THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901'
+ WHERE l.job_id=CASE WHEN ${id} IN ('gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1') THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901'
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
 export async function queueInitialBusinessProject(db,now=Date.now()){
  if(!Number.isSafeInteger(now)||now<=0||!await bootstrapMode(db))return false;

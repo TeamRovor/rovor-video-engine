@@ -1230,3 +1230,15 @@ test('natural project creation and explicit project assignments stay local and k
  const found=await privateReadTools.findPrivateProject('Private project',fetcher);assert.equal(found.revision,1);assert.equal(found.id,[...records.keys()][0]);
  assert(calls.every(([path])=>path.startsWith('/api/hud/projects')));
 });
+
+test('broad Work uses the authenticated business lane, explicit HUD/GitHub requests keep engineering scope, neither submits a model',async()=>{
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');const calls=[];
+ const send=async(path,opts)=>{calls.push({path,body:JSON.parse(opts.body)});if(path.endsWith('/ready'))return Response.json({ok:true});
+  if(JSON.parse(opts.body).confirm==='continue_public_business_work_v1')return Response.json({source:'authorized_business_autonomy',state:'already_working',project_present:true,active_jobs:1,active_terminal:0,saved_project_results:1,inference_started:false,mac_required:false});
+  return Response.json({source:'authorized_hud_autonomy',state:'already_working',job_id:'gc-patch-src-'+'a'.repeat(40),inference_started:false,mac_required:false});
+ };
+ const broad=await runAutonomyCommand('Keep working',send);assert.equal(broad.source,false);assert.match(broad.text,/real project or terminal work/);assert.equal(broad.links[0].href,'/#workspace=projects');
+ const exact=await runAutonomyCommand('Keep improving the HUD and GitHub',send);assert.equal(exact.source,true);assert.match(exact.text,/exact HUD change/);
+ assert.deepEqual(calls.map(x=>x.path),['/api/hud/chat/ready','/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
+ assert.equal(calls[1].body.confirm,'continue_public_business_work_v1');assert.equal(calls[3].body.confirm,'continue_public_hud_improvements_v1');
+});
