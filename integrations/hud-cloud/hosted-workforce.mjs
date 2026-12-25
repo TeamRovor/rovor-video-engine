@@ -299,16 +299,16 @@ export async function policyResponse(env,now=Date.now()){
  // worker's alternating policy resumes. A browser heartbeat alone never
  // delays autonomous work; STOP, cooldown, reconciliation and normal
  // authorization still independently gate the actual claim.
- let interactiveFirst=false,chatWaiting=null,chatVisible=false;
+ let interactiveFirst=false,chatWaiting=null,chatVisible=false,chatWaitingModel=null;
  if(chat){
   const ready=routes.filter(r=>!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
   try{
    const hint=await env.DB.prepare(`SELECT
-    EXISTS(SELECT 1 FROM hud_hosted_chat_jobs j WHERE j.state='queued' AND j.created_at BETWEEN ? AND ? AND j.model IN(SELECT value FROM json_each(?))) AS waiting,
+    (SELECT j.model FROM hud_hosted_chat_jobs j WHERE j.state='queued' AND j.created_at BETWEEN ? AND ? AND j.model IN(SELECT value FROM json_each(?)) ORDER BY j.created_at,j.id LIMIT 1) AS waiting_model,
     EXISTS(SELECT 1 FROM hud_hosted_chat_presence WHERE id=1 AND demand_until>=? AND demand_until<=?) AS visible,
     NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs recent WHERE recent.started_at BETWEEN ? AND ?) AS quiet`)
     .bind(now-90000,now,JSON.stringify(ready),now,now+100000,now-60000,now).first();
-   if([0,1].includes(hint?.waiting))chatWaiting=hint.waiting===1;
+   if(hint&&Object.hasOwn(hint,'waiting_model')){chatWaitingModel=typeof hint.waiting_model==='string'&&ready.includes(hint.waiting_model)?hint.waiting_model:null;chatWaiting=chatWaitingModel!==null;}
    chatVisible=hint?.visible===1;
    interactiveFirst=textWork==='pending'&&chatWaiting===true&&hint?.quiet===1;
   }catch{/* Unknown activity retains the ordinary claim and fair scheduling path. */}
@@ -323,7 +323,7 @@ export async function policyResponse(env,now=Date.now()){
  return value(200,{enabled,routes,stop_open:open,paused_providers:[...paused.keys()],
   ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
   ...(active&&open&&!paused.has('gemini')&&geminiConfigured(env)&&geminiRefreshDue&&(work==='pending'||chat)?{bind_gemini:true}:{}),
-  ...(active&&enabled&&open?{work_demand:work,chat_demand:chat,chat_waiting:chatWaiting,chat_visible:chatVisible,...(art?{artwork_proof_demand:true}:{})}:{chat_demand:false,chat_waiting:false,chat_visible:false})});
+  ...(active&&enabled&&open?{work_demand:work,chat_demand:chat,chat_waiting:chatWaiting,chat_waiting_model:chatWaitingModel,chat_visible:chatVisible,...(art?{artwork_proof_demand:true}:{})}:{chat_demand:false,chat_waiting:false,chat_visible:false})});
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key
 // marker, raw policy or account credential; no model/API/refresh request.
@@ -459,10 +459,11 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=? OR c.connection_id=?))
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE (r.cooldown_until>? OR r.job_id=?)
        AND (r.connection_id=? OR r.route=? OR (r.job_id=? AND r.provider=?)))`)
-     .bind(now,id,now,now,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
+     .bind(now,id,now,now,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.provider,p.connection_id,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
@@ -498,6 +499,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state p WHERE p.provider=hud_hosted_workforce_claims.provider)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=hud_hosted_workforce_claims.provider OR c.connection_id=hud_hosted_workforce_claims.connection_id))
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND ${initialBusinessProjectSql('hud_hosted_workforce_claims.job_id')}
@@ -554,9 +556,10 @@ export async function retryHosted(env,body,now=Date.now()){
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
+    AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=? OR c.connection_id=?))
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`)
-    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,jobDaily,next.provider,next.connection_id,now,c.job_id):null;
+    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,jobDaily,next.provider,next.provider,next.connection_id,next.connection_id,now,c.job_id):null;
   const mark=next?db.prepare(`UPDATE hud_hosted_workforce_rejections SET rerouted=1 WHERE job_id=? AND route=? AND changes()=1`).bind(c.job_id,c.route):null;
   const finish=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='chat_rate_limited'
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=?)

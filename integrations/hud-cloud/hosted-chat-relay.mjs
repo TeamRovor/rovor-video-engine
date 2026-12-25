@@ -193,10 +193,11 @@ export async function claimHostedChat(db,routes,now){
  const row=await sql(db,`UPDATE hud_hosted_chat_jobs SET state='running',started_at=?,lease_digest=?,lease_expires_at=?,provider=?,actual_model=?,connection_id=?
   WHERE id=? AND state='queued' AND created_at>=? AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs WHERE state='running')
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs w ON w.id=c.job_id WHERE w.state='running' AND (c.provider=? OR c.connection_id=?))
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
-  RETURNING id,model,request_body`,now,hash,expires,p.provider,p.actual_model,p.connection_id,j.id,now-TTL,p.provider,p.connection_id,now,p.connection_id,now).first();
+  RETURNING id,model,request_body`,now,hash,expires,p.provider,p.actual_model,p.connection_id,j.id,now-TTL,p.provider,p.connection_id,p.provider,p.connection_id,now,p.connection_id,now).first();
  if(!row)return ret(200,{job:null});
  let request;try{request=JSON.parse(row.request_body);}catch{
   await recordHostedChatTransition(db,now,'claim_unconfirmed');return ret(503,{error:'chat_claim_unconfirmed'});
@@ -224,6 +225,7 @@ export async function authorizeHostedChat(db,b,routes,now){
  const r=await sql(db,`UPDATE hud_hosted_chat_jobs SET authorized_at=?,lease_expires_at=? WHERE id=? AND lease_digest=? AND lease_expires_at>? AND authorized_at IS NULL AND state='running'
   AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state p WHERE p.provider=hud_hosted_chat_jobs.provider)
+  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs w ON w.id=c.job_id WHERE w.state='running' AND (c.provider=hud_hosted_chat_jobs.provider OR c.connection_id=hud_hosted_chat_jobs.connection_id))
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
   AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections WHERE connection_id=? AND cooldown_until>?)
   ${geminiAuthorizeSql}
