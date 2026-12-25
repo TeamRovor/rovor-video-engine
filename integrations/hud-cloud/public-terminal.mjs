@@ -23,7 +23,8 @@ const configured=env=>env?.ROVOR_GITHUB_PATCH_ENABLED==='true'&&githubAppConfigu
 const activeBrandProjectSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`;
-const activeBrandProject=async(db,now)=>!!await db.prepare('SELECT 1 WHERE '+activeBrandProjectSql).bind(now).first();
+const brandCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation='brand_asset_kit' AND state='complete' AND run_id>0 AND artifact_id>0 AND artifact_bytes>0 AND length(artifact_digest)=71)";
+const activeBrandProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBrandProjectSql+(operation==='brand_motion_clip'?' AND '+brandCompleteSql:'')).bind(now).first();
 const withArchive=`SELECT t.*,a.saved_at AS archive_saved_at FROM hud_public_terminal_tasks_current t
  LEFT JOIN hud_public_terminal_archives a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved'`;
 const getRow=(db,id)=>db.prepare(withArchive+' WHERE t.id=?').bind(id).first();
@@ -63,7 +64,7 @@ async function updateClaim(db,id,state,now,error=null){
 // Caller MUST apply the normal authenticated HUD write/origin policy. The
 // model itself never supplies the raw request, GitHub token or event data.
 export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false){
- if(autonomous&&body?.operation!=='brand_asset_kit')return fail(400,'terminal_invalid_operation');
+ if(autonomous&&!['brand_asset_kit','brand_motion_clip'].includes(body?.operation))return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
    Object.keys(body).length!==1||!validOperation(body.operation))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
@@ -71,15 +72,15 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
  try{
   if(!await gate(db))return fail(409,'terminal_stopped');
   const existing=await recent(db,operation,now);if(existing)return result(200,receipt(existing,now));
-  // Two fixed no-inference recipes, at most one attempt each per rolling day,
+  // Three fixed no-inference recipes, at most two attempts total per rolling day,
   // one in flight. SQL checks STOP and all admission predicates atomically.
   const reservation=await db.prepare(`INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at)
    SELECT ?,?,'dispatching',?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation=? AND created_at>=?)
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
    AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_current WHERE created_at>=?)<2
-   ${autonomous?' AND '+activeBrandProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation='brand_asset_kit')":''} RETURNING id`)
-   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(autonomous?[now]:[])).first();
+   ${autonomous?' AND '+activeBrandProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation=?)"+(operation==='brand_motion_clip'?' AND '+brandCompleteSql:''):''} RETURNING id`)
+   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(autonomous?[now,operation]:[])).first();
   if(reservation?.id!==id){
    const same=await recent(db,operation,now);if(same)return result(200,receipt(same,now));
    return fail(409,await gate(db)?'terminal_attempt_in_progress_or_cap':'terminal_stopped');
@@ -96,7 +97,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
    return result(409,receipt(await getRow(db,id),now));
   }
-  if(!await gate(db)||autonomous&&!await activeBrandProject(db,now)){
+  if(!await gate(db)||autonomous&&!await activeBrandProject(db,now,operation)){
    await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
    return result(409,receipt(await getRow(db,id),now));
   }
@@ -200,17 +201,16 @@ export async function listPublicTerminalTasks(env,now=Date.now()){
 
 // The existing scheduler reconciles actual submitted work without needing an
 // open browser. The owner's business-capabilities directive authorizes one
-// genuine public brand kit, not a recurring dispatch or a second scheduler.
+// genuine brand kit and one follow-up motion asset, not recurring dispatch.
 export async function maintainPublicTerminalTasks(env,now=Date.now(),send=fetch){
  if(!validNow(now)||!configured(env))return;
  const db=env.DB;
  const pending=await db.prepare("SELECT id FROM hud_public_terminal_tasks_current WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=? ORDER BY created_at LIMIT 1").bind(now-DAY).first();
  if(pending){await readPublicTerminalTask(env,pending.id,now,send);return;}
  if(!await gate(db))return;
- const initial=await db.prepare(`SELECT 1 AS eligible
-  WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
-  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
-   AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')
-  AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation='brand_asset_kit')`).bind(now).first();
- if(initial?.eligible===1)await startPublicTerminalTask(env,{operation:'brand_asset_kit'},now,send,true);
+ const next=await db.prepare(`SELECT CASE
+  WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation='brand_asset_kit') THEN 'brand_asset_kit'
+  WHEN ${brandCompleteSql} AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation='brand_motion_clip') THEN 'brand_motion_clip'
+  ELSE NULL END AS operation WHERE ${activeBrandProjectSql}`).bind(now).first();
+ if(next?.operation)await startPublicTerminalTask(env,{operation:next.operation},now,send,true);
 }

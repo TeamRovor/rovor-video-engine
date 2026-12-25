@@ -1,3 +1,4 @@
+import './test_hud_business_template_context.mjs';
 import './test_hud_public_terminal.mjs';
 import './test_hud_hosted_bootstrap.mjs';
 import './test_hud_artifact_docx.mjs';
@@ -1422,4 +1423,63 @@ test('empty private project library starts only from independently deployed veri
  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_project_assignment_links").get().n,2);
  assert.equal((await cancelQueuedWorkforce(s.DB,business.id,now+1)).status,200);
  assert.equal(await queueInitialBusinessProject(s.DB,now+2),false);
+});
+
+test('the actual queued business job automatically receives exact current public template evidence, never private project data',async()=>{
+ const {createRepoSnapshot}=await import('../integrations/hud-cloud/repo-source.mjs');
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),session='b'.repeat(64),id='11111111-1111-4111-8111-111111111111',release='c'.repeat(40);
+ const template=readFileSync(new URL('../business/templates/client-intake.md',import.meta.url),'utf8');
+ const sha=createHash('sha256').update(template).digest('hex');
+ const snapshot=createRepoSnapshot(release,p=>readFileSync(new URL('../'+p,import.meta.url),'utf8'),v=>createHash('sha256').update(v).digest('hex'));
+ let reads=0;s.env.ROVOR_HUD_RELEASE_SHA=release;s.env.ASSETS={fetch:async r=>{assert.equal(new URL(r.url).pathname,'/rovor-repo-source.json');reads++;return Response.json(snapshot);}};
+ await saveProject(s.DB,{id,request_id:'22222222-2222-4222-8222-222222222222',base_revision:0,title:'Private client record',objective:'private undisclosed customer information',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null},now);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const result=await queueNaturalWork(s.env,{confirm:'assign_public_typed_work_v1',text:'Have Gus prepare a public client intake questionnaire for a website service package.',project:{id,revision:1}},session,now);
+ assert.equal(result.status,201,JSON.stringify(result.body));assert.equal(result.body.project_link.linked,true);
+ const job=s.db.prepare('SELECT prompt,state FROM hud_cloud_workforce_jobs WHERE id=?').get(result.body.job_id);
+ assert.equal(job.state,'queued');assert(job.prompt.length<=4000);assert(job.prompt.includes(sha));assert(job.prompt.includes(release));assert(job.prompt.includes('business/templates/client-intake.md'));assert(job.prompt.includes('Acceptance checks'));
+ assert(!job.prompt.includes(id)&&!job.prompt.includes('private undisclosed customer information')&&!job.prompt.includes('Private client record'));
+ assert.equal(reads,1);
+});
+
+test('business quality review covers full exact public output in bounded independent parts and advances the untouched project only after all real receipts',async()=>{
+ const {advanceBusinessQuality,businessQualityStatus,businessReviewParts}=await import('../integrations/hud-cloud/business-quality.mjs');
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),project='a8c81b20-2dd6-4cf6-a839-881339d22901',parent='gc-biz-client-website-package-v1',h='a'.repeat(40);
+ const long='Client intake questionnaire and service package. '.repeat(75)+' Acceptance checklist; handoff and maintenance, pricing left editable.';
+ const parts=businessReviewParts(long);assert.equal(parts.length,2);assert.equal(parts.join(''),long);
+ assert.equal((await saveProject(s.DB,{id:project,request_id:'a8c81b20-2dd6-4cf6-a839-881339d22902',base_revision:0,title:'ROVOR project',objective:'Public business capability',next_action:'Create package',priority:'high',stage:'draft',milestones:[{title:'Complete a client-ready business deliverable through the VPS workforce',done:false}],artifact:null},now)).status,201);
+ const outputHash=createHash('sha256').update(long).digest('hex');
+ s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256) VALUES(?,?,'Gus','plan','Website service package','Public task',?,'v2',?,?,?,'needs_review',?,?,?)").run(parent,'rovor-client-package',h,now-3000,now-2000,now-1000,'openai/gpt-oss-20b',long,outputHash);
+ s.db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,parent,now-3000);
+ const usage=s.db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)"),claim=s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)");
+ usage.run(parent,outputHash,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',200,1500,now-1000,'parent-receipt');
+ claim.run(parent,'d'.repeat(64),now, 'groq/openai/gpt-oss-20b','groq','openai/gpt-oss-20b','groq-connection',now-2000);
+ s.db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run(h,now-5000,now+100000);
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ assert.equal((await advanceBusinessQuality(s.DB,now)).state,'stopped');
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
+ for(let i=0;i<parts.length;i++){
+  const state=await advanceBusinessQuality(s.DB,now+i*1000);assert.equal(state.queued,true);
+  const id='wr-'+parent+'-part-0'+(i+1),job=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE id=?").get(id);
+  assert.equal(job.task_id,parent);assert.equal(job.revision,outputHash);assert(job.prompt.endsWith(parts[i]));assert(job.prompt.length<4000);
+  assert.equal(await hostedPriorityJob(s.DB,id),true);
+  const reply='ACCEPT\nThe exact section has concrete editable deliverables without unsupported prices.';
+  const reviewHash=createHash('sha256').update(reply).digest('hex'),at=now+i*1000+500;
+  s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model=?,output=?,output_sha256=?,error_code='walter_accepted' WHERE id=?").run(at-100,at,model,reply,reviewHash,id);
+  usage.run(id,reviewHash,'gemini','gemini/'+model,model,400,20,at,'independent-'+i);
+  claim.run(id,'e'.repeat(63)+i,at+10000,'gemini/'+model,'gemini',model,'gemini-connection',at-100);
+  if(i===0)assert.equal((await businessQualityStatus(s.DB)).state,'reviewing');
+ }
+ assert.deepEqual(await businessQualityStatus(s.DB),{state:'independently_reviewed',parts:2,accepted:2,waiting:0,escalated:0});
+ assert.equal((await advanceBusinessQuality(s.DB,now+3000)).state,'independently_reviewed');
+ const latest=s.db.prepare("SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1").get(project);
+ assert.equal(latest.revision,2);assert.equal(latest.artifact_id,parent);assert.equal(latest.artifact_sha256,outputHash);assert.equal(JSON.parse(latest.milestones)[0].done,true);
+ assert.equal(s.db.prepare("SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?").get(parent).human_review,'not_recorded');
+ assert.equal((await advanceBusinessQuality(s.DB,now+4000)).state,'independently_reviewed');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions WHERE id=?').get(project).n,2);
 });

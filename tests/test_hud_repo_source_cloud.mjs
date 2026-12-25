@@ -69,7 +69,7 @@ test('Missing or malformed reviewed bundle fails closed and cannot become arbitr
     async()=>new Response('not found',{status:404}),
     async()=>new Response('{invalid',{status:200}),
     async()=>Response.json({...sample(),commit:null}),
-    async()=>new Response('x'.repeat(24001),{status:200})
+    async()=>new Response('x'.repeat(32001),{status:200})
   ]){
     const result=await getRepoSource({ASSETS:{fetch:fetcher}},query(),DOC);
     assert.equal(result.status,503);

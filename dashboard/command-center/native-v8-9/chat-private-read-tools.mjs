@@ -109,6 +109,8 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
       lines.push('• '+groundedText(p.title)+' — '+(groundedText(p.stage)||'stage unverified')+(done!==null&&total!==null&&done<=total?' · '+done+'/'+total+' milestones recorded complete':'')+'.');
     }
     if(rows.length>6)lines.push('Showing the first six returned projects.');
+    const q=data.business_quality;
+    if(q&&['reviewing','independently_reviewed','needs_revision','unreviewable'].includes(q.state)&&Number.isSafeInteger(q.parts)&&q.parts>=0&&q.parts<=4&&Number.isSafeInteger(q.accepted)&&q.accepted>=0&&q.accepted<=q.parts)lines.push(q.state==='independently_reviewed'?'Gus’s website package passed independent review of every part.':q.state==='needs_revision'?'Gus’s saved package needs a correction before independent approval.':q.state==='unreviewable'?'Gus’s saved package cannot be independently verified in the current bounded review.':'Gus’s saved website package: '+q.accepted+'/'+q.parts+' parts independently accepted; no owner approval required to continue the review.');
     const deadlines=data.deadline_agenda;
     if(groundedCount(deadlines?.total)!==null&&deadlines.total)lines.push(deadlines.total+' open milestone deadline'+(deadlines.total===1?'':'s')+' recorded.');
     lines.push('Read from the private project library at '+groundedStamp(data.observed_at)+'.');
