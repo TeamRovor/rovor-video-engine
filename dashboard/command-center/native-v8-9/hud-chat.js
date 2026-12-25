@@ -34,12 +34,12 @@
   }
   function serializeConversationArchive(title,history){
     if(!Array.isArray(history)||!history.length||history.length>MAX_KEPT||!history.every(m=>m&&typeof m.content==='string'&&['user','assistant'].includes(m.role)))return null;
-    const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content,...(m.work_request===true?{local_only:true}:{})}:
+    const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content,...((m.work_request===true||m.not_sent===true)?{local_only:true}:{})}:
       {role:m.role,content:m.content,state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
     const text=JSON.stringify({source:ARCHIVE_SOURCE,title,messages},null,2);
     return parseConversationArchive(text)?text:null;
   }
-  const conversationContext=m=>m.role==='user'&&m.work_request!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
+  const conversationContext=m=>m.role==='user'&&m.work_request!==true&&m.not_sent!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
   // Native hosted requests keep complete message boundaries. The composer
   // never cuts the current prompt or silently clips a previous message.
   // Keep room below Cloudflare's existing 32 KiB request limit.
@@ -2077,7 +2077,7 @@
       const retry=reviewHost&&select.value===AUTO_ROUTE&&retryDraft?.thread===currentId&&retryDraft.prompt===message&&history.at(-1)?.receipt===retryDraft.receipt;
       const previous=retry?history.slice(0,-2):history;
       const allowed=Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value).filter(id=>!retry||id!==retryDraft.route);
-      const previousPrompt=[...previous].reverse().find(m=>m.role==='user')?.content||'';
+      const previousPrompt=[...previous].reverse().find(m=>m.role==='user'&&conversationContext(m))?.content||'';
       const plan=planRoutes(message,allowed,select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt});
       if(retry&&plan.error)return {...plan,routes:[],retryPrepared:true,error:plan.error.includes('requested')?plan.error:'No other eligible free model is ready. Your full request remains in the composer.'};
       if(reviewHost&&message.trim()&&!plan.error&&plan.routes.length===1){
@@ -2461,7 +2461,11 @@
           response_too_large:'The reply exceeded the safe output limit. Ask for a shorter answer.',
           request_not_accepted:'The cloud worker did not accept this request. Check model availability before sending again.',
         };
-        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const unsent=reviewHost&&terminalReceipt&&!pendingJob&&!cancelConfirmed&&!signal.aborted;
+        const restored=unsent&&!input.value.trim();
+        if(unsent){userMessage.not_sent=true;if(restored){input.value=text;flushDraft();}}
+        const failureMessage=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const message=failureMessage+(restored?' Your original message is back in the composer. Edit it or press Send when ready.':unsent?' Your current unsent draft was preserved.':'');
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;
