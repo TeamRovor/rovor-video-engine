@@ -395,6 +395,43 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
 
 
 // Normalize confirmed intake and recovered receipts through the same gate.
+const projectUuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const projectId=async(prefix,plan)=>{
+ const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([prefix,plan.title,plan.objective])))).slice(0,16);
+ bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
+ const x=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+ return x.slice(0,8)+'-'+x.slice(8,12)+'-'+x.slice(12,16)+'-'+x.slice(16,20)+'-'+x.slice(20);
+};
+async function projectRead(path,fetcher){
+ const r=await fetcher(path,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
+ if(!r.ok)throw Error('project_unavailable');const d=await r.json();
+ if(d?.source!=='private_d1_project_library')throw Error('project_unavailable');return d;
+}
+export async function createPrivateProject(plan,fetcher=fetch){
+ const links=[{href:'/#workspace=projects',label:'Projects'}],fail=()=>({text:'The project save could not be confirmed. Your exact request can be retried without creating a duplicate. No model or task was sent.',links,unavailable:true});
+ if(typeof plan?.title!=='string'||!plan.title.trim()||plan.title.length>120||typeof plan.objective!=='string'||!plan.objective.trim()||plan.objective.length>1200)return fail();
+ try{
+  const id=await projectId('private_project_v1',plan),request_id=await projectId('private_project_request_v1',plan);
+  const body={id,request_id,base_revision:0,title:plan.title,objective:plan.objective,next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
+  // Stable request and project IDs preserve idempotence after reload or
+  // interrupted acknowledgement. Do not replay an uncertain POST; read
+  // the exact saved project to establish whether it exists.
+  let accepted=false;try{
+   const response=await fetcher('/api/hud/projects',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+   if(response.ok){const r=await response.json();accepted=r?.source==='private_d1_project_library'&&r.project?.id===id&&r.project.revision===1;}
+  }catch{}
+  const d=await projectRead('/api/hud/projects?id='+encodeURIComponent(id),fetcher);
+  if(d.project?.id!==id||!Number.isSafeInteger(d.project.revision)||d.project.revision<1||typeof d.project.title!=='string'||(!accepted&&d.project.revision===1&&(d.project.title!==plan.title||d.project.objective!==plan.objective)))return fail();
+  return {text:'Private project saved: '+d.project.title+'. Revision '+d.project.revision+'. You can assign a public-safe task to this project in chat. No model or task was sent by creating it.',links,unavailable:false};
+ }catch{return fail();}
+}
+export async function findPrivateProject(title,fetcher=fetch){
+ const d=await projectRead('/api/hud/projects',fetcher);
+ if(!Array.isArray(d.items)||d.items.length>100)throw Error('project_unavailable');
+ const matches=d.items.filter(p=>typeof p?.title==='string'&&p.title.trim().toLowerCase()===title.trim().toLowerCase()&&p.stage!=='closed');
+ if(matches.length!==1||!projectUuid.test(matches[0].id||'')||!Number.isSafeInteger(matches[0].revision)||matches[0].revision<1)throw Error('project_unavailable');
+ return {id:matches[0].id,revision:matches[0].revision};
+}
 export function workSubmissionReceipt(r,source){
  if(!r)return null;
  if(source&&r.source==='private_hud_source_batch'){
@@ -417,9 +454,9 @@ export function workSubmissionReceipt(r,source){
  }
  if(!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee)||r.execution_started!==false)return null;
  if(request&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null)
-  return out(r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens. You can leave the HUD.':'This saved assignment ended before execution.',null,request);
+  return out(r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens'+(r.project_link&&!r.project_link.linked?' and link it to your private project':'')+'. You can leave the HUD.':r.error_code==='project_revision_closed_or_link_capacity'?'The project changed, closed or reached its assignment limit before execution. No inference was sent.':'This saved assignment ended before execution.',null,request);
  if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work')))return null;
- return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce; no completion has been claimed.',r.job_id,request);
+ return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+'. The written deliverable is queued in the cloud workforce'+(r.project_link?.linked===true&&projectUuid.test(r.project_link.id||'')?' and linked to the private project':'')+'; no completion has been claimed.',r.job_id,request);
 }
 export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fetcher=fetch){
  let attempts=0;

@@ -742,6 +742,16 @@ CREATE TABLE IF NOT EXISTS hud_project_assignment_links (
  PRIMARY KEY(project_id,job_id)
 );
 
+-- Durable association for explicit project-directed written tasks. Project
+-- content is never copied into a provider prompt. The pending receipt and
+-- project revision are saved together; the link is added at job admission.
+CREATE TABLE IF NOT EXISTS hud_pending_typed_work_projects (
+ request_id TEXT PRIMARY KEY REFERENCES hud_pending_typed_work(id),
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+
 -- Owner-selected references to exact saved tool report bytes. No report body,
 -- external sharing, or inference authorization is stored in this link.
 CREATE TABLE IF NOT EXISTS hud_project_report_links (
