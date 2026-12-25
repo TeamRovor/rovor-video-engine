@@ -1662,7 +1662,7 @@
       // software keyboard actually reduces the visual viewport, expand the
       // composer into that available space instead of stacking reserved bars.
       panel.dataset.keyboardOpen=String(mobile&&panel.dataset.workspace==='true'&&
-        document.activeElement===input&&vv.scale===1&&window.innerHeight-vv.height>100);
+        document.activeElement===input&&vv.scale===1&&window.innerHeight-vv.height>80);
       if(mobile&&panel.dataset.open==='true'){
         panel.style.setProperty('--rvc-vv-top',Math.max(0,vv.offsetTop)+'px');
         panel.style.setProperty('--rvc-vv-height',Math.max(120,vv.height)+'px');
