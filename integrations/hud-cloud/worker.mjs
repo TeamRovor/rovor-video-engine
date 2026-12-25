@@ -3,6 +3,7 @@ import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mj
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
 import {terminalPreviewFile} from './terminal-preview.mjs';
+import {projectWebsitePreview} from './project-website-preview.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
@@ -1619,7 +1620,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_summary_only'});
       const result=await listPublicTerminalTasks(env,now);
       if(result.status!==200)return response(result.status,result.body);
-      return response(200,{source:'private_terminal_summary',items:result.body.items.map(t=>({operation:t.operation,state:t.state,run_url:t.run_url??null,artifact_url:t.artifact_url??null,artifact_bytes:t.artifact_bytes??null,archive_url:t.archive_url??null,preview_url:t.preview_url??null,archive_attempts:t.archive_attempts??null,archive_state:t.archive_state??null,archive_stage:t.archive_stage??null,expires_at:t.expires_at??null}))});
+      const scan=await env.DB.prepare('SELECT observed_at,state FROM hud_public_terminal_archive_scan WHERE id=1').first();
+      return response(200,{source:'private_terminal_summary',archive_scan:scan??null,items:result.body.items.map(t=>({operation:t.operation,state:t.state,run_url:t.run_url??null,artifact_url:t.artifact_url??null,artifact_bytes:t.artifact_bytes??null,archive_url:t.archive_url??null,preview_url:t.preview_url??null,archive_attempts:t.archive_attempts??null,archive_state:t.archive_state??null,archive_stage:t.archive_stage??null,expires_at:t.expires_at??null}))});
     }
     if(url.pathname==='/api/hud/tools/terminal'||url.pathname.startsWith('/api/hud/tools/terminal/')){
       if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'native_terminal_only'});
@@ -1713,6 +1715,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_assignment_link'});}
       const result=await changeProjectAssignment(env.DB,body,now);return response(result.status,result.body);
+    }
+    if(url.pathname.startsWith('/api/hud/projects/website-preview/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_website_preview_only'});
+      const match=/^\/api\/hud\/projects\/website-preview\/([a-f0-9-]{36})\/([a-z0-9-]{1,150})\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(!match)return response(400,{error:'invalid_website_preview_reference'});
+      const result=await projectWebsitePreview(env.DB,match[1],match[2],match[3],now);return result instanceof Response?result:response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects'){
       if(request.method==='GET'){
@@ -1975,9 +1983,10 @@ export default {
       record:(startedAt,finishedAt,result)=>
         Number.isSafeInteger(event?.scheduledTime)&&event.scheduledTime>0?
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
+      terminal:async()=>{const now=Date.now();await archiveTerminalArtifact(env,now);await maintainPublicTerminalTasks(env,Date.now());},
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
-        await Promise.allSettled([maintainPublicTerminalTasks(env,Date.now()).then(()=>archiveTerminalArtifact(env,Date.now())),...(gate?.enabled===1?[Promise.resolve(refreshCatalogBridge(env,Date.now())).finally(()=>refreshOpenRouterAccountQuota(env,Date.now())),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]:[])]);
+        if(gate?.enabled===1)await Promise.allSettled([Promise.resolve(refreshCatalogBridge(env,Date.now())).finally(()=>refreshOpenRouterAccountQuota(env,Date.now())),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]);
       },
       patch:()=>githubPatchTick(env,Date.now()),
       artwork:()=>observeArtworkTick(env,Date.now())

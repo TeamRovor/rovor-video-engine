@@ -13,7 +13,7 @@ const safeFailure={
  receipt:'scheduled_workforce_receipt_failed',
  patch:'scheduled_github_patch_failed'
 };
-export async function runCloudScheduledLanes({maintain,discover,workforce,record,refreshCatalogs,patch,artwork=null,clock=Date.now}={}){
+export async function runCloudScheduledLanes({maintain,discover,workforce,record,refreshCatalogs,patch,artwork=null,terminal=null,clock=Date.now}={}){
  if([maintain,discover,workforce,record,refreshCatalogs,patch,clock].some(fn=>typeof fn!=='function'))
   throw Error('scheduled_lanes_not_configured');
  const work=async()=>{
@@ -27,6 +27,8 @@ export async function runCloudScheduledLanes({maintain,discover,workforce,record
   return workforceFailure||receiptFailure||discoveryFailure;
  };
  const outcomes=await Promise.all([
+  // Preserve completed terminal output before lower-value catalog refresh.
+  typeof terminal==='function'?fail(terminal,null):Promise.resolve(null),
   fail(maintain,safeFailure.chat),
   work(),
   // Provider catalogs are optional GET-only telemetry; failure must not

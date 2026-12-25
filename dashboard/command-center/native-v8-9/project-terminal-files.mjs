@@ -5,8 +5,11 @@ export function mountProjectTerminalFiles({doc,make,linked}){
  const box=make(doc,'section','rw-panel');box.hidden=true;
  const title=make(doc,'h3','','Generated project files'),list=make(doc,'div','rw-list');
  box.append(title,list);
- function load(rows){
+ function load(rows,website){
   list.replaceChildren();box.hidden=true;
+  if(website&&website.job_id==='gc-biz-client-website-copy-v1'&&/^[a-f0-9]{64}$/.test(website.sha256||'')&&website.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+website.job_id+'/'+website.sha256){
+   const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';card.append(make(doc,'strong','','Employee-built ROVOR website draft'),make(doc,'small','','Private preview from the verified employee result'),link);list.append(card);box.hidden=false;
+  }
   if(!Array.isArray(rows)||rows.length>8)return;
   for(const r of rows){
    if(!r||!Object.hasOwn(names,r.operation)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.sha256||'')||

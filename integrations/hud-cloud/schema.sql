@@ -1077,3 +1077,9 @@ CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_diagnostics (
  stage TEXT NOT NULL CHECK(stage IN ('app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved')),
  observed_at INTEGER NOT NULL
 );
+
+-- Actual archive scan transition, separate from provider usage and model jobs.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_scan (
+ id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'))
+);
