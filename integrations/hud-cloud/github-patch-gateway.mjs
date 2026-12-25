@@ -1936,7 +1936,15 @@ async function acceptedCuratedCss(env,job){
 // policy, STOP, navigation and arbitrary code never enter this release class.
 export function directPresentationReleaseChange(c,packet){
  if(c?.path!==CHAT_CODE||!safeDirectHudCodeDraft(c)||typeof packet?.source_excerpt!=='string'||packet.source_excerpt.split(c.before).length!==2)return false;
- const before=c.before.split('\n'),after=c.after.split('\n');
+ let before=c.before.split('\n'),after=c.after.split('\n');
+ // A native model may return the smallest unique expression instead of its
+ // containing line. Validate that exact in-place replacement against the
+ // same full-line presentation rule; never rewrite or expand the real edit.
+ if(before.length===1&&after.length===1){
+  const lines=packet.source_excerpt.split('\n').filter(line=>line.includes(c.before));
+  if(lines.length!==1||lines[0].split(c.before).length!==2)return false;
+  before=[lines[0]];after=[lines[0].replace(c.before,c.after)];
+ }
  const changed=before.flatMap((line,i)=>line===after[i]?[]:[i]);
  if(changed.length!==1)return false;
  const a=before[changed[0]],b=after[changed[0]];

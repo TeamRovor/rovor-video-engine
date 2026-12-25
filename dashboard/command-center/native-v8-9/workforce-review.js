@@ -531,8 +531,9 @@ async function digest(text){
 }
 function sourceApplied(entry){return entry.state==='needs_review'&&/^[a-f0-9]{40}$/.test(entry.applied_commit||'')&&Number.isSafeInteger(entry.applied_at)&&entry.applied_at>0;}
 function sourceSuperseded(entry){return entry.state==='needs_review'&&entry.superseded_reason==='independent_header_repair'&&/^[a-f0-9]{40}$/.test(entry.superseded_commit||'')&&Number.isSafeInteger(entry.superseded_at)&&entry.superseded_at>0;}
+function nativeToolReceipt(entry){return entry.state==='needs_review'&&entry.error_code==='native_tool_call_recorded'&&SHA.test(entry.output_sha256||'')&&(entry.id==='gc-agent-code-tool-v1'||/^gc-native-src-[a-f0-9]{40}$/.test(entry.id));}
 function needsOwner(entry){
- return entry.state==='needs_review'&&!sourceApplied(entry)&&!sourceSuperseded(entry)&&entry.human_review==='not_recorded'&&
+ return !nativeToolReceipt(entry)&&entry.state==='needs_review'&&!sourceApplied(entry)&&!sourceSuperseded(entry)&&entry.human_review==='not_recorded'&&
   entry.walter_verdict!=='walter_accepted'&&!['queued','running'].includes(entry.walter_state);
 }
 function safeJob(entry){
@@ -548,6 +549,12 @@ function actionButton(label,handler,extra=''){
 // All labels are derived from the saved task kind/ID, not model claims.
 // The source link is generated from the validated numeric discovery key.
 function reviewContext(entry){
+ if(nativeToolReceipt(entry))return {type:'Native repository tool',title:entry.title,
+  why:'The employee made a real, bounded source-read tool call.',
+  completed:'An immutable native tool request receipt was recorded; the source continuation runs automatically.',
+  benefit:'The worker can inspect the relevant source without asking you to choose a file or a task category.',
+  concerns:'The source read and edit are separate stages; this receipt alone does not prove a change or release.',
+  decision:'No decision required.',next:'The existing authorized source workflow continues automatically.',criteria:'No owner review is required for this intermediate tool call.'};
  const evidence=/^cloud-discovery-(run|issue|pr)-([1-9][0-9]{0,11})$/.exec(entry.task_id||'');
  if(evidence){
   const [,kind,num]=evidence;
@@ -757,6 +764,9 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   const oldWarning=card.querySelector('.draft-load-error');if(oldWarning)oldWarning.remove();
   const context=reviewContext(entry),box=make('section','draft');
   box.append(make('h4','','What '+entry.employee+' delivered'));
+  if(nativeToolReceipt(entry)){
+   box.append(make('p','metadata','Verified native tool call; the authorized source continuation needs no owner decision.'),renderOutput(draft.output));
+  }else{
   box.append(make('p','employee-report-caution','This is the employee’s exact AI-generated report. Its proposed benefits, diagnoses and conclusions have not been independently verified.'));
   const sections=modelSections(draft.output);
   box.append(reportClaims(sections));
@@ -769,6 +779,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
    const full=make('details','draft-full');
    full.append(make('summary','','Read the complete employee report'),renderOutput(draft.output));box.append(full);
   }else box.append(renderOutput(draft.output));
+  }
   card.querySelector(':scope > .receipt-details')?.remove();
   box.append(receiptDetails(entry,hash));
   const choices=make('div','actions'),feedback=make('p','review-feedback');
@@ -784,7 +795,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   download.download='rovor-'+entry.id+'.txt';download.rel='noreferrer';
   const word=make('a','download-result','Download Word document (.docx)');
   word.href=download.getAttribute('href')+'/docx';word.download='rovor-'+entry.id+'.docx';word.rel='noreferrer';
-  const awaiting=entry.human_review==='not_recorded'&&!sourceApplied(entry)&&!sourceSuperseded(entry);
+  const awaiting=needsOwner(entry);
   if(awaiting){
    box.append(make('div','review-note',context.criteria+' '+context.next));
    let armedVerdict=null,submitting=false;
@@ -942,7 +953,7 @@ async function refresh(clearNotice=true){
    const unknownClosed=entry.error_code==='owner_closed_unknown_result'&&Number.isSafeInteger(entry.unknown_closed_at);
    const ownerCancelled=entry.state==='failed'&&entry.error_code==='owner_cancelled_before_claim';
    const technical=entry.state==='uncertain'||entry.hosted_uncertain_closable===1;
-   const humanState=sourceApplied(entry)?'APPLIED ON MAIN':sourceSuperseded(entry)?'INDEPENDENT FIX · NOT MODEL APPLIED':unknownClosed?'CLOSED · OUTCOME UNKNOWN':ownerCancelled?'CANCELLED BY OWNER':technical?'NEEDS TECHNICAL CHECK':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
+   const humanState=sourceApplied(entry)?'APPLIED ON MAIN':sourceSuperseded(entry)?'INDEPENDENT FIX · NOT MODEL APPLIED':unknownClosed?'CLOSED · OUTCOME UNKNOWN':ownerCancelled?'CANCELLED BY OWNER':technical?'NEEDS TECHNICAL CHECK':nativeToolReceipt(entry)?'NATIVE TOOL CALL RECORDED':awaiting?'NEEDS DECISION':entry.human_review==='passed'?'KEPT · PASS':
     entry.human_review==='failed'?'REJECTED · FAIL':entry.walter_verdict==='walter_accepted'?'REVIEWED BY WALTER':
     ['queued','running'].includes(entry.walter_state)?'WALTER REVIEW PENDING':superseded?'SKIPPED · OUTDATED':
     entry.state==='running'?'IN PROGRESS':
