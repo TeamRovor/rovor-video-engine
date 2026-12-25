@@ -39,7 +39,7 @@ import {intake as workforceIntake,control as workforceControl,status as workforc
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
 import {prepareBazaarBootstrap,activateBazaarBootstrap,revokeBazaarBootstrap} from './hosted-bazaarlink-bootstrap.mjs';
-import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,changeHostedProviderPause} from './hosted-workforce.mjs';
+import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,readHostedProviderPause,changeHostedProviderPause} from './hosted-workforce.mjs';
 import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions,pruneHostedChatUsage} from './hosted-chat-relay.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
@@ -1361,7 +1361,13 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       return hosted?response(200,hosted):response(404,{error:'cloudflare_only'});
     }
     if(url.pathname==='/api/hud/owner/omniroute-provider'){
-      if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev'||request.method!=='POST'||url.search)return response(404,{error:'cloudflare_only'});
+      if(url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'cloudflare_only'});
+      if(request.method==='GET'){
+        if(!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
+        if([...url.searchParams.keys()].length!==1||!url.searchParams.has('provider'))return response(400,{error:'invalid_provider_reference'});
+        const state=await readHostedProviderPause(env,url.searchParams.get('provider'),now);return response(state.status,state.body);
+      }
+      if(request.method!=='POST'||url.search)return response(404,{error:'cloudflare_only'});
       if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_owner_operation'});}
       const changed=await changeHostedProviderPause(env,body,now);return response(changed.status,changed.body);
