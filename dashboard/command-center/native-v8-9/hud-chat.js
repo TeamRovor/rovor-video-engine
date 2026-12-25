@@ -1433,7 +1433,8 @@
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
           else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(meta.local_kind==='terminal'&&/^Download editable (?:CSV|HTML|SVG)$/.test(link?.label||'')&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
@@ -2090,6 +2091,11 @@
     }
     function naturalTerminalIntent(text){
  const py=/^(?:ask (\w+) to )?(?:make|create) (?:a )?(csv|html|svg) with python:\s*(.+)$/is.exec(text);if(py)return ['terminal','Build',{python:py[2],employee:py[1]||'Mike',brief:py[3]}];
+  // An explicit request for an editable file should create a real sandbox
+  // artifact through the same existing authorized worker; no special Python
+  // invocation is needed. General advice/questions remain ordinary chat.
+  const file=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|produce)\s+(?:me\s+)?(?:an?\s+)?(?:editable\s+)?(csv(?:\s+(?:file|spreadsheet))?|spreadsheet(?:\s+(?:as|in)\s+csv)?|html\s+file|svg\s+(?:file|graphic))(?:\s*:\s*|\s+(?:for|with|containing|of)\s+)([\s\S]+)$/i.exec(text.trim());
+  if(file&&!/\b(?:xlsx|excel formulas?|pivot tables?|macros?)\b/i.test(file[3]))return ['terminal','Build',{python:/^html/i.test(file[2])?'html':/^svg/i.test(file[2])?'svg':'csv',employee:file[1]||'Mike',brief:file[3]}];
   const terminal=/^(?:please )?(?:(?:have|ask) (Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip|brand raster kit|logo PNG kit|logo icon kit)[.!]?$/i.exec(text.trim());
   if(terminal){const operation=/website/i.test(terminal[2])?'website_starter_kit':/raster|PNG|icon/i.test(terminal[2])?'brand_raster_kit':/kit/i.test(terminal[2])?'brand_asset_kit':'brand_motion_clip';return ['terminal','Build',terminal[1]?{operation,employee:terminal[1][0].toUpperCase()+terminal[1].slice(1).toLowerCase()}:operation];}
   if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
