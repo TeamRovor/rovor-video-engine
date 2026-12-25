@@ -1,3 +1,4 @@
+import {queueNativePython,readNativePython,claimNativePython,finishNativePython,pythonDemand,nativePythonFile} from './native-python.mjs';
 import {queueNativeTerminal,readNativeTerminal,listNativeTerminal,maintainNativeTerminal} from './native-terminal.mjs';
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';
 import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';
@@ -1204,6 +1205,11 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const inner=new Request(url.origin+'/api/hud/workforce/tools/website-inspect',{method:'POST',headers:{Authorization:'Bearer '+env.HUD_WRITER_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)});
         return await handle(inner,env,now,fetcher);
       }
+      if(op==='python-claim'||op==='python-result'){
+        if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'python_vps_only'});
+        const result=op==='python-claim'?await claimNativePython(env,body,now):await finishNativePython(env,body,now);
+        return response(result.status,result.body);
+      }
       const allowed=new Set(['policy','claim','authorize','retry','result']);
       if(!allowed.has(op))return response(404,{error:'unknown_private_worker_operation'});
       const inner=new Request(url.origin+'/api/hud/workforce/hosted/'+op,{method:'POST',
@@ -1218,7 +1224,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         if(body?.native_tool_contract==='rovor.native_tool_call.v1')try{await env.DB.prepare(`INSERT INTO hud_hosted_native_tool_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
         if(body?.native_direct_contract==='rovor.native_direct_source.v2')try{await env.DB.prepare(`INSERT INTO hud_native_direct_source_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
         if(body?.native_terminal_contract==='rovor.native_terminal.v1')try{await env.DB.prepare(`INSERT INTO hud_native_terminal_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
-        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded});
+        let sandboxDemand=false;
+        if(body?.native_python_contract==='rovor.native_python.v1'&&body?.native_python_image==='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391'&&request.headers.get('X-ROVOR-Console-Origin')==='https://omni.rovordigital.com')try{
+         await env.DB.prepare(`INSERT INTO hud_native_python_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();
+         sandboxDemand=await pythonDemand(env.DB,now);
+        }catch{}
+        return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded,...(body?.native_python_contract?{sandbox_demand:sandboxDemand}:{})});
       }
       return result;
     }catch{return response(503,{error:'private_worker_unavailable'});}
@@ -1239,7 +1250,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     (url.pathname === '/api/hud/chat/bridge' || url.pathname === '/api/hud/chat/claim' ||
       /^\/api\/hud\/chat\/result\/[a-f0-9-]{36}$/i.test(url.pathname));
   let authRequest = request;
-  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/tools/artwork-request' || url.pathname === '/api/hud/tools/terminal' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || url.pathname === '/api/hud/chat/work-queue' || url.pathname === '/api/hud/chat/work-lookup' || url.pathname === '/api/hud/chat/evolve' || /^\/api\/hud\/chat\/(?:cancel|ack)\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
+  if (!ingest && !chatWriter && !discoveryWriter && (request.method === 'GET' || (request.method === 'POST' && (url.pathname === '/api/chat' || url.pathname === '/api/hud/ideas' || url.pathname === '/api/hud/ideas/archive' || url.pathname === '/api/hud/gemini/chat' || url.pathname === '/api/hud/workforce/review' || url.pathname === '/api/hud/owner/omniroute' || url.pathname === '/api/hud/owner/omniroute-usage' || url.pathname === '/api/hud/owner/omniroute-provider' || url.pathname === '/api/hud/owner/workforce' || url.pathname === '/api/hud/owner/github-patch' || url.pathname === '/api/hud/owner/patch-source' || url.pathname === '/api/hud/owner/patch-task' || url.pathname === '/api/hud/owner/canonical-assignments' || url.pathname === '/api/hud/owner/activate/start' || url.pathname === '/api/hud/owner/activate/finish' || url.pathname === '/api/hud/owner/website-inspect' || url.pathname === '/api/hud/owner/website-link-check' || url.pathname === '/api/hud/owner/search-discovery-audit' || url.pathname === '/api/hud/projects' || url.pathname === '/api/hud/projects/assignment' || url.pathname === '/api/hud/projects/knowledge' || url.pathname === '/api/hud/projects/reports' || url.pathname === '/api/hud/owner/concept-image' || url.pathname === '/api/hud/tools/artwork-request' || url.pathname === '/api/hud/tools/terminal' || url.pathname === '/api/hud/tools/python' || url.pathname === '/api/hud/owner/documents' || url.pathname === '/api/hud/projects/documents' || url.pathname === '/api/hud/chat/ready' || url.pathname === '/api/hud/chat/submit' || url.pathname === '/api/hud/chat/edit-preview' || url.pathname === '/api/hud/chat/edit-queue' || url.pathname === '/api/hud/chat/work-queue' || url.pathname === '/api/hud/chat/work-lookup' || url.pathname === '/api/hud/chat/evolve' || /^\/api\/hud\/chat\/(?:cancel|ack)\/[a-f0-9-]{36}$/i.test(url.pathname)))) && !request.headers.has('Authorization')) {
     try {
       const cookie = String(request.headers.get('Cookie') || '').split(';').map(c => c.trim()).find(c => c.startsWith('rovor_hud_reader='));
       if (cookie) authRequest = {headers: new Headers({Authorization: 'Bearer ' + decodeURIComponent(cookie.slice(17))})};
@@ -1611,6 +1622,22 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if(url.pathname==='/api/hud/search'){
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
+    }
+    if(url.pathname.startsWith('/api/hud/tools/python-file/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_python_file_only'});
+      const m=/^\/api\/hud\/tools\/python-file\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      return m&&await nativePythonFile(env.DB,m[1],m[2])||response(404,{error:'python_file_unavailable'});
+    }
+    if(url.pathname==='/api/hud/tools/python'||url.pathname.startsWith('/api/hud/tools/python/')){
+      if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'native_python_only'});
+      if(request.method==='GET'){
+       const r=await readNativePython(env,url.pathname.endsWith('/python')?null:url.pathname.slice('/api/hud/tools/python/'.length),now);
+       return response(r.status,r.body);
+      }
+      if(request.method!=='POST'||!url.pathname.endsWith('/python'))return response(405,{error:'method_not_allowed'});
+      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))return response(403,{error:'browser_session_required'});
+      let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'python_public_task_required'});}
+      const r=await queueNativePython(env,body,now);return response(r.status,r.body);
     }
     if(url.pathname.startsWith('/api/hud/tools/terminal-preview/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_preview_only'});

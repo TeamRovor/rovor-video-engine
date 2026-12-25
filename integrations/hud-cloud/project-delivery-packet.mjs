@@ -1,3 +1,4 @@
+import {PYTHON_IMAGE,parseNativePythonReceipt} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
 // an offline working packet, not client publication/acceptance. No writes,
 // inference, remote fetches, knowledge/prompt copying or arbitrary paths.
@@ -35,7 +36,7 @@ const projectQuery=(db,id)=>db.prepare('SELECT id,revision,title,objective,next_
 const jobsQuery=(db,id,revision)=>db.prepare(`WITH candidates AS (
  SELECT job_id AS id,NULL AS expected_sha,0 AS chosen FROM hud_project_assignment_links WHERE project_id=?
  UNION ALL SELECT artifact_id,artifact_sha256,1 FROM hud_project_revisions WHERE id=? AND revision=? AND artifact_id IS NOT NULL
- ), refs AS (SELECT id,MAX(expected_sha) expected_sha,MAX(chosen) chosen FROM candidates GROUP BY id)
+ ), refs AS (SELECT id,MAX(expected_sha) expected_sha,MAX(chosen) chosen FROM candidates WHERE id NOT LIKE 'gc-native-python-%' GROUP BY id)
  SELECT refs.id,refs.expected_sha,refs.chosen,j.id AS job_id,j.title,j.employee,j.state,j.human_review,j.source_commit,j.finished_at,j.output_sha256,
  CASE WHEN j.state='needs_review' AND j.human_review<>'failed' AND length(j.output)<=30000
   AND length(CAST(j.output AS BLOB))<=120000 THEN j.output END AS output,
@@ -59,6 +60,12 @@ const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.byte
  WHERE t.state='complete' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1)
  AND ?=? AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
  ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,id,ROVOR);
+const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,j.state job_state,j.error_code,j.output,j.output_sha256,j.finished_at job_finished_at,
+ a.state,a.bytes,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
+ FROM hud_native_python_requests n JOIN hud_project_assignment_links l ON l.job_id=n.job_id AND l.project_id=?
+ JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_attempts a ON a.id=n.id
+ LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
+ ORDER BY n.created_at,n.id LIMIT 13`).bind(id);
 function brief(p){
  if(!p||!clean(p.title,120)||!clean(p.objective,1200)||!clean(p.next_action,400,0)||
   !['draft','active','quality','review','closed'].includes(p.stage)||!['low','normal','high'].includes(p.priority)||!positive(p.updated_at))return null;
@@ -73,13 +80,13 @@ function brief(p){
 export async function projectDeliveryPacket(db,projectId,revision,now=Date.now(),includeOwnerDocuments=false){
  if(!UUID.test(projectId||'')||!positive(revision)||revision>10000||!positive(now))return ret(400,'invalid_project_packet_reference');
  try{
-  const [p,j,t,...owner]=await db.batch([projectQuery(db,projectId),jobsQuery(db,projectId,revision),terminalQuery(db,projectId),...(includeOwnerDocuments===true?[docsQuery(db,projectId),docLinkCount(db,projectId)]:[])]);
-  const project=p.results?.[0],jobs=j.results,terminals=t.results,docs=owner[0]?.results??[],missing=owner[1]?.results?.[0]?.n??0;
+  const [p,j,t,py,...owner]=await db.batch([projectQuery(db,projectId),jobsQuery(db,projectId,revision),terminalQuery(db,projectId),pythonQuery(db,projectId),...(includeOwnerDocuments===true?[docsQuery(db,projectId),docLinkCount(db,projectId)]:[])]);
+  const project=p.results?.[0],jobs=j.results,terminals=t.results,python=py.results,docs=owner[0]?.results??[],missing=owner[1]?.results?.[0]?.n??0;
   if(!project)return ret(404,'project_not_found');
   if(project.id!==projectId||project.revision!==revision)return ret(409,'project_revision_conflict');
   const plan=brief(project);
   if(!plan||project.updated_at>now||!Array.isArray(jobs)||jobs.length>13||!Array.isArray(docs)||docs.length>12||
-   !Array.isArray(terminals)||terminals.length>9||!Number.isSafeInteger(missing)||missing<0)return ret(409,'project_packet_evidence_invalid');
+   !Array.isArray(terminals)||terminals.length>9||!Array.isArray(python)||python.length>12||!Number.isSafeInteger(missing)||missing<0)return ret(409,'project_packet_evidence_invalid');
   const files=[],entries=[],omitted=[];let total=0;
   const add=async(path,b,receipt)=>{
    if(total+b.length>LIMIT-65536)return false;
@@ -124,10 +131,24 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
    if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))
     omit('terminal',r.id,'packet_byte_limit');
   }
-  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. terminal/ contains exact nested private archives associated with the canonical operating project only. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  // Model tool call is immutable execution evidence, not a deliverable.
+  // Include only completed actual Python stdout with exact linked bytes.
+  for(const r of python){
+   if(!TID.test(r.id||'')||r.job_id!=='gc-native-python-'+r.id||!['csv','html','svg'].includes(r.artifact_type))return ret(409,'project_packet_python_invalid');
+   if(r.state!=='complete'){omit('python',r.id,'sandbox_artifact_unavailable');continue;}
+   const call=parseNativePythonReceipt(r.output,r.artifact_type),b=decode(r.content_b64,r.bytes,22000);
+   if(!call||!b||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.image!==PYTHON_IMAGE||!positive(r.finished_at)||r.finished_at>now||
+    r.provider!=='groq'||r.requested_model!=='groq/openai/gpt-oss-20b'||r.actual_model!=='openai/gpt-oss-20b'||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||r.recorded_at!==r.job_finished_at||
+    !HASH.test(r.output_sha256||'')||await digest(enc.encode(r.output))!==r.output_sha256||await digest(enc.encode(call.arguments.code))!==r.code_sha256||await digest(b)!==r.artifact_sha256)return ret(409,'project_packet_python_digest_mismatch');
+   if(!await add('python/'+r.id+'.'+r.artifact_type,b,{kind:'project_python_artifact',task_id:r.id,job_id:r.job_id,artifact_type:r.artifact_type,
+     artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,tool_call_sha256:r.output_sha256,
+     hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
+    omit('python',r.id,'packet_byte_limit');
+  }
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. terminal/ contains exact nested private archives associated with the canonical operating project only. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
-   additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length},null,2)+'\n');
+   additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length},null,2)+'\n');
   files.unshift(['README.txt',readme],['MANIFEST.json',manifest]);
   const bytes=zip(files);if(bytes.length>LIMIT)return ret(409,'project_packet_byte_limit');
   return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-project-'+projectId+'-r'+revision+'.zip"',

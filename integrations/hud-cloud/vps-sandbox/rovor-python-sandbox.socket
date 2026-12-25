@@ -1,0 +1,10 @@
+[Unit]
+Description=Private bounded ROVOR Python broker socket
+[Socket]
+ListenStream=/run/rovor-python-sandbox.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=1000
+RemoveOnStop=true
+[Install]
+WantedBy=sockets.target

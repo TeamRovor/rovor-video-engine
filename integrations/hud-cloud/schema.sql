@@ -1185,3 +1185,26 @@ CREATE TABLE IF NOT EXISTS hud_native_terminal_requests(
  employee TEXT NOT NULL CHECK(employee IN ('Mike','Gus','Hank','Saul','Walter')),
  created_at INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,expires_at INTEGER NOT NULL
 );
+
+-- Native Python is a separate bounded artifact stage, never another model
+-- turn. Original hosted usage and model code-call receipt remain immutable.
+CREATE TABLE IF NOT EXISTS hud_native_python_contact (id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL CHECK(observed_at>0));
+CREATE TABLE IF NOT EXISTS hud_native_python_requests (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ job_id TEXT NOT NULL UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
+ artifact_type TEXT NOT NULL CHECK(artifact_type IN ('csv','html','svg')),
+ employee TEXT NOT NULL CHECK(employee IN ('Mike','Gus','Hank','Saul','Walter')),
+ created_at INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,
+ project_id TEXT,project_revision INTEGER,
+ CHECK((project_id IS NULL AND project_revision IS NULL) OR (project_id IS NOT NULL AND project_revision IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS hud_native_python_attempts (
+ id TEXT PRIMARY KEY REFERENCES hud_native_python_requests(id),
+ code_sha256 TEXT NOT NULL CHECK(length(code_sha256)=64),
+ lease_sha256 TEXT NOT NULL CHECK(length(lease_sha256)=64),
+ image TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('running','complete','failed','uncertain')),
+ authorized_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,finished_at INTEGER,
+ bytes INTEGER CHECK(bytes BETWEEN 1 AND 22000),artifact_sha256 TEXT,content_b64 TEXT,error_code TEXT,
+ CHECK((state='complete' AND bytes IS NOT NULL AND length(artifact_sha256)=64 AND content_b64 IS NOT NULL) OR (state<>'complete' AND bytes IS NULL AND artifact_sha256 IS NULL AND content_b64 IS NULL))
+);

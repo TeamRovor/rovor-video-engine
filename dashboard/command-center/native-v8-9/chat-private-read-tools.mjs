@@ -262,16 +262,18 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  if(candidates.some(f=>!fileId.test(f?.id||'')||!artHash.test(f.output_sha256||'')||!fileText(f.title)||!fileText(f.employee))||new Set(candidates.map(f=>f.id)).size!==candidates.length)throw Error('files_snapshot_invalid');
  const rows=candidates;
  if(!rows.length)return {text:employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
- const shown=rows.slice(0,5),links=shown.map(f=>({label:fileText(f.title),href:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}));
+ const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
+ if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)))throw Error('files_snapshot_invalid');
+ const shown=rows.slice(0,5),links=shown.map(f=>({label:fileText(f.title),href:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}));
  const lines=[employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
- for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'owner review passed',failed:'owner review failed',not_recorded:'owner review not recorded'})[f.human_review]:'')+'.');
+ for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'owner review passed',failed:'owner review failed',not_recorded:'owner review not recorded'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
  if(intent.preview===true){
   const first=shown[0];
   try{
    if(!Number.isSafeInteger(first.bytes)||first.bytes<1||first.bytes>120000||!crypt?.subtle)throw Error('artifact_preview_unavailable');
    const r=await fetcher(links[0].href,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
-   if(!r.ok||!/^text\/plain(?:;|$)/i.test(r.headers.get('Content-Type')||'')||r.headers.get('X-ROVOR-Output-SHA256')!==first.output_sha256)throw Error('artifact_preview_unverified');
+   if(!r.ok||(pythonFile(first)?! /^(?:text\/(?:csv|html)|image\/svg\+xml)(?:;|$)/i.test(r.headers.get('Content-Type')||''):!/^text\/plain(?:;|$)/i.test(r.headers.get('Content-Type')||''))||r.headers.get(pythonFile(first)?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==first.output_sha256)throw Error('artifact_preview_unverified');
    const raw=await r.arrayBuffer();
    if(raw.byteLength!==first.bytes||raw.byteLength>120000)throw Error('artifact_preview_unverified');
    const digest=Array.from(new Uint8Array(await crypt.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');
@@ -575,7 +577,30 @@ function terminalReceipt(r){
  return {task_id:r.task_id,terminal:ended,unavailable:r.state==='uncertain',links,
   text:(employee?r.employee+' · ':'')+name+': '+(complete?(r.archive_url?'The verified ZIP is saved in private HUD storage.':'Download the verified ZIP generated in the hosted terminal sandbox.')+(employee?' Nothing was published; the actual Groq tool call cost $0.':' Nothing was published; no AI inference was used.'):r.state==='expired'?'The recorded GitHub artifact has expired.':r.state==='failed'?'The fixed task did not deliver an artifact.':r.state==='uncertain'?'Dispatch or artifact confirmation is pending; nothing was retried.':employee?(r.inference_used?'The employee’s verified native tool call cost $0. Awaiting the actual sandbox artifact.':'Employee assignment is queued for the verified free Groq tool call. No model response yet.'):'The terminal request is recorded. The cloud runner will create the ZIP; you can close the HUD. No inference is used.')};
 }
+// Verified editable Python files use the same normal authenticated chat flow.
+function pythonReceipt(r){
+ const id=r?.task_id,kind=r?.artifact_type,employee=r?.employee;
+ if(r?.source!=='private_python_artifact'||!terminalId.test(id||'')||r.job_id!=='gc-native-python-'+id||!['csv','html','svg'].includes(kind)||!['Mike','Gus','Hank','Saul','Walter'].includes(employee)||r.external_publication!==false||typeof r.inference_used!=='boolean'||!['submitted','running','failed','uncertain','complete'].includes(r.state))throw Error('python_receipt_invalid');
+ if(r.inference_used&&(r.provider!=='groq'||r.cost_usd!==0||!Number.isSafeInteger(r.tokens_input)||r.tokens_input<1||!Number.isSafeInteger(r.tokens_output)||r.tokens_output<1||!artHash.test(r.tool_call_sha256||'')))throw Error('python_usage_invalid');
+ const complete=r.state==='complete',links=[];
+ if(complete){if(!r.inference_used||!artHash.test(r.artifact_sha256||'')||!artHash.test(r.code_sha256||'')||!Number.isSafeInteger(r.artifact_bytes)||r.artifact_bytes<1||r.artifact_bytes>22000||r.artifact_url!=='/api/hud/tools/python-file/'+id+'/'+r.artifact_sha256)throw Error('python_artifact_invalid');links.push({label:'Download editable '+kind.toUpperCase(),href:r.artifact_url});}
+ return {task_id:'py-'+id,terminal:complete||r.state==='failed'||r.state==='uncertain',unavailable:r.state==='uncertain'||r.state==='failed',links,text:employee+' · '+kind.toUpperCase()+': '+(complete?'The actual Python sandbox created a verified editable file. Download it or open Files. The Groq tool call cost $0; nothing was published.':r.state==='failed'?'No verified file was created.':r.state==='uncertain'?'The original run is unconfirmed. No blind retry was sent.':r.inference_used?'The $0 native Python tool call is recorded. The isolated VPS is creating the file.':'The public-safe task is queued for the verified free model and sandbox.')};
+}
+async function requestPython(op,fetcher){
+ let brief=String(op.brief||'').trim(),project;
+ const match=/^(?:in |for )?project ([^:\n]+):\s*([\s\S]+)$/i.exec(brief);
+ if(match){const data=await projectRead('/api/hud/projects',fetcher),matches=(data.items||[]).filter(p=>p.title?.toLowerCase()===match[1].trim().toLowerCase()&&p.stage!=='closed'&&Number.isSafeInteger(p.revision)&&p.revision>0);
+  if(matches.length!==1)return {text:'The exact open project could not be identified. No task was sent.',unavailable:true,terminal:true};
+  project={id:matches[0].id,revision:matches[0].revision};brief=match[2].trim();
+ }
+ const employee=String(op.employee||'Mike').toLowerCase().replace(/^./,c=>c.toUpperCase());
+ const r=await fetcher('/api/hud/tools/python',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify({artifact_type:String(op.python).toLowerCase(),employee,brief,confirm:'public_safe_python_v1',...(project?{project}:{})})});
+ const data=await r.json();if(data?.source==='private_python_artifact')return pythonReceipt(data);
+ return {text:'The Python assignment was not admitted. Use a public-safe task without credentials or private details; the exact VPS capability, current approval and shared free caps must be open.',unavailable:true,terminal:true};
+}
+
 export async function runPublicTerminal(operation,fetcher=fetch){
+ if(operation?.python)return requestPython(operation,fetcher);
  const path='/api/hud/tools/terminal',opts={method:operation?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),
   ...(operation?{headers:{'Content-Type':'application/json'},body:JSON.stringify(typeof operation==='object'?operation:{operation})}:{})};
  const response=await fetcher(path,opts),d=await response.json();
@@ -591,8 +616,8 @@ export async function runPublicTerminal(operation,fetcher=fetch){
  return {text:errors[d?.error]||'The terminal request was not confirmed. Show terminal tasks to recover its original receipt; no retry was sent.',links:[],unavailable:true,terminal:true};
 }
 export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,delay=ms=>new Promise(r=>setTimeout(r,ms))){
- if(!terminalId.test(id||''))return;
+ const python=/^py-[a-f0-9]{32}$/.test(id||'');if(!python&&!terminalId.test(id||''))return;
  for(let i=0;i<12;i++){await delay(12000);if(!visible())return;
-  try{const r=await fetcher('/api/hud/tools/terminal/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)}),receipt=terminalReceipt(await r.json());if(receipt.terminal){confirmed(receipt);return;}}catch{}
+  try{const r=await fetcher(python?'/api/hud/tools/python/'+id.slice(3):'/api/hud/tools/terminal/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)}),receipt=python?pythonReceipt(await r.json()):terminalReceipt(await r.json());if(receipt.terminal){confirmed(receipt);return;}}catch{}
  }
 }

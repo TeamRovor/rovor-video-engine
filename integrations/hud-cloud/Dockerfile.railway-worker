@@ -3,6 +3,8 @@ WORKDIR /app
 COPY integrations/hud-cloud/railway-worker.mjs /app/integrations/hud-cloud/railway-worker.mjs
 COPY integrations/hud-cloud/native-code-tools.mjs /app/integrations/hud-cloud/native-code-tools.mjs
 COPY integrations/hud-cloud/native-terminal-tools.mjs /app/integrations/hud-cloud/native-terminal-tools.mjs
+COPY integrations/hud-cloud/native-python-tools.mjs /app/integrations/hud-cloud/native-python-tools.mjs
+COPY integrations/hud-cloud/python-sandbox-client.mjs /app/integrations/hud-cloud/python-sandbox-client.mjs
 COPY integrations/hud-cloud/native-direct-source.mjs /app/integrations/hud-cloud/native-direct-source.mjs
 COPY integrations/hud-cloud/hosted-rate-limit.mjs /app/integrations/hud-cloud/hosted-rate-limit.mjs
 COPY integrations/hud-cloud/hosted-runtime-sample.mjs /app/integrations/hud-cloud/hosted-runtime-sample.mjs

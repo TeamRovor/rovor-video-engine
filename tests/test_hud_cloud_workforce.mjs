@@ -1,3 +1,4 @@
+import './test_hud_native_python.mjs';
 import './test_hud_project_delivery_packet.mjs';
 import './test_hud_project_website_preview.mjs';
 import './test_hud_terminal_preview.mjs';

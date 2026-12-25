@@ -9,9 +9,9 @@ async function read(path,signal){
 }
 // Both existing owner files and workforce artifacts are exact original
 // text, never HTML. Each caller fixes its own authenticated route and cap.
-async function readExactText(path,digest,signal,maxBytes,mime='text/plain'){
+async function readExactText(path,digest,signal,maxBytes,mime='text/plain',header='X-ROVOR-Output-SHA256'){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
- if(!r.ok||r.headers.get('X-ROVOR-Output-SHA256')!==digest||!r.headers.get('Content-Type')?.startsWith(mime))throw Error('original unavailable');
+ if(!r.ok||r.headers.get(header)!==digest||!(Array.isArray(mime)?mime:[mime]).some(m=>r.headers.get('Content-Type')?.startsWith(m)))throw Error('original unavailable');
  const reader=r.body?.getReader(),chunks=[];if(!reader)throw Error('original missing');
  let size=0;try{while(true){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>maxBytes)throw Error('original too large');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
@@ -129,6 +129,7 @@ function start(){
     return readExactText(path,digest,signal,16384);
    },
    readArtifact:(path,digest,signal)=>{
+    if(/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(path)&&path.endsWith('/'+digest))return readExactText(path,digest,signal,22000,['text/csv','text/html','image/svg+xml'],'X-ROVOR-Artifact-SHA256');
     if(!/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(path)||!path.endsWith('/'+digest))throw Error('invalid file reference');
     return readExactText(path,digest,signal,120000);
    },

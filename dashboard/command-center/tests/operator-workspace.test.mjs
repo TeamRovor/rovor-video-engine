@@ -603,7 +603,7 @@ test('project reload makes the stale editor inert and cannot lose a new assignme
  const context={projectRead:null,projectEdit:ed,reportCtl:null,reportBox:{hidden:false},projectStatus:{textContent:''},projectCurrent:{revision:1},destroyed:false,
   canSwitch:()=>true,AbortController,URLSearchParams,win:{setTimeout:()=>1,clearTimeout:()=>{}},readProjects:()=>new Promise(resolve=>reads.push(resolve)),
   projectDetails:()=>true,projectAssignments:()=>[],projectKnowledge:()=>[],now:()=>now,
-  renderProject:p=>{context.projectCurrent=p;},projectTitle:{focus(){}},loadReportLinks:()=>{},
+  renderProject:p=>{context.projectCurrent=p;},terminalFiles:{load:(_rows,_website,python)=>{context.loadedPython=python;}},projectTitle:{focus(){}},loadReportLinks:()=>{},
   assignmentQuery:{value:'Mike'},assignmentBusy:false,assignmentCtl:null,assignmentNotice:{},readSearch:()=>{throw Error('must not search while old project is being replaced');}};
  const s=src.indexOf(' async function searchAssignments('),e=src.indexOf(' async function updateAssignment(',s);
  const f=vm.runInNewContext(src.slice(a,b)+src.slice(s,e)+'\n({showProject,searchAssignments})',context);
@@ -611,7 +611,8 @@ test('project reload makes the stale editor inert and cannot lose a new assignme
  await f.searchAssignments();
  const second=f.showProject('p2');assert.equal(ed.inert,true);
  reads[0]({source:'private_d1_project_library',project:{id:'p1',revision:1},history:[]});await first;assert.equal(ed.inert,true,'old result cannot unlock new read');
- reads[1]({source:'private_d1_project_library',project:{id:'p2',revision:2},history:[]});await second;
+ reads[1]({source:'private_d1_project_library',project:{id:'p2',revision:2},history:[],python_files:[{id:'fixture'}]});await second;
+ assert.equal(context.loadedPython[0].id,'fixture');
  assert.equal(context.projectCurrent.id,'p2');assert.equal(context.projectRead,null);assert.equal(ed.inert,false);assert(!attrs.has('aria-busy'));
  assert.equal(context.projectStatus.textContent,'Project loaded from private cloud.');
 });

@@ -1,0 +1,52 @@
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+spec=importlib.util.spec_from_file_location("runner",ROOT/"integrations/hud-cloud/vps-sandbox/runner.py")
+runner=importlib.util.module_from_spec(spec);spec.loader.exec_module(runner)
+IMAGE="sha256:"+"a"*64
+
+class SandboxTests(unittest.TestCase):
+    def test_bounded_general_formatting_and_default_deny(self):
+        self.assertTrue(runner.source_valid("import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['day','task'])\nfor day in range(1,8): w.writerow([day,'Prepare creative'])\nprint(b.getvalue(),end='')"))
+        self.assertTrue(runner.source_valid("from math import sqrt\nprint(sqrt(9))"))
+        self.assertFalse(runner.source_valid("import pathlib"))
+        self.assertFalse(runner.source_valid("from csv import unknown"))
+        self.assertFalse(runner.source_valid("import csv\nprint(csv.unknown)"))
+        self.assertFalse(runner.source_valid("print('a'.__class__)"))
+        self.assertFalse(runner.source_valid("open('/tmp/private')"))
+    def test_private_output_profiles(self):
+        self.assertTrue(runner.output_valid(b"day,task\n1,Plan\n2,Review\n","csv"))
+        self.assertFalse(runner.output_valid(b"day,task\n1,=1+2\n","csv"))
+        self.assertFalse(runner.output_valid(b"day,task\n1\n","csv"))
+        self.assertTrue(runner.output_valid(b"<!doctype html><html><head><meta charset='utf-8'><title>Plan</title><style>body{color:#111}</style></head><body><h1>Plan</h1><p>Launch</p></body></html>","html"))
+        self.assertFalse(runner.output_valid(b"<html><body><img src='https://example.invalid'></body></html>","html"))
+        self.assertFalse(runner.output_valid(b"<html><head><style>body{background:url(https://example.invalid)}</style></head></html>","html"))
+        self.assertTrue(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" fill="red"/></svg>',"svg"))
+        self.assertFalse(runner.output_valid(b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid"/></svg>',"svg"))
+    def test_exact_docker_contract_and_durable_no_replay(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"source.py"
+            args=runner.command(IMAGE,"1"*32,path)
+            for flag in ("--pull=never","--network=none","--ipc=none","--read-only","--user=65534:65534","--cap-drop=ALL","--security-opt=no-new-privileges=true","--memory=96m","--memory-swap=96m","--cpus=0.5","--pids-limit=16","--log-driver=none","--entrypoint=/usr/bin/timeout"):
+                self.assertIn(flag,args)
+            self.assertEqual(len([v for v in args if v.startswith("--mount=")]),1)
+            self.assertIn("readonly",next(v for v in args if v.startswith("--mount=")))
+            self.assertEqual(args[-7:],["--signal=KILL","6s","/usr/local/bin/python3","-I","-B","-S","/job.py"])
+            calls=[]
+            def fake(image,job,code,runtime):
+                calls.append((image,job,code));return b"day,task\n1,Plan\n",None
+            db=pathlib.Path(d)/"attempts.sqlite"
+            bot=runner.Broker(db,IMAGE,d,fake)
+            code="print('day,task\\n1,Plan')";sha=runner.digest(code.encode())
+            body={"format":runner.FORMAT,"op":"execute","job_id":"1"*32,"code":code,"code_sha256":sha,"artifact_type":"csv"}
+            a=bot.handle(body);self.assertEqual(a["state"],"complete");self.assertEqual(a["sha256"],runner.digest(b"day,task\n1,Plan\n"))
+            self.assertEqual(bot.handle(body),a);bot.db.close()
+            other=runner.Broker(db,IMAGE,d,fake);self.assertEqual(other.handle(body),a);self.assertEqual(len(calls),1)
+            other.db.execute("INSERT INTO runs VALUES(?,?,?,NULL)",("2"*32,sha,"csv"))
+            self.assertEqual(other.handle({**body,"job_id":"2"*32})["state"],"uncertain");self.assertEqual(len(calls),1)
+            other.db.close()
+
+if __name__=="__main__":unittest.main()

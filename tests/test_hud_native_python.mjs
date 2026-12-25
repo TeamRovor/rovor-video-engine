@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+import {nativePythonPrompt,nativePythonReceipt,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles} from '../integrations/hud-cloud/native-python.mjs';
+import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {selectPreflightJob} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {createWorker,completionReceipt} from '../integrations/hud-cloud/railway-worker.mjs';
+import {listArtifacts} from '../integrations/hud-cloud/artifact-library.mjs';
+import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
+import {verifyProjectPacket} from '../tools/rovor-private-live-readback.mjs';
+import {artifactPage} from '../dashboard/command-center/native-v8-9/operator-workspace.mjs';
+const NOW=1798161000000,HEAD='a'.repeat(40),PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',H= s=>createHash('sha256').update(s).digest('hex');
+const code="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['day','task'])\nfor day in range(1,3): w.writerow([day,'Plan'])\nprint(b.getvalue(),end='')";
+const files=Buffer.from('day,task\r\n1,Plan\r\n2,Plan\r\n'),route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test'};
+const native=()=>({choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_python',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'csv',code})}}]}}],model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:10}});
+const hdr=new Headers({'X-OmniRoute-Provider':'groq','X-OmniRoute-Model':route.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-python'});
+function fixture(){
+ const db=new DatabaseSync(':memory:');db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
+ db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(HEAD,NOW-1000,NOW+86400000);
+ db.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
+ db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Public calendar','Create assets','','high','active','[]',?)").run(PROJECT,PROJECT,NOW);
+ const DB={prepare(sql){let args=[];const stmt=db.prepare(sql),x={read:/^\s*(?:SELECT|WITH)\b/i.test(sql),bind(...a){args=a;return x;},async first(){return stmt.get(...args)??null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};return x;},async batch(stmts){db.exec('BEGIN');try{const out=[];for(const s of stmts)out.push(await (s.read?s.all():s.run()));db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}};
+ return {db,env:{DB}};
+}
+const body={artifact_type:'csv',brief:'Create a public ROVOR two-day content calendar.',employee:'Mike',confirm:'public_safe_python_v1',project:{id:PROJECT,revision:1}};
+async function actualModelReceipt(s,q){
+ const token='a'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+1,q.job_id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(q.job_id,H(token),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+2);
+ const receipt=completionReceipt(native(),hdr,route,{kind:'native_python',artifact_type:'csv'});
+ assert.equal(receipt.state,'complete');
+ assert.equal((await finishHosted(s.env,{job_id:q.job_id,lease_token:token,...receipt},NOW+3)).status,200);
+ return receipt.output;
+}
+test('actual native code call transport, strict argument validation and no alternate route or cost',()=>{
+ const q=prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',body.brief)},route);
+ assert.equal(q.request.tool_choice,'auto');assert.deepEqual(q.request.tools[0].function.parameters.properties.artifact_type.enum,['csv']);
+ assert.equal(nativePythonReceipt(native(),'csv').arguments.code,code);
+ assert.equal(prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',body.brief)},{...route,provider:'other'}),null);
+ for(const args of ['{"artifact_type":"csv","code":"print(1)","code":"print(2)"}','{"artifact_type":"html","code":"print(2)"}','{"artifact_type":"csv","code":"print(2)","path":"private"}']){
+  const d=native();d.choices[0].message.tool_calls[0].function.arguments=args;assert.equal(nativePythonReceipt(d,'csv'),null);
+ }
+ const paid=new Headers(hdr);paid.set('X-OmniRoute-Response-Cost','0.0001');assert.equal(completionReceipt(native(),paid,route,q.mode).state,'failed');
+});
+test('same singleton performs one already authorized native Python execution stage; exact file is linked to project and Files',async()=>{
+ const s=fixture();
+ const q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ assert.equal((await queueNativePython(s.env,body,NOW+1)).body.task_id,q.body.task_id);
+ const args=[s.env.DB,{active:0},NOW,()=>true,24,[route],48,true,true,true];
+ assert.equal((await selectPreflightJob(...args,false)).next,null);
+ assert.equal((await selectPreflightJob(...args,true)).next.id,q.body.job_id);
+ const initial=await actualModelReceipt(s,q.body);
+ assert.equal(await pythonDemand(s.env.DB,NOW+4),true);
+ let executed=0,claims=0,results=0;
+ const worker=createWorker({bootstrap:true,consoleOrigin:'https://omni.rovordigital.com',hud:'https://rovor-hud-telemetry.rovordigital.workers.dev',writer:'w'.repeat(64),pythonSandbox:true},{clock:()=>NOW+5,log:()=>{},sampleRuntime:()=>null,
+  sandboxCall:async b=>{
+   if(b.op==='hello')return {format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,ready:true};
+   executed++;assert.equal(b.code,code);assert.equal(b.code_sha256,H(code));assert.equal(b.job_id,q.body.task_id);
+   // Mock only the VPS Docker boundary. Exact positive model usage, private
+   // lease, persistence and digest delivery are real code under test.
+   return {format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:b.job_id,code_sha256:b.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')};
+  },
+  send:async(url,o)=>{
+   const b=JSON.parse(o.body);if(url.endsWith('/policy')){assert.equal(b.native_python_contract,NATIVE_PYTHON_FORMAT);return Response.json({enabled:true,stop_open:true,sandbox_demand:true});}
+   if(url.endsWith('/python-claim')){claims++;const x=await claimNativePython(s.env,b,NOW+6);return Response.json(x.body,{status:x.status});}
+   if(url.endsWith('/python-result')){results++;const x=await finishNativePython(s.env,b,NOW+7);return Response.json(x.body,{status:x.status});}
+   throw Error('unexpected extra network or inference');
+  }});
+ assert.equal((await worker.runOnce()).state,'python_complete');assert.equal(executed,1);assert.equal(claims,1);assert.equal(results,1);
+ assert.equal((await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+8)).body.job,null);
+ const r=await readNativePython(s.env,q.body.task_id,NOW+9);assert.equal(r.body.state,'complete');assert.equal(r.body.cost_usd,0);
+ const f=await nativePythonFile(s.env.DB,q.body.task_id,H(files));assert.equal(f.headers.get('X-ROVOR-Artifact-SHA256'),H(files));assert.deepEqual(Buffer.from(await f.arrayBuffer()),files);
+ const project=await projectPythonFiles(s.env.DB,PROJECT);assert.equal(project[0].href,r.body.artifact_url);
+ assert.equal((await projectPythonFiles(s.env.DB,'b8c81b20-2dd6-4cf6-a839-881339d22901')).length,0);
+ const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+9,false);assert.equal(packet.status,200);
+ const zip=Buffer.from(await packet.arrayBuffer()),verified=verifyProjectPacket(zip,{project:{id:PROJECT,revision:1},assignments:[],python_files:project});
+ assert.equal(verified.python_files,1);assert.equal(verified.employee_files,0);assert(!zip.includes(Buffer.from(code)));
+ const list=await listArtifacts(s.env.DB,new URLSearchParams(),NOW+9);assert.equal(list.status,200);assert.equal(list.body.items[0].artifact_type,'csv');
+ assert.equal(artifactPage(list.body,'',NOW+9).files[0].href,r.body.artifact_url);
+ assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).output,initial);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,1);
+ s.db.prepare("UPDATE hud_native_python_attempts SET content_b64='dGFtcGVyZWQ=' WHERE id=?").run(q.body.task_id);
+ assert.equal(await nativePythonFile(s.env.DB,q.body.task_id,H(files)),null);
+ assert.equal((await readNativePython(s.env,q.body.task_id,NOW+10)).body.state,'uncertain');
+});
+test('STOP and expired execution lease consume no new execution and cannot be replayed; stale project is denied',async()=>{
+ const s=fixture();
+ assert.equal((await queueNativePython(s.env,{...body,project:{id:PROJECT,revision:2}},NOW)).status,409);
+ const q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ await actualModelReceipt(s,q.body);
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE};
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+ assert.equal((await claimNativePython(s.env,req,NOW+4)).body.job,null);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
+ const claim=await claimNativePython(s.env,req,NOW+5);assert(claim.body.job);
+ assert.equal((await claimNativePython(s.env,req,NOW+6)).body.job,null);
+ assert.equal((await claimNativePython(s.env,req,NOW+61000)).body.job,null);
+ assert.equal((await readNativePython(s.env,q.body.task_id,NOW+61001)).body.state,'uncertain');
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_native_python_attempts').get().n,1);
+});
+
+import {spawnSync} from 'node:child_process';
+test('root broker policy and durable replay guard run the existing protected suite',()=>{const r=spawnSync('python3',['-B','-m','unittest','discover','-s','tests','-p','test_vps_python_sandbox.py'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr||r.error?.message);});
+
+test('the shared global 48-attempt budget is unchanged; an admitted Python request waits for a real free slot',async()=>{
+ const s=fixture(),add=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review) VALUES(?,?,'Mike','plan','Old attempt','Public fixture',?,'v2',?,?,?,'failed','not_recorded')");
+ for(let i=0;i<47;i++){const at=i===0?NOW-86400000+1000:NOW-10;add.run('gc-budget-'+i,'budget-'+i,HEAD,at,at,at+1);}
+ const q=await queueNativePython(s.env,body,NOW);assert.equal(q.status,202);
+ add.run('gc-budget-48','budget-48',HEAD,NOW,NOW,NOW+1);
+ const a=[s.env.DB,{active:0},NOW+1,()=>true,24,[route],48,true,true,true,true];
+ assert.equal((await selectPreflightJob(...a)).next,null);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).state,'queued');
+ assert.equal((await queueNativePython(s.env,{...body,brief:'Another public task.'},NOW+1)).status,409);
+ a[2]=NOW+1001;assert.equal((await selectPreflightJob(...a)).next.id,q.body.job_id);
+});
