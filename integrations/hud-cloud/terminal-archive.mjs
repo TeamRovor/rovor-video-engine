@@ -34,23 +34,23 @@ export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
  // One attempt per wake, bounded total lifetime storage, no deletion of
  // distinct saved outputs. A definitive failure is not retried indefinitely.
  candidate=await db.prepare(`SELECT t.id,t.artifact_id,t.artifact_bytes,t.artifact_digest
-  FROM hud_public_terminal_tasks_current t LEFT JOIN hud_public_terminal_archives a ON a.task_id=t.id
-  LEFT JOIN hud_public_terminal_archive_diagnostics d ON d.task_id=t.id
+  FROM hud_public_terminal_tasks_v3 t LEFT JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id
+  LEFT JOIN hud_public_terminal_archive_diagnostics_v3 d ON d.task_id=t.id
   WHERE t.state='complete' AND t.artifact_expires_at>? AND t.artifact_bytes BETWEEN 22 AND ?
    AND (a.task_id IS NULL OR (a.state='pending' AND a.attempts<3 AND (a.next_at<=? OR d.task_id IS NULL AND a.next_at BETWEEN ? AND ?)))
   ORDER BY t.updated_at,t.id LIMIT 1`).bind(now,MAX,now,now+600000,now+1500000).first();
  if(!candidate||!ID.test(candidate.id||'')||!positive(candidate.artifact_id)||!/^sha256:[a-f0-9]{64}$/.test(candidate.artifact_digest||'')){await scan('no_candidate');return false;}
  const sha=candidate.artifact_digest.slice(7);
- await db.prepare(`INSERT OR IGNORE INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state)
-  SELECT ?,?,?,?,0,?,'pending' WHERE (SELECT COUNT(*) FROM hud_public_terminal_archives)<?`).bind(candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,CAP).run();
- claim=await db.prepare(`UPDATE hud_public_terminal_archives SET attempts=attempts+1,next_at=?
- WHERE task_id=? AND artifact_id=? AND sha256=? AND bytes=? AND state='pending' AND attempts<3 AND (next_at<=? OR next_at BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_archive_diagnostics d WHERE d.task_id=hud_public_terminal_archives.task_id)) RETURNING task_id`)
+ await db.prepare(`INSERT OR IGNORE INTO hud_public_terminal_archives_v3(task_id,artifact_id,sha256,bytes,attempts,next_at,state)
+  SELECT ?,?,?,?,0,?,'pending' WHERE (SELECT COUNT(*) FROM hud_public_terminal_archives_v3)<?`).bind(candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,CAP).run();
+ claim=await db.prepare(`UPDATE hud_public_terminal_archives_v3 SET attempts=attempts+1,next_at=?
+ WHERE task_id=? AND artifact_id=? AND sha256=? AND bytes=? AND state='pending' AND attempts<3 AND (next_at<=? OR next_at BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_archive_diagnostics_v3 d WHERE d.task_id=hud_public_terminal_archives_v3.task_id)) RETURNING task_id`)
  .bind(now+RETRY,candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,now+600000,now+1500000).first();
  if(!claim){await scan('reservation_blocked');return false;}
  await scan('attempted');
  }catch{try{await scan('failed_before_reservation');}catch{}return false;}
  const sha=candidate.artifact_digest.slice(7);
- const mark=stage=>db.prepare(`INSERT INTO hud_public_terminal_archive_diagnostics(task_id,stage,observed_at) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at`).bind(candidate.id,stage,now).run();
+ const mark=stage=>db.prepare(`INSERT INTO hud_public_terminal_archive_diagnostics_v3(task_id,stage,observed_at) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at`).bind(candidate.id,stage,now).run();
  let stage='app_token';
  try{
   const token=await mintGithubTerminalReadToken(env,now,send);
@@ -60,16 +60,16 @@ export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
   if(!target)throw Error('archive_redirect_unverified');
   stage='storage_fetch';const bytes=await exactBytes(await send(target,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:'application/zip'}}),candidate.artifact_bytes);
   stage='archive_digest';if(await digest(bytes)!==sha)throw Error('archive_digest');
-  stage='private_write';const r=await db.prepare(`UPDATE hud_public_terminal_archives SET state='saved',saved_at=?,content_b64=?
+  stage='private_write';const r=await db.prepare(`UPDATE hud_public_terminal_archives_v3 SET state='saved',saved_at=?,content_b64=?
    WHERE task_id=? AND state='pending' AND artifact_id=? AND sha256=? AND bytes=?`).bind(now,encode(bytes),candidate.id,candidate.artifact_id,sha,bytes.length).run();
   if(r.meta?.changes!==1)throw Error('archive_write');await mark('saved');await scan('saved');return true;
  }catch(error){try{await mark(['archive_length','archive_bytes'].includes(error?.message)?error.message:stage);}catch{}return false;}
 }
 export async function terminalArchiveFile(db,id,sha){
  if(!ID.test(id||'')||!HASH.test(sha||''))return null;
- const row=await db.prepare("SELECT a.bytes,a.content_b64,t.operation FROM hud_public_terminal_archives a JOIN hud_public_terminal_tasks_current t ON t.id=a.task_id AND t.artifact_id=a.artifact_id AND t.artifact_digest='sha256:'||a.sha256 WHERE a.task_id=? AND a.sha256=? AND a.state='saved'").bind(id,sha).first();
+ const row=await db.prepare("SELECT a.bytes,a.content_b64,t.operation FROM hud_public_terminal_archives_v3 a JOIN hud_public_terminal_tasks_v3 t ON t.id=a.task_id AND t.artifact_id=a.artifact_id AND t.artifact_digest='sha256:'||a.sha256 WHERE a.task_id=? AND a.sha256=? AND a.state='saved'").bind(id,sha).first();
  if(!row||!positive(row.bytes)||row.bytes>MAX||typeof row.content_b64!=='string'||row.content_b64.length>Math.ceil(MAX/3)*4)return null;
- try{const bytes=decode(row.content_b64);if(bytes.length!==row.bytes||await digest(bytes)!==sha||!['website_starter_kit','brand_asset_kit','brand_motion_clip'].includes(row.operation))return null;
+ try{const bytes=decode(row.content_b64);if(bytes.length!==row.bytes||await digest(bytes)!==sha||!['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(row.operation))return null;
  return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-'+row.operation+'.zip"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
  }catch{return null;}
 }

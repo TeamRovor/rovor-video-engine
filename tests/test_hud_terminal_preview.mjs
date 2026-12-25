@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {terminalPreviewFile,readTerminalZip,verifyTerminalPreview} from '../integrations/hud-cloud/terminal-preview.mjs';
+import {terminalPreviewFile,readTerminalZip,verifyTerminalPreview,rasterPreviewResponse} from '../integrations/hud-cloud/terminal-preview.mjs';
 const ROOT=dirname(dirname(fileURLToPath(import.meta.url))),REV='f'.repeat(40),ID='a'.repeat(32);
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function crc32(data){let c=0xffffffff;for(const x of data){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
@@ -45,10 +45,10 @@ function wrap(operation,kit,descriptor=true){
 }
 function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer)}={}){
  const sqlite=new DatabaseSync(':memory:');
- sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_current(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
- CREATE TABLE hud_public_terminal_archives(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
- sqlite.prepare("INSERT INTO hud_public_terminal_tasks_current VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
- sqlite.prepare("INSERT INTO hud_public_terminal_archives VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
+ sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_v3(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
+ CREATE TABLE hud_public_terminal_archives_v3(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
+ sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v3 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
+ sqlite.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
  const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;}};}};}};
  return {db,sha,sqlite,id};
 }
@@ -127,4 +127,21 @@ test('native preview endpoint denies anonymous reads and returns actual verified
   assert.equal(response.status,200);assert.match(await response.text(),/PRIVATE PREVIEW/);
   assert.equal((await handle(new Request(path+'?unexpected=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,405);
  }finally{s.sqlite.close();}
+});
+
+test('real raster kit fits private archive and previews only verified PNG data with individual save links',{skip:!(python&&ffmpeg&&raster)},async()=>{
+ const kit=recipe('brand_raster_kit'),outer=wrap('brand_raster_kit',kit),sha=hash(outer);
+ assert(outer.length<=131072);
+ const verified=await verifyTerminalPreview(outer,{id:ID,operation:'brand_raster_kit',commit:REV,sha});
+ const preview=rasterPreviewResponse(verified.inner,sha);
+ const html=await preview.text(),policy=preview.headers.get('Content-Security-Policy');
+ assert.match(policy,/img-src data:/);assert.match(policy,/connect-src 'none'/);
+ assert.match(html,/Five verified PNG assets/);assert.doesNotMatch(html,/<(?:script|form|iframe)|https?:\/\//i);
+ assert.equal([...html.matchAll(/download="[^"]+\.png"/g)].length,5);
+ assert.equal([...html.matchAll(/src="data:image\/png;base64,/g)].length,5);
+ for(const name of ['rovor-mark-transparent-1024.png','rovor-mark-transparent-512.png','rovor-mark-transparent-256.png','favicon-32.png','apple-touch-icon.png']){
+  const data=verified.inner.get(name);assert(data);assert(html.includes(Buffer.from(data).toString('base64')));
+ }
+ const altered=new Map(verified.inner);altered.get('favicon-32.png')[25]=6;
+ assert.throws(()=>rasterPreviewResponse(altered,sha));
 });

@@ -54,10 +54,10 @@ const docLinkCount=(db,id)=>db.prepare(`SELECT COUNT(*) n FROM hud_project_docum
  ON d.id=l.document_id AND d.sha256=l.sha256 AND d.deleted_at IS NULL WHERE l.project_id=? AND d.id IS NULL`).bind(id);
 const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at,
  CASE WHEN a.bytes BETWEEN 22 AND 131072 AND length(a.content_b64)<=174764 THEN a.content_b64 END content_b64
- FROM hud_public_terminal_tasks_current t JOIN hud_public_terminal_archives a ON a.task_id=t.id AND a.artifact_id=t.artifact_id
+ FROM hud_public_terminal_tasks_v3 t JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id
  AND t.artifact_digest='sha256:'||a.sha256 AND t.artifact_bytes=a.bytes AND a.state='saved'
  WHERE t.state='complete' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1)
- AND ?=? AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip')
+ AND ?=? AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
  ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,id,ROVOR);
 function brief(p){
  if(!p||!clean(p.title,120)||!clean(p.objective,1200)||!clean(p.next_action,400,0)||
@@ -118,7 +118,7 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
   // These archives are exact nested ZIPs, never extracted or executed here.
   for(const r of terminals.slice(0,8)){
    if(projectId!==ROVOR||!TID.test(r.id||'')||!HASH.test(r.sha256||'')||!positive(r.saved_at)||r.saved_at>now||
-    !['website_starter_kit','brand_asset_kit','brand_motion_clip'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
+    !['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
    const b=decode(r.content_b64,r.bytes,MAX_TERMINAL);
    if(!b||b.length<22||b[0]!==80||b[1]!==75||b[2]!==3||b[3]!==4||await digest(b)!==r.sha256)return ret(409,'project_packet_terminal_digest_mismatch');
    if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))

@@ -552,7 +552,7 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
 // messages. Only exact operation IDs reach GitHub; links come from verified
 // native D1 receipts and are revalidated before being rendered.
 const terminalId=/^[a-f0-9]{32}$/;
-const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':null;
+const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':op==='brand_motion_clip'?'ROVOR silent logo animation':op==='brand_raster_kit'?'ROVOR logo PNG and icon kit':null;
 function terminalReceipt(r){
  const name=terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
  if(r?.source!=='github_public_terminal'||!name||!terminalId.test(r.task_id||'')||r.inference_used!==false||r.external_publication!==false||

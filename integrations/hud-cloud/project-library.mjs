@@ -111,10 +111,10 @@ export async function changeProjectAssignment(db,b,now=Date.now()){
 async function projectTerminalFiles(db,id){
  if(id!=='a8c81b20-2dd6-4cf6-a839-881339d22901')return [];
  const {results}=await db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at
- FROM hud_public_terminal_tasks_current t JOIN hud_public_terminal_archives a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.state='saved'
+ FROM hud_public_terminal_tasks_v3 t JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.state='saved'
  WHERE t.state='complete' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1)
  ORDER BY a.saved_at DESC LIMIT 8`).bind(id).all();
- return (results||[]).filter(t=>/^[a-f0-9]{32}$/.test(t.id||'')&&HASH.test(t.sha256||'')&&['website_starter_kit','brand_asset_kit','brand_motion_clip'].includes(t.operation)&&Number.isSafeInteger(t.bytes)&&t.bytes>=22&&t.bytes<=131072)
+ return (results||[]).filter(t=>/^[a-f0-9]{32}$/.test(t.id||'')&&HASH.test(t.sha256||'')&&['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&Number.isSafeInteger(t.bytes)&&t.bytes>=22&&t.bytes<=131072)
  .map(t=>({id:t.id,operation:t.operation,sha256:t.sha256,bytes:t.bytes,saved_at:t.saved_at,href:'/api/hud/tools/terminal-file/'+t.id+'/'+t.sha256,preview:'/api/hud/tools/terminal-preview/'+t.id+'/'+t.sha256}));
 }
 export async function readProjects(db,params,now=Date.now(),includeAgenda=false){

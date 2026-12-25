@@ -10,10 +10,19 @@ const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce
 const SITE_HASH='1c88fd4f9a9d78c35287b1b2051ad85edacd57b8fa1baf1e4ecf73a8503c2ce5';
 const CSS_HASH='650869e7378ebb31ece8e92426fe8f168169459c22883cbe38c54e4b2e579ce2';
 const MOTION='rovor-brand-motion-silent.mp4';
+const rasterProfile=Object.freeze([
+ {name:'apple-touch-icon.png',width:180,height:180,transparent:false},
+ {name:'favicon-32.png',width:32,height:32,transparent:false},
+ {name:'rovor-mark-transparent-1024.png',width:1024,height:1024,transparent:true},
+ {name:'rovor-mark-transparent-256.png',width:256,height:256,transparent:true},
+ {name:'rovor-mark-transparent-512.png',width:512,height:512,transparent:true}
+]);
+
 const filesFor=Object.freeze({
  website_starter_kit:{'index.html':16384,'styles.css':16384,'preview.js':4096,'README.md':8192},
  brand_asset_kit:{'rovor-mark.svg':16384,'preview.html':16384,'README.md':8192},
- brand_motion_clip:{[MOTION]:MAX_ARCHIVE,'preview.jpg':32768,'rovor-mark.svg':16384,'README.md':8192}
+ brand_motion_clip:{[MOTION]:MAX_ARCHIVE,'preview.jpg':32768,'rovor-mark.svg':16384,'README.md':8192},
+ brand_raster_kit:{...Object.fromEntries(rasterProfile.map(x=>[x.name,65536])),'rovor-mark.svg':16384,'README.md':8192}
 });
 const fatal=new TextDecoder('utf-8',{fatal:true});
 const invalid=()=>{throw Error('terminal_preview_invalid');};
@@ -107,13 +116,27 @@ function mp4Silent(bytes){
  }catch{return false;}
 }
 
+function verifiedRaster(profile,inner){
+ if(!Array.isArray(profile)||profile.length!==rasterProfile.length)return false;
+ for(let i=0;i<profile.length;i++){
+  const got=profile[i],expect=rasterProfile[i],bytes=inner.get(expect.name);
+  if(!keys(got,Object.keys(expect))||!Object.entries(expect).every(([k,v])=>got[k]===v)||
+   !bytes||bytes.length<33||bytes.length>65536)return false;
+  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||v.getUint32(8)!==13||
+   v.getUint32(12)!==0x49484452||v.getUint32(16)!==expect.width||v.getUint32(20)!==expect.height||
+   bytes[24]!==8||bytes[25]!== (expect.transparent?6:2)||bytes[26]!==0||bytes[27]!==0||bytes[28]!==0||
+   v.getUint32(bytes.length-12)!==0||v.getUint32(bytes.length-8)!==0x49454e44)return false;
+ }
+ return true;
+}
 export async function verifyTerminalPreview(outer,identity){
  const {id,operation,commit,sha}=identity||{};
  if(!ID.test(id||'')||!COMMIT.test(commit||'')||!HASH.test(sha||'')||!Object.hasOwn(filesFor,operation)||
   !(outer instanceof Uint8Array)||outer.length>MAX_ARCHIVE||await hash(outer)!==sha)invalid();
  const nestedName=operation+'.zip',outerFiles=await readTerminalZip(outer,{[nestedName]:MAX_ARCHIVE,'receipt.json':8192});
- const receipt=json(outerFiles.get('receipt.json')),archive=outerFiles.get(nestedName),motion=operation==='brand_motion_clip';
- const fields=['format','operation','request_id','source_commit','inference_used','external_publication','source_assets','files',...(motion?['media']:[])];
+ const receipt=json(outerFiles.get('receipt.json')),archive=outerFiles.get(nestedName),motion=operation==='brand_motion_clip',raster=operation==='brand_raster_kit';
+ const fields=['format','operation','request_id','source_commit','inference_used','external_publication','source_assets','files',...(motion?['media']:[]),...(raster?['raster']:[])];
  if(!keys(receipt,[...fields,'archive_sha256'])||receipt.format!=='rovor-public-terminal-receipt-v1'||receipt.operation!==operation||
   receipt.request_id!==id||receipt.source_commit!==commit||receipt.inference_used!==false||receipt.external_publication!==false||
   !HASH.test(receipt.archive_sha256||'')||await hash(archive)!==receipt.archive_sha256)invalid();
@@ -132,6 +155,7 @@ export async function verifyTerminalPreview(outer,identity){
  else if(receipt.source_assets.length!==1||!keys(receipt.source_assets[0],['path','sha256'])||
   receipt.source_assets[0].path!==LOGO_PATH||receipt.source_assets[0].sha256!==LOGO_SHA||await hash(inner.get('rovor-mark.svg'))!==LOGO_SHA)invalid();
  if(motion&&(!equalProfile(receipt.media)||!mp4Silent(inner.get(MOTION))))invalid();
+ if(raster&&!verifiedRaster(receipt.raster,inner))invalid();
  return {operation,inner};
 }
 const headers=(type,sha)=>new Headers({'Content-Type':type,'X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store',
@@ -150,6 +174,20 @@ async function sitePreview(inner){
  return content;
 }
 const brandPreview=inner=>'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROVOR brand preview</title><style>body{margin:0;background:#0b1320;color:#fff;font:16px/1.6 system-ui,sans-serif;display:grid;min-height:100vh;place-items:center}main{width:min(84vw,560px);text-align:center;padding:24px}figure{margin:20px 0;padding:32px;background:#17283d;border-radius:16px}svg{width:min(64vw,320px);height:auto}p{color:#b9cad9}</style><main><h1>ROVOR brand asset</h1><figure>'+fatal.decode(inner.get('rovor-mark.svg'))+'</figure><p>Exact original logo from your saved brand kit. No public deployment.</p><p>Download the ZIP in your HUD for the reusable SVG and source receipt.</p></main></html>';
+const b64=bytes=>{let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);};
+export function rasterPreviewResponse(inner,sha){
+ // Generate fixed HTML only from exact, already validated PNG entries.
+ // Data URLs are image/png only (not arbitrary archive HTML or SVG). No
+ // requests leave the current page, and individual PNG downloads are fixed.
+ if(!verifiedRaster(rasterProfile,inner)||!HASH.test(sha||''))invalid();
+ const cards=rasterProfile.map(p=>{
+  const uri='data:image/png;base64,'+b64(inner.get(p.name));
+  return '<article><figure><img src="'+uri+'" alt="ROVOR mark '+p.width+' by '+p.height+' pixels"></figure><h2>'+p.width+' × '+p.height+'</h2><p>'+(p.transparent?'Transparent PNG':'Dark-background PNG')+'</p><a download="'+p.name+'" href="'+uri+'">Save PNG</a></article>';
+ }).join('');
+ const h=headers('text/html; charset=utf-8',sha);
+ h.set('Content-Security-Policy',"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; img-src data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-downloads");
+ return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROVOR raster assets</title><style>body{margin:0;background:#0b1320;color:#fff;font:16px/1.5 system-ui,sans-serif}main{max-width:800px;width:calc(100% - 32px);margin:32px auto}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}article{background:#17283d;border:1px solid #354c63;border-radius:14px;padding:14px;text-align:center}figure{margin:0;height:128px;display:grid;place-items:center;background:#0b1320;border-radius:10px}img{max-width:100%;max-height:110px;object-fit:contain}h2{font-size:16px;margin:10px 0 4px}p{color:#b9cad9}a{display:block;background:#245470;color:#fff;border-radius:8px;padding:11px;text-decoration:none;font-weight:700}</style><main><p>PRIVATE ROVOR BRAND DELIVERY</p><h1>Five verified PNG assets</h1><p>Exact original logo, transparent exports and ready-to-use dark-background icons. No website was deployed.</p><section>'+cards+'</section><p>Download the complete ZIP for the original SVG, README and verified manifest.</p></main></html>',{headers:h});
+}
 function videoResponse(bytes,range,h){
  const n=bytes.length;h.set('Accept-Ranges','bytes');h.set('Content-Disposition','inline; filename="rovor-brand-motion-silent.mp4"');
  if(range===null||range===undefined){h.set('Content-Length',String(n));return new Response(bytes,{headers:h});}
@@ -166,7 +204,7 @@ function videoResponse(bytes,range,h){
 export async function terminalPreviewFile(db,id,sha,range=null){
  if(!ID.test(id||'')||!HASH.test(sha||''))return null;
  try{
-  const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_current WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
+  const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_v3 WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
   if(!row||!Object.hasOwn(filesFor,row.operation)||!COMMIT.test(row.commit_sha||''))return null;
   const saved=await terminalArchiveFile(db,id,sha);
   if(!saved||saved.headers.get('X-ROVOR-Artifact-SHA256')!==sha)return null;
@@ -179,6 +217,7 @@ export async function terminalPreviewFile(db,id,sha,range=null){
    return videoResponse(inner.get(MOTION),range,h);
   }
   if(range!==null)return null;
+  if(operation==='brand_raster_kit')return rasterPreviewResponse(inner,sha);
   return new Response(operation==='website_starter_kit'?await sitePreview(inner):brandPreview(inner),{headers:headers('text/html; charset=utf-8',sha)});
  }catch{return null;}
 }
