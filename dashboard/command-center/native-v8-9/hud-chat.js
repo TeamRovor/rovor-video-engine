@@ -34,12 +34,12 @@
   }
   function serializeConversationArchive(title,history){
     if(!Array.isArray(history)||!history.length||history.length>MAX_KEPT||!history.every(m=>m&&typeof m.content==='string'&&['user','assistant'].includes(m.role)))return null;
-    const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content,...(m.work_request===true?{local_only:true}:{})}:
+    const messages=history.map(m=>m.role==='user'?{role:'user',content:m.content,...((m.work_request===true||m.not_sent===true)?{local_only:true}:{})}:
       {role:m.role,content:m.content,state:m.outcome==='complete'||m.outcome==='archived'?'reply':m.outcome==='failed'?'not_completed':m.outcome==='pending'?'pending':m.outcome==='archived_status'&&['not_completed','pending','unverified'].includes(m.archive_state)?m.archive_state:'unverified'});
     const text=JSON.stringify({source:ARCHIVE_SOURCE,title,messages},null,2);
     return parseConversationArchive(text)?text:null;
   }
-  const conversationContext=m=>m.role==='user'&&m.work_request!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
+  const conversationContext=m=>m.role==='user'&&m.work_request!==true&&m.not_sent!==true||m.role==='assistant'&&['complete','archived'].includes(m.outcome);
   // Native hosted requests keep complete message boundaries. The composer
   // never cuts the current prompt or silently clips a previous message.
   // Keep room below Cloudflare's existing 32 KiB request limit.
@@ -1433,7 +1433,8 @@
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
           else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(meta.local_kind==='terminal'&&/^Download editable (?:CSV|HTML|SVG)$/.test(link?.label||'')&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
@@ -2077,7 +2078,7 @@
       const retry=reviewHost&&select.value===AUTO_ROUTE&&retryDraft?.thread===currentId&&retryDraft.prompt===message&&history.at(-1)?.receipt===retryDraft.receipt;
       const previous=retry?history.slice(0,-2):history;
       const allowed=Array.from(select.options).filter(o=>!o.disabled).map(o=>o.value).filter(id=>!retry||id!==retryDraft.route);
-      const previousPrompt=[...previous].reverse().find(m=>m.role==='user')?.content||'';
+      const previousPrompt=[...previous].reverse().find(m=>m.role==='user'&&conversationContext(m))?.content||'';
       const plan=planRoutes(message,allowed,select.value,{allowTeam:!reviewHost&&teamInput.checked,hosted:reviewHost,previousPrompt});
       if(retry&&plan.error)return {...plan,routes:[],retryPrepared:true,error:plan.error.includes('requested')?plan.error:'No other eligible free model is ready. Your full request remains in the composer.'};
       if(reviewHost&&message.trim()&&!plan.error&&plan.routes.length===1){
@@ -2090,6 +2091,11 @@
     }
     function naturalTerminalIntent(text){
  const py=/^(?:ask (\w+) to )?(?:make|create) (?:a )?(csv|html|svg) with python:\s*(.+)$/is.exec(text);if(py)return ['terminal','Build',{python:py[2],employee:py[1]||'Mike',brief:py[3]}];
+  // An explicit request for an editable file should create a real sandbox
+  // artifact through the same existing authorized worker; no special Python
+  // invocation is needed. General advice/questions remain ordinary chat.
+  const file=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|produce)\s+(?:me\s+)?(?:an?\s+)?(?:editable\s+)?(csv(?:\s+(?:file|spreadsheet))?|spreadsheet(?:\s+(?:as|in)\s+csv)?|html\s+file|svg\s+(?:file|graphic))(?:\s*:\s*|\s+(?:for|with|containing|of)\s+)([\s\S]+)$/i.exec(text.trim());
+  if(file&&!/\b(?:xlsx|excel formulas?|pivot tables?|macros?)\b/i.test(file[3]))return ['terminal','Build',{python:/^html/i.test(file[2])?'html':/^svg/i.test(file[2])?'svg':'csv',employee:file[1]||'Mike',brief:file[3]}];
   const terminal=/^(?:please )?(?:(?:have|ask) (Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip|brand raster kit|logo PNG kit|logo icon kit)[.!]?$/i.exec(text.trim());
   if(terminal){const operation=/website/i.test(terminal[2])?'website_starter_kit':/raster|PNG|icon/i.test(terminal[2])?'brand_raster_kit':/kit/i.test(terminal[2])?'brand_asset_kit':'brand_motion_clip';return ['terminal','Build',terminal[1]?{operation,employee:terminal[1][0].toUpperCase()+terminal[1].slice(1).toLowerCase()}:operation];}
   if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
@@ -2461,7 +2467,11 @@
           response_too_large:'The reply exceeded the safe output limit. Ask for a shorter answer.',
           request_not_accepted:'The cloud worker did not accept this request. Check model availability before sending again.',
         };
-        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const unsent=reviewHost&&terminalReceipt&&!pendingJob&&!cancelConfirmed&&!signal.aborted;
+        const restored=unsent&&!input.value.trim();
+        if(unsent){userMessage.not_sent=true;if(restored){input.value=text;flushDraft();}}
+        const failureMessage=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const message=failureMessage+(restored?' Your original message is back in the composer. Edit it or press Send when ready.':unsent?' Your current unsent draft was preserved.':'');
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;
