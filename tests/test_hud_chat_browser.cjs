@@ -23,7 +23,7 @@ const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=n
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
-let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null;
+let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null,pythonDirectReady=false,pythonDirectReads=0;
  let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
 const controlExpiry=Date.now()+7*86400000;
@@ -393,7 +393,12 @@ async function main(){
     }
     if(route==='/api/hud/tools/python'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();pythonDirectBody=JSON.parse(raw);pythonDirectCalls++;
-      return respond(res,{source:'private_python_artifact',task_id:'d'.repeat(32),job_id:'gc-native-python-'+'d'.repeat(32),artifact_type:'csv',employee:'Mike',external_publication:false,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:'b'.repeat(64),code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+'d'.repeat(32)+'/'+'b'.repeat(64)});
+      return respond(res,{source:'private_python_artifact',task_id:'d'.repeat(32),job_id:'gc-native-python-'+'d'.repeat(32),artifact_type:'csv',employee:'Mike',external_publication:false,inference_used:false,state:'submitted'});
+    }
+    if(route==='/api/hud/tools/python/'+'d'.repeat(32)&&req.method==='GET'){
+      pythonDirectReads++;
+      const base={source:'private_python_artifact',task_id:'d'.repeat(32),job_id:'gc-native-python-'+'d'.repeat(32),artifact_type:'csv',employee:'Mike',external_publication:false};
+      return respond(res,pythonDirectReady?{...base,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:'b'.repeat(64),code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+'d'.repeat(32)+'/'+'b'.repeat(64)}:{...base,inference_used:false,state:'submitted'});
     }
     if(route==='/api/hud/chat/submit'){submits++;
       let raw='';for await(const part of req)raw+=part.toString();
@@ -2127,7 +2132,14 @@ async function main(){
   // the validated actual editable artifact link is rendered in chat.
   const simpleFile='Can you create an editable spreadsheet for a public project revision log with columns asset, version, status?';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(simpleFile)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form").requestSubmit();return true');
-  await waitFor(async()=>pythonDirectCalls===1&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"d".repeat(32)+"/"+"b".repeat(64))'),'natural spreadsheet request exposes exact sandbox file in chat');
+  await waitFor(async()=>pythonDirectCalls===1&&pythonDirectReads>=1&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("queued for the verified free model")&&!document.querySelector("#rvc textarea").disabled'),'natural spreadsheet request stores original pending receipt');
+  // Close/reopen the original signed-in conversation before the sandbox completes.
+  pythonDirectReady=true;
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=ai'});
+  await waitFor(async()=>pythonDirectCalls===1&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"d".repeat(32)+"/"+"b".repeat(64))'),'reopened conversation reads original file receipt without re-submitting');
+  const beforeFileFollowup=pythonDirectReads;
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value="Show me the result";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form").requestSubmit();return true');
+  await waitFor(async()=>pythonDirectReads>beforeFileFollowup&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Download editable CSV")'),'natural file follow-up reads precisely the original verified file');
   assert.deepEqual(pythonDirectBody,{artifact_type:'csv',employee:'Mike',brief:'a public project revision log with columns asset, version, status?',confirm:'public_safe_python_v1'});
   assert.equal(submits,projectModelBefore,'creating the real file uses the existing worker tool, not a generic chat model');
 

@@ -1081,6 +1081,25 @@ test('ordinary same-conversation employee follow-ups read only the preceding exa
  assert.match(src,/const typed=typedStatusIntent\(text,history\)/);assert.match(src,/const saved=savedWorkIntent\(text,history\)/);
  assert.match(src,/if\(intent\[0\]==='typed-status'\)\{recordWorkExchange\(text,[^\n]+intent\[2\]\)/);
 });
+test('terminal recovery only reads the original verified file and lists saved Python receipts',async()=>{
+ const id='d'.repeat(32),sha='b'.repeat(64),calls=[];
+ const receipt={source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:'csv',employee:'Mike',external_publication:false,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:sha,code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+id+'/'+sha};
+ const fetcher=async(path,options)=>{calls.push({path,method:options.method||'GET'});return Response.json(path.endsWith('/python')?{source:'private_python_artifact_ledger',items:[receipt]}:path.endsWith('/terminal')?{source:'github_public_terminal_ledger',items:[]}:receipt);};
+ const exact=await privateReadTools.runPublicTerminal({task_id:'py-'+id},fetcher);
+ assert.equal(exact.task_id,'py-'+id);assert.equal(exact.links[0].href,receipt.artifact_url);assert.equal(exact.terminal,true);
+ await assert.rejects(()=>privateReadTools.readPublicTerminal('py-'+'e'.repeat(32),fetcher),/receipt_mismatch/);
+ const list=await privateReadTools.runPublicTerminal(null,fetcher);assert.equal(list.links[0].href,receipt.artifact_url);assert.match(list.text,/verified editable file/);
+ assert(calls.every(c=>c.method==='GET'));assert.equal(calls[0].path,'/api/hud/tools/python/'+id);
+});
+test('file status follow-ups use only the last exact saved terminal receipt',()=>{
+ const start=src.indexOf('  const terminalTaskId='),end=src.indexOf('  function savedWorkIntent(',start);
+ const decide=vm.runInNewContext(src.slice(start,end)+'\nterminalStatusIntent');
+ const item={role:'assistant',outcome:'local_read',local_kind:'terminal',terminal_task:'py-'+'a'.repeat(32)};
+ for(const q of ['Did you finish?','Show me the result','Is the spreadsheet ready?','Download the file'])assert.equal(decide(q,[item]),item.terminal_task);
+ assert.equal(decide('Create another file',[item]),null);
+ assert.equal(decide('Show me the result',[item,{role:'assistant',outcome:'complete'}]),null);
+ assert.equal(decide('Show me the result',[{...item,terminal_task:'untrusted'}]),null);
+});
 test('consecutive natural repair follow-ups retain the last substantive instruction and status reads use only its exact receipt',()=>{
  const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
  const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.previous=previousSourceUser;this.status=sourceStatusIntent;this.repair=naturalSourceIntent;',c);
