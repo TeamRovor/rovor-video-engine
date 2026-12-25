@@ -66,7 +66,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/engineering-mission.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-terminal-files.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/engineering-mission.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -263,7 +263,7 @@ async function main(){
         fixtureProjects.set(b.id,[p,...prev]);return respond(res,{source,project:p,assignments:fixtureAssignmentLinks.get(b.id)||[],knowledge:fixtureKnowledge.get(b.id)||[],duplicate:false},201);
       }
       if(id){const rows=fixtureProjects.get(id);if(!rows)return respond(res,{error:'project_not_found'},404);
-       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[]});}
+       return respond(res,{source,observed_at:Date.now(),project:rows[0],history:rows.map(({revision,stage,updated_at})=>({revision,stage,updated_at})),assignments:fixtureAssignmentLinks.get(id)||[],knowledge:fixtureKnowledge.get(id)||[],terminal_files:[{id:'a'.repeat(32),sha256:'b'.repeat(64),operation:'brand_asset_kit',bytes:3622,saved_at:Date.now(),href:'/api/hud/tools/terminal-file/'+'a'.repeat(32)+'/'+'b'.repeat(64),preview:'/api/hud/tools/terminal-preview/'+'a'.repeat(32)+'/'+'b'.repeat(64)}]});}
       const current=[...fixtureProjects.values()].map(rows=>rows[0]),dates=current.flatMap(p=>p.stage==='closed'?[]:p.milestones.flatMap((m,index)=>m.done||!m.due_date?[]:[{project_id:p.id,revision:p.revision,index,title:m.title,due_date:m.due_date}])).sort((a,b)=>a.due_date.localeCompare(b.due_date)||a.project_id.localeCompare(b.project_id)||a.index-b.index);
       return respond(res,{source,observed_at:Date.now(),capacity:100,deadline_agenda:{total:dates.length,items:dates.slice(0,8)},items:current.map(({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done})=>({id,revision,title,priority,stage,updated_at,milestones_total,milestones_done}))});
     }
@@ -1374,6 +1374,7 @@ async function main(){
     assert(await evaluate('return !document.querySelector(".rw-project-agenda").hidden && [...document.querySelectorAll(".rw-project-agenda-row")].some(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')&&x.textContent.includes("2050-12-31"))'));
     await evaluate('[...document.querySelectorAll(".rw-project-agenda-row")].find(x=>x.textContent.includes('+JSON.stringify(fixtureTitle)+')).click();return true');
     await waitFor(()=>evaluate('return document.querySelector("[aria-label=\'Project name\']").value==='+JSON.stringify(fixtureTitle)+' && document.querySelector("[aria-label=Objective]").value.includes("legitimate fixture") && [...document.querySelectorAll("[data-view-section=projects] [role=status]")].some(x=>x.textContent==="Project loaded from private cloud.")'),'agenda opens saved project');
+    assert(await evaluate('return [...document.querySelectorAll(".rw-project-editor a")].some(a=>a.textContent==="Open preview"&&a.getAttribute("href")==="/api/hud/tools/terminal-preview/"+"a".repeat(32)+"/"+"b".repeat(64))'),'project opens actual authorized terminal preview link');
 
     if(width===320){
       const original=Buffer.from('Private attachment fixture'),id='aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaab',sha256=createHash('sha256').update(original).digest('hex');
