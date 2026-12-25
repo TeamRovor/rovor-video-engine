@@ -213,6 +213,11 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   if(PROVIDERS.has(parent?.provider))priorProvider=parent.provider;
  }
  const evidence=job?.employee==='Walter'&&job.id.startsWith('wr-')&&routes.length>1?await verifiedReviewRouteEvidence(db,now):null;
+ if(routes.length>1&&['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'].includes(id)){
+  const previous=(await db.prepare('SELECT DISTINCT provider FROM hud_hosted_retry_history WHERE job_id=?').bind(id).all()).results||[];
+  const alternatives=routes.filter(r=>!previous.some(p=>p.provider===r.provider));
+  if(alternatives.length)routes=alternatives;
+ }
  const dispatches=routes.length>1?await hostedProviderDispatches(db,now):null;
  return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches);
 }
