@@ -1,6 +1,8 @@
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -49,6 +51,26 @@ class PublicTerminalTest(unittest.TestCase):
         self.assertEqual(files["rovor-mark.svg"], LOGO.read_bytes())
         self.assertEqual(receipt["source_assets"], [{"path": mod.LOGO_SOURCE, "sha256": hashlib.sha256(LOGO.read_bytes()).hexdigest()}])
         self.assertIn(b"not an approved new brand standard", files["preview.html"])
+
+    def test_motion_rejects_external_svg_reference_before_renderer(self):
+        with self.assertRaises(ValueError):
+            mod.validate_motion_logo(
+                b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 837 601"><g fill="#fff"><path d="M1 1" href="file:///secret"/></g></svg>'
+            )
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("ffmpeg", path=os.defpath) and shutil.which("ffprobe", path=os.defpath), "local FFmpeg unavailable; hosted motion smoke executes fixed sandbox")
+    def test_actual_silent_motion_artifact_has_exact_profile_and_logo(self):
+        receipt, files = self.build("brand_motion_clip")
+        self.assertEqual(set(files), {"README.md", "manifest.json", "preview.jpg", "rovor-brand-motion-silent.mp4", "rovor-mark.svg"})
+        self.assertEqual(files["rovor-mark.svg"], LOGO.read_bytes())
+        self.assertEqual(receipt["media"], {"codec": "h264", "pixel_format": "yuv420p", "width": 1080, "height": 1080,
+                                            "fps": 60, "duration_seconds": 4, "frames": 240, "audio_streams": 0, "video_streams": 1})
+        with tempfile.TemporaryDirectory() as folder:
+            workdir = Path(folder)
+            video = workdir / "verified.mp4"
+            video.write_bytes(files["rovor-brand-motion-silent.mp4"])
+            self.assertEqual(mod.probe_motion(video, workdir), receipt["media"])
+        self.assertTrue(files["preview.jpg"].startswith(b"\xff\xd8\xff"))
 
     def test_invalid_recipe_or_identity_refused(self):
         for operation, request, revision in [("exec", NONCE, REV), ("website_starter_kit", "../secret", REV), ("brand_asset_kit", NONCE, "main")]:

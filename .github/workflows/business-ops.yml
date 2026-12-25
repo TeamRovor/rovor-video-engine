@@ -92,6 +92,24 @@ jobs:
           path: ${{ runner.temp }}/rovor-terminal-result/
           retention-days: 7
           if-no-files-found: error
+      - name: Render actual silent ROVOR motion in the same terminal sandbox (PR build proof)
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.event.repository.private == false
+        shell: bash
+        env:
+          ROVOR_TERMINAL_OPERATION: brand_motion_clip
+          ROVOR_TERMINAL_REQUEST_ID: '00000000000000000000000000000002'
+          ROVOR_TERMINAL_REVISION: ${{ github.sha }}
+        run: |
+          motion_root="$(mktemp -d "$RUNNER_TEMP/rovor-motion-smoke.XXXXXXXX")"
+          RUNNER_TEMP="$motion_root" bash tools/run_employee_public_terminal.sh
+          echo "ROVOR_MOTION_SMOKE_RESULT=$motion_root/rovor-terminal-result" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.event.repository.private == false
+        with:
+          name: rovor-terminal-motion-smoke
+          path: ${{ env.ROVOR_MOTION_SMOKE_RESULT }}/
+          retention-days: 7
+          if-no-files-found: error
   report:
     if: github.event_name != 'repository_dispatch'
     name: Business operations report (no task execution)
@@ -145,7 +163,7 @@ jobs:
         env:
           EVENT_PATH: ${{ github.event_path }}
         run: |
-          jq -e '.action == "rovor-public-terminal-v1" and (.client_payload | type == "object" and (keys | sort) == ["operation","request_id"] and (.request_id | type == "string" and test("^[a-f0-9]{32}$")) and (.operation == "website_starter_kit" or .operation == "brand_asset_kit"))' "$EVENT_PATH" >/dev/null
+          jq -e '.action == "rovor-public-terminal-v1" and (.client_payload | type == "object" and (keys | sort) == ["operation","request_id"] and (.request_id | type == "string" and test("^[a-f0-9]{32}$")) and (.operation == "website_starter_kit" or .operation == "brand_asset_kit" or .operation == "brand_motion_clip"))' "$EVENT_PATH" >/dev/null
       - name: Execute fixed recipe in networkless terminal sandbox
         shell: bash
         env:

@@ -7,12 +7,20 @@ ID and checked-out public repository revision. Produces actual portable ZIPs.
 import argparse
 import hashlib
 import json
+import math
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zlib
 from pathlib import Path
 import re
 import stat
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-RECIPES = ("website_starter_kit", "brand_asset_kit")
+RECIPES = ("website_starter_kit", "brand_asset_kit", "brand_motion_clip")
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 LOGO_SOURCE = "dashboard/command-center/rovor-mark.svg"
@@ -78,6 +86,141 @@ def validate_logo(logo_path):
     return logo
 
 
+MOTION_SIZE = 1080
+MOTION_FPS = 60
+MOTION_DURATION = 4
+MOTION_MAX_BYTES = 110 * 1024
+MOTION_README = """# ROVOR Digital silent brand motion
+Actual rendered 1080 × 1080 H.264 MP4, 60 frames per second, four seconds.
+The existing public ROVOR SVG is rasterized without redrawing/recoloring and
+animated with a restrained fade and upward settling motion over a dark radial
+background. No music, sound effects, speech, audio streams, AI generation,
+private content, or external publication. This is a short branded motion bumper,
+not a full-length film. The PNG is an actual frame from the encoded clip.
+The original SVG and source revision/asset hashes are included for reuse.
+"""
+
+
+def validate_motion_logo(logo):
+    # Fixed artwork comprises only white vector paths. Reject external SVG
+    # references, embedded raster assets, scripts, fonts, or XML declarations
+    # before invoking a native rasterizer. The original bytes remain intact.
+    root = ET.fromstring(logo)
+    ns = "{http://www.w3.org/2000/svg}"
+    if root.tag != ns + "svg" or set(root.attrib) != {"viewBox"}:
+        raise ValueError("motion artwork must be a simple fixed SVG")
+    elements = list(root)
+    if len(elements) != 1 or elements[0].tag != ns + "g" or elements[0].attrib != {"fill": "#fff"}:
+        raise ValueError("motion artwork group is invalid")
+    paths = list(elements[0])
+    if not 1 <= len(paths) <= 30 or any(
+        item.tag != ns + "path" or set(item.attrib) != {"d"} or list(item) or
+        not re.fullmatch(r"[MmLlHhVvCcSsQqTtAaZz0-9 .,+\-]+", item.attrib["d"])
+        for item in paths
+    ):
+        raise ValueError("motion artwork contains unsupported elements")
+    if root.attrib["viewBox"] != "0 0 837 601":
+        raise ValueError("motion artwork viewBox differs from reviewed source")
+
+
+def png_chunk(kind, contents):
+    return struct.pack(">I", len(contents)) + kind + contents + struct.pack(">I", zlib.crc32(kind + contents) & 0xFFFFFFFF)
+
+
+def make_motion_background(path):
+    """Deterministic gradient and restrained framing; no generated imagery."""
+    n = MOTION_SIZE
+    scanlines = bytearray()
+    for y in range(n):
+        scanlines.append(0)
+        for x in range(n):
+            r = min(1.0, math.hypot(x - 540, y - 500) / 760)
+            level = max(0.0, 1.0 - r ** 1.65)
+            color = (int(6 + 9 * level), int(11 + 21 * level), int(17 + 38 * level))
+            edge = (x in (30, 1049) and 30 <= y <= 1049) or (y in (30, 1049) and 30 <= x <= 1049)
+            corner = ((x in (30, 1049) and (30 <= y <= 60 or 1019 <= y <= 1049)) or
+                (y in (30, 1049) and (30 <= x <= 60 or 1019 <= x <= 1049)))
+            if edge:
+                color = (37, 60, 78)
+            if corner:
+                color = (73, 146, 173)
+            if 470 <= x <= 610 and y in (817, 818):
+                intensity = 0.5 + 0.5 * (1 - abs(x - 540) / 70)
+                color = (int(46 * intensity), int(153 * intensity), int(178 * intensity))
+            scanlines.extend(color)
+    data = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0))
+    data += png_chunk(b"IDAT", zlib.compress(scanlines, 6)) + png_chunk(b"IEND", b"")
+    path.write_bytes(data)
+
+
+def motion_command(args, directory, timeout=90):
+    # Fixed argv only: no shell, model-controlled arguments or inherited
+    # secrets. All files are inside the fresh runner-owned output directory.
+    return subprocess.run(args, cwd=directory, check=True, capture_output=True, timeout=timeout,
+                          env={"PATH": os.defpath, "HOME": str(directory), "LC_ALL": "C"}).stdout
+
+
+def probe_motion(video, workdir):
+    data = json.loads(motion_command(["ffprobe", "-v", "error", "-show_streams", "-show_format",
+                                     "-of", "json", str(video)], workdir, 15))
+    streams = data.get("streams", [])
+    if len(streams) != 1:
+        raise ValueError("motion artifact must contain exactly one video stream and no audio")
+    v = streams[0]
+    if (v.get("codec_type") != "video" or v.get("codec_name") != "h264" or v.get("pix_fmt") != "yuv420p" or
+            v.get("width") != MOTION_SIZE or v.get("height") != MOTION_SIZE or
+            v.get("avg_frame_rate") != f"{MOTION_FPS}/1" or
+            int(v.get("nb_frames", "0")) != MOTION_FPS * MOTION_DURATION or
+            abs(float(data.get("format", {}).get("duration", 0)) - MOTION_DURATION) > 0.03):
+        raise ValueError("motion artifact does not match the fixed media profile")
+    if not 1024 <= video.stat().st_size <= MOTION_MAX_BYTES:
+        raise ValueError("motion artifact exceeds the public terminal asset limit")
+    return {"codec": "h264", "pixel_format": "yuv420p", "width": MOTION_SIZE, "height": MOTION_SIZE,
+            "fps": MOTION_FPS, "duration_seconds": MOTION_DURATION, "frames": MOTION_FPS * MOTION_DURATION,
+            "audio_streams": 0, "video_streams": 1}
+
+
+def render_motion(logo, output):
+    validate_motion_logo(logo)
+    # Temporary raster intermediates are never included in the delivered
+    # archive. Only the exact original SVG, encoded clip, actual decoded frame
+    # and usage notes leave the sandbox.
+    with tempfile.TemporaryDirectory(prefix="motion-", dir=output) as temp:
+        directory = Path(temp).resolve()
+        mark, background, source, video, preview = [directory / n for n in
+            ("mark.png", "background.png", "source.svg", "rovor-brand-motion-silent.mp4", "preview.jpg")]
+        source.write_bytes(logo)
+        make_motion_background(background)
+        if shutil.which("rsvg-convert", path=os.defpath):
+            motion_command(["rsvg-convert", "--width=560", "--keep-aspect-ratio", "--output", str(mark), str(source)], directory, 30)
+        else:
+            # Local development proof may use FFmpeg's same librsvg decoder.
+            # Hosted sandbox explicitly installs the rsvg-convert package.
+            motion_command(["ffmpeg", "-v", "error", "-nostdin", "-y", "-c:v", "librsvg", "-i", str(source),
+                            "-vf", "scale=560:-1:flags=lanczos", "-frames:v", "1", "-pix_fmt", "rgba",
+                            "-threads", "1", str(mark)], directory, 30)
+        graph = ("[1:v]format=rgba,fade=t=in:st=0.12:d=0.65:alpha=1,"
+                 "fade=t=out:st=3.30:d=0.60:alpha=1[mark];"
+                 "[0:v][mark]overlay=x=(W-w)/2:y=(H-h)/2-28+"
+                 "24*max(0\\,1-t/0.8)*max(0\\,1-t/0.8):eval=frame:format=auto,format=yuv420p[video]")
+        motion_command(["ffmpeg", "-v", "error", "-nostdin", "-y",
+                        "-loop", "1", "-framerate", str(MOTION_FPS), "-i", str(background),
+                        "-loop", "1", "-framerate", str(MOTION_FPS), "-i", str(mark),
+                        "-filter_complex_threads", "1", "-filter_complex", graph, "-map", "[video]",
+                        "-t", str(MOTION_DURATION), "-r", str(MOTION_FPS), "-c:v", "libx264",
+                        "-threads", "1", "-preset", "veryfast", "-crf", "24", "-movflags", "+faststart",
+                        "-map_metadata", "-1", "-an", "-sn", "-dn", str(video)], directory)
+        profile = probe_motion(video, directory)
+        motion_command(["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", "2", "-i", str(video),
+                        "-vf", "scale=540:540:flags=lanczos", "-frames:v", "1", "-q:v", "4", "-threads", "1", str(preview)], directory, 20)
+        image = preview.read_bytes()
+        poster=json.loads(motion_command(["ffprobe","-v","error","-show_entries","stream=width,height,codec_name","-of","json",str(preview)],directory,15)).get("streams",[])
+        if not image.startswith(b"\xff\xd8\xff") or not image.endswith(b"\xff\xd9") or len(poster)!=1 or poster[0].get("codec_name")!="mjpeg" or (poster[0].get("width"),poster[0].get("height"))!=(540,540):
+            raise ValueError("decoded motion preview is invalid")
+        return {"rovor-brand-motion-silent.mp4": video.read_bytes(), "preview.jpg": image,
+                "rovor-mark.svg": logo, "README.md": encode(MOTION_README)}, profile
+
+
 def recipe_files(operation, logo_path):
     if operation == "website_starter_kit":
         return {"index.html": encode(SITE), "styles.css": encode(CSS), "preview.js": encode(JS), "README.md": encode(SITE_README)}
@@ -91,14 +234,20 @@ def build(operation, nonce, revision, logo_path, output):
         raise ValueError("invalid fixed-recipe identity")
     if output.is_symlink() or not output.is_dir() or any(output.iterdir()):
         raise ValueError("output must be an empty runner-owned directory")
-    files = recipe_files(operation, logo_path)
+    media = None
+    if operation == "brand_motion_clip":
+        files, media = render_motion(validate_logo(logo_path), output)
+    else:
+        files = recipe_files(operation, logo_path)
     receipt = {
         "format": "rovor-public-terminal-receipt-v1",
         "operation": operation, "request_id": nonce, "source_commit": revision,
         "inference_used": False, "external_publication": False,
-        "source_assets": [{"path": LOGO_SOURCE, "sha256": digest(files["rovor-mark.svg"])}] if operation == "brand_asset_kit" else [],
+        "source_assets": [{"path": LOGO_SOURCE, "sha256": digest(files["rovor-mark.svg"])}] if operation in ("brand_asset_kit", "brand_motion_clip") else [],
         "files": [{"name": name, "bytes": len(data), "sha256": digest(data)} for name, data in sorted(files.items())]
     }
+    if media is not None:
+        receipt["media"] = media
     files["manifest.json"] = encode(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
     archive = output / f"{operation}.zip"
     with ZipFile(archive, "x", compression=ZIP_DEFLATED) as pack:
@@ -108,6 +257,9 @@ def build(operation, nonce, revision, logo_path, output):
             entry.external_attr = (stat.S_IFREG | 0o644) << 16
             entry.compress_type = ZIP_DEFLATED
             pack.writestr(entry, data)
+    if archive.stat().st_size > 120 * 1024:
+        archive.unlink()
+        raise ValueError("public terminal ZIP exceeds the verified artifact cap")
     (output / "receipt.json").write_text(json.dumps({**receipt, "archive_sha256": digest(archive.read_bytes())}, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return archive
 

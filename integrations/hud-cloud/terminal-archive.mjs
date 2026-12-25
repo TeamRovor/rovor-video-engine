@@ -1,0 +1,64 @@
+// Retain exact, already completed public terminal ZIPs in the existing private
+// D1. No new runs, inference, paid storage, upload of private files or arbitrary
+// URL. GitHub artifact API returns a short-lived storage redirect; never send
+// the installation token to the redirected host.
+// https://docs.github.com/en/rest/actions/artifacts#download-an-artifact
+// https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+import {mintGithubTerminalReadToken} from './github-app.mjs';
+const API='https://api.github.com/repos/TeamRovor/rovor-video-engine/actions/artifacts/';
+const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,MAX=131072,CAP=128,RETRY=1800000;
+const digest=async a=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',a)),x=>x.toString(16).padStart(2,'0')).join('');
+const positive=n=>Number.isSafeInteger(n)&&n>0;
+export function safeArtifactLocation(raw){
+ try{const u=new URL(raw);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.hash&&u.href.length<=4096&&
+ (u.hostname==='results-receiver.actions.githubusercontent.com'||/^productionresultssa[a-z0-9-]*\.blob\.core\.windows\.net$/.test(u.hostname))?u.href:null;}catch{return null;}
+}
+async function exactBytes(response,n){
+ if(response.status!==200||!response.body||!positive(n)||n>MAX)throw Error('archive_unavailable');
+ const length=response.headers.get('Content-Length');if(length!==null&&Number(length)!==n){await response.body.cancel();throw Error('archive_length');}
+ const reader=response.body.getReader(),out=new Uint8Array(n);let at=0;
+ try{for(;;){const part=await reader.read();if(part.done)break;if(at+part.value.length>n)throw Error('archive_length');out.set(part.value,at);at+=part.value.length;}}
+ finally{await reader.cancel().catch(()=>{});}
+ if(at!==n||n<22||out[0]!==0x50||out[1]!==0x4b||out[2]!==3||out[3]!==4)throw Error('archive_bytes');
+ return out;
+}
+const encode=bytes=>{let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);};
+const decode=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
+export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
+ if(!positive(now))return false;
+ const db=env.DB;
+ // One attempt per wake, bounded total lifetime storage, no deletion of
+ // distinct saved outputs. A definitive failure is not retried indefinitely.
+ const candidate=await db.prepare(`SELECT t.id,t.artifact_id,t.artifact_bytes,t.artifact_digest
+  FROM hud_public_terminal_tasks_current t LEFT JOIN hud_public_terminal_archives a ON a.task_id=t.id
+  WHERE t.state='complete' AND t.artifact_expires_at>? AND t.artifact_bytes BETWEEN 22 AND ?
+   AND (a.task_id IS NULL OR (a.state='pending' AND a.attempts<3 AND a.next_at<=?))
+  ORDER BY t.updated_at,t.id LIMIT 1`).bind(now,MAX,now).first();
+ if(!candidate||!ID.test(candidate.id||'')||!positive(candidate.artifact_id)||!/^sha256:[a-f0-9]{64}$/.test(candidate.artifact_digest||''))return false;
+ const sha=candidate.artifact_digest.slice(7);
+ await db.prepare(`INSERT OR IGNORE INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state)
+  SELECT ?,?,?,?,0,?,'pending' WHERE (SELECT COUNT(*) FROM hud_public_terminal_archives)<?`).bind(candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,CAP).run();
+ const claim=await db.prepare(`UPDATE hud_public_terminal_archives SET attempts=attempts+1,next_at=?
+ WHERE task_id=? AND artifact_id=? AND sha256=? AND bytes=? AND state='pending' AND attempts<3 AND next_at<=? RETURNING task_id`)
+ .bind(now+RETRY,candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now).first();
+ if(!claim)return false;
+ try{
+  const token=await mintGithubTerminalReadToken(env,now,send);
+  const response=await send(API+candidate.artifact_id+'/zip',{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Terminal-Archive'}});
+  const target=response.status===302?safeArtifactLocation(response.headers.get('Location')):null;await response.body?.cancel();
+  if(!target)throw Error('archive_redirect_unverified');
+  const bytes=await exactBytes(await send(target,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:'application/zip'}}),candidate.artifact_bytes);
+  if(await digest(bytes)!==sha)throw Error('archive_digest');
+  const r=await db.prepare(`UPDATE hud_public_terminal_archives SET state='saved',saved_at=?,content_b64=?
+   WHERE task_id=? AND state='pending' AND artifact_id=? AND sha256=? AND bytes=?`).bind(now,encode(bytes),candidate.id,candidate.artifact_id,sha,bytes.length).run();
+  return r.meta?.changes===1;
+ }catch{return false;}
+}
+export async function terminalArchiveFile(db,id,sha){
+ if(!ID.test(id||'')||!HASH.test(sha||''))return null;
+ const row=await db.prepare("SELECT a.bytes,a.content_b64,t.operation FROM hud_public_terminal_archives a JOIN hud_public_terminal_tasks_current t ON t.id=a.task_id AND t.artifact_id=a.artifact_id AND t.artifact_digest='sha256:'||a.sha256 WHERE a.task_id=? AND a.sha256=? AND a.state='saved'").bind(id,sha).first();
+ if(!row||!positive(row.bytes)||row.bytes>MAX||typeof row.content_b64!=='string'||row.content_b64.length>Math.ceil(MAX/3)*4)return null;
+ try{const bytes=decode(row.content_b64);if(bytes.length!==row.bytes||await digest(bytes)!==sha||!['website_starter_kit','brand_asset_kit','brand_motion_clip'].includes(row.operation))return null;
+ return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-'+row.operation+'.zip"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
+ }catch{return null;}
+}
