@@ -2077,7 +2077,7 @@
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
       const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
-      const usageRefresh=naturalUsageRefresh(text);if(usageRefresh)return ['usage-refresh','Send',usageRefresh];
+      const usage=naturalUsageRefresh(text);if(usage)return ['usage-refresh','Send',usage];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
@@ -2090,15 +2090,15 @@
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit'||explicit?.[2]==='business-deliverable')return explicit;
       const status=sourceStatusIntent(text,history);if(status)return ['source-status','Send',status];
-      const previous=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
-      const diagnosis=/^\s*why\b/i.test(text)?groundedIntent(text,previous):null;
-      if(diagnosis?.diagnose)return ['grounded-read','Read workspace',diagnosis];
-      const previousUser=previousSourceUser(history);
-      if(sourceFollowup(text)&&naturalEvolutionIntent(previousUser))return ['work-evolve','Send'];
-      const repair=naturalSourceIntent(text,previousUser);
+      const prior=history.at(-1)?.outcome==='local_read'?history.at(-1).local_kind:null;
+      const why=/^\s*why\b/i.test(text)?groundedIntent(text,prior):null;
+      if(why?.diagnose)return ['grounded-read','Read workspace',why];
+      const prev=previousSourceUser(history);
+      if(sourceFollowup(text)&&naturalEvolutionIntent(prev))return ['work-evolve','Send'];
+      const repair=naturalSourceIntent(text,prev);
       if(repair)return repair;
       if(explicit)return explicit;
-      const local=groundedIntent(text,previous);
+      const local=groundedIntent(text,prior);
       return local?['grounded-read','Read workspace',local]:workspaceIntent(text);
     }
     let planFrame=null;
