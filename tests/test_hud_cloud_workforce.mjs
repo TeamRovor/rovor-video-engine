@@ -1313,3 +1313,60 @@ test('typed backlog cannot bypass STOP; unstarted requests are retired without r
  s.db.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(now+2);
  await maintainPendingTypedWork(s.env,now+2);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,0);
 });
+
+test('explicit natural public-safe task is durably linked to its exact private project without sending project context to the model',async()=>{
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),session='b'.repeat(64),id='11111111-1111-4111-8111-111111111111';
+ const plan={id,request_id:'22222222-2222-4222-8222-222222222222',base_revision:0,title:'Private ROVOR project',objective:'private workspace goal',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
+ assert.equal((await saveProject(s.DB,plan,now)).status,201);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const task={confirm:'assign_public_typed_work_v1',text:'Have Gus draft a public website intake checklist.',project:{id,revision:1}};
+ const result=await queueNaturalWork(s.env,task,session,now);assert.equal(result.status,201,JSON.stringify(result.body));
+ assert.deepEqual(result.body.project_link,{id,revision:1,linked:true});assert.equal(result.body.execution_started,false);
+ const job=s.db.prepare('SELECT prompt,state FROM hud_cloud_workforce_jobs WHERE id=?').get(result.body.job_id);
+ assert.equal(job.state,'queued');assert.match(job.prompt,/public website intake checklist/);assert(!job.prompt.includes(id)&&!job.prompt.includes(plan.title)&&!job.prompt.includes(plan.objective));
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=? AND job_id=?').get(id,result.body.job_id).n,1);
+ const repeated=await queueNaturalWork(s.env,task,session,now+1);assert.equal(repeated.body.duplicate,true);assert.equal(repeated.body.job_id,result.body.job_id);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(id).n,1);
+ assert.equal((await typedWorkRequestStatus(s.env,result.body.request_id,'c'.repeat(64))).status,404);
+});
+test('project revision changed while typed assignment waits blocks the original task rather than attaching it to a different plan',async()=>{
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');const s=setup(),session='b'.repeat(64),id='11111111-1111-4111-8111-111111111111';
+ const plan={id,request_id:'22222222-2222-4222-8222-222222222222',base_revision:0,title:'ROVOR website',objective:'private project plan',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null};
+ assert.equal((await saveProject(s.DB,plan,now)).status,201);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const task={confirm:'assign_public_typed_work_v1',text:'Have Hank draft a public quality checklist.',project:{id,revision:1}};
+ const waiting=await queueNaturalWork(s.env,task,session,now);assert.equal(waiting.body.state,'waiting');assert.deepEqual(waiting.body.project_link,{id,revision:1,linked:false});
+ assert.equal((await saveProject(s.DB,{...plan,base_revision:1,request_id:'33333333-3333-4333-8333-333333333333',stage:'active'},now+1)).status,201);
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now+2);
+ await maintainPendingTypedWork(s.env,now+2);
+ const blocked=await typedWorkRequestStatus(s.env,waiting.body.request_id,session);assert.equal(blocked.body.state,'blocked');assert.equal(blocked.body.error_code,'project_revision_closed_or_link_capacity');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,0);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-chat-task-%'").get().n,0);
+});
+
+test('project-linked typed work recovery is exact to normal browser session, public task and project revision',async()=>{
+ const {saveProject}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),host='https://rovor-hud-telemetry.rovordigital.workers.dev',route='/api/hud/chat/work-queue',id='11111111-1111-4111-8111-111111111111';
+ assert.equal((await saveProject(s.DB,{id,request_id:'22222222-2222-4222-8222-222222222222',base_revision:0,title:'Private project',objective:'private goal',next_action:'',priority:'normal',stage:'draft',milestones:[],artifact:null},now)).status,201);
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const send=(path,b,headers={})=>handle(new Request(host+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:host,...headers},body:JSON.stringify(b)}),s.env,now,()=>{throw Error('no upstream calls');});
+ const login=await send('/login',{token:reader});let cookies=login.headers.getSetCookie().filter(x=>!x.includes('Max-Age=0')).map(x=>x.split(';')[0]).join('; ');
+ const ready=await send('/api/hud/chat/ready',{}, {Cookie:cookies});cookies+='; '+ready.headers.getSetCookie().filter(x=>x.startsWith('__Host-rovor_chat=')).map(x=>x.split(';')[0]).join('; ');
+ const body={confirm:'assign_public_typed_work_v1',text:'Have Gus draft a public intake checklist.',project:{id,revision:1}};
+ const queued=await send(route,body,{Cookie:cookies});assert.equal(queued.status,201);const receipt=await queued.json();assert.equal(receipt.project_link.linked,true);
+ const lookup={...body,submitted_at:now},lookupRoute='/api/hud/chat/work-lookup';
+ const recovered=await send(lookupRoute,lookup,{Cookie:cookies});assert.equal(recovered.status,200);assert.equal((await recovered.json()).request_id,receipt.request_id);
+ assert.equal((await send(lookupRoute,{confirm:body.confirm,text:body.text,submitted_at:now},{Cookie:cookies})).status,404);
+ assert.equal((await send(lookupRoute,{...lookup,project:{id,revision:2}},{Cookie:cookies})).status,404);
+ assert.equal((await send(lookupRoute,lookup,{Authorization:'Bearer '+reader})).status,403);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,1);
+});

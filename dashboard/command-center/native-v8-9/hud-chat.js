@@ -345,6 +345,30 @@
       /^(?:keep |continue )?(?:improve|improving|improve and evolve|improving and evolving|evolving and improving|evolve|evolving|edit|fix|repair|work on|working on|make (?:useful |active )?changes to) (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))?(?: now| please| automatically| continuously)?$/.test(q)||
       /^(?:keep )?make (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))? better(?: now)?$/.test(q);
   }
+  // Project commands are explicit, private workspace actions. Never infer
+  // creation or an assignment from ordinary conversation or a model reply.
+  function naturalProjectAction(text){
+    const raw=String(text||'').trim(),asked=/^(?:please )?(?:can|could|would) you\b/i.test(raw);
+    let q=raw.replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/i,'');if(asked)q=q.replace(/\?$/,'').trim();
+    if(!q||/^(?:don't|do not|never)\b/i.test(q)||/[?]$/.test(q))return null;
+    if(/^(?:create|start) (?:the )?rovor(?: digital)? project[.!]?$/i.test(q))return ['project-create','Save project',{title:'ROVOR Digital',objective:'Build the Mac-independent ROVOR business operating system with verified free providers, real autonomous employee deliverables, private projects and the existing STOP and $0 inference safeguards.'}];
+    const make=/^(?:create|start|add|make) (?:a )?(?:new )?project(?: (?:called|named|titled|for))?\s*:?[ \t]+(.+)$/is.exec(q);
+    if(make){
+      const raw=make[1].trim();if(/^(?:plan|proposal|template|example|brief|checklist|report)(?:\s|$)/i.test(raw))return null;
+      const i=raw.indexOf(':'),title=(i>0?raw.slice(0,i):raw).trim().replace(/^["']|["']$/g,''),objective=(i>0?raw.slice(i+1):raw).trim();
+      if(title&&title.length<=120&&objective&&objective.length<=1200&&!/[\x00-\x08\x0b-\x1f\x7f]/.test(title+objective))return ['project-create','Save project',{title,objective}];
+      return ['project-detail','Send'];
+    }
+    const task=/^(.*\S)\s+(?:in|for|under) (?:the )?project (.+)$/is.exec(q);
+    if(task){
+      const text=task[1].trim(),title=task[2].trim().replace(/^["']|["']$/g,'');
+      if(title&&title.length<=120){
+        const work=naturalWorkIntent(text);if(work?.[0]==='work-text')return ['work-project','Assign task',{text,title}];
+        if(work||naturalSourceIntent(text,''))return ['project-source-detail','Send'];
+      }
+    }
+    return null;
+  }
   function naturalWorkIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
@@ -2030,6 +2054,7 @@
       const usageRefresh=naturalUsageRefresh(text);if(usageRefresh)return ['usage-refresh','Send',usageRefresh];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
+      const project=naturalProjectAction(text);if(project)return project;
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit')return explicit;
@@ -2052,7 +2077,7 @@
       const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue the same authorized autonomous HUD source scanner. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2700,12 +2725,30 @@
         recordWorkExchange(text,'The request outcome is not yet confirmed. Checking its original receipt without sending a second generation.',null,null,id);
       }finally{setBusy(false);updatePlan();}
     }
-    async function submitNaturalWork(text,intent){
+    async function submitProjectCreate(text,plan){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Saving the private project…';
+      try{
+        const result=await (await import('/chat-private-read-tools.mjs')).createPrivateProject(plan);
+        recordPrivateRead(text,result,'projects');
+        stateLabel.textContent=result.unavailable?'Project save unconfirmed · no model call.':'Private project saved · no model call.';
+        if(!result.unavailable)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
+      }catch{recordPrivateRead(text,{text:'Project creation could not be confirmed. No inference was sent.',unavailable:true},'projects');}
+      finally{setBusy(false);updatePlan();}
+    }
+    async function submitProjectWork(text,intent){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Finding the exact private project…';
+      let project=null;
+      try{project=await (await import('/chat-private-read-tools.mjs')).findPrivateProject(intent.title);}
+      catch{recordPrivateRead(text,{text:'The exact open project could not be confirmed. No task was sent. Use its exact saved title or create a private project first.',unavailable:true,links:[{href:'/#workspace=projects',label:'Projects'}]},'projects');}
+      finally{setBusy(false);updatePlan();}
+      if(project)await submitNaturalWork(text,['work-text','Assign task'],project,intent.text);
+    }
+    async function submitNaturalWork(text,intent,project=null,projectTask=null){
       if(intent[0]==='work-detail'){
         recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
         updatePlan();return;
       }
-      const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source'||edit,trimmed=(intent[0]==='work-source'?intent[2]:text).trim();
+      const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source'||edit,trimmed=(projectTask??(intent[0]==='work-source'?intent[2]:text)).trim();
       const maxSource=/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(trimmed)?1600:500;
       if((edit||sourceRepair)&&new TextEncoder().encode(trimmed).length>maxSource){promptNotice.hidden=false;promptNotice.textContent='Keep the request to one concrete HUD change under 500 characters.';return;}
       const rpc=async(path,data)=>{
@@ -2713,17 +2756,17 @@
         const payload=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(payload.error||'work_unconfirmed'),{status:r.status});return payload;
       };
       setBusy(true);stop.hidden=true;
-      const confirm=sourceRepair?'assign_public_hud_source_v1':'assign_public_typed_work_v1',lookup={confirm,text:trimmed,submitted_at:Date.now()};
+      const confirm=sourceRepair?'assign_public_hud_source_v1':'assign_public_typed_work_v1',lookup={confirm,text:trimmed,submitted_at:Date.now(),...(project?{project}:{})};
       recordWorkExchange(text,'Sending your instruction · awaiting its original assignment receipt.',null,null,null,null,null,lookup);
       const pending=history.at(-1);
       try{
         const queue=async data=>{try{return await rpc('work-queue',data);}catch(e){if(e.status!==403||e.message!=='chat_session_required')throw e;await rpc('ready',{});return rpc('work-queue',data);}};
-        const r=await queue({text:trimmed,confirm}),receipt=(await import('/chat-private-read-tools.mjs')).workSubmissionReceipt(r,sourceRepair);
+        const r=await queue({text:trimmed,confirm,...(project?{project}:{})}),receipt=(await import('/chat-private-read-tools.mjs')).workSubmissionReceipt(r,sourceRepair);
         if(!receipt)throw Error('work_unconfirmed');
         Object.assign(pending,receipt);delete pending.work_lookup;save();replaceRecordedMessage(pending);
       }catch(e){
-        const messages={invalid_source_batch:'Use two or three separately actionable numbered HUD changes. Your draft is preserved.',hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',source_request_capacity_unavailable:'The source queue has no room for the entire list. Your draft is preserved.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
-        const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required','source_request_capacity_unavailable'].includes(e.message);
+        const messages={invalid_source_batch:'Use two or three separately actionable numbered HUD changes. Your draft is preserved.',hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',project_revision_closed_or_link_capacity:'The project changed, closed or reached its assignment limit. Your task was not sent; your draft is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',source_request_capacity_unavailable:'The source queue has no room for the entire list. Your draft is preserved.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
+        const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required','source_request_capacity_unavailable','project_revision_closed_or_link_capacity'].includes(e.message);
         if(definite){pending.content=messages[e.message]||'This assignment was not accepted. Your draft is preserved.';delete pending.work_lookup;input.value=text;}
         else pending.content='The assignment acknowledgement was interrupted. Checking its original receipt automatically; no duplicate instruction will be sent.';
         stateLabel.textContent=pending.content;save();replaceRecordedMessage(pending);
@@ -2738,6 +2781,10 @@
         if(intent[0]==='source-status'){void submitSourceStatus(text,intent[2]);return;}
         if(intent[0]==='web-tool'){void submitWebsiteTool(text,intent[2]);return;}
         if(intent[0]==='work-artwork'){void submitArtwork(text,intent[2]);return;}
+        if(intent[0]==='project-create'){void submitProjectCreate(text,intent[2]);return;}
+        if(intent[0]==='project-source-detail'){recordPrivateRead(text,{text:'Project-linked written tasks are available, but source edits still use the independent exact-source repair lane. No task or project information was sent to a model.',unavailable:true},'projects');updatePlan();return;}
+        if(intent[0]==='project-detail'){recordPrivateRead(text,{text:'Give the project a short title and goal. Example: Create project Website launch: prepare the customer website and launch checklist.',unavailable:true},'projects');updatePlan();return;}
+        if(intent[0]==='work-project'){void submitProjectWork(text,intent[2]);return;}
         if(intent[0]==='work-evolve'){void submitEvolution(text);return;}
         if(['work-source','work-edit','work-text','work-detail'].includes(intent[0])){void submitNaturalWork(text,intent);return;}
         if(intent[0]==='edit'||intent[0]==='github-edit'){void submitNaturalWork(text,['work-detail','Send']);return;}

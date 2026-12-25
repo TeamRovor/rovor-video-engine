@@ -1204,3 +1204,28 @@ test('natural refresh-timing question reads only the existing private usage snap
  const invalid=await privateReadTools.readGroundedWorkspace(groundedIntent('When did provider usage last refresh?'),async()=>Response.json({...doc,refresh:{...doc.refresh,next_eligible_at:a+1}}),now);
  assert.equal(invalid.unavailable,true);assert.match(invalid.text,/timing is unavailable/);
 });
+
+test('natural project creation and explicit project assignments stay local and keep private project title outside provider task text',async()=>{
+ const at=src.indexOf('  function naturalProjectAction('),end=src.indexOf('  // A clearly directed, reversible hosted control',at);
+ assert(at>=0&&end>at);
+ const api=vm.runInNewContext(src.slice(at,end)+'\n({naturalProjectAction})',{
+  workspaceIntent:text=>/^have Gus/i.test(text)?['work','Gus',text]:null,suggestEditArea:()=>null,naturalSourceIntent:()=>null
+ });
+ let intent=api.naturalProjectAction('Create a new project called ROVOR website: Prepare a client intake workflow');
+ assert.equal(intent[0],'project-create');assert.equal(intent[2].title,'ROVOR website');assert.equal(intent[2].objective,'Prepare a client intake workflow');
+ assert.equal(api.naturalProjectAction('Create a project plan for a house'),null);
+ assert.equal(api.naturalProjectAction('Do not create a project called Test'),null);
+ intent=api.naturalProjectAction('Have Gus draft a public checklist in project "ROVOR website"');
+ assert.equal(intent[0],'work-project');assert.equal(intent[2].text,'Have Gus draft a public checklist');assert.equal(intent[2].title,'ROVOR website');
+ const plan={title:'Private project',objective:'Internal goal'},records=new Map(),calls=[];
+ const fetcher=async(path,opts)=>{
+  calls.push([path,opts]);if(opts.method==='POST'){const b=JSON.parse(opts.body);if(records.has(b.id))return Response.json({error:'conflict'},{status:409});records.set(b.id,{...b,revision:1,stage:'draft'});return Response.json({source:'private_d1_project_library',project:records.get(b.id)},{status:201});}
+  const id=new URL(path,'https://fixture.invalid').searchParams.get('id');
+  return Response.json({source:'private_d1_project_library',...(id?{project:records.get(id)}:{items:[...records.values()]})});
+ };
+ assert.equal((await privateReadTools.createPrivateProject(plan,fetcher)).unavailable,false);
+ assert.equal((await privateReadTools.createPrivateProject(plan,fetcher)).unavailable,false);
+ assert.equal(records.size,1);
+ const found=await privateReadTools.findPrivateProject('Private project',fetcher);assert.equal(found.revision,1);assert.equal(found.id,[...records.keys()][0]);
+ assert(calls.every(([path])=>path.startsWith('/api/hud/projects')));
+});

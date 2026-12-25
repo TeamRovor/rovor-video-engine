@@ -21,7 +21,7 @@ import {reviewEvidence} from './review-evidence.mjs';
 import {queueGithubPatch,githubPatchStatus,githubPatchTick,previewGithubPatchSource,queueGithubPatchTask,queueDirectHudRepair,directHudBatchParts,recoverDirectHudBatch,directHudRequestStatus,requestAutonomousHudWork,queueOwnerPassedHostedPatch,hudChatEditOptions,previewHudChatEdit,queueHudChatEdit,hudChatEditStatus,hudChatEditHistory,browserPatchPath} from './github-patch-gateway.mjs';
 import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';
 import {intake as workforceIntake,control as workforceControl,status as workforceStatus,
-  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork,typedWorkRequestStatus}
+  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork,typedWorkRequestStatus,typedWorkRequestId,validOwnerAssignmentProject}
   from './approved-workforce.mjs';
 import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';
 import {prepareCloudflareBootstrap,activateCloudflareBootstrap} from './hosted-cloudflare-bootstrap.mjs';
@@ -1092,7 +1092,8 @@ async function changeProjectReport(db,b,now){
 async function recoverWorkSubmission(env,b,session,now){
  const bad=(status,error)=>({status,body:{error}});
  const source=b?.confirm==='assign_public_hud_source_v1',typed=b?.confirm==='assign_public_typed_work_v1',batch=source?directHudBatchParts(b.text):null;
- if(!/^[a-f0-9]{64}$/.test(session||'')||!b||Object.keys(b).sort().join(',')!=='confirm,submitted_at,text'||(!source&&!typed)||
+ const withProject=Object.hasOwn(b||{},'project'),project=withProject?b.project:null;
+ if(!/^[a-f0-9]{64}$/.test(session||'')||!b||Object.keys(b).sort().join(',')!==(withProject?'confirm,project,submitted_at,text':'confirm,submitted_at,text')||(!source&&!typed)|| (withProject&&(!typed||!validOwnerAssignmentProject(project)))||
   typeof b.text!=='string'||!b.text.trim()||new TextEncoder().encode(b.text).length>(source?(batch?.length?1600:500):1800)||batch&&batch.length===0||
   !Number.isSafeInteger(b.submitted_at)||b.submitted_at>now+300000||b.submitted_at<now-86400000-300000)
   return bad(400,'invalid_work_lookup');
@@ -1106,7 +1107,7 @@ async function recoverWorkSubmission(env,b,session,now){
   const found=[];
   for(const row of rows){
    if(!Number.isSafeInteger(row.approved_at)||row.approved_at<=0)continue;
-   const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([session,row.approved_at,b.text.trim()])))),x=>x.toString(16).padStart(2,'0')).join('');
+   const id=typed?await typedWorkRequestId(session,row.approved_at,b.text.trim(),project):Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([session,row.approved_at,b.text.trim()])))),x=>x.toString(16).padStart(2,'0')).join('');
    const receipt=batch?.length?await recoverDirectHudBatch(env,b.text,session,row.approved_at):source?await directHudRequestStatus(env,id,session):await typedWorkRequestStatus(env,id,session);
    if(receipt.status===200)found.push(receipt);
    else if(receipt.status!==404)return bad(503,'work_lookup_unconfirmed');
