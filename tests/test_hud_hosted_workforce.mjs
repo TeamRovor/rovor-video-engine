@@ -272,6 +272,38 @@ test('scoped 429 retries honor STOP, cooldown, fresh leases and a two-retry ceil
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history').get().n,2);
 });
 
+test('a definitive client operations 429 resumes the same active linked job without bypassing the cap',async()=>{
+ const {retryScopedRejection,findDueScopedRejection,hostedDemand}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
+ const f=setup(),db=f.sqlite,id='gc-biz-client-operations-intake-v1',project='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',at=NOW+950000;
+ db.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?").run('a'.repeat(40),NOW,NOW+86400000);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const seed=(id)=>db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,started_at,finished_at,error_code) VALUES(?,?,'Gus','research','Intake','Original task',?,'v2',?,'failed',?,?,'chat_rate_limited')").run(id,id,'a'.repeat(40),NOW,NOW,NOW+1);
+ seed(id);
+ db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'d'.repeat(64),NOW+120000,rule2.route,rule2.provider,rule2.actual_model,rule2.connection_id,NOW);
+ db.prepare('INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,0)').run(id,rule2.route,rule2.provider,rule2.connection_id,NOW+1,NOW+120001);
+ db.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(id,'d'.repeat(64),NOW+1);
+ assert.equal(await findDueScopedRejection(f.DB,at,NOW),null,'no active project link');
+ db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'Client','Intake','Intake','high','active','[]',?)").run(project,'1cefd927-4346-4b7e-8fe0-0c84b77a51a2',NOW);
+ db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,NOW);
+ assert.equal(await findDueScopedRejection(f.DB,NOW+150000,NOW),null,'cooldown');
+ for(let i=0;i<47;i++)seed('gc-cap-fixture-'+i);
+ assert.equal(await hostedDemand(f.DB,at),'idle','48 attempts is the absolute cap');
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET started_at=? WHERE id='gc-cap-fixture-0'").run(at-86400001);
+ assert.equal(await hostedDemand(f.DB,at),'pending');
+ const state=()=>db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(id).state;
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ await retryScopedRejection(f.DB,at,NOW,[rule]);assert.equal(state(),'failed');
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ db.prepare("UPDATE hud_project_revisions SET stage='closed' WHERE id=?").run(project);
+ await retryScopedRejection(f.DB,at,NOW,[rule]);assert.equal(state(),'failed');
+ db.prepare("UPDATE hud_project_revisions SET stage='active' WHERE id=?").run(project);
+ await retryScopedRejection(f.DB,at,NOW,[rule]);assert.equal(state(),'queued');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_retry_history WHERE job_id=?').get(id).n,1);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_rate_limit_evidence WHERE job_id=?').get(id).n,1);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,0);
+ assert.deepEqual(f.posts,[]);
+});
+
 test('absolute definitive 429 evidence caps scoped requeues even when old retry history is incomplete; retired matrix is never retried',async()=>{
  const {retryScopedRejection,findDueScopedRejection}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
  const {RETIRED_MOBILE_MATRIX_OBJECTIVE}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
