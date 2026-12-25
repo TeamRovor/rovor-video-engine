@@ -1913,10 +1913,11 @@
       if(currentHostedProof(p)){lastHostedProof=p;return p;}
       lastHostedProof=null;return p?.stopped===true?p:null;
     }
-    async function load({background=false}={}){
+    async function load({background=false,force=false}={}){
       const active=activeCatalogTask;
-      if(active&&active.epoch===loadEpoch&&active.source===sourceSelect.value)return background?undefined:active.promise;
-      const task={epoch:loadEpoch+1,source:sourceSelect.value,promise:null};activeCatalogTask=task;
+      // A deliberate refresh must supersede a pre-click catalog snapshot.
+      if(active&&active.epoch===loadEpoch&&active.source===sourceSelect.value&&(!force||active.force))return background?undefined:active.promise;
+      const task={epoch:loadEpoch+1,source:sourceSelect.value,force,promise:null};activeCatalogTask=task;
       task.promise=performCatalogLoad({background}).finally(()=>{if(activeCatalogTask===task)activeCatalogTask=null;});
       return task.promise;
     }
@@ -2116,7 +2117,7 @@
       if(planFrame===null)planFrame=requestAnimationFrame(updatePlan);
     });
     teamInput.addEventListener('change',()=>{if(!busy)updatePlan();});
-    refreshButton.onclick=()=>{if(!busy){load();refreshProviderInventory();}};
+    refreshButton.onclick=()=>{if(!busy){load({force:true});refreshProviderInventory();}};
     sourceSelect.onchange=()=>{if(!busy){
       repoRow.hidden=reviewHost;repoSelect.disabled=reviewHost;
       teamRow.hidden=reviewHost||sourceSelect.value!=='omniroute';teamInput.disabled=teamRow.hidden;if(reviewHost)teamInput.checked=false;

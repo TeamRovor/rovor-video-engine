@@ -899,7 +899,9 @@ async function main(){
     assert.equal(submits,0,'navigation and draft preservation must never send');
     if(width===390){
       hostedCatalogVerified=false;
+      const beforeExplicitReadiness=readinessRequests;
       await evaluate('document.querySelector("#rvc .rvc-refresh").click();return true');
+      await waitFor(()=>readinessRequests>beforeExplicitReadiness,'explicit recheck obtains post-click readiness');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("No hosted chat routes currently available")'),'legacy relay denied');
       assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),true);
       await evaluate('document.querySelector("#rvc textarea").value="Repair the real project workflow";document.querySelector("#rvc .rvc-queue-idea").click();return true');
