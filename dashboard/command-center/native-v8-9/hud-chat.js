@@ -445,11 +445,10 @@
     };
     if(intent.kind==='provider'){
       const read=async()=>{
-        const d=await rpc('/api/hud/omniroute/route-admission'),now=clock();
-        if(d.source!=='private_hosted_route_admission'||!Number.isSafeInteger(d.observed_at)||d.observed_at>now+5000||now-d.observed_at>120000||!Array.isArray(d.providers))throw Error('provider_state_unconfirmed');
-        const matches=d.providers.filter(x=>x.provider===intent.provider),r=matches[0];
-        if(matches.length!==1||!(r.owner_paused_at===null||Number.isSafeInteger(r.owner_paused_at)&&r.owner_paused_at>0&&r.owner_paused_at<=now+5000))throw Error('provider_state_unconfirmed');
-        return r.owner_paused_at;
+        const d=await rpc('/api/hud/owner/omniroute-provider?provider='+encodeURIComponent(intent.provider)),now=clock();
+        if(d.source!=='private_hosted_provider_pause_state'||d.provider!==intent.provider||!Number.isSafeInteger(d.observed_at)||d.observed_at>now+5000||now-d.observed_at>120000||
+          !(d.paused_at===null||Number.isSafeInteger(d.paused_at)&&d.paused_at>0&&d.paused_at<=now+5000))throw Error('provider_state_unconfirmed');
+        return d.paused_at;
       };
       const before=await read(),pause=intent.action==='pause',name=intent.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===intent.provider)[1];
       if((before!==null)===pause)return name+(pause?' is already paused for future hosted requests.':' is already resumed. Free eligibility, STOP and limits still apply.');
