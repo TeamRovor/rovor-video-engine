@@ -865,7 +865,7 @@ async function main(){
     await evaluate('const input=document.querySelector("#rvc textarea");input.value="Use mistral/owner-approved-test-route to investigate this code";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
     assert.equal(await evaluate('return document.querySelector("#rvc-model").selectedOptions[0].textContent'),'Smart · owner-approved-test-route','qualified model wins over generic task fit');
     await evaluate('const input=document.querySelector("#rvc textarea");input.value="Use mistral/unknown-exact-model to summarize this";input.dispatchEvent(new Event("input",{bubbles:true}));return true');
-    assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&document.querySelector("#rvc .rvc-routing-note").textContent.includes("requested exact model")'),'unavailable exact model does not silently switch');
+    assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&document.querySelector("#rvc .rvc-routing-note").textContent.includes("requested exact model")&&!document.querySelector("#rvc .rvc-prompt-notice").hidden&&document.querySelector("#rvc .rvc-prompt-notice").textContent.includes("requested exact model")&&document.querySelector("#rvc textarea").value.includes("unknown-exact-model")'),'unavailable exact model does not silently switch and explains the failure beside the preserved draft');
     assert.equal(submits,0,'typed qualified route never sends implicitly');
 
     await evaluate('document.querySelector("#rvc .rvc-model-browse").click();return true');
@@ -1826,8 +1826,9 @@ async function main(){
   await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'native workspace for explicit send');
   await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'native hosted catalog ready');
-  await evaluate('document.querySelector("#rvc .rvc-mobile-menu").click();document.querySelector("#rvc .rvc-new").click();return true');
+  await evaluate('document.querySelector("#rvc .rvc-quick-new").click();return true');
   await waitFor(()=>evaluate('return Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'new native conversation catalog');
+   assert(await evaluate('return document.querySelector("#rvc textarea").value===""&&document.querySelector("#rvc-log").textContent.includes("How can ROVOR help?")&&document.querySelector("#rvc-model").value==="__rovor_smart_route__"'),'direct New chat opens an empty Smart conversation');
   await evaluate('const p=document.querySelector("#rvc-model");p.value="openrouter/example:free";p.dispatchEvent(new Event("change",{bubbles:true}));const box=document.querySelector("#rvc textarea");box.value="x".repeat(20001);box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   assert(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled&&!document.querySelector("#rvc .rvc-prompt-notice").hidden&&document.querySelector("#rvc .rvc-prompt-notice").textContent.includes("20,000")'),'oversize draft stays intact and has a visible reason');
   const nativeLongPrompt='Use OpenRouter to answer. Native explicit test prompt '+ 'x'.repeat(6200)+' EXACT TAIL';

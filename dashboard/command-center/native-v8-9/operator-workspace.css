@@ -799,3 +799,12 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
  .rw .rw-command .rw-quick svg{width:23px;height:23px;padding:3px}
  .rw .rw-home-controls .rw-workforce-action-row>.rw-button{flex:1 1 auto}
 }
+
+/* Standard chat actions stay directly reachable, with a full finger-sized target. */
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-quick-new:not([hidden]){
+ flex:0 0 44px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:13px;
+ background:#152b44;color:#ebebf0;font:500 23px/1 system-ui;touch-action:manipulation}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-quick-new:disabled{opacity:.45}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-quick-new:focus-visible{outline:2px solid #9dcfff;outline-offset:2px}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-prompt-notice[data-error=true]:not([hidden]){
+ padding:9px 11px;margin:4px 0;border:1px solid #9a6068;border-radius:10px;background:#261a24;color:#ffd7d5;font-size:13px}
