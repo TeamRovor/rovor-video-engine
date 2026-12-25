@@ -127,3 +127,23 @@ test('native agent observer exposes only allowlisted proposal and independent re
  const denied=(await observePrivateHud({token,send,clock:()=>now})).native_code_agent;
  for(const field of ['proposal_projection','proposal_rejection','walter_state','walter_result'])assert.equal(denied[field],null);
 });
+
+test('authenticated read failures report only fixed route, status and a validated request reference',async()=>{
+ const f=fixture(),send=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/workforce/status'&&init.headers.Authorization)
+   return new Response('private payload '+token,{status:503,headers:{'cf-ray':'abcd0123abcd0123-ORD'}});
+  return f.send(url,init);
+ };
+ await assert.rejects(()=>observePrivateHud({token,send,clock:()=>now}),error=>{
+  assert.deepEqual(error.diagnostic,{code:'private_read_unavailable',route:'workforce_status',status:503,request_id:'abcd0123abcd0123-ORD'});
+  assert(!JSON.stringify(error).includes(token));return true;
+ });
+ const transport=async(url,init)=>{
+  if(new URL(url).pathname==='/api/hud/release'&&init.headers.Authorization)throw Error('private '+token);
+  return f.send(url,init);
+ };
+ await assert.rejects(()=>observePrivateHud({token,send:transport,clock:()=>now}),error=>{
+  assert.deepEqual(error.diagnostic,{code:'private_transport_unavailable',route:'release',status:null,request_id:null});
+  assert(!JSON.stringify(error).includes(token));return true;
+ });
+});
