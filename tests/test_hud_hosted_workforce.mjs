@@ -1,3 +1,4 @@
+import './test_hud_native_code_tools.mjs';
 import {chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';

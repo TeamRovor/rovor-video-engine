@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {NATIVE_TOOL_JOB_ID,NATIVE_TOOL_PATH,NATIVE_CODE_FORMAT,NATIVE_CODE_INITIAL,parseNativeToolCall,nativeCodeReceiptEnvelope,employeeNativeRequest} from '../integrations/hud-cloud/native-code-tools.mjs';
+import {createWorker,readConfig,completionReceipt,completionReceiptProblem} from '../integrations/hud-cloud/railway-worker.mjs';
+const route={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'test-connection'};
+const envelope={format:NATIVE_CODE_FORMAT,id:'call_native_read',name:'read_repo_excerpt',arguments:{path:NATIVE_TOOL_PATH}};
+const doc=()=>({model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:envelope.id,type:'function',function:{name:envelope.name,arguments:JSON.stringify(envelope.arguments)}}]}}]});
+const header={'X-OmniRoute-Provider':route.provider,'X-OmniRoute-Model':route.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'req-test'};
+const source='        recordWorkExchange(text,messages[d.state],d.job_id||null);',sha=s=>createHash('sha256').update(s).digest('hex');
+const packet={path:NATIVE_TOOL_PATH,base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:sha(source),source_excerpt:source,objective:'Keep exact approved source scope',autonomous_functional:true,native_tool_call:envelope};
+const continuation=p=>({id:'gc-patch-src-'+'c'.repeat(40),prompt:'Return one exact scoped patch, no fences.\n'+JSON.stringify(p)});
+test('validated native call is the only canonical receipt and every provider/usage/cost/cache/fallback check remains',()=>{
+ assert.deepEqual(nativeCodeReceiptEnvelope(doc()),envelope);
+ assert.deepEqual(parseNativeToolCall(JSON.stringify(envelope)),envelope);assert.deepEqual(parseNativeToolCall(envelope),envelope);
+ assert.equal(parseNativeToolCall({...envelope,id:123}),null);assert.equal(parseNativeToolCall(' '+JSON.stringify(envelope)),null);
+ const reply=completionReceipt(doc(),new Headers(header),route,'native_read');
+ assert.deepEqual(reply,{state:'complete',output:JSON.stringify(envelope),provider:route.provider,requested_model:route.route,
+  actual_model:route.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'req-test'});
+ for(const [key,bad] of [['X-OmniRoute-Provider','other'],['X-OmniRoute-Model','wrong'],['X-OmniRoute-Tokens-In','0'],['X-OmniRoute-Tokens-Out','6'],
+  ['X-OmniRoute-Response-Cost','0.000000001'],['X-OmniRoute-Cache','HIT'],['X-OmniRoute-Fallback-Attempts','1'],['X-OmniRoute-Request-Id','bad id']]){
+  assert.equal(completionReceipt(doc(),new Headers({...header,[key]:bad}),route,'native_read').state,'failed',key);
+ }
+ assert.equal(completionReceipt(doc(),new Headers(header),route).state,'failed');
+ const textual={...doc(),choices:[{finish_reason:'stop',message:{content:JSON.stringify(envelope)}}]};
+ assert.equal(completionReceipt(textual,new Headers(header),route,'native_read').state,'failed');
+});
+test('malicious, duplicate, fabricated or ambiguous native calls never become saved tool receipts',()=>{
+ for(const mutate of [
+  d=>d.choices[0].finish_reason='stop',d=>d.choices.push(d.choices[0]),
+  d=>d.choices[0].message.tool_calls.push(d.choices[0].message.tool_calls[0]),d=>d.choices[0].message.content='Here is a patch',
+  d=>d.choices[0].message.tool_calls[0].id='../secret',d=>d.choices[0].message.tool_calls[0].id=123,
+  d=>d.choices[0].message.tool_calls[0].function.name='exec_shell',
+  d=>d.choices[0].message.tool_calls[0].function.arguments=JSON.stringify({path:'/etc/passwd'}),
+  d=>d.choices[0].message.tool_calls[0].function.arguments=JSON.stringify({...envelope.arguments,command:'rm -rf /'}),
+  d=>d.choices[0].message.tool_calls[0].function.arguments='{"path":"bad","path":"'+NATIVE_TOOL_PATH+'"}',
+  d=>d.choices[0].message.tool_calls[0].function.arguments=envelope.arguments,
+ ]){
+  const d=doc();mutate(d);
+  assert.equal(nativeCodeReceiptEnvelope(d),null);
+  assert.equal(completionReceiptProblem(d,new Headers(header),route,'native_read'),'native_tool_call_invalid');
+ }
+});
+test('only fixed initial/valid continuation get tool protocol; real assistant ID and exact source tool result preserved',async()=>{
+ const ordinary=await employeeNativeRequest({id:'gc-normal-job',prompt:'A written assignment'},route);
+ assert.equal(ordinary.mode,null);assert.deepEqual(Object.keys(ordinary.request).sort(),['max_tokens','messages','model','stream']);
+ assert.equal(ordinary.request.messages[1].content,'A written assignment');
+ const initial=await employeeNativeRequest({id:NATIVE_TOOL_JOB_ID,prompt:NATIVE_CODE_INITIAL},route);
+ assert.equal(initial.mode,'native_read');assert.equal(initial.request.tool_choice,'auto');assert.equal(initial.request.tools.length,1);
+ assert.deepEqual(initial.request.tools[0].function.parameters.properties.path.enum,[NATIVE_TOOL_PATH]);
+ const j=continuation(packet),c=await employeeNativeRequest(j,route);
+ assert.equal(c.mode,'native_continuation');assert.equal(c.request.tool_choice,'none');
+ assert.deepEqual(c.request.messages.map(m=>m.role),['system','user','assistant','tool','user']);
+ assert.deepEqual(c.request.messages[2].tool_calls,[{id:envelope.id,type:'function',function:{name:envelope.name,arguments:JSON.stringify(envelope.arguments)}}]);
+ assert.equal(c.request.messages[3].tool_call_id,envelope.id);
+ assert.deepEqual(JSON.parse(c.request.messages[3].content),{path:packet.path,base_commit:packet.base_commit,blob_sha:packet.blob_sha,snippet_sha256:packet.snippet_sha256,source_excerpt:source});
+ assert.equal(c.request.messages[4].content,j.prompt);
+ for(const p of [{...packet,snippet_sha256:'0'.repeat(64)},{...packet,path:'other'},{...packet,autonomous_functional:false},
+  {...packet,native_tool_call:{...envelope,id:'bad / id'}},{...packet,source_excerpt:'changed'},{...packet,command:'forbidden'}])
+  assert.equal(await employeeNativeRequest(continuation(p),route),null);
+ const text={...doc(),choices:[{finish_reason:'stop',message:{content:'Exact patch JSON'}}]};
+ assert.equal(completionReceipt(text,new Headers(header),route,'native_continuation').state,'complete');
+ assert.equal(completionReceipt(doc(),new Headers(header),route,'native_continuation').state,'failed');
+});
+const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev',OMNI='http://omniroute.railway.internal:20128';
+const writer='w'.repeat(48),key='k'.repeat(48),password='p'.repeat(64),marker='test****1234';
+const proofRoute={...route,connection_key_marker_sha256:sha(marker),hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
+async function wire(job,response=doc(),headers=header){
+ const requests=[],results=[];const now=1798161000000;
+ const lease_token='a'.repeat(64),config=readConfig({PRIVATE_HUD_ORIGIN:HUD,HUD_WRITER_TOKEN:writer,OMNIROUTE_API_KEY:key,OMNIROUTE_MANAGEMENT_PASSWORD:password,OMNIROUTE_API_KEY_ID:'test-key',ALLOWED_ROUTES:route.route,AUTO_FALLBACK:'0'});
+ const send=async(url,o)=>{
+  const path=new URL(url).pathname;
+  if(url.startsWith(HUD)){
+   if(path.endsWith('/policy'))return Response.json({enabled:true,routes:[proofRoute]});
+   if(path.endsWith('/chat/bridge'))return Response.json({accepted:true,count:1});
+   if(path.endsWith('/claim'))return Response.json({job:{...job,route:proofRoute,lease_token},state:'claimed'});
+   if(path.endsWith('/authorize'))return Response.json({authorized:true});
+   if(path.endsWith('/result')){results.push(JSON.parse(o.body));return Response.json({accepted:true});}
+   throw Error('unexpected HUD call '+path);
+  }
+  assert(url.startsWith(OMNI));
+  if(path==='/api/auth/login')return new Response('{}',{headers:{'Set-Cookie':'auth_token=test; Path=/'}});
+  if(path==='/api/keys/test-key')return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,modelAccessMode:'restricted',
+   allowedModels:[route.route],allowedConnections:[route.connection_id],allowAutoCombos:false,autoResolve:false,allowedCombos:[],scopes:['inference']});
+  if(path==='/api/providers')return Response.json({connections:[{id:route.connection_id,provider:route.provider,isActive:true,apiKey:marker}]});
+  if(path==='/v1/models')return Response.json({data:[{id:route.route,owned_by:route.provider}]});
+  assert.equal(path,'/v1/chat/completions');assert.equal(o.headers['X-OmniRoute-No-Cache'],'true');requests.push(JSON.parse(o.body));
+  return Response.json(response,{headers});
+ };
+ const worker=createWorker(config,{send,clock:()=>now,log:()=>{}});
+ return {state:(await worker.runOnce()).state,requests,results};
+}
+test('actual hosted worker request/receipt transport makes one native call per separate lease, never extra inference',async()=>{
+ const first=await wire({id:NATIVE_TOOL_JOB_ID,prompt:NATIVE_CODE_INITIAL});
+ assert.equal(first.state,'employee_complete');assert.equal(first.requests.length,1);assert.equal(first.requests[0].tool_choice,'auto');
+ assert.deepEqual(JSON.parse(first.results[0].output),envelope);
+ const final={...doc(),choices:[{finish_reason:'stop',message:{content:'Scoped patch result'}}]};
+ const next=await wire(continuation(packet),final);
+ assert.equal(next.state,'employee_complete');assert.equal(next.requests.length,1);
+ assert.deepEqual(next.requests[0].messages.map(x=>x.role),['system','user','assistant','tool','user']);
+ assert.equal(next.results[0].output,'Scoped patch result');
+ const bad=await wire(continuation({...packet,snippet_sha256:'0'.repeat(64)}),final);
+ assert.equal(bad.state,'employee_failed');assert.equal(bad.requests.length,0);assert.equal(bad.results[0].error,'invalid_receipt');
+ const cost=await wire({id:NATIVE_TOOL_JOB_ID,prompt:NATIVE_CODE_INITIAL},doc(),{...header,'X-OmniRoute-Response-Cost':'0.000001'});
+ assert.equal(cost.state,'employee_failed');assert.equal(cost.results[0].error,'invalid_receipt');
+ const ordinary=await wire({id:'gc-normal',prompt:'Regular draft'},final);
+ assert.equal(ordinary.state,'employee_complete');assert.equal(ordinary.requests[0].tools,undefined);
+});
+test('portable authenticated policy heartbeat advertises exact native contract and preserves runtime sample even while STOP closed',async()=>{
+ const config={bootstrap:true,consoleOrigin:'https://omni.rovordigital.com',hud:HUD,writer},runtime={rss_bytes:123},calls=[];
+ const worker=createWorker(config,{clock:()=>1798161000000,sampleRuntime:()=>runtime,send:async(url,o)=>{
+  calls.push({url,body:JSON.parse(o.body),authorization:o.headers.Authorization});
+  return Response.json({enabled:false,stop_open:false,contact_recorded:true,runtime_recorded:true});
+ }});
+ assert.equal((await worker.runOnce()).state,'stopped_or_disabled');
+ assert.deepEqual(calls,[{url:HUD+'/api/hud/hosted-worker/policy',body:{runtime,native_tool_contract:NATIVE_CODE_FORMAT},authorization:'Bearer '+writer}]);
+});

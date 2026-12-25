@@ -1,3 +1,4 @@
+import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
 import {artworkProofDemand} from './artwork-lane.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
@@ -200,7 +201,8 @@ export async function hostedProviderDispatches(db,now){
  }catch{return null;}
 }
 async function chooseVerifiedJobRoute(db,id,routes,now){
- const job=await db.prepare('SELECT id,employee,kind,task_id FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
+ const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
+ if(job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
  let priorProvider=null;
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
   const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
@@ -408,7 +410,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
     WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
     WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
   if(plan?.active===1&&await bootstrapMode(db))await retryScopedRejection(db,now,plan.approved_at,eligible);
-  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY);
+  const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1');
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   const id=picked.next.id,jobDaily=await hostedPriorityJob(db,id)?PRIORITY_DAILY:MAX_DAILY;
   // The global policy can include a previously rejected route after its
@@ -421,7 +423,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
     WHERE id=? AND state='queued'
      AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
      AND ${initialBusinessProjectSql('hud_cloud_workforce_jobs.id')}
-     AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id<>'gc-biz-client-website-copy-v1' AND id<>'gc-biz-client-website-copy-schema-v1' AND id<>'gc-biz-local-website-seo-kit-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
+     AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id<>'gc-biz-client-website-copy-v1' AND id<>'gc-biz-client-website-copy-schema-v1' AND id<>'gc-biz-local-website-seo-kit-v1' AND id<>'gc-agent-code-tool-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
      AND (id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))
      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
@@ -470,7 +472,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND ${initialBusinessProjectSql('hud_hosted_workforce_claims.job_id')}
-    AND ((job_id NOT LIKE 'gc-rec-%' AND job_id NOT LIKE 'gc-chat-task-%' AND job_id<>'gc-biz-client-website-package-v1' AND job_id<>'gc-biz-client-website-copy-v1' AND job_id<>'gc-biz-client-website-copy-schema-v1' AND job_id<>'gc-biz-local-website-seo-kit-v1' AND job_id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
+    AND ((job_id NOT LIKE 'gc-rec-%' AND job_id NOT LIKE 'gc-chat-task-%' AND job_id<>'gc-biz-client-website-package-v1' AND job_id<>'gc-biz-client-website-copy-v1' AND job_id<>'gc-biz-client-website-copy-schema-v1' AND job_id<>'gc-biz-local-website-seo-kit-v1' AND job_id<>'gc-agent-code-tool-v1' AND job_id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
     AND (job_id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_hosted_workforce_claims.job_id))
     ${geminiAuthorizeSql}
     ${cloudflareAuthorizeSql}
@@ -483,7 +485,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
      WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)
     AND (EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
-      OR ((id LIKE 'gc-rec-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id='gc-biz-client-website-copy-schema-v1' OR id='gc-biz-local-website-seo-kit-v1' OR id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)))`)
+      OR ((id LIKE 'gc-rec-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id='gc-biz-client-website-copy-schema-v1' OR id='gc-biz-local-website-seo-kit-v1' OR id='gc-agent-code-tool-v1' OR id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)))`)
     .bind(now,c.job_id,c.job_id,c.lease_digest,now,now).run();
   // No authorization was recorded. Release this exact unstarted claim now
   // if its final gate changed, rather than holding all employees until expiry.
@@ -556,7 +558,8 @@ export async function finishHosted(env,body,now=Date.now()){
     body.cost_usd!==0||typeof body.request_id!=='string'||! /^[a-zA-Z0-9._:-]{1,160}$/.test(body.request_id)||
     typeof body.output!=='string'||!body.output.trim()||body.output.length>12000||!validBazaarResult(body,c.authorized_at,now))return value(400,{error:'invalid_exact_receipt'});
   const digest=await hash(body.output);
-  const error=c.job_id.startsWith('wr-')?walterVerdict(body.output):null;
+  if(c.job_id===NATIVE_TOOL_JOB_ID&&(c.route!=='groq/openai/gpt-oss-20b'||!parseNativeToolCall(body.output)))return value(400,{error:'invalid_exact_receipt'});
+  const error=c.job_id===NATIVE_TOOL_JOB_ID?'native_tool_call_recorded':c.job_id.startsWith('wr-')?walterVerdict(body.output):null;
   // The lease may rotate while the output is being hashed or reviewed.
   // Tie the actual state change and receipt to the exact authorized attempt,
   // not merely to a still-running job with the same ID.

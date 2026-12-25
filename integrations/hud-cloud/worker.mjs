@@ -1214,6 +1214,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         let recorded=false;try{recorded=await recordHostedContact(env.DB,now);}catch{}
         let runtimeRecorded=false;
         if(body?.runtime)try{runtimeRecorded=await recordHostedRuntime(env.DB,body.runtime,now);}catch{}
+        if(body?.native_tool_contract==='rovor.native_tool_call.v1')try{await env.DB.prepare(`INSERT INTO hud_hosted_native_tool_contact(id,observed_at) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at-30000`).bind(now).run();}catch{}
         return response(200,{...await result.json(),contact_recorded:recorded,runtime_recorded:runtimeRecorded});
       }
       return result;
