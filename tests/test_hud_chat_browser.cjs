@@ -2134,9 +2134,19 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(simpleFile)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form").requestSubmit();return true');
   await waitFor(async()=>pythonDirectCalls===1&&pythonDirectReads>=1&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("queued for the verified free model")&&!document.querySelector("#rvc textarea").disabled'),'natural spreadsheet request stores original pending receipt');
   // Close/reopen the original signed-in conversation before the sandbox completes.
+  assert(await evaluate('const rows=JSON.parse(localStorage.getItem("rovor_chat_sessions_v2"));const current=rows.find(s=>s.id===localStorage.getItem("rovor_chat_sessions_v2_active"));return current.history.at(-1).terminal_task==="py-"+"d".repeat(32)&&current.history.at(-1).terminal_pending===true'),'accepted exact file handle survives browser history save');
+  const beforeFileRecovery=pythonDirectReads;
   pythonDirectReady=true;
-  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1#workspace=ai'});
-  await waitFor(async()=>pythonDirectCalls===1&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"d".repeat(32)+"/"+"b".repeat(64))'),'reopened conversation reads original file receipt without re-submitting');
+  // A distinct query forces an actual new document rather than a same-hash navigation.
+  await cmd('Page.navigate',{url:origin+'/?workspaceFixture=1&fileRecovery=1'});
+  await waitFor(()=>evaluate('return !!window.ROVOR_OPERATOR_WORKSPACE'),'reopened workspace document');
+  await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
+  try{
+    await waitFor(async()=>pythonDirectCalls===1&&pythonDirectReads>beforeFileRecovery&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"d".repeat(32)+"/"+"b".repeat(64))'),'reopened conversation reads original file receipt without re-submitting',200);
+  }catch(error){
+    const state=await evaluate('const rows=JSON.parse(localStorage.getItem("rovor_chat_sessions_v2")||"[]");const current=rows.find(s=>s.id===localStorage.getItem("rovor_chat_sessions_v2_active"));return {open:document.querySelector("#rvc")?.dataset.open,last:current?.history.at(-1),visible:document.querySelector("#rvc-log")?.lastElementChild?.textContent}');
+    throw Error(error.message+'; fixture reads='+pythonDirectReads+'; state='+JSON.stringify(state));
+  }
   const beforeFileFollowup=pythonDirectReads;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Show me the result";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form").requestSubmit();return true');
   await waitFor(async()=>pythonDirectReads>beforeFileFollowup&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Download editable CSV")'),'natural file follow-up reads precisely the original verified file');
