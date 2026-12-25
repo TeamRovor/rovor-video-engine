@@ -1401,7 +1401,7 @@
             n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
-          else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-file\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
@@ -2175,7 +2175,7 @@
           jobId=ack.job_id;
           const pending={id:jobId,model,phase:'queued'};
           multiPending.push(pending);
-          outcomes.set(model,firstResult?.state==='complete'?'Review queued; Mac claim not yet confirmed':'Queued; Mac claim not yet confirmed');show();
+          outcomes.set(model,firstResult?.state==='complete'?'Review queued; worker claim pending':'Queued; worker claim pending');show();
           stop.textContent='Cancel queued requests / stop waiting';
           for(let i=0;i<105;i++){
             if(signal.aborted)throw Error('stopped_waiting');
@@ -2188,7 +2188,7 @@
             if(item.state==='queued'){pending.phase='queued';continue;}
             if(item.state==='running'){
               pending.phase='running';
-              outcomes.set(model,'Claimed by Mac; awaiting reply');
+              outcomes.set(model,'Worker claimed; awaiting reply');
               show();continue;
             }
             if(item.state==='complete'&&typeof item.output==='string'&&item.output.trim()){
@@ -2416,7 +2416,7 @@
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
           chat_rate_limited:'The request limit has been reached.',
         };
-        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering the original request without sending it again.':('No confirmed model reply: '+(e.message||'unknown'))));
+        const message=cancelConfirmed?messages.user_cancelled:(messages[e.message]|| (e.name==='AbortError'?messages.stopped_waiting:savedPending&&!terminalReceipt?'Connection interrupted. Recovering original request without resending.':('No confirmed model reply: '+(e.message||'unknown'))));
         painter.cancel();
         paintChatLog(log,()=>renderText(bubble,message));bubble.parentElement.className='rvc-msg rvc-err';
         stateLabel.textContent='NO COMPLETION CONFIRMED · '+message;

@@ -1,3 +1,4 @@
+import './test_hud_terminal_preview.mjs';
 import './test_hud_business_template_context.mjs';
 import './test_hud_public_terminal.mjs';
 import './test_hud_hosted_bootstrap.mjs';
@@ -1482,4 +1483,25 @@ test('business quality review covers full exact public output in bounded indepen
  assert.equal(s.db.prepare("SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?").get(parent).human_review,'not_recorded');
  assert.equal((await advanceBusinessQuality(s.DB,now+4000)).state,'independently_reviewed');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions WHERE id=?').get(project).n,2);
+ const {queueNextBusinessProject}=await import('../integrations/hud-cloud/business-next.mjs');
+ const {createRepoSnapshot}=await import('../integrations/hud-cloud/repo-source.mjs');
+ const release='b'.repeat(40),snapshot=createRepoSnapshot(release,p=>readFileSync(new URL('../'+p,import.meta.url),'utf8'),v=>createHash('sha256').update(v).digest('hex'));
+ s.env.ROVOR_HUD_RELEASE_SHA=release;s.env.ASSETS={fetch:async()=>Response.json(snapshot)};
+ assert.equal(await queueNextBusinessProject(s.env,now+5000),true);
+ const creative=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE id='gc-biz-client-website-copy-v1'").get();
+ assert.equal(creative.employee,'Jane');assert(creative.prompt.includes('business/offers/first-offer-draft.md'));assert(creative.prompt.length<4001);
+ assert.equal(await hostedPriorityJob(s.DB,creative.id),true);
+ assert.equal(await queueNextBusinessProject(s.env,now+6000),false);
+ assert.equal(s.db.prepare("SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?").get(project).n,2);
+});
+
+test('the actual ROVOR project exposes its exact saved terminal asset as private preview and download links',async()=>{
+ const {saveProject,readProjects}=await import('../integrations/hud-cloud/project-library.mjs');
+ const s=setup(),id='a8c81b20-2dd6-4cf6-a839-881339d22901',task='a'.repeat(32),sha='d'.repeat(64);
+ await saveProject(s.DB,{id,request_id:'a8c81b20-2dd6-4cf6-a839-881339d22902',base_revision:0,title:'ROVOR project',objective:'Private project',next_action:'',priority:'high',stage:'draft',milestones:[],artifact:null},now);
+ s.db.prepare("INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'brand_asset_kit','complete',?,?,1,?,2,120,?,?)").run(task,now+1,now+2,'a'.repeat(40),'sha256:'+sha,now+100000);
+ s.db.prepare("INSERT INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,2,?,120,1,?,'saved',?,'fixture')").run(task,sha,now+2,now+2);
+ const result=await readProjects(s.DB,new URLSearchParams({id}),now+3);
+ assert.deepEqual(result.body.terminal_files,[{id:task,operation:'brand_asset_kit',sha256:sha,bytes:120,saved_at:now+2,href:'/api/hud/tools/terminal-file/'+task+'/'+sha,preview:'/api/hud/tools/terminal-preview/'+task+'/'+sha}]);
+ assert(!JSON.stringify(result.body).includes('fixture'));
 });

@@ -1,0 +1,184 @@
+// Exact private D1 terminal artifact preview. The caller authenticates the
+// ordinary HUD browser. No network, writes, supplied paths, or model calls.
+// Only previously verified fixed recipe outputs are decoded; no arbitrary
+// archive content is ever published or executed.
+import {terminalArchiveFile} from './terminal-archive.mjs';
+const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
+const MAX_ARCHIVE=131072,MAX_EXPANDED=196608,MANIFEST='manifest.json';
+const LOGO_PATH='dashboard/command-center/rovor-mark.svg';
+const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce';
+const SITE_HASH='1c88fd4f9a9d78c35287b1b2051ad85edacd57b8fa1baf1e4ecf73a8503c2ce5';
+const CSS_HASH='650869e7378ebb31ece8e92426fe8f168169459c22883cbe38c54e4b2e579ce2';
+const MOTION='rovor-brand-motion-silent.mp4';
+const filesFor=Object.freeze({
+ website_starter_kit:{'index.html':16384,'styles.css':16384,'preview.js':4096,'README.md':8192},
+ brand_asset_kit:{'rovor-mark.svg':16384,'preview.html':16384,'README.md':8192},
+ brand_motion_clip:{[MOTION]:MAX_ARCHIVE,'preview.jpg':32768,'rovor-mark.svg':16384,'README.md':8192}
+});
+const fatal=new TextDecoder('utf-8',{fatal:true});
+const invalid=()=>{throw Error('terminal_preview_invalid');};
+const hash=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+const keys=(obj,expect)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).sort().join('|')===[...expect].sort().join('|');
+const eq=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+const crcTable=Uint32Array.from({length:256},(_,i)=>{for(let n=0;n<8;n++)i=i&1?0xedb88320^(i>>>1):i>>>1;return i>>>0;});
+function crc32(bytes){let crc=0xffffffff;for(const x of bytes)crc=crcTable[(crc^x)&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
+function extraSafe(view,at,n){
+ const end=at+n;
+ while(at<end){if(at+4>end)invalid();const tag=view.getUint16(at,true),len=view.getUint16(at+2,true);at+=4;
+  // Only innocuous timestamp/UID metadata; reject ZIP64, path overrides,
+  // links and all unknown extra records. No extraction to filesystem.
+  if(![0x5455,0x7875,0x000a].includes(tag)||at+len>end)invalid();at+=len;}
+}
+async function inflateExact(bytes,size,method){
+ if(method===0){if(bytes.length!==size)invalid();return bytes;}
+ if(method!==8)invalid();
+ const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+ const out=new Uint8Array(size);let at=0;
+ try{for(;;){const r=await reader.read();if(r.done)break;if(at+r.value.length>size)invalid();out.set(r.value,at);at+=r.value.length;}}
+ finally{await reader.cancel().catch(()=>{});}
+ if(at!==size)invalid();return out;
+}
+
+// ZIP central directory and every local header must agree. No ZIP64,
+// multi-disk, comments, directories, symlinks, encryption, gaps or overlap.
+// Streaming decompression is bounded by independently validated declared size.
+export async function readTerminalZip(bytes,limits){
+ if(!(bytes instanceof Uint8Array)||bytes.length<22||bytes.length>MAX_ARCHIVE||!limits||typeof limits!=='object')invalid();
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),u16=a=>view.getUint16(a,true),u32=a=>view.getUint32(a,true);
+ const e=bytes.length-22,count=u16(e+10),central=u32(e+16),centralSize=u32(e+12);
+ const expected=Object.keys(limits);
+ if(u32(e)!==0x06054b50||u16(e+4)!==0||u16(e+6)!==0||u16(e+8)!==count||u16(e+20)!==0||
+  count!==expected.length||count<1||count>8||central<30||central+centralSize!==e)invalid();
+ let at=central,total=0;const entries=[],seen=new Set();
+ for(let i=0;i<count;i++){
+  if(at+46>e||u32(at)!==0x02014b50)invalid();
+  const flags=u16(at+8),method=u16(at+10),crc=u32(at+16),compressed=u32(at+20),size=u32(at+24),
+   nl=u16(at+28),xl=u16(at+30),cl=u16(at+32),external=u32(at+38),offset=u32(at+42);
+  if(u16(at+6)>20||u16(at+34)!==0||cl!==0||nl<1||nl>64||xl>512||at+46+nl+xl>e||
+   (flags&~0x080e)!==0||![0,8].includes(method)||compressed<1||size<1||compressed>MAX_ARCHIVE||size>MAX_EXPANDED||
+   size>compressed*300||offset>=central||(external&0x10)!==0)invalid();
+  const mode=(external>>>16)&0xf000;if(mode!==0&&mode!==0x8000)invalid();
+  const name=fatal.decode(bytes.subarray(at+46,at+46+nl));
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(name)||!Object.hasOwn(limits,name)||seen.has(name)||size>limits[name])invalid();
+  extraSafe(view,at+46+nl,xl);seen.add(name);total+=size;if(total>MAX_EXPANDED)invalid();
+  entries.push({name,flags,method,crc,compressed,size,offset});at+=46+nl+xl;
+ }
+ if(at!==e||seen.size!==expected.length)invalid();
+ entries.sort((a,b)=>a.offset-b.offset);let next=0;const result=new Map();
+ for(const item of entries){
+  const a=item.offset,descriptor=(item.flags&8)!==0;
+  if(a!==next||a+30>central||u32(a)!==0x04034b50||u16(a+4)>20||u16(a+6)!==item.flags||u16(a+8)!==item.method)invalid();
+  const nl=u16(a+26),xl=u16(a+28),start=a+30+nl+xl,end=start+item.compressed;
+  if(nl<1||nl>64||xl>512||end>central||fatal.decode(bytes.subarray(a+30,a+30+nl))!==item.name)invalid();
+  const local=[u32(a+14),u32(a+18),u32(a+22)],values=[item.crc,item.compressed,item.size];
+  if(local.some((v,i)=>v!==values[i]&&!(descriptor&&v===0)))invalid();
+  extraSafe(view,a+30+nl,xl);next=end;
+  if(descriptor){
+   if(next+12>central)invalid();if(u32(next)===0x08074b50)next+=4;
+   if(next+12>central||u32(next)!==item.crc||u32(next+4)!==item.compressed||u32(next+8)!==item.size)invalid();next+=12;
+  }
+  const data=await inflateExact(bytes.subarray(start,end),item.size,item.method);
+  if(crc32(data)!==item.crc)invalid();result.set(item.name,data);
+ }
+ if(next!==central)invalid();return result;
+}
+const json=bytes=>JSON.parse(fatal.decode(bytes));
+const profile={audio_streams:0,codec:'h264',duration_seconds:4,fps:60,frames:240,height:1080,pixel_format:'yuv420p',video_streams:1,width:1080};
+const equalProfile=p=>keys(p,Object.keys(profile))&&Object.entries(profile).every(([k,v])=>p[k]===v);
+function mp4Silent(bytes){
+ // Ensure the measured media receipt is also consistent with a real local
+ // MP4 container: exactly one video track, no audio/other tracks or box
+ // lengths outside the byte array. Browser receives only these exact bytes.
+ if(bytes.length<1024||bytes.length>MAX_ARCHIVE)return false;
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ const boxes=(start,end)=>{const rows=[];for(let p=start;p<end;){if(p+8>end||rows.length>100)invalid();
+   const n=view.getUint32(p),type=String.fromCharCode(...bytes.subarray(p+4,p+8));
+   if(n<8||p+n>end)invalid();rows.push({type,start:p+8,end:p+n});p+=n;}return rows;};
+ const one=(rows,type)=>{const v=rows.filter(x=>x.type===type);if(v.length!==1)invalid();return v[0];};
+ const nested=x=>boxes(x.start,x.end);
+ try{const root=boxes(0,bytes.length);if(root[0]?.type!=='ftyp')return false;
+  one(root,'mdat');const moov=one(root,'moov'),track=one(nested(moov),'trak'),media=one(nested(track),'mdia'),handler=one(nested(media),'hdlr');
+  if(handler.start+12>handler.end||String.fromCharCode(...bytes.subarray(handler.start+8,handler.start+12))!=='vide')return false;
+  const stsd=one(nested(one(nested(one(nested(media),'minf')),'stbl')),'stsd');
+  if(stsd.start+16>stsd.end||view.getUint32(stsd.start+4)!==1)return false;
+  const sample=boxes(stsd.start+8,stsd.end);
+  return sample.length===1&&sample[0].type==='avc1'&&sample[0].start+28<=sample[0].end&&
+   view.getUint16(sample[0].start+24)===1080&&view.getUint16(sample[0].start+26)===1080;
+ }catch{return false;}
+}
+
+export async function verifyTerminalPreview(outer,identity){
+ const {id,operation,commit,sha}=identity||{};
+ if(!ID.test(id||'')||!COMMIT.test(commit||'')||!HASH.test(sha||'')||!Object.hasOwn(filesFor,operation)||
+  !(outer instanceof Uint8Array)||outer.length>MAX_ARCHIVE||await hash(outer)!==sha)invalid();
+ const nestedName=operation+'.zip',outerFiles=await readTerminalZip(outer,{[nestedName]:MAX_ARCHIVE,'receipt.json':8192});
+ const receipt=json(outerFiles.get('receipt.json')),archive=outerFiles.get(nestedName),motion=operation==='brand_motion_clip';
+ const fields=['format','operation','request_id','source_commit','inference_used','external_publication','source_assets','files',...(motion?['media']:[])];
+ if(!keys(receipt,[...fields,'archive_sha256'])||receipt.format!=='rovor-public-terminal-receipt-v1'||receipt.operation!==operation||
+  receipt.request_id!==id||receipt.source_commit!==commit||receipt.inference_used!==false||receipt.external_publication!==false||
+  !HASH.test(receipt.archive_sha256||'')||await hash(archive)!==receipt.archive_sha256)invalid();
+ const allowed=filesFor[operation],inner=await readTerminalZip(archive,{...allowed,[MANIFEST]:8192}),manifest=json(inner.get(MANIFEST));
+ const {archive_sha256,...expectedManifest}=receipt;
+ if(!keys(manifest,fields)||!eq(manifest,expectedManifest)||!Array.isArray(receipt.files)||receipt.files.length!==Object.keys(allowed).length)invalid();
+ const seen=new Set();
+ for(const file of receipt.files){
+  if(!keys(file,['name','bytes','sha256'])||!Object.hasOwn(allowed,file.name)||seen.has(file.name)||
+   !Number.isSafeInteger(file.bytes)||file.bytes!==inner.get(file.name)?.length||!HASH.test(file.sha256||'')||
+   await hash(inner.get(file.name))!==file.sha256)invalid();
+  seen.add(file.name);
+ }
+ if(!Array.isArray(receipt.source_assets))invalid();
+ if(operation==='website_starter_kit'){if(receipt.source_assets.length)invalid();}
+ else if(receipt.source_assets.length!==1||!keys(receipt.source_assets[0],['path','sha256'])||
+  receipt.source_assets[0].path!==LOGO_PATH||receipt.source_assets[0].sha256!==LOGO_SHA||await hash(inner.get('rovor-mark.svg'))!==LOGO_SHA)invalid();
+ if(motion&&(!equalProfile(receipt.media)||!mp4Silent(inner.get(MOTION))))invalid();
+ return {operation,inner};
+}
+const headers=(type,sha)=>new Headers({'Content-Type':type,'X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store',
+ 'Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox",
+ 'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive','X-Frame-Options':'SAMEORIGIN'});
+async function sitePreview(inner){
+ const html=inner.get('index.html'),css=inner.get('styles.css');
+ // Serve only this reviewed, fixed template, never arbitrary repository HTML
+ // or CSS. Exact source hash pins the deterministic sanitizer vocabulary.
+ if(await hash(html)!==SITE_HASH||await hash(css)!==CSS_HASH)invalid();
+ const content=fatal.decode(html).replace('<link rel="stylesheet" href="styles.css">','<style>'+fatal.decode(css).replace('.quote form{','.quote .preview-form{')+'</style>')
+  .replace('OFFLINE DEMO','PRIVATE PREVIEW').replace('<form id="demo-form" autocomplete="off" action="#quote">','<div class="preview-form" role="group" aria-label="Example inquiry layout">')
+  .replace('</form>','</div>').replace(/<(input|select|textarea|button)(?=\s)/g,'<$1 disabled')
+  .replace('<script src="preview.js"></script>','');
+ if(/<(?:script|form|iframe|object|embed|link|img)\b/i.test(content))invalid();
+ return content;
+}
+const brandPreview=inner=>'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROVOR brand preview</title><style>body{margin:0;background:#0b1320;color:#fff;font:16px/1.6 system-ui,sans-serif;display:grid;min-height:100vh;place-items:center}main{width:min(84vw,560px);text-align:center;padding:24px}figure{margin:20px 0;padding:32px;background:#17283d;border-radius:16px}svg{width:min(64vw,320px);height:auto}p{color:#b9cad9}</style><main><h1>ROVOR brand asset</h1><figure>'+fatal.decode(inner.get('rovor-mark.svg'))+'</figure><p>Exact original logo from your saved brand kit. No public deployment.</p><p>Download the ZIP in your HUD for the reusable SVG and source receipt.</p></main></html>';
+function videoResponse(bytes,range,h){
+ const n=bytes.length;h.set('Accept-Ranges','bytes');h.set('Content-Disposition','inline; filename="rovor-brand-motion-silent.mp4"');
+ if(range===null||range===undefined){h.set('Content-Length',String(n));return new Response(bytes,{headers:h});}
+ const match=/^bytes=(\d{0,9})-(\d{0,9})$/.exec(range);let a,b;
+ if(match&&match[1]){a=Number(match[1]);b=match[2]?Math.min(Number(match[2]),n-1):n-1;}
+ else if(match&&match[2]&&Number(match[2])>0){a=Math.max(0,n-Number(match[2]));b=n-1;}
+ if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b)||a<0||a>=n||b<a){h.set('Content-Range','bytes */'+n);return new Response(null,{status:416,headers:h});}
+ h.set('Content-Range','bytes '+a+'-'+b+'/'+n);h.set('Content-Length',String(b-a+1));return new Response(bytes.subarray(a,b+1),{status:206,headers:h});
+}
+
+// Normal browser route must enforce current same-origin auth before calling.
+// The only inputs are existing task ID, exact outer digest, and optional
+// standard byte range for the direct video player (including iPhone Safari).
+export async function terminalPreviewFile(db,id,sha,range=null){
+ if(!ID.test(id||'')||!HASH.test(sha||''))return null;
+ try{
+  const row=await db.prepare("SELECT operation,commit_sha FROM hud_public_terminal_tasks_current WHERE id=? AND state='complete' AND artifact_digest='sha256:'||?").bind(id,sha).first();
+  if(!row||!Object.hasOwn(filesFor,row.operation)||!COMMIT.test(row.commit_sha||''))return null;
+  const saved=await terminalArchiveFile(db,id,sha);
+  if(!saved||saved.headers.get('X-ROVOR-Artifact-SHA256')!==sha)return null;
+  const {operation,inner}=await verifyTerminalPreview(new Uint8Array(await saved.arrayBuffer()),{id,sha,operation:row.operation,commit:row.commit_sha});
+  if(operation==='brand_motion_clip'){
+   // A direct binary media document needs its own same-origin byte range
+   // playback; no HTML, inline script or sandbox-opaque media origin.
+   const h=headers('video/mp4',sha);
+   h.set('Content-Security-Policy',"default-src 'none'; media-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+   return videoResponse(inner.get(MOTION),range,h);
+  }
+  if(range!==null)return null;
+  return new Response(operation==='website_starter_kit'?await sitePreview(inner):brandPreview(inner),{headers:headers('text/html; charset=utf-8',sha)});
+ }catch{return null;}
+}

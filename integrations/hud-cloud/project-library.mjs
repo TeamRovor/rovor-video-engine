@@ -104,13 +104,25 @@ export async function changeProjectAssignment(db,b,now=Date.now()){
  if(assignments.some(x=>x.id===b.job_id)!==(b.action==='link'))return ret(409,{error:'assignment_unavailable_or_capacity'});
  return ret(200,{source,project_id:b.project_id,assignments,observed_at:now});
 }
+// The system-created ROVOR operating project owns its generated public
+// brand/site/motion packages. Read the exact existing private archive ledger;
+// this is an association, not a second file store or inference call.
+async function projectTerminalFiles(db,id){
+ if(id!=='a8c81b20-2dd6-4cf6-a839-881339d22901')return [];
+ const {results}=await db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at
+ FROM hud_public_terminal_tasks_current t JOIN hud_public_terminal_archives a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.state='saved'
+ WHERE t.state='complete' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1)
+ ORDER BY a.saved_at DESC LIMIT 8`).bind(id).all();
+ return (results||[]).filter(t=>/^[a-f0-9]{32}$/.test(t.id||'')&&HASH.test(t.sha256||'')&&['website_starter_kit','brand_asset_kit','brand_motion_clip'].includes(t.operation)&&Number.isSafeInteger(t.bytes)&&t.bytes>=22&&t.bytes<=131072)
+ .map(t=>({id:t.id,operation:t.operation,sha256:t.sha256,bytes:t.bytes,saved_at:t.saved_at,href:'/api/hud/tools/terminal-file/'+t.id+'/'+t.sha256,preview:'/api/hud/tools/terminal-preview/'+t.id+'/'+t.sha256}));
+}
 export async function readProjects(db,params,now=Date.now(),includeAgenda=false){
  const p=[...params.keys()],id=params.get('id');
  if(p.length>(id?1:0)||p.some(k=>k!=='id')||(id!==null&&!UUID.test(id)))return ret(400,{error:'invalid_project_query'});
  if(id){
   const r=await latest(db,id);if(!r)return ret(404,{error:'project_not_found'});
   const history=(await db.prepare('SELECT revision,stage,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all()).results;
-  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db)}:{})});
+  return ret(200,{source,observed_at:now,project:details(r),history,assignments:await linkedAssignments(db,id),knowledge:await knowledgeRows(db,id),...(id==='a8c81b20-2dd6-4cf6-a839-881339d22901'?{business_quality:await businessQualityStatus(db),terminal_files:await projectTerminalFiles(db,id)}:{})});
  }
  const {results}=await db.prepare(`SELECT r.id,r.revision,r.title,r.priority,r.stage,r.updated_at,r.milestones
    FROM hud_project_revisions r JOIN (SELECT id,MAX(revision) revision FROM hud_project_revisions GROUP BY id) h

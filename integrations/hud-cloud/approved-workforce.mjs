@@ -22,10 +22,15 @@ const MAX_HOSTED_DAILY=HOSTED_PRIORITY_DAILY;
 export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_task_sources p WHERE p.job_id=${id} OR (${id} LIKE 'wr-gc-patch-src-%' AND p.job_id=substr(${id},4)))
  OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id})
- OR ((${id}='gc-biz-client-website-package-v1' OR ${id} GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id='gc-biz-client-website-package-v1' AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901')))`;
+ OR ((${id}='gc-biz-client-website-package-v1' OR ${id}='gc-biz-client-website-copy-v1' OR ${id} GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=CASE WHEN ${id}='gc-biz-client-website-copy-v1' THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901')))`;
 export async function hostedPriorityJob(db,id){
  return !!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.id=? AND ${hostedPriorityJobSql('j.id')}`).bind(id).first();
 }
+const businessResolvedSql=`(hud_cloud_workforce_jobs.id='gc-biz-client-website-package-v1' AND EXISTS(
+ SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND p.revision=2
+ AND p.request_id='a8c81b20-2dd6-4cf6-a839-881339d22903' AND p.artifact_id=hud_cloud_workforce_jobs.id
+ AND p.artifact_sha256=hud_cloud_workforce_jobs.output_sha256
+ AND EXISTS(SELECT 1 FROM json_each(p.milestones) m WHERE json_extract(m.value,'$.title')='Complete a client-ready business deliverable through the VPS workforce' AND json_extract(m.value,'$.done')=1)))`;
 const MAX_OUTPUT=12000;
 const DAY=86400000;
 const SERIES_DAYS=7;
@@ -102,7 +107,7 @@ const queuedOwnerCancellationSql=`j.state='queued' AND j.started_at IS NULL AND 
    OR (j.id LIKE 'gc-patch-src-%' AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
    OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id)
    OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
-   OR j.id='gc-biz-client-website-package-v1')
+   OR j.id='gc-biz-client-website-package-v1' OR j.id='gc-biz-client-website-copy-v1')
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
@@ -170,7 +175,7 @@ export async function intake(db,body,now=Date.now(),ownerPacketDigest=null,proje
        AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?)))
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})<?
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql})<?
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
@@ -412,7 +417,7 @@ export async function intakeOwnerBatch(db,packets,now=Date.now(),project=null){
        AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)+?<=12
        AND NOT EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN packets p ON l.job_id=p.id WHERE l.project_id=?)))
      AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review' AND human_review='not_recorded'
-      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})+?<=?
+      AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql})+?<=?
      AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+
        (SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1
           UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))+?<=?`)
@@ -446,7 +451,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     db.prepare("UPDATE hud_artwork_manual_requests SET state='cancelled' WHERE state='waiting'").bind(),
     db.prepare("UPDATE hud_pending_typed_work SET state='blocked',request_text=NULL,error_code='workforce_stopped' WHERE state='waiting'").bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,
-     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
+     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
     // Explicit owner chats queued before STOP must not revive on a later START.
     db.prepare(`UPDATE hud_hosted_chat_jobs SET state='failed',error='workforce_stopped',request_body=NULL,finished_at=?
       WHERE state='queued' OR (state='running' AND authorized_at IS NULL)`).bind(now),
@@ -566,7 +571,7 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
-      AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql})<?
+      AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql})<?
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
    series.approved_at,series.source_commit,now,job.task_id,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
@@ -578,9 +583,9 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
 // Public-safe prompt contains no customer data, project text, credentials,
 // guessed prices, outreach or production publication. It cannot recur.
 export const INITIAL_BUSINESS_ID='gc-biz-client-website-package-v1';
-export const initialBusinessProjectSql=id=>`((${id}<>'gc-biz-client-website-package-v1' AND ${id} NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(
+export const initialBusinessProjectSql=id=>`((${id}<>'gc-biz-client-website-package-v1' AND ${id}<>'gc-biz-client-website-copy-v1' AND ${id} NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(
  SELECT 1 FROM hud_project_assignment_links l JOIN hud_project_revisions p ON p.id=l.project_id
- WHERE l.job_id='gc-biz-client-website-package-v1' AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901'
+ WHERE l.job_id=CASE WHEN ${id}='gc-biz-client-website-copy-v1' THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901'
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'))`;
 export async function queueInitialBusinessProject(db,now=Date.now()){
  if(!Number.isSafeInteger(now)||now<=0||!await bootstrapMode(db))return false;
@@ -645,7 +650,7 @@ export async function status(db,now=Date.now(),hosted=false){
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state='queued' AND ${hostedPriorityJobSql('hud_cloud_workforce_jobs.id')} THEN 1 ELSE 0 END),0) priority_queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} THEN 1 ELSE 0 END),0) pending_review,
+    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} THEN 1 ELSE 0 END),0) pending_review,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();

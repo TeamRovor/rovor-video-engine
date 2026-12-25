@@ -1,3 +1,4 @@
+import {mountProjectTerminalFiles} from './project-terminal-files.mjs';
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
@@ -1226,13 +1227,14 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const projectDiscard=button(doc,'Discard unsaved edits',()=>{if(projectBusy||knowledgeBusy)return;if(knowledgeDirty){knowledgeNotice.textContent='Save or discard the note before reopening the project.';return;}if(projectCurrent?.revision)void showProject(projectCurrent.id,true);else{projectDirty=false;projectEdit.hidden=true;projectCurrent=null;}});
  const editorActions=make(doc,'div','rw-actions');editorActions.append(projectSave,projectDiscard);
  projectForm.append(projectFields,milestonesBox,make(doc,'h3','','Linked deliverable'),artifactLabel,projectArtifact,editorActions,projectNotice,projectHistory);
+ const terminalFiles=mountProjectTerminalFiles({doc,make,linked});
  const docLinks=mountProjectDocumentLinks({doc,win,make,button,linked,readOwnerDocuments,canWrite:()=>!projectDirty&&!projectBusy&&!assignmentBusy&&!knowledgeDirty&&!knowledgeBusy&&!reportBusy});
  const fillPlan=p=>{projectTitle.value=p.title;projectObjective.value=p.objective;projectNext.value=p.next_action;projectStage.value=p.stage;projectPriority.value=p.priority;milestones.load(p.milestones);};
  const revisions=mountProjectRevisions({doc,win,make,button,canStage:p=>projectCurrent?.id===p.id&&projectCurrent.revision===p.revision&&!projectDirty&&!projectBusy&&!knowledgeDirty&&!knowledgeBusy&&!assignmentBusy&&!reportBusy&&!docLinks.isBusy(),stagePlan:p=>{fillPlan(p);projectDirty=true;projectNotice.textContent='Earlier plan staged. Save as a new revision.';projectTitle.focus({preventScroll:true});}});
- projectEdit.append(projectEditorTitle,projectForm,revisions.box,assignmentsBox,knowledgeBox,reportBox,docLinks.box);projectEdit.hidden=true;
+ projectEdit.append(projectEditorTitle,projectForm,revisions.box,assignmentsBox,knowledgeBox,reportBox,terminalFiles.box,docLinks.box);projectEdit.hidden=true;
  projectForm.addEventListener('input',()=>{projectDirty=true;});
  function renderProject(p,history=[],assignments=null,notes=[]){
-  projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');
+  terminalFiles.clear();projectCurrent=structuredClone(p);projectHistoryRows=history;projectDirty=false;projectRequest=null;artifactDisplay=null;projectEdit.hidden=false;projectEdit.inert=false;projectEdit.removeAttribute('aria-busy');
   projectEditorTitle.textContent=p.revision?'Edit project · revision '+p.revision:'Create project';
   fillPlan(p);projectStage.disabled=p.revision===0;revisions.load(p,history);
   projectArtifactRead?.abort();artifactPicker.hidden=true;artifactSearch.hidden=true;artifactSearch.value='';paintProjectArtifact();
@@ -1268,7 +1270,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(projectRead!==ctl||destroyed)return;
    if(d?.source!=='private_d1_project_library'||!projectDetails(d.project)||d.project.id!==id||!Array.isArray(d.history)||d.history.length>12||d.history.some(x=>!Number.isSafeInteger(x.revision)||!Object.hasOwn(PROJECT_STAGES,x.stage)||!Number.isSafeInteger(x.updated_at)))throw Error('invalid project');
    const rows=projectAssignments(d.assignments,now()),notes=projectKnowledge(d.knowledge,now());if(!rows||!notes)throw Error('invalid project context');
-   renderProject(d.project,d.history,rows,notes);projectStatus.textContent='Project loaded from private cloud.';
+   renderProject(d.project,d.history,rows,notes);terminalFiles.load(d.terminal_files);projectStatus.textContent='Project loaded from private cloud.';
    if(noteId){const note=notes.find(n=>n.id===noteId);if(note){editKnowledge(note);knowledgeBox.scrollIntoView({block:'start'});}
     else{knowledgeNotice.textContent='This note is no longer in the current project.';knowledgeBox.scrollIntoView({block:'start'});}}
    else projectTitle.focus({preventScroll:true});

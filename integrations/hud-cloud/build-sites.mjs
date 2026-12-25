@@ -67,9 +67,15 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';
+  const businessNextImport="import {queueNextBusinessProject} from './business-next.mjs';";
+  if(core.split(businessNextImport).length!==2)throw Error('Unexpected business followup import');
+  const businessNextUnavailable='const queueNextBusinessProject=__cloudflareOnlyWorkforce;\n';
   const businessQualityImport="import {advanceBusinessQuality} from './business-quality.mjs';";
   if(core.split(businessQualityImport).length!==2)throw Error('Unexpected business review import');
   const businessQualityUnavailable='const advanceBusinessQuality=__cloudflareOnlyWorkforce;\n';
+  const terminalPreviewImport="import {terminalPreviewFile} from './terminal-preview.mjs';";
+  if(core.split(terminalPreviewImport).length!==2)throw Error('Unexpected terminal preview import');
+  const terminalPreviewUnavailable='const terminalPreviewFile=__cloudflareOnlyWorkforce;\n';
   const terminalArchiveImport="import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';";
   if(core.split(terminalArchiveImport).length!==2)throw Error('Unexpected terminal archive import');
   const terminalArchiveUnavailable='const archiveTerminalArtifact=__cloudflareOnlyWorkforce,terminalArchiveFile=__cloudflareOnlyWorkforce;\n';
@@ -161,9 +167,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + terminalUnavailable + terminalArchiveUnavailable + businessQualityUnavailable + docxUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + terminalUnavailable + terminalArchiveUnavailable + terminalPreviewUnavailable + businessQualityUnavailable + businessNextUnavailable + docxUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(canonicalAssignmentImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(terminalImport, '').replace(terminalArchiveImport, '').replace(businessQualityImport, '').replace(docxImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(terminalImport, '').replace(terminalArchiveImport, '').replace(terminalPreviewImport, '').replace(businessQualityImport, '').replace(businessNextImport, '').replace(docxImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +

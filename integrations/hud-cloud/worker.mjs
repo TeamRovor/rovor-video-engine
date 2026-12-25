@@ -1,6 +1,8 @@
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';
 import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
+import {queueNextBusinessProject} from './business-next.mjs';
+import {terminalPreviewFile} from './terminal-preview.mjs';
 import {findWorkspace} from './workspace-search.mjs';
 import {conceptIndex,generateConcept,conceptFile} from './concept-image.mjs';
 import {observeArtworkTick,artworkIndex,queueManualArtwork,manualArtworkStatus} from './artwork-lane.mjs';
@@ -1601,6 +1603,12 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
     }
+    if(url.pathname.startsWith('/api/hud/tools/terminal-preview/')){
+      if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_preview_only'});
+      const match=/^\/api\/hud\/tools\/terminal-preview\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(!match)return response(400,{error:'invalid_preview_reference'});
+      return await terminalPreviewFile(env.DB,match[1],match[2],request.headers.get('Range'))||response(404,{error:'terminal_preview_unavailable'});
+    }
     if(url.pathname.startsWith('/api/hud/tools/terminal-file/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_file_only'});
       const match=/^\/api\/hud\/tools\/terminal-file\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
@@ -1611,7 +1619,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_terminal_summary_only'});
       const result=await listPublicTerminalTasks(env,now);
       if(result.status!==200)return response(result.status,result.body);
-      return response(200,{source:'private_terminal_summary',items:result.body.items.map(t=>({operation:t.operation,state:t.state,run_url:t.run_url??null,artifact_url:t.artifact_url??null,artifact_bytes:t.artifact_bytes??null,archive_url:t.archive_url??null,expires_at:t.expires_at??null}))});
+      return response(200,{source:'private_terminal_summary',items:result.body.items.map(t=>({operation:t.operation,state:t.state,run_url:t.run_url??null,artifact_url:t.artifact_url??null,artifact_bytes:t.artifact_bytes??null,archive_url:t.archive_url??null,preview_url:t.preview_url??null,archive_attempts:t.archive_attempts??null,archive_state:t.archive_state??null,archive_stage:t.archive_stage??null,expires_at:t.expires_at??null}))});
     }
     if(url.pathname==='/api/hud/tools/terminal'||url.pathname.startsWith('/api/hud/tools/terminal/')){
       if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'native_terminal_only'});
@@ -1959,7 +1967,7 @@ export default {
     return runCloudScheduledLanes({
       maintain:async()=>{
         const now=Date.now();await expireChat(env.DB,now);
-        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);}catch{console.warn('initial_project_unconfirmed');}}
+        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);}catch{console.warn('initial_project_unconfirmed');}}
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),

@@ -1070,3 +1070,10 @@ CREATE TABLE IF NOT EXISTS hud_public_terminal_archives (
  state TEXT NOT NULL CHECK(state IN ('pending','saved')),saved_at INTEGER,content_b64 TEXT,
  CHECK((state='pending' AND saved_at IS NULL AND content_b64 IS NULL) OR (state='saved' AND saved_at IS NOT NULL AND content_b64 IS NOT NULL))
 );
+
+-- Non-sensitive failure transition for bounded private archive reconciliation.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_diagnostics (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_current(id),
+ stage TEXT NOT NULL CHECK(stage IN ('app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved')),
+ observed_at INTEGER NOT NULL
+);

@@ -6,7 +6,7 @@
 // https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 import {mintGithubTerminalReadToken} from './github-app.mjs';
 const API='https://api.github.com/repos/TeamRovor/rovor-video-engine/actions/artifacts/';
-const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,MAX=131072,CAP=128,RETRY=1800000;
+const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,MAX=131072,CAP=128,RETRY=300000;
 const digest=async a=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',a)),x=>x.toString(16).padStart(2,'0')).join('');
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 export function safeArtifactLocation(raw){
@@ -31,28 +31,32 @@ export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
  // distinct saved outputs. A definitive failure is not retried indefinitely.
  const candidate=await db.prepare(`SELECT t.id,t.artifact_id,t.artifact_bytes,t.artifact_digest
   FROM hud_public_terminal_tasks_current t LEFT JOIN hud_public_terminal_archives a ON a.task_id=t.id
+  LEFT JOIN hud_public_terminal_archive_diagnostics d ON d.task_id=t.id
   WHERE t.state='complete' AND t.artifact_expires_at>? AND t.artifact_bytes BETWEEN 22 AND ?
-   AND (a.task_id IS NULL OR (a.state='pending' AND a.attempts<3 AND a.next_at<=?))
-  ORDER BY t.updated_at,t.id LIMIT 1`).bind(now,MAX,now).first();
+   AND (a.task_id IS NULL OR (a.state='pending' AND a.attempts<3 AND (a.next_at<=? OR d.task_id IS NULL AND a.next_at BETWEEN ? AND ?)))
+  ORDER BY t.updated_at,t.id LIMIT 1`).bind(now,MAX,now,now+600000,now+1500000).first();
  if(!candidate||!ID.test(candidate.id||'')||!positive(candidate.artifact_id)||!/^sha256:[a-f0-9]{64}$/.test(candidate.artifact_digest||''))return false;
  const sha=candidate.artifact_digest.slice(7);
  await db.prepare(`INSERT OR IGNORE INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state)
   SELECT ?,?,?,?,0,?,'pending' WHERE (SELECT COUNT(*) FROM hud_public_terminal_archives)<?`).bind(candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,CAP).run();
  const claim=await db.prepare(`UPDATE hud_public_terminal_archives SET attempts=attempts+1,next_at=?
- WHERE task_id=? AND artifact_id=? AND sha256=? AND bytes=? AND state='pending' AND attempts<3 AND next_at<=? RETURNING task_id`)
- .bind(now+RETRY,candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now).first();
+ WHERE task_id=? AND artifact_id=? AND sha256=? AND bytes=? AND state='pending' AND attempts<3 AND (next_at<=? OR next_at BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_archive_diagnostics d WHERE d.task_id=hud_public_terminal_archives.task_id)) RETURNING task_id`)
+ .bind(now+RETRY,candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,now+600000,now+1500000).first();
  if(!claim)return false;
+ const mark=stage=>db.prepare(`INSERT INTO hud_public_terminal_archive_diagnostics(task_id,stage,observed_at) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at`).bind(candidate.id,stage,now).run();
+ let stage='app_token';
  try{
   const token=await mintGithubTerminalReadToken(env,now,send);
-  const response=await send(API+candidate.artifact_id+'/zip',{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Terminal-Archive'}});
-  const target=response.status===302?safeArtifactLocation(response.headers.get('Location')):null;await response.body?.cancel();
+  stage='github_redirect';const response=await send(API+candidate.artifact_id+'/zip',{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Terminal-Archive'}});
+  if(response.status!==302){await response.body?.cancel();throw Error('archive_redirect_unverified');}
+  stage='storage_location';const target=safeArtifactLocation(response.headers.get('Location'));await response.body?.cancel();
   if(!target)throw Error('archive_redirect_unverified');
-  const bytes=await exactBytes(await send(target,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:'application/zip'}}),candidate.artifact_bytes);
-  if(await digest(bytes)!==sha)throw Error('archive_digest');
-  const r=await db.prepare(`UPDATE hud_public_terminal_archives SET state='saved',saved_at=?,content_b64=?
+  stage='storage_fetch';const bytes=await exactBytes(await send(target,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:'application/zip'}}),candidate.artifact_bytes);
+  stage='archive_digest';if(await digest(bytes)!==sha)throw Error('archive_digest');
+  stage='private_write';const r=await db.prepare(`UPDATE hud_public_terminal_archives SET state='saved',saved_at=?,content_b64=?
    WHERE task_id=? AND state='pending' AND artifact_id=? AND sha256=? AND bytes=?`).bind(now,encode(bytes),candidate.id,candidate.artifact_id,sha,bytes.length).run();
-  return r.meta?.changes===1;
- }catch{return false;}
+  if(r.meta?.changes!==1)throw Error('archive_write');await mark('saved');return true;
+ }catch(error){try{await mark(['archive_length','archive_bytes'].includes(error?.message)?error.message:stage);}catch{}return false;}
 }
 export async function terminalArchiveFile(db,id,sha){
  if(!ID.test(id||'')||!HASH.test(sha||''))return null;
