@@ -12,6 +12,7 @@ class SandboxTests(unittest.TestCase):
     def test_bounded_general_formatting_and_default_deny(self):
         self.assertTrue(runner.source_valid("import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['day','task'])\nfor day in range(1,8): w.writerow([day,'Prepare creative'])\nprint(b.getvalue(),end='')"))
         self.assertTrue(runner.source_valid("from math import sqrt\nprint(sqrt(9))"))
+        self.assertTrue(runner.source_valid("import csv, io\noutput=io.StringIO()\nwriter=csv.writer(output, quoting=csv.QUOTE_MINIMAL)\nwriter.writerow(['day','task'])\nprint(output.getvalue(),end='')"))
         self.assertFalse(runner.source_valid("import pathlib"))
         self.assertFalse(runner.source_valid("from csv import unknown"))
         self.assertFalse(runner.source_valid("import csv\nprint(csv.unknown)"))

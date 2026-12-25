@@ -20,7 +20,7 @@ export async function listArtifacts(db,params,now=Date.now()){
    AND LENGTH(CAST(output AS BLOB))<=120000
    UNION ALL
    SELECT n.job_id,'Editable Python '||upper(n.artifact_type)||' file',n.employee,a.finished_at,a.artifact_sha256,'not_recorded',a.bytes,n.artifact_type
-   FROM hud_native_python_requests n JOIN hud_native_python_attempts a ON a.id=n.id
+   FROM hud_native_python_requests n JOIN hud_native_python_effective_attempts a ON a.id=n.id
    WHERE a.state='complete' AND a.image='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391' AND a.finished_at<=? AND a.bytes BETWEEN 1 AND 22000)
    SELECT * FROM originals WHERE (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(employee),lower(?))>0 OR instr(id,lower(?))>0)
    AND (? IS NULL OR finished_at<? OR (finished_at=? AND id<?))

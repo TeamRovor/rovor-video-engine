@@ -1208,3 +1208,25 @@ CREATE TABLE IF NOT EXISTS hud_native_python_attempts (
  bytes INTEGER CHECK(bytes BETWEEN 1 AND 22000),artifact_sha256 TEXT,content_b64 TEXT,error_code TEXT,
  CHECK((state='complete' AND bytes IS NOT NULL AND length(artifact_sha256)=64 AND content_b64 IS NOT NULL) OR (state<>'complete' AND bytes IS NULL AND artifact_sha256 IS NULL AND content_b64 IS NULL))
 );
+
+-- One narrowly deterministic repair of a definitively rejected source.
+-- The original attempt and native model receipt are never updated/replayed.
+CREATE TABLE IF NOT EXISTS hud_native_python_corrections (
+ id TEXT PRIMARY KEY REFERENCES hud_native_python_attempts(id),
+ runner_id TEXT NOT NULL UNIQUE CHECK(length(runner_id)=32 AND runner_id NOT GLOB '*[^a-f0-9]*' AND runner_id<>id),
+ prior_code_sha256 TEXT NOT NULL CHECK(length(prior_code_sha256)=64),
+ code_sha256 TEXT NOT NULL CHECK(length(code_sha256)=64 AND code_sha256<>prior_code_sha256),
+ lease_sha256 TEXT NOT NULL CHECK(length(lease_sha256)=64),
+ image TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('running','complete','failed','uncertain')),
+ authorized_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,finished_at INTEGER,
+ bytes INTEGER CHECK(bytes BETWEEN 1 AND 22000),artifact_sha256 TEXT,content_b64 TEXT,error_code TEXT,
+ CHECK((state='complete' AND bytes IS NOT NULL AND length(artifact_sha256)=64 AND content_b64 IS NOT NULL) OR (state<>'complete' AND bytes IS NULL AND artifact_sha256 IS NULL AND content_b64 IS NULL))
+);
+CREATE VIEW IF NOT EXISTS hud_native_python_effective_attempts AS
+ SELECT a.id,a.id AS runner_id,0 AS corrected,NULL AS prior_code_sha256,a.code_sha256,a.lease_sha256,a.image,a.state,a.authorized_at,a.expires_at,a.finished_at,a.bytes,a.artifact_sha256,a.content_b64,a.error_code
+ FROM hud_native_python_attempts a WHERE NOT EXISTS(SELECT 1 FROM hud_native_python_corrections c WHERE c.id=a.id)
+ UNION ALL SELECT c.id,c.runner_id,1,c.prior_code_sha256,c.code_sha256,c.lease_sha256,c.image,c.state,c.authorized_at,c.expires_at,c.finished_at,c.bytes,c.artifact_sha256,c.content_b64,c.error_code FROM hud_native_python_corrections c;
+
+-- Repair capability is independently attested by the live restricted broker.
+CREATE TABLE IF NOT EXISTS hud_native_python_correction_contact(id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL CHECK(observed_at>0));

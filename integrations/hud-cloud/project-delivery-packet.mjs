@@ -1,4 +1,4 @@
-import {PYTHON_IMAGE,parseNativePythonReceipt} from './native-python-tools.mjs';
+import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedCsvSource} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
 // an offline working packet, not client publication/acceptance. No writes,
 // inference, remote fetches, knowledge/prompt copying or arbitrary paths.
@@ -61,9 +61,9 @@ const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.byte
  AND ?=? AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
  ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,id,ROVOR);
 const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,j.state job_state,j.error_code,j.output,j.output_sha256,j.finished_at job_finished_at,
- a.state,a.bytes,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
+ a.state,a.bytes,a.corrected,a.prior_code_sha256,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
  FROM hud_native_python_requests n JOIN hud_project_assignment_links l ON l.job_id=n.job_id AND l.project_id=?
- JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_attempts a ON a.id=n.id
+ JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts a ON a.id=n.id
  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model
  ORDER BY n.created_at,n.id LIMIT 13`).bind(id);
 function brief(p){
@@ -136,12 +136,12 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
   for(const r of python){
    if(!TID.test(r.id||'')||r.job_id!=='gc-native-python-'+r.id||!['csv','html','svg'].includes(r.artifact_type))return ret(409,'project_packet_python_invalid');
    if(r.state!=='complete'){omit('python',r.id,'sandbox_artifact_unavailable');continue;}
-   const call=parseNativePythonReceipt(r.output,r.artifact_type),b=decode(r.content_b64,r.bytes,22000);
-   if(!call||!b||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.image!==PYTHON_IMAGE||!positive(r.finished_at)||r.finished_at>now||
+   const call=parseNativePythonReceipt(r.output,r.artifact_type),code=call&&(r.corrected===1?repairRejectedCsvSource(call.arguments.code,r.artifact_type):call.arguments.code),b=decode(r.content_b64,r.bytes,22000);
+   if(!call||!code||r.corrected===1&&await digest(enc.encode(call.arguments.code))!==r.prior_code_sha256||!b||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.image!==PYTHON_IMAGE||!positive(r.finished_at)||r.finished_at>now||
     r.provider!=='groq'||r.requested_model!=='groq/openai/gpt-oss-20b'||r.actual_model!=='openai/gpt-oss-20b'||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||r.recorded_at!==r.job_finished_at||
-    !HASH.test(r.output_sha256||'')||await digest(enc.encode(r.output))!==r.output_sha256||await digest(enc.encode(call.arguments.code))!==r.code_sha256||await digest(b)!==r.artifact_sha256)return ret(409,'project_packet_python_digest_mismatch');
+    !HASH.test(r.output_sha256||'')||await digest(enc.encode(r.output))!==r.output_sha256||await digest(enc.encode(code))!==r.code_sha256||await digest(b)!==r.artifact_sha256)return ret(409,'project_packet_python_digest_mismatch');
    if(!await add('python/'+r.id+'.'+r.artifact_type,b,{kind:'project_python_artifact',task_id:r.id,job_id:r.job_id,artifact_type:r.artifact_type,
-     artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,tool_call_sha256:r.output_sha256,
+     artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:'csv_stdlib_v1'}:{}),tool_call_sha256:r.output_sha256,
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
