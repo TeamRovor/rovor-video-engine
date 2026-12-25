@@ -345,14 +345,14 @@ export async function nativeWriterBudget(db,now=Date.now()){
  }
  return {source:'read_only_native_writer',observed_at:now,starts:count.starts,writes:count.writes,start_limit:4,write_limit:3,queued:queued.n,pending_opened:open.n,next_at:next};
 }
-export async function nativeCodeAgentStatus(db,now=Date.now()){
+export async function nativeCodeAgentStatus(db,now=Date.now(),jobId=null){
  const contact=await db.prepare('SELECT observed_at FROM hud_hosted_native_tool_contact WHERE id=1').first();
  const worker=Number.isSafeInteger(contact?.observed_at)&&contact.observed_at<=now&&now-contact.observed_at<=120000;
  const first=await db.prepare(`SELECT j.state,j.error_code,j.output,j.output_sha256,j.finished_at,u.requested_model,u.provider,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id
  FROM hud_cloud_workforce_jobs j LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model WHERE j.id=?`).bind(NATIVE_TOOL_JOB_ID).first();
  const firstVerified=!!(first?.state==='needs_review'&&first.error_code==='native_tool_call_recorded'&&parseNativeToolCall(first.output)&&DIGEST.test(first.output_sha256||'')&&await digest(first.output)===first.output_sha256&&first.provider==='groq'&&first.requested_model==='groq/openai/gpt-oss-20b'&&first.tokens_input>0&&first.tokens_output>0&&first.cost_usd===0&&first.recorded_at===first.finished_at&&first.request_id);
  const read=await db.prepare(`SELECT j.state,j.prompt,j.output_sha256,j.finished_at,u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id,s.snippet,s.snippet_sha256,p.state patch_state,p.pr_number,p.commit_sha,r.state release_state,r.deployed_at,r.deployment_run_id
- FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_task_sources s ON s.job_id=j.id LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id LEFT JOIN hud_github_native_releases r ON r.job_id=j.id WHERE j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'"native_tool_call":')>0 ORDER BY j.created_at DESC LIMIT 1`).first();
+ FROM hud_cloud_workforce_jobs j JOIN hud_github_patch_task_sources s ON s.job_id=j.id LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model LEFT JOIN hud_github_patch_jobs p ON p.job_id=j.id LEFT JOIN hud_github_native_releases r ON r.job_id=j.id WHERE j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'"native_tool_call":')>0 AND (? IS NULL OR j.id=?) ORDER BY j.created_at DESC LIMIT 1`).bind(jobId,jobId).first();
  let packet=null;try{packet=JSON.parse(read?.prompt.slice(read.prompt.indexOf('\n')+1));}catch{}
  const toolRead=!!(firstVerified&&packet&&JSON.stringify(parseNativeToolCall(packet.native_tool_call))===JSON.stringify(parseNativeToolCall(first.output))&&packet.source_excerpt===read.snippet&&packet.snippet_sha256===read.snippet_sha256&&await digest(read.snippet)===read.snippet_sha256);
  const continuation=!!(toolRead&&read.state==='needs_review'&&read.provider==='groq'&&read.requested_model==='groq/openai/gpt-oss-20b'&&read.tokens_input>0&&read.tokens_output>0&&read.cost_usd===0&&read.recorded_at===read.finished_at&&read.request_id&&DIGEST.test(read.output_sha256||''));
@@ -1050,9 +1050,10 @@ export async function queueGithubPatchTask(env,body,now=Date.now(),send=fetch,{c
     AND (? IS NULL OR EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE id=? AND state='waiting' AND expires_at>? AND (SELECT COUNT(*) FROM hud_direct_source_attempt_outcomes WHERE request_id=?)=?))
     AND (? IS NULL OR EXISTS(SELECT 1 FROM hud_functional_repair_rejections r JOIN hud_cloud_workforce_jobs j ON j.id=r.job_id
      WHERE r.job_id=? AND r.reason='unsupported_proposal' AND r.corrective_job_id IS NULL AND j.state='needs_review' AND j.output_sha256=r.output_sha256))
+    AND (?=0 OR (NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-patch-src-%'
      AND (state IN ('queued','running','uncertain') OR (state='needs_review' AND human_review='not_recorded' AND NOT ${patchResolvedSql})))`)
-    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,now,directRequest,directAttempt,functionalCorrection,functionalCorrection),
+    .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,activeSeries?.source_commit??null,activeSeries?.source_commit??null,activeSeries?.approved_at??null,activeSeries?.expires_at??null,now,project?.id??null,project?.id??null,project?.revision??null,project?.id??null,project?.id??null,project?.id??null,job.id,chatRequest,chatRequest,directRequest,directRequest,now,directRequest,directAttempt,functionalCorrection,functionalCorrection,nativeToolCall===null?0:1),
    db.prepare(`INSERT OR IGNORE INTO hud_github_patch_task_sources
     (job_id,path,base_commit,blob_sha,snippet_sha256,snippet,start_line,end_line,authorized_at)
     SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs
@@ -1194,18 +1195,23 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
  // never an additional external write. Every uncertain or evidence-bearing
  // attempt still consumes the normal write budget. No failed job replays.
  // One writer at a time; selecting a different lane cannot bypass STOP.
- const functionalLane=alias=>`(${alias}.path='${CHAT_CODE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_functional":true')>0))`;
+ const functionalLane=alias=>`(${alias}.path='${CHAT_CODE}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_functional":true')>0 AND NOT ${nativePilotDraftLane(alias)}))`;
+ // The one native-tool proof has an independent lifetime draft reservation.
+ // Only trusted server-created exact source continuation packets qualify.
+ const pilotLane=alias=>nativePilotDraftLane(alias);
  const directCodeLane=alias=>`(${alias}.path IN ('${CHAT_CODE}','${WORKSPACE_CODE}','${JOB_CODE}') AND EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=${alias}.job_id AND a.state='queued'))`;
- const genericLane=alias=>`(NOT ${nativeLane(alias)} AND NOT ${functionalLane(alias)} AND NOT ${directCodeLane(alias)})`;
+ const genericLane=alias=>`(NOT ${nativeLane(alias)} AND NOT ${functionalLane(alias)} AND NOT ${pilotLane(alias)} AND NOT ${directCodeLane(alias)})`;
  const claim=await db.prepare(`UPDATE hud_github_patch_jobs SET state='running',started_at=?
   WHERE job_id=(SELECT p.job_id FROM hud_github_patch_jobs p WHERE p.state='queued' AND p.expires_at>?
     AND ((${directCodeLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${directCodeLane('n')})<3)
+      OR (${pilotLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at IS NOT NULL AND ${pilotLane('n')})
+        AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain')))
       OR (${functionalLane('p')} AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${functionalLane('n')})<2)
       OR (${nativeLane('p')}
           AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')})<4
           AND (SELECT COUNT(*) FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${nativeLane('n')} AND NOT COALESCE(${nativeNoWrite('n')},0))<3)
       OR (${genericLane('p')} AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs n WHERE n.started_at>? AND ${genericLane('n')})))
-    ORDER BY CASE WHEN ${directCodeLane('p')} THEN 0 WHEN ${functionalLane('p')} THEN 1 ELSE 2 END,p.authorized_at,p.job_id LIMIT 1)
+    ORDER BY CASE WHEN ${directCodeLane('p')} THEN 0 WHEN ${pilotLane('p')} THEN 1 WHEN ${functionalLane('p')} THEN 2 ELSE 3 END,p.authorized_at,p.job_id LIMIT 1)
   AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain'))
   RETURNING *`).bind(now,now,now-DAY,now-DAY,now-DAY,now-DAY,now-DAY).first();
@@ -1226,6 +1232,13 @@ export async function githubPatchTick(env,now=Date.now(),send=fetch){
   const job=await reviewedJob(db,claim.job_id,claim.output_sha256,env,now);
   const p=parsePatch(job.output,claim.base_commit,env);
   await verifyApprovedSourceScope(db,job.id,p);
+  const pilot=await db.prepare(`SELECT p.job_id FROM hud_github_patch_jobs p WHERE p.job_id=? AND ${pilotLane('p')}`).bind(claim.job_id).first();
+  if(pilot){
+   const proof=await nativeCodeAgentStatus(db,now,claim.job_id);
+   if(!proof.native_tool_call_verified||!proof.source_read_verified||!proof.tool_result_inference_verified||
+      !await acceptedFunctionalStandingDraft(env,job))
+    throw Error('reviewed_patch_required');
+  }
   if(p.change.path!==claim.path||claim.branch!=='rovor/patch-'+(await digest(job.id)).slice(0,24))
    throw Error('patch_proposal_invalid');
   const token=await mintGithubPatchToken(env,now,send),api=client(token,send);
@@ -1597,14 +1610,19 @@ export async function maintainFunctionalIndependentApplied(env,now,send=fetch){
 // native CSS result parked behind its own rolling budget must not prevent a
 // distinct already-authorized functional repair on the chat source. Never
 // spend inference on a new functional job if its own writer budget is full.
+const pilotSnippetSql=NATIVE_CODE_REPAIR.before.replaceAll("'","''");
+const nativePilotDraftLane=alias=>`(${alias}.path='${NATIVE_TOOL_PATH}' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
+ JOIN hud_github_patch_task_sources s ON s.job_id=j.id AND s.path=${alias}.path AND s.base_commit=${alias}.base_commit
+ WHERE j.id=${alias}.job_id AND instr(j.prompt,'"autonomous_functional":true')>0 AND instr(j.prompt,'"native_tool_call":')>0
+ AND s.snippet='${pilotSnippetSql}'))`;
 export async function functionalWriterWindow(db,now=Date.now()){
  const used=await db.prepare(`SELECT COUNT(*) n FROM hud_github_patch_jobs p
    JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
-   WHERE p.path=? AND p.started_at>? AND instr(j.prompt,'"autonomous_functional":true')>0`).bind(CHAT_CODE,now-DAY).first();
+   WHERE p.path=? AND p.started_at>? AND instr(j.prompt,'"autonomous_functional":true')>0 AND NOT ${nativePilotDraftLane('p')}`).bind(CHAT_CODE,now-DAY).first();
  if(!Number.isSafeInteger(used?.n)||used.n<0)return {ready:false,state:'budget_unconfirmed'};
  if(used.n>=2)return {ready:false,state:'functional_writer_budget_full'};
  if(await db.prepare(`SELECT p.job_id FROM hud_github_patch_jobs p JOIN hud_cloud_workforce_jobs j ON j.id=p.job_id
-  WHERE p.path=? AND p.state='opened' AND p.expires_at>? AND instr(j.prompt,'"autonomous_functional":true')>0
+  WHERE p.path=? AND p.state='opened' AND p.expires_at>? AND instr(j.prompt,'"autonomous_functional":true')>0 AND NOT ${nativePilotDraftLane('p')}
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources a WHERE a.job_id=p.job_id AND a.output_sha256=p.output_sha256)
   AND NOT EXISTS(SELECT 1 FROM hud_github_all_superseded_sources a WHERE a.job_id=p.job_id AND a.output_sha256=p.output_sha256)
   AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id AND r.state='failed') LIMIT 1`).bind(CHAT_CODE,now).first())return {ready:false,state:'functional_release_pending'};
@@ -1631,6 +1649,7 @@ export async function functionalWriterWindow(db,now=Date.now()){
 export async function maintainNativeCodePilot(env,now,send,series){
  const db=env.DB;
  if(!validDirectRequestSeries(series,now)||!await gate(db)||!await bootstrapMode(db)||!pathPolicy(env).includes(NATIVE_TOOL_PATH))return null;
+ if(await db.prepare("SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain') UNION ALL SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain') LIMIT 1").first())return null;
  const contact=await db.prepare('SELECT observed_at FROM hud_hosted_native_tool_contact WHERE id=1').first();
  if(!Number.isSafeInteger(contact?.observed_at)||contact.observed_at>now||now-contact.observed_at>120000)return null;
  if(await db.prepare("SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' LIMIT 1").first())return null;
@@ -1653,6 +1672,7 @@ export async function maintainNativeCodePilot(env,now,send,series){
    AND EXISTS(SELECT 1 FROM hud_hosted_native_tool_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
+   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_jobs WHERE state IN ('running','uncertain')) AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases WHERE state IN ('claimed','uncertain'))
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<45`)
    .bind(NATIVE_TOOL_JOB_ID,'rovor-native-code-tool-v1',NATIVE_CODE_INITIAL,current.base_commit,now,series.source_commit,series.approved_at,now,now-120000,now,now-DAY,now-DAY).run();
   return insert.meta?.changes===1?{state:'native_tool_queued'}:null;
@@ -1683,8 +1703,8 @@ export async function maintainFunctionalDraft(env,now,send=fetch){
   AND NOT EXISTS(SELECT 1 FROM hud_github_patch_applied_sources a WHERE a.job_id=j.id) ORDER BY j.created_at LIMIT 3`).all();
  for(const j of readyJobs.results||[]){const r=await queueGithubPatch(env,{job_id:j.id,output_sha256:j.output_sha256},now);if(r.status===202)return r;}
  if(await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain') OR (state='queued' AND id NOT LIKE 'gc-rec-%') LIMIT 1").first())return;
- if(!(await functionalWriterWindow(db,now)).ready)return;
  const nativePilot=await maintainNativeCodePilot(env,now,send,series);if(nativePilot)return nativePilot;
+ if(!(await functionalWriterWindow(db,now)).ready)return;
  for(const candidate of FUNCTIONAL_HUD_REPAIRS){
   if(candidate.pilot||!pathPolicy(env).includes(candidate.path))continue;
   const scope=await readScopedSource(env,candidate.path,1,1,now,send,{includeContent:true});
@@ -2080,7 +2100,7 @@ export async function releaseNativeHudDraft(env,now=Date.now(),send=fetch){
   LEFT JOIN hud_direct_source_requests d ON d.job_id=p.job_id AND p.path=?
   WHERE p.state='opened' AND ((p.path=? AND instr(j.prompt,'"autonomous_native":true')>0)
     OR (p.path IN (?,?) AND a.cancelled_at IS NULL AND a.authorized_at>=? AND a.job_id IS NOT NULL)
-    OR (p.path=? AND instr(j.prompt,'"autonomous_functional":true')>0)
+    OR (p.path=? AND instr(j.prompt,'"autonomous_functional":true')>0 AND NOT ${nativePilotDraftLane('p')})
     OR (d.id IS NOT NULL AND d.state='queued' AND d.series_approved_at=? AND d.expires_at>?))
   AND j.created_at>=? AND p.expires_at>? AND NOT EXISTS(SELECT 1 FROM hud_github_native_releases r WHERE r.job_id=p.job_id)
   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests q WHERE q.job_id=p.job_id AND (q.state<>'queued' OR q.series_approved_at<>? OR q.expires_at<=?))
