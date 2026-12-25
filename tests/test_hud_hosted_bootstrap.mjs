@@ -136,7 +136,7 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  const second={route:'groq/openai/gpt-oss-20b',provider:'groq',actual_model:'openai/gpt-oss-20b',connection_id:'groq-fixture',connection_key_marker_sha256:secondMarker,
  hard_zero_cost:true,production_terms_verified:true,restricted_connection:true,no_fallback:true};
  f.env.ROVOR_HOSTED_WORKFORCE='1';f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([second]);
- let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[],nativeReads=0,catalogReads=0,policyReads=0,omitDemand=false;
+ let now=NOW,priceAvailable=true,posts=[],keys=new Map(),created=[],retired=[],nativeReads=0,catalogReads=0,policyReads=0,omitDemand=false,parallel=null;
  const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
  const all=[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter'},{id:second.route,owned_by:second.provider},{id:'groq/not-approved',owned_by:'groq'}];
  const send=async(url,opt)=>{
@@ -178,6 +178,12 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
   }
   if(url.endsWith('/v1/chat/completions')){
    const b=JSON.parse(opt.body);posts.push(b.model);
+   if(parallel){
+    const route=b.model===BOOTSTRAP_ROUTE?{route:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:MODEL,connection_id:connection}:second;
+    assert.equal(opt.headers['x-omniroute-connection'],route.connection_id);
+    if(!parallel.active){parallel.active=route.route;parallel.started(route.route);await parallel.release;}
+    return Response.json({model:route.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Exact distinct-provider fixture result'}}]},{headers:{'X-OmniRoute-Provider':route.provider,'X-OmniRoute-Model':route.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-parallel-'+posts.length}});
+   }
    if(b.model===BOOTSTRAP_ROUTE){assert.deepEqual(b.provider.only,['google-ai-studio']);return new Response('',{status:429});}
    assert.equal(b.model,second.route);assert.equal(b.provider,undefined);assert.equal(opt.headers['x-omniroute-connection'],second.connection_id);
    return Response.json({model:second.actual_model,usage:{prompt_tokens:7,completion_tokens:5},choices:[{message:{content:'Bounded fixture review'}}]},{headers:{'X-OmniRoute-Provider':'groq','X-OmniRoute-Model':second.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'5','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':'fixture-model-receipt'}});
@@ -235,6 +241,40 @@ test('auto-bootstrap admits exact independently reviewed second provider, rotate
  f.env.ROVOR_HOSTED_ROUTE_POLICY='[]';
  assert.deepEqual(await worker.listEligible(),[]);
  assert.equal(posts.length,3);
+
+ // Real independent foreground lease on another provider while a slow employee
+ // has not returned. No second worker and no replay of either request.
+ priceAvailable=true;f.env.ROVOR_HOSTED_ROUTE_POLICY=JSON.stringify([second]);now+=241000;
+ assert.deepEqual(await worker.listEligible(),[BOOTSTRAP_ROUTE,second.route]);
+ assert.equal((await worker.runOnce()).state,'idle');
+ const otherJob='gc-parallel-fixture';
+ f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review) VALUES(?,?,?,?,?,?,?,?,?,'queued','not_recorded')").run(otherJob,'parallel-test','Hank','research','Public work','Draft the review.', 'a'.repeat(40),'v2',now);
+ let signalStart,release;
+ const started=new Promise(resolve=>{signalStart=resolve;}),releaseGate=new Promise(resolve=>{release=resolve;});
+ parallel={active:null,started:signalStart,release:releaseGate};
+ const employeeTurn=worker.runOnce();
+ try{
+  const active=await Promise.race([started,employeeTurn.then(result=>{throw Error('employee did not enter inference: '+result.state);})]);
+  const distinct=active===second.route?BOOTSTRAP_ROUTE:second.route;
+  now+=1000;
+  const sendChat=model=>enqueueHostedChat(f.DB,{model,context:false,confirm_send:'selected_hosted_provider_v1',messages:[{role:'user',content:'Give a short public reply.'}]},now,'b'.repeat(64));
+  const foreground=await sendChat(distinct);
+  assert.equal(foreground.status,202);
+  assert.equal((await policyResponse(f.env,now)).body.chat_waiting_model,distinct);
+  assert.equal(await worker.serviceForeground(),'chat_complete');
+  assert.equal(f.sqlite.prepare('SELECT state FROM hud_hosted_chat_jobs WHERE id=?').get(foreground.body.job_id).state,'complete','owner response is saved before slow employee finishes');
+  assert.equal(f.sqlite.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(otherJob).state,'running');
+  const same=await sendChat(active);assert.equal(same.status,202);
+  assert.equal(await worker.serviceForeground(),'idle','same provider waits without another inference');
+  const activeRule=active===second.route?second:{route:BOOTSTRAP_ROUTE,connection_id:connection,connection_key_marker_sha256:marker};
+  const guardProof={route:activeRule.route,connection_id:activeRule.connection_id,connection_key_marker_sha256:activeRule.connection_key_marker_sha256,observed_at:now};
+  assert.equal((await claimHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,[guardProof],now),now)).body.job,null,'D1 also rejects a same-provider concurrent claim');
+  assert.equal(f.sqlite.prepare('SELECT state FROM hud_hosted_chat_jobs WHERE id=?').get(same.body.job_id).state,'queued');
+  release();assert.equal((await employeeTurn).state,'employee_complete');
+  assert.equal((await worker.runOnce()).state,'chat_complete');
+  assert.equal(f.sqlite.prepare('SELECT state FROM hud_hosted_chat_jobs WHERE id=?').get(same.body.job_id).state,'complete');
+ }finally{release();}
+ assert.equal(posts.length,6,'three previous calls plus exactly one employee and two explicit chat requests');
 });
 
 test('registered worker runtime samples are exact, bounded, throttled and read back during STOP',async()=>{
