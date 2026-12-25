@@ -1157,14 +1157,15 @@ test('ordinary exact provider and workforce commands use verified existing contr
  const response=body=>({ok:true,json:async()=>body});
  const fetcher=async(path,opts)=>{
   calls.push({path,method:opts.method,body:opts.body&&JSON.parse(opts.body)});
-  if(path==='/api/hud/omniroute/route-admission')return response({source:'private_hosted_route_admission',observed_at:now,providers:[{provider:'mistral',owner_paused_at:paused}]});
+  if(path==='/api/hud/omniroute/route-admission')throw Error('heavy_summary_unavailable');
+  if(path==='/api/hud/owner/omniroute-provider?provider=mistral')return response({source:'private_hosted_provider_pause_state',provider:'mistral',observed_at:now,paused_at:paused});
   if(path==='/api/hud/owner/omniroute-provider'){const b=JSON.parse(opts.body);assert.equal(b.expected_paused_at,paused);paused=b.action==='pause'?now:null;return response({source:'private_hosted_provider_pause',provider:b.provider,paused_at:paused,model_call_started:false,global_stop_changed:false,connection_changed:false});}
   if(path==='/api/hud/workforce/status')return response({source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,enabled,recurring_execution_authorized:enabled,admission:{source:'read_only_private_D1',observed_at:now},standing_plan:{expires_at:now+604800000},start_readiness:{source:'read_only_private_D1',prior_owner_pass:true,standing_inactive:!enabled,queue_clear:true,attempt_slot_available:true,review_slot_available:true}});
   if(path==='/api/hud/owner/workforce'){const b=JSON.parse(opts.body);enabled=b.action==='start';return response({enabled,recurring_authorized:enabled,expires_at:now+604800000});}
   throw Error(path);
  };
  assert.match(await context.execute(command,fetcher,()=>now),/Mistral is paused/);
- assert.deepEqual(calls.map(c=>[c.path,c.method]),[['/api/hud/omniroute/route-admission','GET'],['/api/hud/owner/omniroute-provider','POST'],['/api/hud/omniroute/route-admission','GET']]);
+ assert.deepEqual(calls.map(c=>[c.path,c.method]),[['/api/hud/owner/omniroute-provider?provider=mistral','GET'],['/api/hud/owner/omniroute-provider','POST'],['/api/hud/owner/omniroute-provider?provider=mistral','GET']]);
  await context.execute(context.decide('Resume Mistral'),fetcher,()=>now);assert.equal(paused,null);
  assert.match(await context.execute(context.decide('Stop workforce'),fetcher,()=>now),/STOP confirmed/);assert.equal(enabled,false);
  assert.match(await context.execute(context.decide('Start workforce'),fetcher,()=>now),/Workforce enabled/);assert.equal(enabled,true);
