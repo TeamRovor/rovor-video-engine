@@ -20,7 +20,7 @@ import re
 import stat
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-RECIPES = ("website_starter_kit", "brand_asset_kit", "brand_motion_clip")
+RECIPES = ("website_starter_kit", "brand_asset_kit", "brand_motion_clip", "brand_raster_kit")
 NONCE = re.compile(r"[0-9a-f]{32}\Z")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 LOGO_SOURCE = "dashboard/command-center/rovor-mark.svg"
@@ -221,6 +221,135 @@ def render_motion(logo, output):
                 "rovor-mark.svg": logo, "README.md": encode(MOTION_README)}, profile
 
 
+RASTER_FILES = {
+    "rovor-mark-transparent-1024.png": (1024, True),
+    "rovor-mark-transparent-512.png": (512, True),
+    "rovor-mark-transparent-256.png": (256, True),
+    "favicon-32.png": (32, False),
+    "apple-touch-icon.png": (180, False),
+}
+RASTER_BACKGROUND = (11, 19, 32)
+RASTER_README = """# ROVOR Digital raster delivery kit
+Five real, verified PNG exports from the exact existing tracked ROVOR SVG.
+
+- rovor-mark-transparent-1024.png — high-resolution square transparent master for
+  graphics/social exports on a dark background.
+- rovor-mark-transparent-512.png — website/app/social use on dark surfaces.
+- rovor-mark-transparent-256.png — smaller web graphics and UI reuse.
+- favicon-32.png — opaque dark square browser icon; use as image/png favicon.
+- apple-touch-icon.png — opaque 180 × 180 Apple touch icon, without baked-in
+  corner rounding.
+- rovor-mark.svg — exact original source, unchanged.
+
+The white mark's aspect ratio is preserved and centered with breathing room.
+Transparent files contain genuine alpha; dark-background icon colors are a
+derived presentation suggestion, not a replacement brand standard. Source
+revision, logo SHA-256, dimensions, alpha profile and file hashes are recorded
+in the manifest. No third-party imagery, inference, external publication or
+website changes.
+"""
+
+
+def solid_raster_background(path, size):
+    scanline = b"\x00" + bytes(RASTER_BACKGROUND) * size
+    data = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+    data += png_chunk(b"IDAT", zlib.compress(scanline * size, 9)) + png_chunk(b"IEND", b"")
+    path.write_bytes(data)
+
+
+def encode_white_alpha_png(path, raw, size):
+    # The reviewed SVG contains only white-filled paths. Its exact rasterized
+    # opacity mask carries the shape and antialiasing; normalize invisible
+    # RGB and encode deterministic lossless RGBA with PNG Sub filtering.
+    # This avoids noisy transparent RGB data inflating a simple white logo.
+    if len(raw) != size*size*4:
+        raise ValueError("padded raster RGBA size mismatch")
+    alpha=raw[3::4]
+    lines=bytearray()
+    previous=bytes(size)
+    for y in range(size):
+        row=alpha[y*size:(y+1)*size]
+        sub=bytes((a-b)&255 for a,b in zip(row[1:],row))
+        up=bytes((a-b)&255 for a,b in zip(row,previous))
+        # Choose the lossless predictor with the smaller signed residual.
+        score=lambda values:sum(min(x,256-x) for x in values)
+        filtered=bytearray(size*4)
+        if y and score(up)<=score(sub)+min(row[0],256-row[0]):
+            filtered[3::4]=up
+            lines.append(2)
+        else:
+            filtered[:4]=bytes((255,255,255,row[0]))
+            filtered[7::4]=sub
+            lines.append(1)
+        lines.extend(filtered)
+        previous=row
+    data=b"\x89PNG\r\n\x1a\n"+png_chunk(b"IHDR",struct.pack(">IIBBBBB",size,size,8,6,0,0,0))
+    data+=png_chunk(b"IDAT",zlib.compress(lines,9))+png_chunk(b"IEND",b"")
+    path.write_bytes(data)
+
+
+def probe_raster(path, size, transparent, directory):
+    data = path.read_bytes()
+    if not 100 <= len(data) <= 64 * 1024 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError(f"raster asset is missing or exceeds fixed PNG bound: {path.name} ({len(data)} bytes)")
+    if struct.unpack(">IIBBBBB", data[16:29]) != (size, size, 8, 6 if transparent else 2, 0, 0, 0):
+        raise ValueError("raster dimensions or alpha profile differs from recipe")
+    raw = motion_command(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path),
+                          "-frames:v", "1", "-pix_fmt", "rgba", "-threads", "1",
+                          "-f", "rawvideo", "-"], directory, 30)
+    if len(raw) != size * size * 4:
+        raise ValueError("raster decode length mismatch")
+    alpha = raw[3::4]
+    corners = [raw[4*i:4*i+4] for i in (0, size-1, size*(size-1), size*size-1)]
+    if transparent:
+        if any(pixel[3] != 0 for pixel in corners) or alpha.count(0) < size*size*0.30 or alpha.count(255) < size*size*0.12:
+            raise ValueError(f"raster alpha profile failed: {path.name}; blank={alpha.count(0)}, opaque={alpha.count(255)}, corners={[x[3] for x in corners]}")
+        if any(min(raw[i:i+3]) < 245 for i in range(0, len(raw), 4) if raw[i+3] == 255):
+            raise ValueError("raster opaque mark is not white")
+    else:
+        if alpha.count(255) != size*size or any(any(abs(pixel[c]-RASTER_BACKGROUND[c])>2 for c in range(3)) for pixel in corners):
+            raise ValueError("opaque icon canvas does not match derived background")
+        white = sum(min(raw[i:i+3]) >= 235 for i in range(0, len(raw), 4))
+        if not size*size*0.10 <= white <= size*size*0.60:
+            raise ValueError("opaque icon mark coverage is invalid")
+    return {"name": path.name, "width": size, "height": size, "transparent": transparent}
+
+
+def render_raster(logo, output):
+    validate_motion_logo(logo)
+    files = {"rovor-mark.svg": logo, "README.md": encode(RASTER_README)}
+    profiles = []
+    # Fixed source and arguments only. Each image is independently rasterized
+    # at its intended size; PNGs are not downscaled from one lossy bitmap.
+    with tempfile.TemporaryDirectory(prefix="raster-", dir=output) as temp:
+        directory=Path(temp).resolve()
+        source=directory / "source.svg"
+        source.write_bytes(logo)
+        for name, (size, transparent) in sorted(RASTER_FILES.items()):
+            width = round(size*(0.80 if transparent else 0.86))
+            mark, canvas, asset = directory / "mark.png", directory / "canvas.png", directory / name
+            if shutil.which("rsvg-convert", path=os.defpath):
+                motion_command(["rsvg-convert", f"--width={width}", "--keep-aspect-ratio", "--output", str(mark), str(source)], directory, 30)
+            else:
+                motion_command(["ffmpeg", "-v", "error", "-nostdin", "-y", "-c:v", "librsvg", "-width", str(width), "-height", str(round(width*601/837)), "-keep_ar", "1", "-i", str(source),
+                                "-frames:v", "1", "-pix_fmt", "rgba",
+                                "-threads", "1", str(mark)], directory, 30)
+            args = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+            if transparent:
+                args += ["-i", str(mark), "-vf", f"format=rgba,pad={size}:{size}:(ow-iw)/2:(oh-ih)/2:color=black@0",
+                         "-pix_fmt", "rgba", "-frames:v", "1", "-threads", "1", "-f", "rawvideo", "-"]
+                encode_white_alpha_png(asset,motion_command(args,directory,30),size)
+            else:
+                solid_raster_background(canvas, size)
+                args += ["-i", str(canvas), "-i", str(mark), "-filter_complex_threads", "1", "-filter_complex",
+                         "[0:v][1:v]overlay=x=(W-w)/2:y=(H-h)/2:format=rgb,format=rgb24[out]", "-map", "[out]", "-pix_fmt", "rgb24",
+                         "-frames:v", "1", "-threads", "1", "-compression_level", "9", "-pred", "mixed", "-map_metadata", "-1", str(asset)]
+                motion_command(args, directory, 30)
+            profiles.append(probe_raster(asset, size, transparent, directory))
+            files[name] = asset.read_bytes()
+    return files, profiles
+
+
 def recipe_files(operation, logo_path):
     if operation == "website_starter_kit":
         return {"index.html": encode(SITE), "styles.css": encode(CSS), "preview.js": encode(JS), "README.md": encode(SITE_README)}
@@ -235,19 +364,24 @@ def build(operation, nonce, revision, logo_path, output):
     if output.is_symlink() or not output.is_dir() or any(output.iterdir()):
         raise ValueError("output must be an empty runner-owned directory")
     media = None
+    raster = None
     if operation == "brand_motion_clip":
         files, media = render_motion(validate_logo(logo_path), output)
+    elif operation == "brand_raster_kit":
+        files, raster = render_raster(validate_logo(logo_path), output)
     else:
         files = recipe_files(operation, logo_path)
     receipt = {
         "format": "rovor-public-terminal-receipt-v1",
         "operation": operation, "request_id": nonce, "source_commit": revision,
         "inference_used": False, "external_publication": False,
-        "source_assets": [{"path": LOGO_SOURCE, "sha256": digest(files["rovor-mark.svg"])}] if operation in ("brand_asset_kit", "brand_motion_clip") else [],
+        "source_assets": [{"path": LOGO_SOURCE, "sha256": digest(files["rovor-mark.svg"])}] if operation in ("brand_asset_kit", "brand_motion_clip", "brand_raster_kit") else [],
         "files": [{"name": name, "bytes": len(data), "sha256": digest(data)} for name, data in sorted(files.items())]
     }
     if media is not None:
         receipt["media"] = media
+    if raster is not None:
+        receipt["raster"] = raster
     files["manifest.json"] = encode(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
     archive = output / f"{operation}.zip"
     with ZipFile(archive, "x", compression=ZIP_DEFLATED) as pack:

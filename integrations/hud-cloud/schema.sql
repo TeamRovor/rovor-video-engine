@@ -1089,3 +1089,74 @@ CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_scan (
 CREATE TABLE IF NOT EXISTS hud_hosted_native_tool_contact (
  id INTEGER PRIMARY KEY CHECK(id=1), observed_at INTEGER NOT NULL CHECK(observed_at>0)
 );
+
+-- Append-only v3 terminal lane. Retain all prior task/archive/diagnostic
+-- tables and durable bytes. New application code must use v3 only. Late
+-- previous-isolate inserts are guarded/mirrored; old state cannot replace
+-- an already terminal v3 result or a saved exact archive.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_tasks_v3 (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')),
+ state TEXT NOT NULL CHECK(state IN ('dispatching','submitted','running','uncertain','complete','failed')),
+ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+ run_id INTEGER,commit_sha TEXT,artifact_id INTEGER,artifact_bytes INTEGER,artifact_digest TEXT,artifact_expires_at INTEGER,error_code TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_public_terminal_v3_operation ON hud_public_terminal_tasks_v3(operation,created_at);
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_current_v3_guard BEFORE INSERT ON hud_public_terminal_tasks_current
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE id=NEW.id)
+ AND (EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE id=NEW.id OR (operation=NEW.operation AND created_at>=NEW.created_at-86400000) OR (state IN ('dispatching','submitted','running','uncertain') AND created_at>=NEW.created_at-86400000))
+ OR (SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=NEW.created_at-86400000)>=2)
+ BEGIN SELECT RAISE(ABORT,'terminal_v3_lane_active'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_current_v3_insert AFTER INSERT ON hud_public_terminal_tasks_current
+ BEGIN INSERT OR IGNORE INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code) VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_current_v3_update AFTER UPDATE ON hud_public_terminal_tasks_current
+ BEGIN INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code) VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code)
+ ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at,run_id=excluded.run_id,commit_sha=excluded.commit_sha,artifact_id=excluded.artifact_id,artifact_bytes=excluded.artifact_bytes,artifact_digest=excluded.artifact_digest,artifact_expires_at=excluded.artifact_expires_at,error_code=excluded.error_code
+ WHERE hud_public_terminal_tasks_v3.operation=excluded.operation AND hud_public_terminal_tasks_v3.updated_at<=excluded.updated_at AND hud_public_terminal_tasks_v3.state NOT IN ('complete','failed'); END;
+
+INSERT OR IGNORE INTO hud_public_terminal_tasks_v3 SELECT id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code FROM hud_public_terminal_tasks_current;
+
+-- Old archive FK points at the old operation-restricted table, so it cannot
+-- safely hold the new recipe. Preserve byte-for-byte old content in v3 and
+-- leave the source rows untouched; retain the same 128-row/128KiB limits.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archives_v3 (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v3(id),
+ artifact_id INTEGER NOT NULL,sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 22 AND 131072),
+ attempts INTEGER NOT NULL CHECK(attempts BETWEEN 0 AND 3),next_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','saved')),saved_at INTEGER,content_b64 TEXT,
+ CHECK((state='pending' AND saved_at IS NULL AND content_b64 IS NULL) OR (state='saved' AND saved_at IS NOT NULL AND content_b64 IS NOT NULL))
+);
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v3_guard BEFORE INSERT ON hud_public_terminal_archives
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_archives WHERE task_id=NEW.task_id)
+ AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_archives_v3 WHERE task_id=NEW.task_id)
+ AND (SELECT COUNT(*) FROM hud_public_terminal_archives_v3)>=128
+ BEGIN SELECT RAISE(ABORT,'terminal_v3_archive_cap'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v3_insert AFTER INSERT ON hud_public_terminal_archives
+ BEGIN INSERT OR IGNORE INTO hud_public_terminal_archives_v3(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(NEW.task_id,NEW.artifact_id,NEW.sha256,NEW.bytes,NEW.attempts,NEW.next_at,NEW.state,NEW.saved_at,NEW.content_b64); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v3_update AFTER UPDATE ON hud_public_terminal_archives
+ BEGIN INSERT INTO hud_public_terminal_archives_v3(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(NEW.task_id,NEW.artifact_id,NEW.sha256,NEW.bytes,NEW.attempts,NEW.next_at,NEW.state,NEW.saved_at,NEW.content_b64)
+ ON CONFLICT(task_id) DO UPDATE SET attempts=MAX(hud_public_terminal_archives_v3.attempts,excluded.attempts),next_at=MAX(hud_public_terminal_archives_v3.next_at,excluded.next_at),state=excluded.state,saved_at=excluded.saved_at,content_b64=excluded.content_b64
+ WHERE hud_public_terminal_archives_v3.state='pending' AND hud_public_terminal_archives_v3.artifact_id=excluded.artifact_id AND hud_public_terminal_archives_v3.sha256=excluded.sha256 AND hud_public_terminal_archives_v3.bytes=excluded.bytes AND (excluded.state='saved' OR hud_public_terminal_archives_v3.attempts<=excluded.attempts); END;
+
+INSERT OR IGNORE INTO hud_public_terminal_archives_v3 SELECT task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64 FROM hud_public_terminal_archives;
+
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_diagnostics_v3 (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v3(id),
+ stage TEXT NOT NULL CHECK(stage IN ('app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved')),
+ observed_at INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_diag_v3_insert AFTER INSERT ON hud_public_terminal_archive_diagnostics
+ BEGIN INSERT INTO hud_public_terminal_archive_diagnostics_v3(task_id,stage,observed_at) VALUES(NEW.task_id,NEW.stage,NEW.observed_at)
+ ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE hud_public_terminal_archive_diagnostics_v3.observed_at<=excluded.observed_at; END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_diag_v3_update AFTER UPDATE ON hud_public_terminal_archive_diagnostics
+ BEGIN INSERT INTO hud_public_terminal_archive_diagnostics_v3(task_id,stage,observed_at) VALUES(NEW.task_id,NEW.stage,NEW.observed_at)
+ ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE hud_public_terminal_archive_diagnostics_v3.observed_at<=excluded.observed_at; END;
+
+INSERT OR IGNORE INTO hud_public_terminal_archive_diagnostics_v3 SELECT task_id,stage,observed_at FROM hud_public_terminal_archive_diagnostics;
+
+-- A late old isolate must not claim an archive retry already reserved by v3.
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v3_retry_guard BEFORE UPDATE ON hud_public_terminal_archives
+ WHEN NEW.attempts>OLD.attempts AND EXISTS(SELECT 1 FROM hud_public_terminal_archives_v3 a WHERE a.task_id=OLD.task_id
+ AND (a.state<>'pending' OR a.attempts<>OLD.attempts OR a.next_at<>OLD.next_at))
+ BEGIN SELECT RAISE(ABORT,'terminal_v3_archive_retry_reserved'); END;

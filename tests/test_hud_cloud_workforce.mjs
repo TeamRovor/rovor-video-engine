@@ -1501,8 +1501,8 @@ test('the actual ROVOR project exposes its exact saved terminal asset as private
  const {saveProject,readProjects}=await import('../integrations/hud-cloud/project-library.mjs');
  const s=setup(),id='a8c81b20-2dd6-4cf6-a839-881339d22901',task='a'.repeat(32),sha='d'.repeat(64);
  await saveProject(s.DB,{id,request_id:'a8c81b20-2dd6-4cf6-a839-881339d22902',base_revision:0,title:'ROVOR project',objective:'Private project',next_action:'',priority:'high',stage:'draft',milestones:[],artifact:null},now);
- s.db.prepare("INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'brand_asset_kit','complete',?,?,1,?,2,120,?,?)").run(task,now+1,now+2,'a'.repeat(40),'sha256:'+sha,now+100000);
- s.db.prepare("INSERT INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,2,?,120,1,?,'saved',?,'fixture')").run(task,sha,now+2,now+2);
+ s.db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'brand_asset_kit','complete',?,?,1,?,2,120,?,?)").run(task,now+1,now+2,'a'.repeat(40),'sha256:'+sha,now+100000);
+ s.db.prepare("INSERT INTO hud_public_terminal_archives_v3(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,2,?,120,1,?,'saved',?,'fixture')").run(task,sha,now+2,now+2);
  const result=await readProjects(s.DB,new URLSearchParams({id}),now+3);
  assert.deepEqual(result.body.terminal_files,[{id:task,operation:'brand_asset_kit',sha256:sha,bytes:120,saved_at:now+2,href:'/api/hud/tools/terminal-file/'+task+'/'+sha,preview:'/api/hud/tools/terminal-preview/'+task+'/'+sha}]);
  assert(!JSON.stringify(result.body).includes('fixture'));

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Only the reviewed public recipes. No model-provided shell, paths or URLs.
 set -euo pipefail
-case "${ROVOR_TERMINAL_OPERATION:-}" in website_starter_kit|brand_asset_kit|brand_motion_clip) ;; *) exit 64;; esac
+case "${ROVOR_TERMINAL_OPERATION:-}" in website_starter_kit|brand_asset_kit|brand_motion_clip|brand_raster_kit) ;; *) exit 64;; esac
 [[ "${ROVOR_TERMINAL_REQUEST_ID:-}" =~ ^[a-f0-9]{32}$ ]] || exit 64
 [[ "${ROVOR_TERMINAL_REVISION:-}" =~ ^[a-f0-9]{40}$ ]] || exit 64
 [[ "$(git rev-parse HEAD)" == "$ROVOR_TERMINAL_REVISION" ]] || exit 65
@@ -25,7 +25,7 @@ entrypoint=python
 pull=missing
 memory=192m
 pids=32
-if [[ "$ROVOR_TERMINAL_OPERATION" == brand_motion_clip ]]; then
+if [[ "$ROVOR_TERMINAL_OPERATION" == brand_motion_clip || "$ROVOR_TERMINAL_OPERATION" == brand_raster_kit ]]; then
   # Build only from the official Alpine base and its distribution packages.
   # This dependency setup is ephemeral, outside the networkless runtime,
   # with an empty build context and no input files, build secrets or user data.
@@ -63,4 +63,16 @@ if [[ "$ROVOR_TERMINAL_OPERATION" == brand_motion_clip ]]; then
   # Media metadata was measured by ffprobe inside the exact rendered recipe.
   # Independently require the silent fixed profile before artifact upload.
   jq -e '.media == {"audio_streams":0,"codec":"h264","duration_seconds":4,"fps":60,"frames":240,"height":1080,"pixel_format":"yuv420p","video_streams":1,"width":1080}' "$output/receipt.json" >/dev/null
+fi
+
+if [[ "$ROVOR_TERMINAL_OPERATION" == brand_raster_kit ]]; then
+  # The recipe decoded each real PNG's dimensions and alpha before packaging.
+  # Require the exact five fixed raster profiles before artifact upload.
+  jq -e '.raster == [
+    {"name":"apple-touch-icon.png","width":180,"height":180,"transparent":false},
+    {"name":"favicon-32.png","width":32,"height":32,"transparent":false},
+    {"name":"rovor-mark-transparent-1024.png","width":1024,"height":1024,"transparent":true},
+    {"name":"rovor-mark-transparent-256.png","width":256,"height":256,"transparent":true},
+    {"name":"rovor-mark-transparent-512.png","width":512,"height":512,"transparent":true}
+  ]' "$output/receipt.json" >/dev/null
 fi

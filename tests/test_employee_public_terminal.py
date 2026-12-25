@@ -72,6 +72,21 @@ class PublicTerminalTest(unittest.TestCase):
             self.assertEqual(mod.probe_motion(video, workdir), receipt["media"])
         self.assertTrue(files["preview.jpg"].startswith(b"\xff\xd8\xff"))
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("ffmpeg", path=os.defpath), "local FFmpeg unavailable; hosted raster smoke verifies actual assets")
+    def test_raster_kit_contains_verified_actual_transparent_and_opaque_pngs(self):
+        receipt, files = self.build("brand_raster_kit")
+        self.assertEqual(set(files), set(mod.RASTER_FILES) | {"README.md", "rovor-mark.svg", "manifest.json"})
+        self.assertEqual(files["rovor-mark.svg"], LOGO.read_bytes())
+        self.assertEqual(receipt["raster"], [{"name": name, "width": size, "height": size, "transparent": transparent}
+                                             for name, (size, transparent) in sorted(mod.RASTER_FILES.items())])
+        with tempfile.TemporaryDirectory() as folder:
+            workdir=Path(folder)
+            for name, (size, transparent) in mod.RASTER_FILES.items():
+                path=workdir/name
+                path.write_bytes(files[name])
+                self.assertEqual(mod.probe_raster(path,size,transparent,workdir),
+                                 {"name":name,"width":size,"height":size,"transparent":transparent})
+
     def test_invalid_recipe_or_identity_refused(self):
         for operation, request, revision in [("exec", NONCE, REV), ("website_starter_kit", "../secret", REV), ("brand_asset_kit", NONCE, "main")]:
             with tempfile.TemporaryDirectory() as folder:

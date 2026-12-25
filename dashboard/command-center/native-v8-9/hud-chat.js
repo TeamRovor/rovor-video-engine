@@ -2052,8 +2052,8 @@
       return plan;
     }
     function naturalTerminalIntent(text){
-  const terminal=/^(?:please )?(?:(?:have|ask) (?:Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip)[.!]?$/i.exec(text.trim());
-  if(terminal)return ['terminal','Build',/website/i.test(terminal[1])?'website_starter_kit':/kit/i.test(terminal[1])?'brand_asset_kit':'brand_motion_clip'];
+  const terminal=/^(?:please )?(?:(?:have|ask) (?:Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate|render) (?:the |a |our )?(?:ROVOR )?(website starter kit|brand (?:asset )?kit|logo animation|brand motion clip|brand raster kit|logo PNG kit|logo icon kit)[.!]?$/i.exec(text.trim());
+  if(terminal)return ['terminal','Build',/website/i.test(terminal[1])?'website_starter_kit':/raster|PNG|icon/i.test(terminal[1])?'brand_raster_kit':/kit/i.test(terminal[1])?'brand_asset_kit':'brand_motion_clip'];
   if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
   return null;
  }

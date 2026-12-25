@@ -37,9 +37,9 @@ function fixture(){
  docs.run(doc,'client-intake.md',document.length,hash(document),document.toString('base64'),now-2000);
  const unlinked=Buffer.from('UNRELATED PRIVATE DOCUMENT');docs.run(otherDoc,'other.txt',unlinked.length,hash(unlinked),unlinked.toString('base64'),now-2000);
  sqlite.prepare('INSERT INTO hud_project_document_links VALUES(?,?,?,?)').run(project,doc,hash(document),now-1000);
- sqlite.prepare(`INSERT INTO hud_public_terminal_tasks_current(id,operation,state,created_at,updated_at,artifact_id,artifact_bytes,artifact_digest)
+ sqlite.prepare(`INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at,artifact_id,artifact_bytes,artifact_digest)
  VALUES(?,'website_starter_kit','complete',?,?,?,?,?)`).run(terminal,now-2000,now-1000,1,archive.length,'sha256:'+hash(archive));
- sqlite.prepare(`INSERT INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64)
+ sqlite.prepare(`INSERT INTO hud_public_terminal_archives_v3(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64)
  VALUES(?,?,?,?,1,?,'saved',?,?)`).run(terminal,1,hash(archive),archive.length,now-1000,now-1000,archive.toString('base64'));
  const db={prepare(sql){assert.match(sql,/^(?:SELECT|WITH) /);const stmt=sqlite.prepare(sql);return {bind(...args){return {all:()=>({results:stmt.all(...args)})}}};},
   async batch(q){sqlite.exec('BEGIN');try{const r=q.map(x=>x.all());sqlite.exec('COMMIT');return r;}catch(e){sqlite.exec('ROLLBACK');throw e;}}};
@@ -82,7 +82,7 @@ test('unrelated project cannot collect ROVOR outputs, archives or owner document
 test('a mutated output, document or archive independently fails closed rather than packaging changed bytes',async()=>{
  for(const sql of ["UPDATE hud_cloud_workforce_jobs SET output=output||' ' WHERE id='gc-delivery'",
   "UPDATE hud_owner_documents SET content_b64='dGFtcGVyZWQ=' WHERE id='"+doc+"'",
-  "UPDATE hud_public_terminal_archives SET content_b64='dGFtcGVyZWQ='"]){
+  "UPDATE hud_public_terminal_archives_v3 SET content_b64='dGFtcGVyZWQ='"]){
   const f=fixture();f.sqlite.exec(sql);const r=await projectDeliveryPacket(f.db,project,1,now,true);assert.equal(r.status,409,sql);
  }
 });
@@ -98,4 +98,12 @@ test('removed owner document is not included; unavailable linkage is explicitly 
  const bytes=Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now)).arrayBuffer()),detail={project:{id:project,revision:1,artifact:{id:'gc-delivery',sha256:hash(output)}},assignments:[{id:'gc-delivery',output_sha256:hash(output),state:'needs_review'},{id:'gc-draft',output_sha256:hash(Buffer.from('Draft result')),state:'needs_review'}],terminal_files:[{id:terminal,sha256:hash(archive),bytes:archive.length}]};
  const proof=verifyProjectPacket(bytes,detail);assert.deepEqual(proof,{verified:true,employee_files:2,terminal_files:1,bytes:bytes.length});
  const tamper=Buffer.from(bytes);tamper[tamper.indexOf(output)]^=1;assert.throws(()=>verifyProjectPacket(tamper,detail),/private_project_packet_unverified/);
+});
+
+test('raster kit exact private archive is included in the linked project delivery packet',async()=>{
+ const f=fixture();
+ f.sqlite.prepare("UPDATE hud_public_terminal_tasks_v3 SET operation='brand_raster_kit' WHERE id=?").run(terminal);
+ const r=await projectDeliveryPacket(f.db,project,1,now,true),m=members(Buffer.from(await r.arrayBuffer()));
+ assert.deepEqual(m.get('terminal/'+terminal+'.zip'),archive);
+ assert.equal(JSON.parse(m.get('MANIFEST.json')).entries.find(x=>x.path==='terminal/'+terminal+'.zip').operation,'brand_raster_kit');
 });

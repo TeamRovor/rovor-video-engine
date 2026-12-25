@@ -1,6 +1,6 @@
 // Existing project library, not a second storage system. Only exact saved
 // archive paths from the authenticated project response are rendered.
-const names={website_starter_kit:'Website starter kit',brand_asset_kit:'ROVOR brand kit',brand_motion_clip:'Silent logo animation'};
+const names={website_starter_kit:'Website starter kit',brand_asset_kit:'ROVOR brand kit',brand_motion_clip:'Silent logo animation',brand_raster_kit:'Transparent logo PNG and app icon kit'};
 export function mountProjectTerminalFiles({doc,make,linked}){
  const box=make(doc,'section','rw-panel');box.hidden=true;
  const title=make(doc,'h3','','Generated project files'),list=make(doc,'div','rw-list');
