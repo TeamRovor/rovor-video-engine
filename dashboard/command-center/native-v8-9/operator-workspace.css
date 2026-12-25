@@ -784,3 +784,18 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
  body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form textarea{grid-column:1!important;height:44px!important;min-height:44px!important;max-height:90px}
  body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form button[type=submit]{grid-column:2!important;min-width:48px}
 }
+
+/* Keep the everyday controls above telemetry on the existing home screen. */
+.rw .rw-home-access{align-items:center;justify-content:space-between}
+.rw .rw-home-access .rw-button{flex:0 1 auto}
+.rw .rw-home-controls{margin:0;padding:10px 12px;border:1px solid var(--rw-line);border-radius:13px;background:#112235}
+.rw .rw-home-controls .rw-control-note{max-width:none}
+.rw .rw-command .rw-actions{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:620px){
+ .rw .rw-command .rw-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+ .rw .rw-command .rw-quick{min-height:71px;gap:4px;padding:9px;align-items:center;justify-content:center;text-align:center}
+ .rw .rw-command .rw-quick strong{font-size:12px;overflow-wrap:anywhere}
+ .rw .rw-command .rw-quick small{display:none}
+ .rw .rw-command .rw-quick svg{width:23px;height:23px;padding:3px}
+ .rw .rw-home-controls .rw-workforce-action-row>.rw-button{flex:1 1 auto}
+}

@@ -528,16 +528,18 @@ async function main(){
     assert.equal(await evaluate('return document.querySelector(".rw-attention h2").textContent'),"Review queue full");
     assert.equal(await evaluate('return document.querySelector(".rw-heading h1").textContent'),"Command Center");
     assert(await evaluate('return document.querySelector(".rw-readout").textContent.includes("Connected") && document.querySelector(".rw-readout").textContent.includes("Account limits verified")'));
-    assert(await evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("AI models ready"));return t?.querySelector("strong")?.textContent==="Paused"'),'home explicitly distinguishes STOP and model readiness from account limits');
+    assert(await evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Selectable models"));return t?.querySelector("strong")?.textContent==="Paused"'),'home explicitly distinguishes STOP and model readiness from account limits');
     assert(await evaluate('const tile=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Hosted employee outputs"));return tile?.querySelector("strong")?.textContent==="1" && tile.textContent.includes("0 applied on main")'));
     assert(await evaluate('return [...document.querySelectorAll(".rw-job-usage")].some(x=>x.textContent.includes("groq")&&x.textContent.includes("$0"))'));
     assert.equal(await evaluate('return document.querySelector(".rw-priority-status").textContent'),"STOP active");
-    assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),5);
+    assert.equal(await evaluate('return document.querySelectorAll(".rw-quick").length'),7);
+    if(width===390){assert(await evaluate('const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent==="Files");return b.getBoundingClientRect().bottom<innerHeight-65&&document.querySelector(".rw-home-controls").getBoundingClientRect().bottom<innerHeight-65'),'phone can see Files and workforce controls before scrolling');}
+    if(width===320){for(const [label,view] of [['Projects','projects'],['Files','files']]){await evaluate(`const b=[...document.querySelectorAll(".rw-quick")].find(x=>x.querySelector("strong")?.textContent===${JSON.stringify(label)});b.click();return true`);assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),view);await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');}}
     const visibleNav=await evaluate('return [...document.querySelectorAll(".rw-nav-button")].filter(b=>b.getClientRects().length).map(b=>b.dataset.nav)');
     if(mobile){assert.deepEqual(visibleNav,['overview','ai','work','network','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
     else assert.equal(visibleNav.length,11);
 
-    assert(await evaluate('return document.querySelector(".rw-attention").getBoundingClientRect().top<document.querySelector(".rw-command").getBoundingClientRect().top'));
+    assert(await evaluate('return document.querySelector(".rw-home-controls").getBoundingClientRect().top<document.querySelector(".rw-command").getBoundingClientRect().top&&document.querySelector(".rw-command").getBoundingClientRect().top<document.querySelector(".rw-attention").getBoundingClientRect().top'));
 
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
@@ -607,15 +609,15 @@ async function main(){
       batchFixtureMode=false;
       canonicalEnabled=false;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return document.querySelector(".rw-ledger-state")?.textContent.includes("STOP active")'),'restore initial STOP state');
-      assert(await evaluate('return document.querySelector(".rw-attention .rw-start-workforce").disabled'));
+      assert(await evaluate('return document.querySelector(".rw-home-controls .rw-start-workforce").disabled'));
       controlReady=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
-      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !document.querySelector(".rw-attention .rw-start-workforce").disabled'),'native START readiness');
-      await evaluate('document.querySelector(".rw-attention .rw-start-workforce").click();return true');
+      await waitFor(()=>evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return !document.querySelector(".rw-home-controls .rw-start-workforce").disabled'),'native START readiness');
+      await evaluate('document.querySelector(".rw-home-controls .rw-start-workforce").click();return true');
       assert.equal(controlWrites.length,0,'arming Start does not write');
-      assert.equal(await evaluate('return document.querySelector(".rw-attention .rw-start-workforce").textContent'),'Confirm seven-day authorization');
-      await evaluate('document.querySelector(".rw-attention .rw-start-workforce").click();return true');
-      await waitFor(()=>evaluate('return document.querySelector(".rw-attention .rw-control-note").textContent.includes("Authorized through")'),'native confirmed START');
+      assert.equal(await evaluate('return document.querySelector(".rw-home-controls .rw-start-workforce").textContent'),'Confirm seven-day authorization');
+      await evaluate('document.querySelector(".rw-home-controls .rw-start-workforce").click();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-home-controls .rw-control-note").textContent.includes("Authorized through")'),'native confirmed START');
       assert.equal(controlWrites.length,1);assert(canonicalEnabled);
       reserveFixture=true;await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-attention h2").textContent==="Routine work waiting for its next slot"&&document.querySelector(".rw-attention a").textContent==="Open Ask ROVOR →"'),'current background reserve explains the actual next routine slot');
@@ -974,7 +976,7 @@ async function main(){
       canonicalEnabled=true;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state")?.textContent.includes("Dispatch enabled")'),'authorize fixture only for readonly catalogue');
-      await waitFor(()=>evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("AI models ready"));return t?.querySelector("strong")?.textContent==="2"&&t.textContent.includes("Across 2 providers")'),'home automatically presents actual signed-in free model readiness');
+      await waitFor(()=>evaluate('const t=[...document.querySelectorAll(".rw-readout .rw-metric")].find(x=>x.textContent.includes("Selectable models"));return t?.querySelector("strong")?.textContent==="2"&&t.textContent.includes("Across 2 providers")'),'home automatically presents actual signed-in free model readiness');
       assert.equal(readinessRequests,beforeStale+1,'one normal home readiness request, no model call');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("network");return true');
     await waitFor(()=>evaluate('return performance.getEntriesByType("resource").some(e=>e.name.endsWith("/api/hud/omniroute/hosted-usage"))'),'Connection Center requests full model detail on demand');
@@ -1022,7 +1024,7 @@ async function main(){
       assert(await evaluate('return document.querySelectorAll("[data-provider-pause]").length===0&&document.querySelectorAll(".rw-measured-meter").length===0'),'historical provider values cannot authorize controls or allowances');
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state").textContent.includes("Last known workforce reading")'),'historical worker snapshot remains labeled');
-      assert(await evaluate('return document.querySelector(".rw-attention .rw-start-workforce").disabled&&document.querySelector(".rw-attention .rw-stop-workforce").disabled'),'stale workforce status never arms mutation');
+      assert(await evaluate('return document.querySelector(".rw-home-controls .rw-start-workforce").disabled&&document.querySelector(".rw-home-controls .rw-stop-workforce").disabled'),'stale workforce status never arms mutation');
       privateReadFailure=false;
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("network");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
       await waitFor(()=>evaluate('return document.querySelectorAll("[data-provider-pause]").length>0&&document.querySelectorAll(".rw-measured-meter").length===1'),'authenticated fresh provider controls recovered');
