@@ -1627,10 +1627,10 @@ test('Client Delivery Operations autonomously queues two useful linked documents
  assert(await hostedPriorityJob(s.DB,intakeId));const plan=s.db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').get();assert.equal((await selectPreflightJob(s.DB,plan,now+3,()=>true,24,[route],48)).next.id,intakeId);
  const first=s.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId);assert(!first.prompt.includes('Private sentinel'));assert.match(first.prompt,/line-item quote table/);
  assert.equal((await advanceClientOperations(s.env,now+4)).state,'already_working');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get(deliveryId).n,0);
- const output=names=>names.map(h=>'## '+h+'\nEditable field: [CLIENT INPUT]. Confirm the authorized details and attach the requested materials.').join('\n\n');
+ const output=(names,numbered=false)=>names.map((h,i)=>'## '+(numbered?(i+1)+'. ':'')+h+'\nEditable field: [CLIENT INPUT]. Confirm the authorized details and attach the requested materials.').join('\n\n');
  const fields=['Client and project details','Scope and quote','Asset intake','Rights and permissions','Approval and revisions'];
  finish(intakeId,output(fields),now+5,false);assert.equal((await advanceClientOperations(s.env,now+7)).state,'result_needs_completion');assert.equal(s.db.prepare('SELECT MAX(revision) n FROM hud_project_revisions WHERE id=?').get(CLIENT_OPERATIONS_PROJECT).n,1);
- finish(intakeId,output(fields),now+5,true);assert.equal((await advanceClientOperations(s.env,now+7)).state,'queued');
+ finish(intakeId,output(fields,true),now+5,true);assert.equal((await advanceClientOperations(s.env,now+7)).state,'queued');
  assert.equal((await advanceClientOperations(s.env,now+8)).state,'already_working');assert(await hostedPriorityJob(s.DB,deliveryId));
  const second=s.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(deliveryId);assert.match(second.prompt,/acceptance packet/);assert(!second.prompt.includes('Private sentinel'));assert(!second.prompt.includes('Editable field:'));
  finish(deliveryId,output(['Delivery checklist','File handoff','Acceptance and revisions','Rights and retention','Client sign-off']),now+9);assert.equal((await advanceClientOperations(s.env,now+11)).state,'milestone_completed');assert.equal((await advanceClientOperations(s.env,now+12)).state,'complete');
