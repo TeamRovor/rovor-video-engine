@@ -27,22 +27,29 @@ const decode=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
  if(!positive(now))return false;
  const db=env.DB;
+ const scan=state=>db.prepare("INSERT INTO hud_public_terminal_archive_scan(id,observed_at,state) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,state=excluded.state WHERE observed_at<=excluded.observed_at").bind(now,state).run();
+ let candidate,claim;
+ try{
+ await scan('scanning');
  // One attempt per wake, bounded total lifetime storage, no deletion of
  // distinct saved outputs. A definitive failure is not retried indefinitely.
- const candidate=await db.prepare(`SELECT t.id,t.artifact_id,t.artifact_bytes,t.artifact_digest
+ candidate=await db.prepare(`SELECT t.id,t.artifact_id,t.artifact_bytes,t.artifact_digest
   FROM hud_public_terminal_tasks_current t LEFT JOIN hud_public_terminal_archives a ON a.task_id=t.id
   LEFT JOIN hud_public_terminal_archive_diagnostics d ON d.task_id=t.id
   WHERE t.state='complete' AND t.artifact_expires_at>? AND t.artifact_bytes BETWEEN 22 AND ?
    AND (a.task_id IS NULL OR (a.state='pending' AND a.attempts<3 AND (a.next_at<=? OR d.task_id IS NULL AND a.next_at BETWEEN ? AND ?)))
   ORDER BY t.updated_at,t.id LIMIT 1`).bind(now,MAX,now,now+600000,now+1500000).first();
- if(!candidate||!ID.test(candidate.id||'')||!positive(candidate.artifact_id)||!/^sha256:[a-f0-9]{64}$/.test(candidate.artifact_digest||''))return false;
+ if(!candidate||!ID.test(candidate.id||'')||!positive(candidate.artifact_id)||!/^sha256:[a-f0-9]{64}$/.test(candidate.artifact_digest||'')){await scan('no_candidate');return false;}
  const sha=candidate.artifact_digest.slice(7);
  await db.prepare(`INSERT OR IGNORE INTO hud_public_terminal_archives(task_id,artifact_id,sha256,bytes,attempts,next_at,state)
   SELECT ?,?,?,?,0,?,'pending' WHERE (SELECT COUNT(*) FROM hud_public_terminal_archives)<?`).bind(candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,CAP).run();
- const claim=await db.prepare(`UPDATE hud_public_terminal_archives SET attempts=attempts+1,next_at=?
+ claim=await db.prepare(`UPDATE hud_public_terminal_archives SET attempts=attempts+1,next_at=?
  WHERE task_id=? AND artifact_id=? AND sha256=? AND bytes=? AND state='pending' AND attempts<3 AND (next_at<=? OR next_at BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_archive_diagnostics d WHERE d.task_id=hud_public_terminal_archives.task_id)) RETURNING task_id`)
  .bind(now+RETRY,candidate.id,candidate.artifact_id,sha,candidate.artifact_bytes,now,now+600000,now+1500000).first();
- if(!claim)return false;
+ if(!claim){await scan('reservation_blocked');return false;}
+ await scan('attempted');
+ }catch{try{await scan('failed_before_reservation');}catch{}return false;}
+ const sha=candidate.artifact_digest.slice(7);
  const mark=stage=>db.prepare(`INSERT INTO hud_public_terminal_archive_diagnostics(task_id,stage,observed_at) VALUES(?,?,?) ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE observed_at<=excluded.observed_at`).bind(candidate.id,stage,now).run();
  let stage='app_token';
  try{
@@ -55,7 +62,7 @@ export async function archiveTerminalArtifact(env,now=Date.now(),send=fetch){
   stage='archive_digest';if(await digest(bytes)!==sha)throw Error('archive_digest');
   stage='private_write';const r=await db.prepare(`UPDATE hud_public_terminal_archives SET state='saved',saved_at=?,content_b64=?
    WHERE task_id=? AND state='pending' AND artifact_id=? AND sha256=? AND bytes=?`).bind(now,encode(bytes),candidate.id,candidate.artifact_id,sha,bytes.length).run();
-  if(r.meta?.changes!==1)throw Error('archive_write');await mark('saved');return true;
+  if(r.meta?.changes!==1)throw Error('archive_write');await mark('saved');await scan('saved');return true;
  }catch(error){try{await mark(['archive_length','archive_bytes'].includes(error?.message)?error.message:stage);}catch{}return false;}
 }
 export async function terminalArchiveFile(db,id,sha){

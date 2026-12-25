@@ -766,6 +766,7 @@ test('plain typed assignments select a real edit or written-work action while re
 
 test('conversational progress and read questions select live private reads, not generic or action prompts',()=>{
  const decide=groundedIntent;
+ assert.equal(decide('Show my ROVOR website preview').kind,'website-preview');assert.equal(decide('Open the project website draft').kind,'website-preview');
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
  for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity'],['Show me the latest artwork','artwork'],['How many images have they generated?','artwork'],['Why were our artworks rejected?','artwork']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');

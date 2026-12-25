@@ -455,7 +455,7 @@
   // signed-in browser has current exact registered routes.
   async function readGroundedWorkspace(intent,fetcher=fetch,now=null,loadTools=()=>import('/chat-private-read-tools.mjs'),recoverCatalog=null){
     try{return await (await loadTools()).readGroundedWorkspace(intent,fetcher,now,typeof PROVIDERS==='undefined'?undefined:PROVIDERS,recoverCatalog);}
-    catch{return {text:'The private workspace read could not be verified. Nothing was sent to a model.',links:[],unavailable:true};}
+    catch{return {text:'Private workspace read unverified. No model call.',links:[],unavailable:true};}
   }
   // Only currently advertised free-eligible routes can be selected.
   function planRoutes(prompt, allowed, selection=AUTO_ROUTE, {allowTeam=false,hosted=false,previousPrompt=''} = {}) {
@@ -1401,6 +1401,7 @@
             n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
+          else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-v1\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
@@ -2152,9 +2153,7 @@
         renderText(bubble,status);
       };
       async function runOne(model,firstResult=null){
-        // The second model reviews the first *confirmed* response, rather
-        // than blindly repeating the same prompt. Never accept a failed or
-        // partial receipt as input to a verification step.
+        // The second model reviews the first confirmed reply.
         const reviewMessage=firstResult?.state==='complete'
           ?('Independent critical review. Original task: '+text.slice(0,1500)+
             '\nFirst model draft ('+firstResult.model+'): '+firstResult.reply.slice(0,3000)+
@@ -2211,10 +2210,7 @@
         }
       }
       try{
-        // The Mac bridge is a single bounded executor. Parallel submissions
-        // can leave the second request queued until its D1 lease expires.
-        // Serialize at most two calls; the second runs only if the first is
-        // resolved, and both retain independent provider receipts.
+        // Serialize two calls with independent provider receipts.
         const results=[];
         for(const route of routes){
           if(signal.aborted){
@@ -2640,7 +2636,7 @@
       try{
         const result=await readGroundedWorkspace(intent,fetch,null,undefined,()=>refreshProof());
         finishPrivateRead(pending,result);
-        stateLabel.textContent=result.unavailable?'Private read unavailable · nothing sent to a model.':'Private workspace response · no inference used.';
+        stateLabel.textContent=result.unavailable?'Private read unavailable · no inference.':'Private workspace · no inference.';
       }catch{finishPrivateRead(pending,{text:'The private workspace read could not be verified. Nothing was sent to a model.',unavailable:true});stateLabel.textContent='Private read unavailable · nothing sent to a model.';}
       finally{setBusy(false);updatePlan();}
     }
@@ -2652,7 +2648,7 @@
         finishPrivateRead(pending,result);
         stateLabel.textContent='Saved source status verified · no new assignment or model call.';
       }catch{
-        const message='Current source status unavailable. No new work was submitted. Ask again to check the saved request.';
+        const message='Source status unavailable. Ask again to check the original request.';
         finishPrivateRead(pending,{text:message,unavailable:true});stateLabel.textContent=message;
       }finally{setBusy(false);updatePlan();}
     }
@@ -2675,7 +2671,7 @@
         return;
       }
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking and applying the requested HUD control…';
-      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control independently confirmed.';setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0);}
+      try{const outcome=await executeHudControl(intent);recordWorkExchange(text,outcome);stateLabel.textContent='Private HUD control confirmed.';setTimeout(()=>{if(!busy){void load();void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();}},0);}
       catch(e){stateLabel.textContent=e.message==='provider_busy_or_state_changed'?'Provider is busy or its state changed. No control change is confirmed; your instruction is preserved.':e.message==='workforce_not_ready'?'Current workforce readiness prevents START. STOP and the prior state are unchanged.':'Control could not be independently confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
     }
