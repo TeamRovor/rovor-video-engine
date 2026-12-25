@@ -34,7 +34,7 @@ class SandboxTests(unittest.TestCase):
                 self.assertIn(flag,args)
             self.assertEqual(len([v for v in args if v.startswith("--mount=")]),1)
             self.assertIn("readonly",next(v for v in args if v.startswith("--mount=")))
-            self.assertEqual(args[-7:],["--signal=KILL","6s","/usr/local/bin/python3","-I","-B","-S","/job.py"])
+            self.assertEqual(args[-8:],["-s","KILL","6","/usr/local/bin/python3","-I","-B","-S","/job.py"])
             calls=[]
             def fake(image,job,code,runtime):
                 calls.append((image,job,code));return b"day,task\n1,Plan\n",None

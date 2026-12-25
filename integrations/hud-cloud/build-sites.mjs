@@ -70,9 +70,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';
-  const businessAutonomyImport="import {requestBusinessWork} from './business-autonomy.mjs';";
+  const businessAutonomyImport="import {requestBusinessWork,maintainBusinessLanes} from './business-autonomy.mjs';";
   if(core.split(businessAutonomyImport).length!==2)throw Error('Unexpected business autonomy import');
-  const businessAutonomyUnavailable='const requestBusinessWork=__cloudflareOnlyWorkforce;\n';
+  const businessAutonomyUnavailable='const requestBusinessWork=__cloudflareOnlyWorkforce,maintainBusinessLanes=__cloudflareOnlyWorkforce;\n';
   const businessNextImport="import {queueNextBusinessProject} from './business-next.mjs';";
   if(core.split(businessNextImport).length!==2)throw Error('Unexpected business followup import');
   const businessNextUnavailable='const queueNextBusinessProject=__cloudflareOnlyWorkforce;\n';

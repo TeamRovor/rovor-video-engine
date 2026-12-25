@@ -6,7 +6,7 @@ import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
 import {terminalPreviewFile} from './terminal-preview.mjs';
 import {projectWebsitePreview} from './project-website-preview.mjs';
-import {requestBusinessWork} from './business-autonomy.mjs';
+import {requestBusinessWork,maintainBusinessLanes} from './business-autonomy.mjs';
 import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {findWorkspace} from './workspace-search.mjs';
@@ -2038,8 +2038,11 @@ export default {
     // inside each unchanged operator-approved task executor.
     return runCloudScheduledLanes({
       maintain:async()=>{
-        const now=Date.now();await expireChat(env.DB,now);
-        if(await bootstrapMode(env.DB)){await expireHostedChat(env.DB,now);await pruneHostedChatTransitions(env.DB,now);await pruneHostedChatUsage(env.DB,now);try{await ensureRovorProjectFromVerifiedWork(env.DB,now);await ensureClientOperationsFromVerifiedWork(env.DB,now);await queueInitialBusinessProject(env.DB,now);await advanceBusinessQuality(env.DB,now);await queueNextBusinessProject(env,now);await queueWebsiteCopyRepair(env,now);await queueBusinessResearchNext(env,now);}catch{console.warn('initial_project_unconfirmed');}}
+        const now=Date.now();try{await expireChat(env.DB,now);}catch{console.warn('scheduled_chat_expiry_unconfirmed');}
+        if(await bootstrapMode(env.DB)){
+          for(const [stage,run] of [['hosted_chat_expiry',expireHostedChat],['hosted_chat_transitions',pruneHostedChatTransitions],['hosted_chat_usage',pruneHostedChatUsage]])try{await run(env.DB,now);}catch{console.warn('scheduled_maintenance_unconfirmed:'+stage);}
+          await maintainBusinessLanes(env,now);
+        }
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },
       discover:()=>nativeDiscoveryTick(env,Date.now()),
@@ -2047,7 +2050,11 @@ export default {
       record:(startedAt,finishedAt,result)=>
         Number.isSafeInteger(event?.scheduledTime)&&event.scheduledTime>0?
           recordNativeTick(env.DB,event.scheduledTime,startedAt,finishedAt,result):undefined,
-      terminal:async()=>{const now=Date.now();await archiveTerminalArtifact(env,now);await maintainNativeTerminal(env,Date.now());await maintainPublicTerminalTasks(env,Date.now());},
+      terminal:async()=>{
+        // Retain requested native dispatch priority; reconcile the actual run
+        // before attempting its single bounded private archive in this wake.
+        for(const [stage,run] of [['native_dispatch',maintainNativeTerminal],['run_reconcile',maintainPublicTerminalTasks],['private_archive',archiveTerminalArtifact]])try{await run(env,Date.now());}catch{console.warn('terminal_maintenance_unconfirmed:'+stage);}
+      },
       refreshCatalogs:async()=>{
         const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
         if(gate?.enabled===1)await Promise.allSettled([Promise.resolve(refreshCatalogBridge(env,Date.now())).finally(()=>refreshOpenRouterAccountQuota(env,Date.now())),scheduledHostedUsage(env.DB,Date.now()),scheduledWebsiteInspection(env,Date.now()).then(()=>scheduledWebsiteLinkMaintenance(env,Date.now())),scheduledSearchDiscoveryAudit(env,Date.now())]);
