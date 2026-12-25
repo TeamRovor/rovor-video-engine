@@ -44,14 +44,16 @@ export async function requestBusinessWork(env,body,now=Date.now()){
  }catch{errors.push('project_status_unconfirmed');}
  try{const v=await db.prepare(`SELECT COUNT(*) AS total,
    COALESCE(SUM(CASE WHEN j.state IN ('queued','running','uncertain') THEN 1 ELSE 0 END),0) AS active,
+   COALESCE(SUM(CASE WHEN j.state='queued' THEN 1 ELSE 0 END),0) AS queued,
+   COALESCE(SUM(CASE WHEN j.state IN ('running','uncertain') THEN 1 ELSE 0 END),0) AS in_flight,
    COALESCE(SUM(CASE WHEN j.state='needs_review' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0) THEN 1 ELSE 0 END),0) AS saved
-   FROM hud_cloud_workforce_jobs j WHERE EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id AND l.project_id IN (?,?))`).bind(P,CLIENT_OPERATIONS_PROJECT).first();if(![v?.total,v?.active,v?.saved].every(integer))throw Error();counts=v;
+   FROM hud_cloud_workforce_jobs j WHERE EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id AND l.project_id IN (?,?))`).bind(P,CLIENT_OPERATIONS_PROJECT).first();if(![v?.total,v?.active,v?.saved,v?.queued,v?.in_flight].every(integer))throw Error();counts=v;
  }catch{errors.push('project_results_unconfirmed');}
  try{const v=await db.prepare("SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs WHERE id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' AND state IN ('queued','running','uncertain')").first();if(!integer(v?.n))throw Error();reviews=v.n;}catch{errors.push('review_status_unconfirmed');}
  try{const v=await db.prepare("SELECT COUNT(*) AS n FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain')").first();if(!integer(v?.n))throw Error();terminals=v.n;}catch{errors.push('terminal_status_unconfirmed');}
  const active=counts&&reviews!==null?counts.active+reviews:null;
  const queued=results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next;
  const created=results.system_project?.state==='created'||results.client_operations?.state==='created';
- return ret(200,{source:'authorized_business_autonomy',state:queued?'queued':active>0||terminals>0?'already_working':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
-  client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
+ return ret(200,{source:'authorized_business_autonomy',state:results.client_operations_next?.state==='waiting_capacity'?'waiting_capacity':queued?'queued':active>0||terminals>0?'already_working':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
+  client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
 }

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BAZAAR_MODEL,BAZAAR_ROUTE,bazaarReadOnlyProof,bazaarReceiptProof,exactBazaarAccount,exactBazaarNativeBinding,exactBazaarPublicPrice} from '../integrations/hud-cloud/hosted-bazaarlink-proof.mjs';
+import {BAZAAR_MODEL,BAZAAR_ROUTE,bazaarReadOnlyProof,bazaarReceiptEvidence,bazaarReceiptProof,exactBazaarAccount,exactBazaarNativeBinding,exactBazaarPublicPrice} from '../integrations/hud-cloud/hosted-bazaarlink-proof.mjs';
 const key='sk-bl-'+ 'test'.repeat(8),now=1798124100000;
 function fixture(){
  const credits={data:{total_credits:0,total_usage:0}},info={data:{label:'fixture-standard-free',is_free_tier:true,is_management_key:false,is_provisioning_key:false,limit:0.01,limit_remaining:0.01,limit_reset:'monthly',usage:0,usage_daily:0,usage_weekly:0,usage_monthly:0,requests_daily:1}};
@@ -34,4 +34,19 @@ test('actual BazaarLink generation receipt must match exact opaque ID, model, po
  assert.equal(await bazaarReceiptProof(args),true);assert.equal(calls,2);
  for(const bad of [{...data,id:'wrong-id'},{...data,model:'other'},{...data,provider:'unknown'},{...data,usage:{...data.usage,cost:0.0001}},{...data,usage:{...data.usage,completion_tokens:8}},{...data,cost_breakdown:{total:0.001}},{...data,created_at:new Date(now-60000).toISOString()}])
   assert.equal(await bazaarReceiptProof({...args,send:async()=>Response.json({data:bad})}),false);
+});
+
+
+test('settlement lag polls only the same opaque ID for a few seconds; no inference or new identifier',async()=>{
+ const id='85e6f35c71a31f19-SJC',data={id,provider:'bazaarlink',model:BAZAAR_MODEL,status:200,created_at:new Date(now).toISOString(),usage:{prompt_tokens:390,completion_tokens:105,cost:0},cost_breakdown:{total:0}};
+ let elapsed=0;const calls=[],reasons=[];const args={key,receiptId:id,input:390,output:105,startedAt:now,clock:()=>now+elapsed,monotonic:()=>elapsed,wait:async ms=>{elapsed+=ms;},diagnostic:r=>reasons.push(r),send:async(url,opts)=>{assert.equal(url,'https://api.bazaarlink.ai/v1/generation?id='+id);assert.equal(opts.method,'GET');assert.equal(opts.body,undefined);assert.equal(opts.redirect,'manual');calls.push(url);return calls.length<4?new Response(null,{status:404}):Response.json({data});}};
+ const proof=await bazaarReceiptEvidence(args);assert.equal(calls.length,4);assert.equal(elapsed,4100);assert.equal(proof?.cost_usd,0);assert.equal(proof?.tokens_output,105);assert.deepEqual(reasons,[]);assert(!JSON.stringify(proof).includes(id));
+ calls.length=0;elapsed=0;const missing=await bazaarReceiptEvidence({...args,send:async()=>{calls.push('GET');return new Response(null,{status:404});}});assert.equal(missing,null);assert.equal(calls.length,4);assert.deepEqual(reasons,['bazaar_generation_http_404']);
+ reasons.length=0;elapsed=0;let attempted=0;const late=await bazaarReceiptEvidence({...args,send:async()=>{attempted++;elapsed+=8800;return new Response(null,{status:404});}});assert.equal(late,null);assert.equal(attempted,1);assert.deepEqual(reasons,['bazaar_generation_http_404']);
+});
+
+test('receipt rejection reports only one fixed mismatch code; never retries 200 mismatch',async()=>{
+ const id='opaque-id-123',data={id,provider:'bazaarlink',model:BAZAAR_MODEL,status:200,created_at:new Date(now).toISOString(),usage:{prompt_tokens:7,completion_tokens:9,cost:0},cost_breakdown:{total:0}};
+ const cases=[[{...data,id:'different-id'},'bazaar_generation_id_mismatch'],[{...data,provider:'upstream-unknown'},'bazaar_generation_provider_mismatch'],[{...data,model:'paid-model'},'bazaar_generation_model_mismatch'],[{...data,status:429},'bazaar_generation_status_invalid'],[{...data,usage:{...data.usage,prompt_tokens:8}},'bazaar_generation_token_mismatch'],[{...data,usage:{...data.usage,cost:0.01}},'bazaar_generation_cost_unconfirmed'],[{...data,created_at:new Date(now-60000).toISOString()},'bazaar_generation_timestamp_invalid']];
+ for(const [candidate,reason] of cases){let calls=0,reasons=[];const r=await bazaarReceiptEvidence({key,receiptId:id,input:7,output:9,startedAt:now,clock:()=>now,diagnostic:x=>reasons.push(x),send:async()=>{calls++;return Response.json({data:candidate});}});assert.equal(r,null);assert.equal(calls,1);assert.deepEqual(reasons,[reason]);}
 });

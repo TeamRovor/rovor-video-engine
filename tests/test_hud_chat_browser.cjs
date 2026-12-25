@@ -722,7 +722,7 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-quick-action")'),'welcome returns to same conversation');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);assert.equal(editQueues,0);
       const runAction=message=>evaluate('const input=document.querySelector("#rvc form textarea");input.value='+JSON.stringify(message)+';input.dispatchEvent(new Event("input"));input.form.requestSubmit();return true');
-      for(const prompt of ['Write a story about a model who fixes a broken screen','Make a model that predicts sales']){
+      for(const prompt of ['Write a story about a model who fixes a broken screen','Make a model that predicts sales','Write a marketing plan','Draft a video script','Which Gemini model supports function calling?','What are good tasks for a new employee?']){
         assert(await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(prompt)+';box.dispatchEvent(new Event("input",{bubbles:true}));return document.querySelector("#rvc .rvc-context-note").textContent.includes("Send shares the typed conversation")&&!document.querySelector("#rvc .rvc-routing-note").textContent.includes("Workspace action")'),'ordinary creative or educational text is not silently treated as a HUD edit');
       }
       await evaluate('const box=document.querySelector("#rvc textarea");box.value="";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
@@ -904,7 +904,12 @@ async function main(){
       await evaluate('document.querySelector("#rvc .rvc-refresh").click();return true');
       await waitFor(()=>readinessRequests>beforeExplicitReadiness,'explicit recheck obtains post-click readiness');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("No hosted chat routes currently available")'),'legacy relay denied');
-      assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),true);
+      assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),false,'Send can request fresh readiness with an unsent draft');
+      const beforeColdSend=readinessRequests;
+      await evaluate('document.querySelector("#rvc form").requestSubmit();return true');
+      await waitFor(()=>readinessRequests>beforeColdSend,'cold Send checks authoritative readiness');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("No hosted chat routes currently available")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'unavailable route keeps the draft, no inference');
+      assert.equal(submits,0);assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send');
       await evaluate('document.querySelector("#rvc textarea").value="Repair the real project workflow";document.querySelector("#rvc .rvc-queue-idea").click();return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-feedback").textContent.includes("IDEA SAVED")'),'cloud idea receipt');
       assert.equal(ideas.length,1);

@@ -5,7 +5,7 @@ import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,native
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
-import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
+import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
@@ -49,7 +49,7 @@ export function employeeInferenceBudget(start,now){
 const SYSTEM=[
  'You are Ask ROVOR, the conversational intelligence inside the owner’s ROVOR workspace. Be practical, direct and specific. Answer the requested task with a usable deliverable, not a generic promise or a request to restate what is already in the conversation.',
  'The workspace has real local navigation and reviewed workflows for projects, files, website and creative tools, provider management, workforce reports, task assignments and scoped HUD editing. Only the interface executes those actions. You have no direct system, repository, network, credential or background authority in this model request. Never claim an action was executed, a live status is known, or a file was read unless provided in the conversation.',
- 'If the owner wants a real workspace action, point to the exact applicable natural-language command: “show me my projects”, “open my files”, “view my website”, “what are my employees working on?”, “have Mike fix the mobile navigation”, or “fix the HUD project list”. The interface uses the real cloud assignment or source-change workflow; do not instruct the owner to use an edit selector or second sign-in, and do not claim publication unless the exact receipt is given. If the owner wants a plan or code, provide it now. Never ask them to paste API keys, passwords or secrets.'
+ 'Speak naturally, answer the message directly, and continue the conversation without asking the owner to restate a request using a particular phrase or navigate a task selector. When a requested action has already been dispatched the interface supplies its actual receipt. In a plain model reply, provide the useful analysis, draft or code you can complete now; state only any genuine unexecuted action briefly and never fabricate deployment, files or work. Do not give instructions that merely send the owner back to another menu, login or command. Never ask for API keys, passwords or secrets.'
 ].join('\n');
 export function readConfig(env) {
  const u=new URL(env.PRIVATE_HUD_ORIGIN||HUD);
@@ -87,6 +87,14 @@ async function json(r,max=1024*1024){
 // The native owner composer will admit longer individual prompts after the
 // worker is deployed. Existing aggregate and transport bounds remain intact.
 const HOSTED_CHAT_MESSAGE_CHARS=20000;
+const EMPLOYEE_CHAT_ROLES=Object.freeze({Walter:'supervisor and independent reviewer',Mike:'systems engineering',Jane:'video editing and creative delivery',Jesse:'Moho 2D animation',Gale:'Blender 3D production',Gus:'business operations',Saul:'marketing',Hank:'quality assurance'});
+function addressedEmployee(messages){
+ // Use the most recent explicit conversational recipient, never a provider
+ // instruction, assistant reply, arbitrary role name or hidden employee data.
+ const address=/^\s*(?:(?:hey|hi|hello|okay|ok)\s+)?(Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank)(?:\s*[:,!?]\s*|\s+(?:can|could|would|please|what|how|why|do|tell|give|help|are|is)\b|\s*$)/i;
+ for(let i=messages.length-1;i>=0;i--){if(messages[i].role!=='user')continue;const t=messages[i].content,match=address.exec(t);if(match)return Object.keys(EMPLOYEE_CHAT_ROLES).find(n=>n.toLowerCase()===match[1].toLowerCase())||null;if(/^\s*(?:hey|hi|hello|okay|ok)?\s*(?:Ask ROVOR|ROVOR)\s*[:,!?]/i.test(t))return null;}
+ return null;
+}
 export function validatedRequest(job){
  if(!job||!UUID.test(job.id||'')||!ID.test(job.model||'')||job.request?.model!==job.model)return null;
  const q=job.request;
@@ -98,7 +106,9 @@ export function validatedRequest(job){
  // model call. Keep a bounded limit and all existing account/receipt checks.
  const last=messages.at(-1).content;
  const detailed=last.length>=1600||/\b(?:step[- ]by[- ]step|comprehensive|thorough|detailed|complete code|full implementation|audit|in depth)\b/i.test(last);
- return {model:job.model,messages:[{role:'system',content:SYSTEM},...messages],stream:false,max_tokens:detailed?2048:1024};
+ const employee=addressedEmployee(messages);
+ const system=employee?SYSTEM+'\nThe owner is addressing '+employee+', the ROVOR '+EMPLOYEE_CHAT_ROLES[employee]+' role. Answer directly in that conversational role using the actual selected model. Continue that role on follow-ups until addressed otherwise. The role is not an independent process and does not grant any additional permissions. Do not claim tools were used or work was completed unless an actual receipt is supplied.':SYSTEM;
+ return {model:job.model,messages:[{role:'system',content:system},...messages],stream:false,max_tokens:detailed?2048:1024};
 }
 // Pinned OmniRoute v3.8.55 documents that this exact Workers AI model
 // rejects reasoning_effort='none' but accepts 'low'; the default reasons
@@ -495,7 +505,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   try{
    const adjusted=providerRequest(route,request);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
-   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},timeout);
+   // Keep the existing lease budget. Reserve time for exact upstream receipt
+   // lookup before sending BazaarLink inference; no started inference is replayed.
+   const inferenceTimeout=route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:timeout;
+   if(inferenceTimeout<1000){if(route.route===BAZAAR_ROUTE)log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_receipt_budget_exhausted'});return failure('chat_upstream_failed');}
+   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},inferenceTimeout);
    phase='response_body';
    if(!r.ok){
     if(r.status===429){
@@ -509,10 +523,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }
    const doc=await json(r,512*1024),answer=completionReceipt(doc,r.headers,route,mode);
    if(route.route===BAZAAR_ROUTE&&answer.state==='complete'){
+    // The pinned gateway strips upstream non-streaming headers, so their
+    // absence cannot prove anything. Its genuine response body ID is retained;
+    // account/route binding and exact settled upstream receipt are mandatory.
     const receiptId=doc?.id;
-    const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock}):null;
+    let rejection=r.headers.has('x-bl-free-fallback')?'bazaar_paid_fallback_header_present':'bazaar_actual_zero_cost_receipt_unconfirmed';
+    const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock,diagnostic:reason=>{rejection=reason;}}):null;
     if(!receipt){
-     log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_actual_zero_cost_receipt_unconfirmed'});
+     log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:rejection});
      return failure('invalid_receipt');
     }
     answer.bazaar_receipt=receipt;
@@ -595,7 +613,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const answer=req&&!req.error?await execute(r,req):failure('model_not_available');
   try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
   catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
-  lastRefresh=0;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
+  if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
   return answer.state==='complete'?'chat_complete':'chat_failed';
  }
  async function chat(){
@@ -613,6 +631,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const wire=answer.state==='complete'?{state:'complete',output:answer.output}:failure(answer.error==='invalid_receipt'?'chat_upstream_failed':answer.error);
   try{const done=await rpc('/api/hud/chat/result/'+j.id,wire);if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   lastRefresh=0;safeLog(wire.state==='complete'?'chat_completed':'chat_failed');return 'chat_'+wire.state;
+ }
+ let interactiveWaiting=null,interactiveVisible=false,fastMinute=-1,fastPolls=0;
+ function nextPollDelay(){
+  if(!config.bootstrap||(!interactiveVisible&&interactiveWaiting!==true))return config.poll;
+  const minute=Math.floor(clock()/60000);
+  if(minute!==fastMinute){fastMinute=minute;fastPolls=0;}
+  if(fastPolls>=6)return config.poll;
+  fastPolls++;
+  return Math.min(config.poll,3000);
  }
  async function runOnce(){
   if(busy)return {state:'busy'};
@@ -633,7 +660,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
      if(runtime&&policy.runtime_recorded===true){runtimeRecordedAt=timestamp;log({event:'worker_runtime_receipt_verified',rss_bytes:runtime.rss_bytes,uptime_seconds:runtime.uptime_seconds,cpu_millicores:runtime.cpu_millicores,cgroup_memory_bytes:runtime.cgroup_memory_bytes,cgroup_limit_bytes:runtime.cgroup_limit_bytes});}
     }catch{}
     if(typeof policy?.enabled!=='boolean'||typeof policy?.stop_open!=='boolean'){
-     routes.clear();lastRefresh=0;stopIdle=null;demandIdle=false;chatDemand=false;workDemand=null;
+     routes.clear();lastRefresh=0;stopIdle=null;demandIdle=false;chatDemand=false;workDemand=null;interactiveWaiting=null;interactiveVisible=false;
      if(contactState!=='unavailable')safeLog('worker_policy_unavailable');
      contactState='unavailable';return {state:'policy_unavailable'};
     }
@@ -642,7 +669,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     contactState=contact;
     const open=policy.enabled===true&&policy.stop_open===true;
     if(!open){
-     routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;
+     routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;interactiveWaiting=null;interactiveVisible=false;
      if(stopIdle!==true)safeLog('worker_idle_stop');
      stopIdle=true;demandIdle=false;return {state:'stopped_or_disabled'};
     }
@@ -651,7 +678,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // A lost claim/authorization/result may still be executing elsewhere.
     // Keep the registered worker's policy contact and STOP current during the
     // full hold, but absolutely no binding, catalog, claim or inference.
-    if(holding){routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;return {state:'reconciling_previous_claim'};}
+    if(holding){routes.clear();lastRefresh=0;chatDemand=false;workDemand=null;interactiveWaiting=null;interactiveVisible=false;return {state:'reconciling_previous_claim'};}
     if(pythonAvailable&&policy.sandbox_demand===true){
      try{
       const work=await rpc(PRIVATE+'python-claim',{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,...(pythonRepairAvailable?{correction:'csv_stdlib_v1'}:{})}),j=work?.job;
@@ -671,7 +698,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       }
      }catch{heldUntil=clock()+120000;return {state:'python_result_unconfirmed'};}
     }
-    chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;
+    chatDemand=policy.chat_demand===true;workDemand=policy.work_demand;interactiveWaiting=typeof policy.chat_waiting==='boolean'?policy.chat_waiting:null;interactiveVisible=policy.chat_visible===true;
     if(policy.bind_groq===true&&clock()>=nextGroqBind)await bindGroq();
     if(policy.bind_gemini===true&&clock()>=nextGeminiBind)await bindGemini();
     // Idle means Cloudflare has no presently claimable work, not that the
@@ -697,8 +724,16 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     if(demandIdle)safeLog('worker_gateway_refresh_resumed');
     demandIdle=false;
    }
+   // An actual first waiting chat can use still-current cached routes before
+   // the expensive all-provider refresh. The private claim and independent
+   // selected-route authorization remain authoritative; stale proof is denied.
+   if(config.bootstrap&&workDemand==='idle'&&interactiveWaiting===true&&routes.size&&lastRefresh&&clock()-lastRefresh<40000){
+    const immediate=await chat();if(immediate!=='idle')return {state:immediate};
+   }
    if(!lastRefresh||clock()-lastRefresh>=25000)await refresh();
-   if(config.bootstrap&&workDemand==='idle'&&chatDemand)return {state:await chat()};
+   // A confirmed empty interactive queue needs no extra claim request. Keep
+   // the existing read-only catalog refresh alive even without a browser.
+   if(config.bootstrap&&workDemand==='idle'&&chatDemand)return {state:interactiveWaiting===false?'idle':await chat()};
    // Queue priority must not depend on the number of provider attempts:
    // an employee can rotate after 429 and chat can finish repeatedly. Toggle
    // once per shared dispatch turn, even when the preferred queue has no job.
@@ -708,7 +743,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    const a=await chat();if(a!=='idle')return {state:a};return {state:await employee()};
   }finally{busy=false;}
  }
- return {runOnce,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
+ return {runOnce,nextPollDelay,async listEligible(){await refresh(false);return [...routes.keys()];},async clear(){routes.clear();try{await publish();}catch{}}};
 }
 async function main(){
  const config=readConfig(process.env),worker=createWorker(config,{log:e=>console.log(JSON.stringify({...e,message:e.event}))});
@@ -716,7 +751,7 @@ async function main(){
  if(process.env.ROVOR_BOOTSTRAP_ONLY==='1'){const list=await worker.listEligible();if(!list.length)throw Error('bootstrap_not_verified');return;}
  let stopping=false;
  process.on('SIGTERM',()=>{stopping=true;});process.on('SIGINT',()=>{stopping=true;});
- while(!stopping){try{await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}if(!stopping)await sleep(config.poll);}
+ while(!stopping){try{await worker.runOnce();}catch{console.log(JSON.stringify({event:'worker_transport_unavailable'}));}if(!stopping)await sleep(worker.nextPollDelay());}
  await worker.clear();
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url)main().catch(()=>{console.error(JSON.stringify({event:'worker_configuration_invalid'}));process.exitCode=1;});

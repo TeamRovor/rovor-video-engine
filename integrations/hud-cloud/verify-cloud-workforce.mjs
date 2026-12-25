@@ -296,20 +296,23 @@ export async function verifyWorkforce({token,send=fetch,now=Date.now(),verifyArt
   artifactIndexVerified=true;artifactIndexPageCount=index.items.length;
   const selected=index.items[0];if(selected?.id?.length<=80)searchKnownId=selected.id;
   if(selected){
-   const resource='/api/hud/workforce/artifact/'+selected.id+'/'+selected.output_sha256;
+   const python=projection.files[0].python===true;
+   const resource=projection.files[0].href;
+   const expectedType=python?{csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[selected.artifact_type]:'text/plain';
+   const expectedFilename=python?'rovor-python-'+selected.id.slice(17,25)+'.'+selected.artifact_type:'rovor-'+selected.id+'.txt';
    const anonymous=await request(resource,false);if(anonymous.status!==401)throw Error('anonymous_artifact_exposed');
    await anonymous.body?.cancel().catch(()=>{});
    const file=await request(resource,true);
-   if(file.status!==200||file.headers.get('X-ROVOR-Output-SHA256')!==selected.output_sha256||
-      !file.headers.get('Content-Type')?.startsWith('text/plain')||
-      file.headers.get('Content-Disposition')!=='attachment; filename="rovor-'+selected.id+'.txt"'||
+   if(file.status!==200||file.headers.get(python?'X-ROVOR-Artifact-SHA256':'X-ROVOR-Output-SHA256')!==selected.output_sha256||
+      !file.headers.get('Content-Type')?.startsWith(expectedType+';')||
+      file.headers.get('Content-Disposition')!=='attachment; filename="'+expectedFilename+'"'||
       !/no-store/.test(file.headers.get('Cache-Control')||''))throw Error('saved_artifact_readback_invalid');
    const chunks=[],reader=file.body?.getReader();let len=0;
    if(!reader)throw Error('saved_artifact_readback_invalid');
    try{for(;;){const next=await reader.read();if(next.done)break;len+=next.value.byteLength;if(len>120000)throw Error('saved_artifact_readback_too_large');chunks.push(next.value);}}
    finally{await reader.cancel().catch(()=>{});}
    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Buffer.concat(chunks.map(c=>Buffer.from(c))))),b=>b.toString(16).padStart(2,'0')).join('');
-   if(!len||actual!==selected.output_sha256)throw Error('saved_artifact_readback_digest_mismatch');
+   if(!len||len!==selected.bytes||actual!==selected.output_sha256)throw Error('saved_artifact_readback_digest_mismatch');
    artifactVerified=true;
   }
  }

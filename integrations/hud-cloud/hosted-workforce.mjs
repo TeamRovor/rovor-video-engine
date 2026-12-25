@@ -7,7 +7,7 @@ import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
-import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql} from './approved-workforce.mjs';
+import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
 import {prepareWalterReview,patchResolvedSql,RETIRED_MOBILE_MATRIX_OBJECTIVE} from './github-patch-gateway.mjs';
 import {groqConfigured,groqBinding,bootstrapPolicy,bootstrapMode,BOOTSTRAP_ROUTE} from './hosted-bootstrap.mjs';
 import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
@@ -294,16 +294,19 @@ export async function policyResponse(env,now=Date.now()){
  // worker's alternating policy resumes. A browser heartbeat alone never
  // delays autonomous work; STOP, cooldown, reconciliation and normal
  // authorization still independently gate the actual claim.
- let interactiveFirst=false;
- if(chat&&textWork==='pending'){
+ let interactiveFirst=false,chatWaiting=null,chatVisible=false;
+ if(chat){
   const ready=routes.filter(r=>!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
-  if(ready.length)try{
-   interactiveFirst=!!await env.DB.prepare(`SELECT 1 AS found FROM hud_hosted_chat_jobs j
-    WHERE j.state='queued' AND j.created_at BETWEEN ? AND ?
-    AND j.model IN(SELECT value FROM json_each(?))
-    AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs recent WHERE recent.started_at BETWEEN ? AND ?)
-    LIMIT 1`).bind(now-90000,now,JSON.stringify(ready),now-60000,now).first();
-  }catch{/* Unknown activity retains the ordinary fair scheduling path. */}
+  try{
+   const hint=await env.DB.prepare(`SELECT
+    EXISTS(SELECT 1 FROM hud_hosted_chat_jobs j WHERE j.state='queued' AND j.created_at BETWEEN ? AND ? AND j.model IN(SELECT value FROM json_each(?))) AS waiting,
+    EXISTS(SELECT 1 FROM hud_hosted_chat_presence WHERE id=1 AND demand_until>=? AND demand_until<=?) AS visible,
+    NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs recent WHERE recent.started_at BETWEEN ? AND ?) AS quiet`)
+    .bind(now-90000,now,JSON.stringify(ready),now,now+100000,now-60000,now).first();
+   if([0,1].includes(hint?.waiting))chatWaiting=hint.waiting===1;
+   chatVisible=hint?.visible===1;
+   interactiveFirst=textWork==='pending'&&chatWaiting===true&&hint?.quiet===1;
+  }catch{/* Unknown activity retains the ordinary claim and fair scheduling path. */}
  }
  const work=interactiveFirst?'idle':art?'pending':textWork;
  // Existing VPS binds at most once per 60 seconds. Request the next
@@ -315,7 +318,7 @@ export async function policyResponse(env,now=Date.now()){
  return value(200,{enabled,routes,stop_open:open,paused_providers:[...paused.keys()],
   ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
   ...(active&&open&&!paused.has('gemini')&&geminiConfigured(env)&&geminiRefreshDue&&(work==='pending'||chat)?{bind_gemini:true}:{}),
-  ...(active&&enabled&&open?{work_demand:work,chat_demand:chat,...(art?{artwork_proof_demand:true}:{})}:{chat_demand:false})});
+  ...(active&&enabled&&open?{work_demand:work,chat_demand:chat,chat_waiting:chatWaiting,chat_visible:chatVisible,...(art?{artwork_proof_demand:true}:{})}:{chat_demand:false,chat_waiting:false,chat_visible:false})});
 }
 // Owner workspace read-only aggregate. Never return a connection ID, key
 // marker, raw policy or account credential; no model/API/refresh request.
@@ -442,6 +445,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND ${pythonExecutionIdleSql(now)}
      AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
      AND ${initialBusinessProjectSql('hud_cloud_workforce_jobs.id')}
+     AND ${clientOperationsDispatchSql('hud_cloud_workforce_jobs.id',now)}
      AND (NOT (id LIKE 'gc-native-src-%' OR (id LIKE 'gc-patch-src-%' AND instr(prompt,'\"native_direct_source_v2\":true')>0)) OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=hud_cloud_workforce_jobs.id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=hud_cloud_workforce_jobs.id OR n.continuation_job_id=hud_cloud_workforce_jobs.id) AND a.expires_at>? AND z.expires_at>?))
      AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id<>'gc-biz-client-website-copy-v1' AND id<>'gc-biz-client-website-copy-schema-v1' AND id<>'gc-biz-local-website-seo-kit-v1' AND id NOT IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND id<>'gc-agent-code-tool-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
      AND (id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))

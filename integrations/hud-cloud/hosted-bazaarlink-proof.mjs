@@ -80,27 +80,47 @@ export async function bazaarReadOnlyProof({key,expectedLabel,connections,models,
 // The gateway's estimated cost is not the provider bill. Match the exact
 // completed opaque generation ID at BazaarLink. A missing/changed receipt
 // is never retried as an inference.
-export async function bazaarReceiptEvidence({key,receiptId,input,output,startedAt,clock=Date.now,send=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms))}={}){
- if(!keyShape(key)||typeof receiptId!=='string'||! /^[A-Za-z0-9._:-]{6,128}$/.test(receiptId)||
-    !Number.isSafeInteger(input)||input<1||!Number.isSafeInteger(output)||output<1||
-    !Number.isSafeInteger(startedAt)||startedAt<1)return null;
- const url=ORIGIN+'/generation?id='+encodeURIComponent(receiptId);
- for(let attempt=0;attempt<2;attempt++)try{
-  const r=await send(url,{method:'GET',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(3000),headers:{Accept:'application/json',Authorization:'Bearer '+key}});
-  if(r.status===404&&!r.redirected&&attempt===0){await r.body?.cancel().catch(()=>{});await wait(250);continue;}
-  if(r.status!==200||r.redirected||!r.body){await r.body?.cancel().catch(()=>{});return null;}
+// Reserve the entire lookup window inside the already-authorized inference
+// budget. Official BazaarLink docs say generation stats may lag completion
+// by a few seconds. Poll only the same exact ID on a definitive 404; no
+// alternate identifier, no account aggregate, no second inference request.
+export const BAZAAR_RECEIPT_LOOKUP_MS=9000;
+const BAZAAR_RECEIPT_DELAYS=[500,1200,2400];
+export async function bazaarReceiptEvidence({key,receiptId,input,output,startedAt,clock=Date.now,send=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),monotonic=()=>performance.now(),diagnostic=()=>{}}={}){
+ const reject=reason=>{try{diagnostic(reason);}catch{}return null;};
+ if(!keyShape(key))return reject('bazaar_receipt_key_invalid');
+ if(typeof receiptId!=='string'||! /^[A-Za-z0-9._:-]{6,128}$/.test(receiptId))return reject('bazaar_receipt_id_invalid');
+ if(!Number.isSafeInteger(input)||input<1||!Number.isSafeInteger(output)||output<1||!Number.isSafeInteger(startedAt)||startedAt<1)return reject('bazaar_receipt_parameters_invalid');
+ const url=ORIGIN+'/generation?id='+encodeURIComponent(receiptId),deadline=monotonic()+BAZAAR_RECEIPT_LOOKUP_MS;
+ for(let attempt=0;attempt<=BAZAAR_RECEIPT_DELAYS.length;attempt++)try{
+  const remaining=Math.floor(deadline-monotonic());
+  if(remaining<1)return reject('bazaar_generation_lookup_timeout');
+  const r=await send(url,{method:'GET',redirect:'manual',cache:'no-store',signal:AbortSignal.timeout(Math.min(2500,remaining)),headers:{Accept:'application/json',Authorization:'Bearer '+key}});
+  if(r.redirected){await r.body?.cancel().catch(()=>{});return reject('bazaar_generation_redirected');}
+  if(r.status===404){
+   await r.body?.cancel().catch(()=>{});
+   const delay=BAZAAR_RECEIPT_DELAYS[attempt];
+   if(delay===undefined||deadline-monotonic()<=delay)return reject('bazaar_generation_http_404');
+   await wait(delay);continue;
+  }
+  if(r.status!==200||!r.body){await r.body?.cancel().catch(()=>{});return reject('bazaar_generation_http_status_invalid');}
   const reader=r.body.getReader(),chunks=[];let size=0;
-  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16384)return null;chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16384)return reject('bazaar_generation_body_invalid');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}
+  if(monotonic()>deadline)return reject('bazaar_generation_lookup_timeout');
   const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}
-  const d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))?.data,at=Date.parse(d?.created_at);
-  const valid=d?.id===receiptId&&d.provider===BAZAAR_PROVIDER&&[BAZAAR_MODEL,'qwen/qwen3.7-flash'].includes(d.model)&&d.status===200&&
-    Number.isFinite(at)&&at>=startedAt-5000&&at<=clock()+5000&&
-    d.usage?.prompt_tokens===input&&d.usage.completion_tokens===output&&zero(d.usage.cost)&&
-    (d.cost_breakdown===undefined||record(d.cost_breakdown)&&zero(d.cost_breakdown.total));
-  if(!valid)return null;
+  let d;try{d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))?.data;}catch{return reject('bazaar_generation_body_invalid');}
+  if(!record(d))return reject('bazaar_generation_body_invalid');
+  if(d.id!==receiptId)return reject('bazaar_generation_id_mismatch');
+  if(d.provider!==BAZAAR_PROVIDER)return reject('bazaar_generation_provider_mismatch');
+  if(![BAZAAR_MODEL,'qwen/qwen3.7-flash'].includes(d.model))return reject('bazaar_generation_model_mismatch');
+  if(d.status!==200)return reject('bazaar_generation_status_invalid');
+  const at=Date.parse(d.created_at);
+  if(!Number.isFinite(at)||at<startedAt-5000||at>clock()+5000)return reject('bazaar_generation_timestamp_invalid');
+  if(d.usage?.prompt_tokens!==input||d.usage?.completion_tokens!==output)return reject('bazaar_generation_token_mismatch');
+  if(!zero(d.usage.cost)||d.cost_breakdown!==undefined&&(!record(d.cost_breakdown)||!zero(d.cost_breakdown.total)))return reject('bazaar_generation_cost_unconfirmed');
   return {receipt_sha256:await digest(receiptId),observed_at:clock(),tokens_input:input,tokens_output:output,cost_usd:0};
- }catch{return null;}
- return null;
+ }catch{return reject('bazaar_generation_transport_unavailable');}
+ return reject('bazaar_generation_http_404');
 }
 
 export async function bazaarReceiptProof(options){return !!await bazaarReceiptEvidence(options);}

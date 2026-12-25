@@ -12,6 +12,10 @@ const steps=[
 ];
 const DAY=86400000,HASH=/^[a-f0-9]{64}$/;
 const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');
+async function waitingCapacity(db,now){
+ const r=await db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?) n`).bind(now-DAY,now-DAY).first();
+ return Number.isSafeInteger(r?.n)&&r.n>=48;
+}
 const readProject=db=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(PROJECT).first();
 async function receipt(db,id,expected=null){
  const r=await db.prepare(`SELECT j.id,j.output,j.output_sha256,j.finished_at,u.provider,u.requested_model FROM hud_cloud_workforce_jobs j
@@ -36,6 +40,7 @@ export async function advanceClientOperations(env,now=Date.now()){
  const index=project.revision-1,step=steps[index],id=CLIENT_OPERATIONS_JOB_IDS[index];
  const old=await db.prepare('SELECT state,human_review FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(old){
+  if(old.state==='queued'&&await waitingCapacity(db,now))return {state:'waiting_capacity'};
   if(old.state!=='needs_review'||old.human_review==='failed')return {state:old.state==='failed'?'attempt_failed':old.state==='uncertain'?'outcome_unknown':'already_working'};
   const saved=await receipt(db,id);if(!saved||!usable(saved,step))return {state:'result_needs_completion'};
   const milestones=JSON.parse(project.milestones);if(!Array.isArray(milestones)||milestones.length!==4||milestones[index+1]?.done!==false)return {state:'project_changed'};
@@ -64,10 +69,12 @@ export async function advanceClientOperations(env,now=Date.now()){
  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review<>'failed')
  AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
- AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
- AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<48`)
- .bind(id,'rovor-'+id,step.employee,step.title,prompt,series.source_commit,now,series.approved_at,series.source_commit,now,now-120000,now,PROJECT,project.revision,project.request_id,prior.id,prior.output_sha256,prior.id,prior.output_sha256,PROJECT,now-DAY,now-DAY);
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND expires_at>?)
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?)`)
+ .bind(id,'rovor-'+id,step.employee,step.title,prompt,series.source_commit,now,series.approved_at,series.source_commit,now,now-120000,now,PROJECT,project.revision,project.request_id,prior.id,prior.output_sha256,prior.id,prior.output_sha256,PROJECT,now,now);
  const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,id,now);
  const result=await db.batch([insert,link]);if(result[0]?.meta?.changes!==1)return {state:'waiting'};if(result[1]?.meta?.changes!==1)throw Error('client_operations_assignment_unconfirmed');
- return {state:'queued',queued:true};
+ // A saved assignment is not a provider attempt. The existing atomic
+ // hosted claim gate still enforces the unchanged rolling 48 limit.
+ return {state:await waitingCapacity(db,now)?'waiting_capacity':'queued',queued:true};
 }

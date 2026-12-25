@@ -664,13 +664,13 @@ test('live and recovered native inference accepts only exact digest, provider, p
   assert.equal(hostedJobId('../another'),false);
 });
 
-test('hot native Send shortcut requires an exact registered proof within the server bound, not catalog presence alone',()=>{
+test('registered proof remains exact; Send goes straight to the authoritative server instead of duplicating its preflight',()=>{
  const start=src.indexOf('    function currentHostedProof('),end=src.indexOf('    function catalogRoutes(',start);
  const check=vm.runInNewContext(src.slice(start,end)+'\ncurrentHostedProof');
  const at=Date.now(),target='groq/model',proof={source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,models:[target],last_seen_at:at-1000};
  assert.equal(check(proof,target,at,30000),true);
  for(const p of [{...proof,last_seen_at:at-30001},{...proof,last_seen_at:at+6000},{...proof,stopped:true},{...proof,mac_required:true},{...proof,source:'omniroute_outbound_bridge'},{...proof,models:['other/model']},{...proof,models:[target,'../bad']}])assert.equal(check(p,target,at,30000),false);
- assert.match(src,/if\(!currentHostedProof\(lastHostedProof,target,Date.now\(\),30000\)\)/);
+ assert.doesNotMatch(src,/if\(!currentHostedProof\(lastHostedProof,target,Date.now\(\),30000\)\)/);
  assert.match(src,/fetch\('\/api\/hud\/chat\/submit',\{method:'POST'/);
 });
 
@@ -721,9 +721,18 @@ test('explicit pre-enqueue chat-session rejection reconnects once and submits ex
  assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0][3],JSON.stringify(payload));
  assert.match(src,/recoverSession=async\(\)=>\{[^]*?await refreshSelectedRoute\(\);/);
 });
+test('definite pre-enqueue catalog offline reconnects exactly once with the original body and ID; STOP does not retry',async()=>{
+ const submit=hostedIntakeForTest(),signal=new AbortController().signal,payload={model:'groq/model',client_request_id:'same-original-id',context:false};
+ const bodies=[];let recovery=0;
+ const r=await submit(payload,signal,async()=>{recovery++;},async(url,o)=>{bodies.push(o.body);return bodies.length===1?{status:503,json:async()=>({error:'omniroute_offline'})}:{status:202,json:async()=>({job_id:payload.client_request_id})};});
+ assert.equal(r.status,202);assert.equal(recovery,1);assert.deepEqual(bodies,[JSON.stringify(payload),JSON.stringify(payload)]);
+ let stopped=0;const stop=await submit(payload,signal,async()=>{throw Error('must not retry STOP');},async()=>{stopped++;return {status:503,json:async()=>({error:'workforce_stopped'})};});assert.equal(stop.status,503);assert.equal(stopped,1);
+ assert.doesNotMatch(src,/if\(!currentHostedProof\(lastHostedProof,target,Date\.now\(\),30000\)\)await refreshSelectedRoute\(\)/);
+ assert.match(src,/if\(plan.canWarm\)\{void sendWhenReady\(text\);return;\}/);
+});
 test('all ambiguous or unrelated intake failures are never replayed, including malformed ack and a failed reconnect',async()=>{
  const submit=hostedIntakeForTest(),signal=new AbortController().signal,payload={model:'groq/model'};
- for(const [status,body] of [[401,{error:'unauthorized'}],[403,{error:'origin_denied'}],[403,{error:'signed_in_browser_required'}],[503,{error:'omniroute_offline'}],[400,{error:'model_not_available'}],[429,{error:'chat_busy'}],[202,{}],[502,null]]){
+ for(const [status,body] of [[401,{error:'unauthorized'}],[403,{error:'origin_denied'}],[403,{error:'signed_in_browser_required'}],[400,{error:'model_not_available'}],[429,{error:'chat_busy'}],[202,{}],[502,null]]){
    let posts=0,recovery=0;
    const result=await submit(payload,signal,async()=>{recovery++;},async()=>{posts++;return {status,json:async()=>body};});
    assert.equal(result.status,status);assert.equal(posts,1);assert.equal(recovery,0);
@@ -757,6 +766,10 @@ test('plain typed assignments select a real edit or written-work action while re
  assert.equal(decide('Have Hank draft a public recovery checklist')?.[0],'work-text');
  assert.equal(decide('Have Saul prepare a public campaign brief')?.[0],'work-text');
  assert.equal(decide('Task: draft a public campaign brief')?.[0],'work-text');
+ assert.equal(decide('Mike, can you draft a public campaign brief?')?.[0],'work-text');
+ for(const q of ['Write a marketing plan','Create a content calendar','Prepare a video script','Draft a business plan','Compare pricing strategies'])assert.equal(decide(q),null,q);
+ assert.equal(decide('Create a marketing plan and save it as a deliverable')?.[0],'work-text');
+
  assert.equal(decide('work')?.[0],'work-detail');
  assert.equal(decide('Edit GitHub')?.[0],'work-detail');
  assert.equal(decide('Why is the model selector broken?'),null);
@@ -776,6 +789,8 @@ test('conversational progress and read questions select live private reads, not 
  assert.equal(decide("Read Mike's entire latest result").full,true);assert.equal(decide("Read Mike's entire latest result").employee,'Mike');
  assert.equal(decide('Show me our latest output').preview,true);
  assert.equal(decide('Read a tutorial about models'),null);
+ for(const q of ['Which Gemini model supports function calling?','What are good tasks for a new employee?','Which providers support tool calling?','How many parameters does the Gemini model have?','How many files can I load in Python?'])assert.equal(decide(q),null,q);
+
  assert.deepEqual(decide('Why is my workforce idle?'),{kind:'workforce',diagnose:true,employee:null});
  assert.deepEqual(decide('Why is Hank not working?'),{kind:'workforce',diagnose:true,employee:'Hank'});
  assert.equal(decide("Why aren't they working?",'workforce').diagnose,true);
@@ -1128,13 +1143,13 @@ test('explicit natural artwork uses Cloudflare action rather than ordinary chat 
  assert.match(src,/\/api\/hud\/tools\/artwork-request/);assert.match(src,/recordWorkExchange\(text,receipt.state==='saved'/);
 });
 
-test('live workforce fix keeps local commands usable while cold model selection remains gated',async()=>{
+test('cold first Send is accepted as unsent intent while model selection remains gated',async()=>{
  const s=catalogHarness();s.context.reviewHost=true;s.sourceSelect.value='omniroute';
  s.context.input.value='Pause Groq';s.context.localIntent=text=>text==='Pause Groq'?['hud-control']:null;
  const pending=s.context.load();assert.equal(s.send.disabled,false);assert.equal(s.context.ready,false);assert.equal(s.modelBrowse.disabled,true);
  s.requests[0].reject(Error('unavailable'));await pending;
  const normal=catalogHarness();normal.context.reviewHost=true;normal.sourceSelect.value='omniroute';normal.context.input.value='Write a script';normal.context.localIntent=()=>null;
- const request=normal.context.load();assert.equal(normal.send.disabled,true);assert.equal(normal.context.ready,false);normal.requests[0].reject(Error('unavailable'));await request;
+ const request=normal.context.load();assert.equal(normal.send.disabled,false);assert.equal(normal.context.ready,false);normal.requests[0].reject(Error('unavailable'));await request;
 });
 
 test('broad natural work commands use autonomous scanning, not a category selector, and preserve specific edit instructions',()=>{
@@ -1256,4 +1271,10 @@ test('native coding task specifically preserves the unsent pre-intake draft, no 
   context.flushDraft=()=>{context.flushed++;};vm.runInNewContext(actual,context);
   assert.equal(context.input.value,i===0?'Exact original draft':i===1?'new draft':'');assert.equal(context.flushed,i===0?1:0);
  }
+});
+
+test('normal-key Work shows the real parked project assignment as queued at capacity, not running',async()=>{
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const send=async path=>path==='/api/hud/chat/ready'?Response.json({ready:true}):Response.json({source:'authorized_business_autonomy',state:'waiting_capacity',project_present:true,operations_project_present:true,active_jobs:1,queued_project_jobs:1,in_flight_project_jobs:0,active_terminal:0,saved_project_results:1,inference_started:false,mac_required:false,client_operations_state:'waiting_capacity',stage_errors:[]});
+ const r=await runAutonomyCommand('Keep working',send);assert.equal(r.queued,true);assert.match(r.text,/rolling inference allowance is full; no inference has started/);assert.match(r.text,/1 queued project job and 0 running or uncertain project jobs/);assert.equal(r.links[0].href,'/#workspace=projects');
 });
