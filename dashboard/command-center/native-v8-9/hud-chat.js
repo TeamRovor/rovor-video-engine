@@ -2423,7 +2423,7 @@
         const failed={role:'assistant',content:message,platform,model:target,receipt:pendingJob?.id||savedPending?.receipt||null,
           outcome:savedPending&&!terminalReceipt&&!cancelConfirmed?'pending':'failed',...(reviewHost&&terminalReceipt&&e.message==='chat_rate_limited'&&!cancelConfirmed&&hostedJobId(pendingJob?.id)?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,failed);else history.push(failed);save();
-        prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';
+        prepareAfterFailure=wasSmart&&!savedPending?.rerouted_from&&failed.retryable_reason==='chat_rate_limited';if(reviewHost&&!savedPending&&!cancelConfirmed&&!signal.aborted&&!input.value.trim()){input.value=text;flushDraft();}
         const finalMessage=savedPending||failed;
         messageNodes.set(finalMessage,bubble.parentElement);replaceRecordedMessage(finalMessage);
       }finally{painter.cancel();pendingJob=null;controller=null;setBusy(false);updatePlan();
