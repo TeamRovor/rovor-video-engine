@@ -1634,3 +1634,23 @@ test('Client Delivery Operations autonomously queues two useful linked documents
  const project=s.db.prepare('SELECT revision,artifact_id,milestones FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').get(CLIENT_OPERATIONS_PROJECT);assert.equal(project.revision,3);assert.equal(project.artifact_id,deliveryId);assert.deepEqual(JSON.parse(project.milestones).map(x=>x.done),[true,true,true,false]);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=?').get(CLIENT_OPERATIONS_PROJECT).n,3);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id IN (?,?)').get(...CLIENT_OPERATIONS_JOB_IDS).n,2);
 });
+
+test('client project adoption reports fixed failing phase without exposing D1 exceptions or private output',async()=>{
+ const {CLIENT_OPERATIONS_ERRORS}=await import('../integrations/hud-cloud/project-library.mjs');
+ const {requestBusinessWork}=await import('../integrations/hud-cloud/business-autonomy.mjs');
+ const s=setup(),session='b'.repeat(64),req={confirm:'assign_public_typed_work_v1',text:'Prepare a client onboarding checklist for ROVOR website and video editing services. Include scope, assets, rights, revisions and delivery.'};
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const task=await queueNaturalWork(s.env,req,session,now);assert.equal(task.status,201);
+ const output='Client onboarding scope, asset intake, rights, revision and delivery. PRIVATE SENTINEL';const hash=createHash('sha256').update(output).digest('hex');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model=?,output=?,output_sha256=? WHERE id=?").run(now,now+1,'openai/gpt-oss-20b',output,hash,task.body.job_id);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(task.body.job_id,hash,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',40,50,now+1,'fixture-client',0);
+ const original=s.DB.prepare,originalBatch=s.DB.batch;
+ for(const [phase,match] of [['candidate',sql=>sql.startsWith('SELECT j.id,j.output_sha256 FROM hud_cloud_workforce_jobs j')],['artifact_read',sql=>sql.startsWith('SELECT output,output_sha256 FROM hud_cloud_workforce_jobs WHERE id=? AND output_sha256=?')],['prepare',sql=>sql.startsWith('INSERT OR IGNORE INTO hud_project_revisions(id,revision,request_id,title,objective,next_action')]]){
+  s.DB.prepare=sql=>{if(match(sql))throw Error('PRIVATE SQL SENTINEL');return original(sql);};
+  const result=await ensureClientOperationsFromVerifiedWork(s.DB,now+2);assert.equal(result.stage_error,'client_operations_'+phase+'_unconfirmed');assert(CLIENT_OPERATIONS_ERRORS.includes(result.stage_error));assert(!JSON.stringify(result).includes('PRIVATE'));
+ }
+ s.DB.prepare=original;s.DB.batch=async()=>{throw Error('PRIVATE SQL SENTINEL');};
+ const result=await requestBusinessWork(s.env,{confirm:'continue_public_business_work_v1'},now+2);assert.equal(result.status,200);assert(result.body.stage_errors.includes('client_operations_batch_unconfirmed'));assert(!JSON.stringify(result.body).includes('PRIVATE'));
+ s.DB.batch=originalBatch;const made=await ensureClientOperationsFromVerifiedWork(s.DB,now+3);assert.equal(made.state,'created');assert.equal((await ensureClientOperationsFromVerifiedWork(s.DB,now+4)).state,'existing_project');assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_revisions WHERE id=?').get(CLIENT_OPERATIONS_PROJECT).n,1);
+});
