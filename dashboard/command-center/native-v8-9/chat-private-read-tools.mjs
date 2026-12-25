@@ -558,6 +558,7 @@ function terminalReceipt(r){
   const remote=run&&typeof r.artifact_url==='string'&&r.artifact_url.startsWith(run+'/artifacts/')&&/^[1-9][0-9]*$/.test(r.artifact_url.slice(run.length+11));
   if((!archived&&!remote)||!/^[a-f0-9]{64}$/.test(r.artifact_sha256||'')||! /^[a-f0-9]{40}$/.test(r.source_commit||''))throw Error('terminal_artifact_invalid');
   links.unshift({label:'Download deliverable',href:archived?r.archive_url:r.artifact_url});
+  if(archived&&r.preview_url==='/api/hud/tools/terminal-preview/'+r.task_id+'/'+r.artifact_sha256)links.unshift({label:'Open preview',href:r.preview_url});
  }
  const complete=r.state==='complete',ended=['complete','failed','expired'].includes(r.state);
  return {task_id:r.task_id,terminal:ended,unavailable:r.state==='uncertain',links,

@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
+import {deflateRawSync} from 'node:zlib';
+import {mkdtempSync,readFileSync,rmSync,mkdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import {terminalPreviewFile,readTerminalZip,verifyTerminalPreview} from '../integrations/hud-cloud/terminal-preview.mjs';
+const ROOT=dirname(dirname(fileURLToPath(import.meta.url))),REV='f'.repeat(40),ID='a'.repeat(32);
+const hash=b=>createHash('sha256').update(b).digest('hex');
+function crc32(data){let c=0xffffffff;for(const x of data){c^=x;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
+// Actual inner recipe ZIPs are produced by the repository Python compiler.
+// Wrap them in the two ordinary Actions-style ZIP encodings (seekable and
+// streaming data descriptor), not a fictitious PNG/MP4 or PK header fixture.
+function zip(entries,{descriptor=false}={}){
+ const locals=[],centrals=[];let offset=0;
+ for(const [name,value,override={}] of entries){
+  const data=Buffer.from(value),packed=deflateRawSync(data),label=Buffer.from(name),crc=crc32(data),flags=descriptor?8:0;
+  const l=Buffer.alloc(30+label.length);l.writeUInt32LE(0x04034b50);l.writeUInt16LE(20,4);l.writeUInt16LE(flags,6);l.writeUInt16LE(8,8);
+  if(!descriptor){l.writeUInt32LE(crc,14);l.writeUInt32LE(packed.length,18);l.writeUInt32LE(data.length,22);}
+  l.writeUInt16LE(label.length,26);label.copy(l,30);
+  const d=Buffer.alloc(descriptor?16:0);if(descriptor){d.writeUInt32LE(0x08074b50);d.writeUInt32LE(crc,4);d.writeUInt32LE(packed.length,8);d.writeUInt32LE(data.length,12);}
+  const c=Buffer.alloc(46+label.length);c.writeUInt32LE(0x02014b50);c.writeUInt16LE(0x314,4);c.writeUInt16LE(20,6);c.writeUInt16LE(flags,8);c.writeUInt16LE(8,10);
+  c.writeUInt32LE(crc,16);c.writeUInt32LE(packed.length,20);c.writeUInt32LE(data.length,24);c.writeUInt16LE(label.length,28);
+  c.writeUInt32LE(override.external??0x81a40000,38);c.writeUInt32LE(override.offset??offset,42);label.copy(c,46);
+  locals.push(l,packed,d);centrals.push(c);offset+=l.length+packed.length+d.length;
+ }
+ const central=Buffer.concat(centrals),end=Buffer.alloc(22);end.writeUInt32LE(0x06054b50);end.writeUInt16LE(entries.length,8);end.writeUInt16LE(entries.length,10);end.writeUInt32LE(central.length,12);end.writeUInt32LE(offset,16);
+ return Buffer.concat([...locals,central,end]);
+}
+function recipe(operation){
+ const output=mkdtempSync(join(tmpdir(),'rovor-preview-'));
+ try{
+  const r=spawnSync('python3',[join(ROOT,'tools/employee_public_terminal.py'),'--operation',operation,'--request-id',ID,'--revision',REV,
+   '--logo',join(ROOT,'dashboard/command-center/rovor-mark.svg'),'--output',output],{encoding:'utf8',timeout:120000});
+  assert.equal(r.status,0,r.stderr||r.error?.message);
+  return {inner:readFileSync(join(output,operation+'.zip')),receipt:readFileSync(join(output,'receipt.json'))};
+ }finally{rmSync(output,{recursive:true,force:true});}
+}
+function wrap(operation,kit,descriptor=true){
+ return zip([[operation+'.zip',kit.inner],['receipt.json',kit.receipt]],{descriptor});
+}
+function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer)}={}){
+ const sqlite=new DatabaseSync(':memory:');
+ sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_current(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
+ CREATE TABLE hud_public_terminal_archives(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
+ sqlite.prepare("INSERT INTO hud_public_terminal_tasks_current VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
+ sqlite.prepare("INSERT INTO hud_public_terminal_archives VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
+ const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;}};}};}};
+ return {db,sha,sqlite,id};
+}
+const python=spawnSync('python3',['--version']).status===0;
+const ffmpeg=spawnSync('ffmpeg',['-version']).status===0&&spawnSync('ffprobe',['-version']).status===0;
+const raster=spawnSync('rsvg-convert',['--version']).status===0||/librsvg/.test(spawnSync('ffmpeg',['-decoders'],{encoding:'utf8'}).stdout||'');
+
+test('actual website starter opens as an exact private inert inline responsive preview without scripts, form or network',{skip:!python},async()=>{
+ const kit=recipe('website_starter_kit');
+ for(const descriptor of [false,true]){
+  const outer=wrap('website_starter_kit',kit,descriptor),s=fixture('website_starter_kit',outer);
+  try{
+   const preview=await terminalPreviewFile(s.db,s.id,s.sha);
+   assert(preview);assert.equal(preview.status,200);assert.match(preview.headers.get('Content-Type'),/^text\/html/);
+   assert.match(preview.headers.get('Content-Security-Policy'),/script-src 'none'.*connect-src 'none'.*form-action 'none'/);
+   assert.match(preview.headers.get('Cache-Control'),/private, no-store/);
+   const html=await preview.text();assert.match(html,/Get the right help/);assert.match(html,/PRIVATE PREVIEW/);
+   assert.match(html,/<style>.*@media\(max-width:720px\)/s);assert.match(html,/<input disabled/);
+   assert.doesNotMatch(html,/<(?:script|form|link|iframe|img)\b|https?:\/\//i);
+   assert.equal(await terminalPreviewFile(s.db,s.id,'e'.repeat(64)),null);
+  }finally{s.sqlite.close();}
+ }
+});
+
+test('actual brand kit displays the byte-exact original SVG on a private dark preview',{skip:!python},async()=>{
+ const kit=recipe('brand_asset_kit'),outer=wrap('brand_asset_kit',kit),s=fixture('brand_asset_kit',outer);
+ try{const preview=await terminalPreviewFile(s.db,s.id,s.sha);assert(preview);const html=await preview.text();
+  assert(html.includes(readFileSync(join(ROOT,'dashboard/command-center/rovor-mark.svg'),'utf8')));
+  assert.match(html,/Exact original logo/);assert.doesNotMatch(html,/<script|<form/);
+ }finally{s.sqlite.close();}
+});
+
+test('actual rendered silent logo MP4 is returned byte-exact, including Safari single range and suffix requests',{skip:!(python&&ffmpeg&&raster)},async()=>{
+ const kit=recipe('brand_motion_clip'),outer=wrap('brand_motion_clip',kit),s=fixture('brand_motion_clip',outer);
+ try{
+  assert(outer.length<=131072,'actual motion outer ZIP fits private archive cap');
+  const verified=await verifyTerminalPreview(outer,{id:ID,operation:'brand_motion_clip',commit:REV,sha:s.sha});
+  const bytes=verified.inner.get('rovor-brand-motion-silent.mp4');
+  const full=await terminalPreviewFile(s.db,s.id,s.sha);assert(full);assert.equal(full.headers.get('Content-Type'),'video/mp4');assert.equal(full.headers.get('Accept-Ranges'),'bytes');
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()),Buffer.from(bytes));
+  const range=await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1');assert.equal(range.status,206);assert.equal(range.headers.get('Content-Range'),'bytes 0-1/'+bytes.length);assert.deepEqual(Buffer.from(await range.arrayBuffer()),Buffer.from(bytes.subarray(0,2)));
+  const suffix=await terminalPreviewFile(s.db,s.id,s.sha,'bytes=-15');assert.equal(suffix.status,206);assert.deepEqual(Buffer.from(await suffix.arrayBuffer()),Buffer.from(bytes.subarray(-15)));
+  assert.equal((await terminalPreviewFile(s.db,s.id,s.sha,'bytes=0-1,4-5')).status,416);
+ }finally{s.sqlite.close();}
+});
+
+test('rejects duplicate or traversal names, symlink modes, overlap, extraneous files and inflated bounds',async()=>{
+ const data=Buffer.from('safe content');
+ for(const bad of [
+  zip([['../secret',data]]),
+  zip([['safe.txt',data,{external:0xa1ff0000}]]),
+  zip([['safe.txt',data],['safe.txt',data]]),
+  zip([['safe.txt',data,{offset:1}]]),
+  zip([['safe.txt',data],['extra.txt',data]]),
+  zip([['safe.txt',Buffer.alloc(10000,'x')]])
+ ])await assert.rejects(()=>readTerminalZip(bad,{'safe.txt':512}));
+ const legit=zip([['safe.txt',data]],{descriptor:true});assert.deepEqual(Buffer.from((await readTerminalZip(legit,{'safe.txt':512})).get('safe.txt')),data);
+ const broken=Buffer.from(legit);broken[40]^=0xff;await assert.rejects(()=>readTerminalZip(broken,{'safe.txt':512}));
+});
+
+test('rejects stale or mismatched manifest identity even when outer digest is valid',{skip:!python},async()=>{
+ const kit=recipe('website_starter_kit'),outer=wrap('website_starter_kit',kit),wrong=fixture('website_starter_kit',outer,{commit:'b'.repeat(40)});
+ try{assert.equal(await terminalPreviewFile(wrong.db,wrong.id,wrong.sha),null);}finally{wrong.sqlite.close();}
+ const receipt=JSON.parse(kit.receipt);receipt.archive_sha256='0'.repeat(64);
+ const altered=wrap('website_starter_kit',{inner:kit.inner,receipt:Buffer.from(JSON.stringify(receipt))}),s=fixture('website_starter_kit',altered);
+ try{assert.equal(await terminalPreviewFile(s.db,s.id,s.sha),null);}finally{s.sqlite.close();}
+});
+
+test('native preview endpoint denies anonymous reads and returns actual verified HTML with the existing reader key',{skip:!python},async()=>{
+ const {handle}=await import('../integrations/hud-cloud/worker.mjs');
+ const kit=recipe('website_starter_kit'),s=fixture('website_starter_kit',wrap('website_starter_kit',kit)),token='r'.repeat(40);
+ const path='https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/tools/terminal-preview/'+s.id+'/'+s.sha;
+ try{
+  assert.equal((await handle(new Request(path),{DB:s.db,HUD_READER_TOKEN:token})).status,401);
+  const response=await handle(new Request(path,{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token});
+  assert.equal(response.status,200);assert.match(await response.text(),/PRIVATE PREVIEW/);
+  assert.equal((await handle(new Request(path+'?unexpected=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,405);
+ }finally{s.sqlite.close();}
+});

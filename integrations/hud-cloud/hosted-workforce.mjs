@@ -409,7 +409,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
     WHERE id=? AND state='queued'
      AND (id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=hud_cloud_workforce_jobs.id))
      AND ${initialBusinessProjectSql('hud_cloud_workforce_jobs.id')}
-     AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
+     AND ((id NOT LIKE 'gc-rec-%' AND id NOT LIKE 'gc-chat-task-%' AND id<>'gc-biz-client-website-package-v1' AND id<>'gc-biz-client-website-copy-v1' AND id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
      AND (id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))
      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
@@ -458,7 +458,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
     AND ${initialBusinessProjectSql('hud_hosted_workforce_claims.job_id')}
-    AND ((job_id NOT LIKE 'gc-rec-%' AND job_id NOT LIKE 'gc-chat-task-%' AND job_id<>'gc-biz-client-website-package-v1' AND job_id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
+    AND ((job_id NOT LIKE 'gc-rec-%' AND job_id NOT LIKE 'gc-chat-task-%' AND job_id<>'gc-biz-client-website-package-v1' AND job_id<>'gc-biz-client-website-copy-v1' AND job_id NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?))
     AND (job_id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_hosted_workforce_claims.job_id))
     ${geminiAuthorizeSql}
     ${cloudflareAuthorizeSql}
@@ -471,7 +471,7 @@ export async function authorizeHosted(env,body,now=Date.now()){
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
      WHERE job_id=? AND lease_digest=? AND authorized_at IS NULL)
     AND (EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at<=?)
-      OR ((id LIKE 'gc-rec-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)))`)
+      OR ((id LIKE 'gc-rec-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)))`)
     .bind(now,c.job_id,c.job_id,c.lease_digest,now,now).run();
   // No authorization was recorded. Release this exact unstarted claim now
   // if its final gate changed, rather than holding all employees until expiry.

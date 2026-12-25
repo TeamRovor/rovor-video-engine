@@ -25,8 +25,8 @@ const activeBrandProjectSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHE
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`;
 const brandCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_current WHERE operation='brand_asset_kit' AND state='complete' AND run_id>0 AND artifact_id>0 AND artifact_bytes>0 AND length(artifact_digest)=71)";
 const activeBrandProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBrandProjectSql+(operation==='brand_motion_clip'?' AND '+brandCompleteSql:'')).bind(now).first();
-const withArchive=`SELECT t.*,a.saved_at AS archive_saved_at FROM hud_public_terminal_tasks_current t
- LEFT JOIN hud_public_terminal_archives a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved'`;
+const withArchive=`SELECT t.*,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_current t
+ LEFT JOIN hud_public_terminal_archives a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes LEFT JOIN hud_public_terminal_archive_diagnostics d ON d.task_id=t.id`;
 const getRow=(db,id)=>db.prepare(withArchive+' WHERE t.id=?').bind(id).first();
 
 async function boundedJson(response,max=MAX_BYTES){
@@ -50,7 +50,10 @@ function receipt(row,now){
  if(SHA.test(row.commit_sha||''))body.source_commit=row.commit_sha;
  if(artifactValid){body.artifact_sha256=row.artifact_digest.slice(7);body.artifact_bytes=row.artifact_bytes;body.expires_at=row.artifact_expires_at;}
  if(state==='complete'&&row.artifact_expires_at>now)body.artifact_url=body.run_url+'/artifacts/'+row.artifact_id;
- if(archived)body.archive_url='/api/hud/tools/terminal-file/'+row.id+'/'+row.artifact_digest.slice(7);
+ if(Number.isSafeInteger(row.archive_attempts)&&row.archive_attempts>=0&&row.archive_attempts<=3)body.archive_attempts=row.archive_attempts;
+ if(['pending','saved'].includes(row.archive_state))body.archive_state=row.archive_state;
+ if(['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(row.archive_stage))body.archive_stage=row.archive_stage;
+ if(archived){body.archive_url='/api/hud/tools/terminal-file/'+row.id+'/'+row.artifact_digest.slice(7);body.preview_url='/api/hud/tools/terminal-preview/'+row.id+'/'+row.artifact_digest.slice(7);}
  if(typeof row.error_code==='string'&&/^terminal_[a-z0-9_]{1,80}$/.test(row.error_code))body.error_code=row.error_code;
  return body;
 }
