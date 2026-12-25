@@ -783,6 +783,20 @@ test('conversational progress and read questions select live private reads, not 
  for(const q of ['where we at','What do we got?','Where are we now?','Give me an update','last report','How far along are we?'])assert.equal(decide(q)?.kind,'overview',q);
  for(const [q,k] of [['Show me my projects','projects'],['What have the employees done?','workforce'],['What is Mike working on?','workforce'],['Which providers are working?','providers'],['How many models are available?','providers'],['Where are my files?','files'],['What changed in GitHub?','github'],['Show recent repository commits','github'],['GitHub status','github'],['What is my free capacity?','capacity'],['How many requests do we have left?','capacity'],['Groq quota','capacity'],['How much Cloudflare usage is left?','capacity'],['How many Groq requests are left?','capacity'],['Show me the latest artwork','artwork'],['How many images have they generated?','artwork'],['Why were our artworks rejected?','artwork']])assert.equal(decide(q)?.kind,k,q);
  assert.equal(decide('What is Mike working on?').employee,'Mike');
+ // Direct conversation with an actual employee must consult private evidence.
+ for(const [q,employee,kind] of [
+   ['Gus, what did you finish?','Gus','files'],
+   ['Jane, what are you working on?','Jane','workforce'],
+   ['Hey Mike what are you doing right now?','Mike','workforce'],
+   ['Hank: what have you completed today?','Hank','files'],
+   ['Saul, show me your full latest result','Saul','files'],
+   ['Walter, list your saved deliverables','Walter','files'],
+   ['Jesse, why are you idle?','Jesse','workforce']
+ ]){const intent=decide(q);assert.equal(intent?.kind,kind,q);assert.equal(intent?.employee,employee,q);}
+ assert.equal(decide('Saul, show me your full latest result').full,true);
+ assert.equal(decide('Gus, what did you finish?').preview,true);
+ for(const q of ['Gus, write a sales proposal','Jane, what do you think of blue?','Mike, how do I write Python?','Hank, what are you capable of?','Mike, do not show your files'])assert.equal(decide(q),null,q);
+
  assert.equal(decide('Show me Mike’s latest result').kind,'files');assert.equal(decide('Show me Mike’s latest result').employee,'Mike');
  assert.equal(decide('What did Hank finish?').employee,'Hank');assert.equal(decide('What did Hank finish?').preview,true);
  assert.equal(decide('Read the full latest result').kind,'files');assert.equal(decide('Read the full latest result').full,true);
@@ -820,6 +834,14 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  };
  const fetcher=async(path,options)=>{calls.push([path,options]);return {ok:path in fixtures,json:async()=>fixtures[path]};};
  const result=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ // Addressing employees directly reads their recorded work, not a model reply.
+ const janeQuery=groundedIntent('Jane, what are you working on?');
+ const jane=await api.readGroundedWorkspace(janeQuery,fetcher,now,async()=>privateReadTools);
+ assert.match(jane.text,/Jane/);assert.doesNotMatch(jane.text,/Mike: Improve HUD source/);
+ fixtures['/api/hud/workforce/artifacts?q=Mike']={...fixtures['/api/hud/workforce/artifacts'],query:'Mike'};
+ const mike=await api.readGroundedWorkspace(groundedIntent('Mike, list your files'),fetcher,now,async()=>privateReadTools);
+ assert.equal(mike.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
+
  assert.match(result.text,/2 queued, 1 running or uncertain, 3 awaiting review/);
  assert.match(result.text,/Mike: Improve HUD source/);
  assert.match(result.text,/ROVOR Workspace — active · 2\/5/);
