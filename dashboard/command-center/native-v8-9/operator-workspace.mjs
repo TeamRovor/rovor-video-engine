@@ -2,7 +2,7 @@ import {mountProjectTerminalFiles} from './project-terminal-files.mjs';
 /** Native private operator workspace. No secondary scheduler, inference trigger,
  *  credentials, arbitrary destinations, or simulated status. Existing private
  *  actions and validated authenticated readbacks are injected by the host. */
-import {providerCards,providerLabels,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,boundGeminiProjectLimits,boundGeminiProjectSampleInfo,hostedRefreshSummary,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
+import {providerCards,providerLabels,deriveHostedAtlas,mountAtlas,mountHomeRouteReadiness,hostedRouteEvidence,groupLiveProviderRoutes,measuredHostedLimits,directOpenRouterAllowance,boundGeminiProjectLimits,boundGeminiProjectSampleInfo,hostedRefreshSummary,showCount,hostedAdmissionEvidence,appendEmployeeUsage} from './mission-atlas.mjs';
 import {runWebsitePathTool,mountWebsiteLinkChecker,websiteMaintenanceLabel,mountToolReportLibrary,toolReportTitle,toolReportPage} from './studio-web-links.mjs';
 import {mountChatActions,mountWorkforceJobInspector,savedResultProof,sourceWriteEvidence,workforceEvidence,runtimeEvidence,workforceNext,workforceAutonomyText,confirmedWorkforceControl} from './workforce-job-detail.mjs';
 import {mountLazyMedia} from './studio-media-loader.mjs';
@@ -452,8 +452,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const controlSurfaces=[];
  const accessState=make(doc,'span','rw-source','Checking access…');
  const customize=button(doc,'Customize HUD',()=>{navigate('system');appearance.open=true;appearance.scrollIntoView({block:'start'});appearanceSummary.focus({preventScroll:true});});
- const accessRow=make(doc,'div','rw-actions');
- accessRow.append(accessState,customize);views.get('overview').append(accessRow);
+ const accessRow=make(doc,'div','rw-actions'),signInAgain=linked(doc,'Sign in with your existing access key','/login');signInAgain.hidden=true;
+ accessRow.append(accessState,signInAgain,customize);views.get('overview').append(accessRow);
 
  // Keep common owner actions inside the workspace. The original links remain
  // usable through modified clicks or when the native result reader is unavailable.
@@ -480,7 +480,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const stop=button(doc,'STOP workforce',()=>void changeWorkforce('stop'),'rw-button rw-stop-workforce');
   const cancel=button(doc,'Cancel',()=>{controlArmed=false;controlNote='';paintControls();});
   const note=make(doc,'small','rw-control-note');note.setAttribute('role','status');
-  start.disabled=true;stop.disabled=true;cancel.hidden=true;row.append(start,stop,cancel);box.append(row,note);
+  start.disabled=true;stop.disabled=true;cancel.hidden=true;row.append(start,stop,cancel,button(doc,'Refresh status',()=>void refresh(),'rw-button'));box.append(row,note);
   box.hidden=typeof writeWorkforceControl!=='function'||typeof readWorkforceOwner!=='function';
   controlSurfaces.push({box,start,stop,cancel,note});return box;
  }
@@ -489,7 +489,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    ['prior_owner_pass','standing_inactive','queue_clear','attempt_slot_available','review_slot_available'].every(k=>latestLedger.readiness[k]===true);
  }
  function paintControls(){
-  accessState.textContent='Signed in';
+  accessState.textContent=ledgerAuthLost?'Private access expired · sign in again':'Signed in';signInAgain.hidden=!ledgerAuthLost;
   
   gatewaySettingsLink.hidden=!controlsOwner;
   const canStart=canStartWorkforce();
@@ -502,7 +502,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     latestLedger?.enabled===true?'STOP prevents new claims; requests already submitted may finish.':
     canStart?'Ready to authorize a seven-day bounded work window.':
     'Start requires verified readiness. Open the review desk for details.':
-    'Workforce status is unavailable. Refresh to confirm.');
+    ledgerAuthLost?'Your access expired. Sign in with the existing access key.':'Workforce status unavailable. Refresh to confirm current controls.');
   }
  }
  async function changeWorkforce(action){
@@ -632,8 +632,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const connectionMeta=make(doc,'p','rw-source');connectionMeta.hidden=true;connectionMeta.setAttribute('role','status');connectionHub.append(connectionMeta);
  const hubActions=make(doc,'div','rw-actions'),usageRefreshStatus=make(doc,'p','rw-source');usageRefreshStatus.setAttribute('role','status');usageRefreshStatus.hidden=true;
  const refreshProviderButton=button(doc,'Refresh provider readings',()=>void refreshProviderReadings(),'rw-button');
- const gatewaySettingsLink=linked(doc,'Advanced gateway settings','/api/hud/owner/omniroute','rw-button');gatewaySettingsLink.hidden=true;
- hubActions.append(button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'),gatewaySettingsLink,
+ const gatewaySettingsLink=linked(doc,'Advanced gateway settings','/api/hud/owner/omniroute','rw-button'),reauthNetwork=linked(doc,'Sign in again with existing access key','/login','rw-button');gatewaySettingsLink.hidden=true;reauthNetwork.hidden=true;
+ hubActions.append(button(doc,'Open AI conversations',()=>mountChat?navigate('ai'):openAsk(),'rw-button rw-primary'),gatewaySettingsLink,reauthNetwork,
   typeof refreshHostedUsage==='function'?refreshProviderButton:linked(doc,'Refresh cloud readings','/usage?view=cloud'));connectionHub.append(hubActions,usageRefreshStatus);
  let usageRefreshCtl=null,usageEpoch=0;
  async function refreshProviderReadings(){
@@ -661,7 +661,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const admissionDetails=make(doc,'details','rw-connection-admission'),admissionSummary=make(doc,'summary','','Provider availability'),admissionRows=make(doc,'div','rw-tool-list'),admissionMeta=make(doc,'p','rw-source');
  const providerPauseStatus=make(doc,'p','rw-source');providerPauseStatus.setAttribute('role','status');providerPauseStatus.hidden=true;
  admissionDetails.append(admissionSummary,admissionMeta,providerPauseStatus,admissionRows);admissionMeta.setAttribute('role','status');
- let admissionCtl=null,admissionTimer=null,admissionView=null,providerPauseArmed=null,providerPauseCtl=null;
+ let admissionCtl=null,admissionTimer=null,admissionView=null,lastAdmissionView=null,providerPauseArmed=null,providerPauseCtl=null;
 
  
  function clearAdmission(){
@@ -680,20 +680,20 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  fleetFilters.append(...filterButtons);admissionDetails.insertBefore(fleetFilters,admissionRows);
  function paintAdmission(model){
   win.clearTimeout(admissionTimer);admissionTimer=null;
-  const cards=providerCards(latestUsage,model,now());
-  if(!cards.valid){model=null;if(providerPauseArmed&&!providerPauseCtl){providerPauseArmed=null;providerPauseStatus.hidden=true;}}
+  let cards=providerCards(latestUsage,model,now());
+  if(cards.valid){lastAdmissionView=model;}else {model=null;cards=providerCards(latestUsage,lastAdmissionView,now(),{historical:true});if(providerPauseArmed&&!providerPauseCtl){providerPauseArmed=null;providerPauseStatus.hidden=true;}}
   [cards.enabled,cards.selectable,cards.measured,cards.outputs].forEach((n,i)=>fleetStats[i].value.textContent=n==null?'—':String(n));
   filterButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(choices[i]===fleetFilter)));
   const focused=doc.activeElement?.dataset?.providerPause;
   const expanded=new Set([...admissionRows.querySelectorAll(".rw-employee-model-usage[open]")].map(x=>x.dataset.provider));admissionView=model;admissionRows.replaceChildren();admissionSummary.textContent=!model?'Provider availability · not verified':!model.stopOpen?'Provider availability · paused':model.catalogAt===null?'Provider availability · live check pending':'Provider availability · '+model.rows.filter(r=>r.state==='selectable').length+' selectable now';
-  admissionMeta.textContent=model?'Routes checked '+time(model.observedAt)+' · Only verified free models can run.':'Route status unavailable. Saved connections are shown separately.';
+  admissionMeta.textContent=model?'Routes checked '+time(model.observedAt)+' · Only verified free models can run.':lastAdmissionView?'Current route check unavailable · last checked '+time(lastAdmissionView.observedAt)+' · '+(lastAdmissionView.catalogAt===null?'readiness was unknown':lastAdmissionView.rows.filter(r=>r.state==='selectable').length+' providers were selectable')+' · historical only; refresh to use controls.':'Route status unavailable. Saved connections are shown separately.';
   const labels={unknown:'Route check unavailable',stopped:'Paused by STOP',owner_paused:'Paused by you',no_current_free_policy:'No current verified $0 route',cooldown:'Temporarily on cooldown',
    selectable:'Selectable hosted route',awaiting_live_check:'Waiting for a fresh gateway check',not_advertised:'Approved route not currently advertised'};
   for(const r of cards.rows){
    if(fleetFilter==='Selectable'&&r.state!=='selectable'||fleetFilter==='Employee outputs'&&!r.outputCount||fleetFilter==='Paused'&&r.pausedAt===null&&r.state!=='stopped')continue;
    const row=make(doc,'div','rw-tool-row'),detail=(r.state==='no_current_free_policy'&&r.lastFreeCheckAt?'Previous free check · fresh proof required':labels[r.state])+(r.pausedAt!==null&&r.state==='stopped'?' · Individually paused':'')+(r.state==='selectable'?' · '+r.selectable+' model'+(r.selectable===1?'':'s'):'')+
     (r.retry!==null?' · cooldown until '+time(r.retry):'');
-   row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'div','rw-saved-state',r.connection),make(doc,'span','',detail));
+   row.append(make(doc,'strong','',providerNames[r.provider]),make(doc,'div','rw-saved-state',r.connection),make(doc,'span','',!model&&lastAdmissionView?'Last checked · '+detail:detail));
    if(r.lastFreeCheckAt)row.append(make(doc,'small','rw-source','Last verified free check '+time(r.lastFreeCheckAt)+' · not a quota or current authorization'));
    for(const q of r.limits){
     const limit=make(doc,'div','rw-card-limit',q.label+' · '+q.left.toLocaleString('en-US',{maximumFractionDigits:4})+' / '+q.total.toLocaleString('en-US',{maximumFractionDigits:4})+(q.currency?' '+q.currency:'')+' left');
@@ -746,12 +746,13 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(destroyed||current!=='network'||typeof readRouteAdmission!=='function'||providerPauseCtl||admissionCtl&&!force)return;
   if(force)admissionCtl?.abort();
   const ctl=new AbortController();admissionCtl=ctl;const timer=win.setTimeout(()=>ctl.abort(),10000);
-  try{const value=await readRouteAdmission(ctl.signal);if(!destroyed&&current==='network'&&admissionCtl===ctl)paintAdmission(hostedAdmissionEvidence(value,now()));}
-  catch{if(!destroyed&&current==='network'&&admissionCtl===ctl)paintAdmission(null);}
+  try{const value=await readRouteAdmission(ctl.signal);if(!destroyed&&current==='network'&&admissionCtl===ctl){reauthNetwork.hidden=true;paintAdmission(hostedAdmissionEvidence(value,now()));}}
+  catch(e){if(!destroyed&&current==='network'&&admissionCtl===ctl){if(e?.message==='browser_access_required'){lastAdmissionView=null;reauthNetwork.hidden=false;}paintAdmission(null);}}
   finally{win.clearTimeout(timer);if(admissionCtl===ctl)admissionCtl=null;}
  }
 
- let routeCtl=null,routeTimer=null,routeDeadline=null,routeView=null,routeMisses=0;routeRows.hidden=true;
+ let routeCtl=null,routeTimer=null,routeDeadline=null,routeView=null,lastRouteView=null,routeMisses=0;
+ const visibleRouteFocus=()=>!doc.hidden&&(doc.hasFocus?.()!==false||win.matchMedia?.('(pointer:coarse)').matches===true);routeRows.hidden=true;
  if(typeof readChatRoutes==='function'&&typeof requestChatRoutes==='function'){
   connectionHub.append(routeStatus,routeRows,routeCheck);
  }
@@ -763,15 +764,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  // Readiness wakes the existing VPS proof refresh; it never submits inference.
  function scheduleVisibleRouteRefresh(ms){
   win.clearTimeout(routeTimer);
-  routeTimer=win.setTimeout(()=>{routeTimer=null;if(current==='network'&&!doc.hidden&&doc.hasFocus?.()!==false&&!destroyed&&latestLedger?.enabled!==false&&!routeCtl)void loadLiveRoutes(false);},ms);
+  routeTimer=win.setTimeout(()=>{routeTimer=null;if(current==='network'&&visibleRouteFocus()&&!destroyed&&latestLedger?.enabled!==false&&!routeCtl)void loadLiveRoutes(false);},ms);
  }
  function paintLiveRoutes(result){
   const sameModels=result?.state==='selectable'&&routeView?.state==='selectable'&&
    result.models.length===routeView.models.length&&result.models.every((m,i)=>m===routeView.models[i])&&routeRows.childElementCount>0;
-  routeView=result;if(!sameModels){routeRows.replaceChildren();routeRows.hidden=true;}
+  routeView=result;if(result?.state==='selectable')lastRouteView=result;if(result?.state==='stopped')lastRouteView=null;if(!sameModels){routeRows.replaceChildren();routeRows.hidden=true;}
   win.clearTimeout(routeTimer);atlas.setLiveRoutes(result);
   if(result?.state==='stopped'){routeMisses=0;routeStatus.textContent='STOP is active. No models can be selected.';return;}
-  if(result?.state!=='selectable'){routeStatus.textContent='Waiting for a verified model list · refreshes while this page is open.';routeMisses=Math.min(3,routeMisses+1);scheduleVisibleRouteRefresh(30000*routeMisses);return;}
+  if(result?.state!=='selectable'){routeStatus.textContent=lastRouteView?'Current model readiness unavailable · '+lastRouteView.models.length+' were selectable at '+time(lastRouteView.observedAt)+'. Check live models before selecting.':'Waiting for a verified model list · refreshes while this page is open.';routeMisses=Math.min(3,routeMisses+1);scheduleVisibleRouteRefresh(30000*routeMisses);return;}
   routeMisses=0;
   const groups=groupLiveProviderRoutes(result,now());
   routeStatus.textContent=result.models.length+' selectable '+(result.models.length===1?'model':'models')+(groups?' across '+groups.providers+' provider'+(groups.providers===1?'':'s'):'')+' · checked '+time(result.observedAt)+' · quota not confirmed';
@@ -796,7 +797,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const currentCheck=()=>!ctl.signal.aborted&&routeCtl===ctl&&current==='network'&&!destroyed;
   const setDeadline=ms=>{win.clearTimeout(routeDeadline);routeDeadline=win.setTimeout(()=>{if(routeCtl===ctl){ctl.abort();if(routeView?.state!=='selectable'||now()-routeView.observedAt>45000)paintLiveRoutes(null);routeCheck.disabled=false;}},ms);};
   setDeadline(explicit?55000:8000);
-  routeStatus.textContent=explicit?'Checking live models…':'Reading last cloud route check…';
+  routeStatus.textContent=(explicit?'Checking live models…':'Reading last cloud route check…')+(lastRouteView?' · Last verified '+lastRouteView.models.length+' at '+time(lastRouteView.observedAt):'');
   try{
    if(!explicit){
     // An owner opening Connection Center should see the current selectable
@@ -816,7 +817,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      // browser reports no focus. Subsequent visible focus can renew normally.
      const fromHome=homeRouteLastDemandAt!==null&&now()-homeRouteLastDemandAt<10000;
      if(fromHome)homeRouteLastDemandAt=null;
-     if(!fromHome&&!doc.hidden&&doc.hasFocus?.()!==false&&latestLedger?.enabled!==false){
+     if(!fromHome&&visibleRouteFocus()&&latestLedger?.enabled!==false){
       try{const renewed=hostedRouteEvidence(await requestChatRoutes(ctl.signal),now());if(currentCheck()&&renewed)paintLiveRoutes(renewed);}catch{}
      }
      return;
@@ -841,7 +842,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     if(result?.state==='selectable'||result?.state==='stopped'||i===23){paintLiveRoutes(result);void loadAdmission(true);return;}
     await new Promise(resolve=>win.setTimeout(resolve,1800));
    }
-  }catch{if(currentCheck())paintLiveRoutes(null);}
+  }catch(e){if(currentCheck()){if(e?.message==='browser_access_required'){lastRouteView=null;reauthNetwork.hidden=false;}paintLiveRoutes(null);}}
   finally{if(routeCtl===ctl){win.clearTimeout(routeDeadline);routeDeadline=null;routeCtl=null;routeCheck.disabled=false;
    if(current==='network'&&routeView?.state==='selectable'&&!doc.hidden&&!destroyed)scheduleVisibleRouteRefresh(Math.min(30000,Math.max(1000,45001-(now()-routeView.observedAt))));
   }}
@@ -1684,10 +1685,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(focusedId){const candidate=[...target.children].find(n=>n.dataset.jobId===focusedId);candidate?.focus({preventScroll:true});}
  }
  function updateTimeline(model=lastTimeline){
-  lastTimeline=model;if(current==='ai')return;
-  const outputs=model?.hostedOutputs;
+  lastTimeline=model;if(model)lastVerifiedTimeline=model;if(current==='ai')return;
+  const outputs=(model||lastVerifiedTimeline)?.hostedOutputs;
   readSuccess.value.textContent=showCount(outputs?.count??null);
-  readSuccessSub.textContent=outputs?outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
+  readSuccessSub.textContent=outputs?(model?'':'Last verified '+time(lastVerifiedTimeline.observedAt)+' · ')+outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
   const rows=model?.rows||[],selected=filter.value;
   recentMeta.textContent=model?'Latest ledger snapshot · '+time(model.observedAt):'Private workforce activity unavailable';
   jobMeta.textContent=model?'Showing the latest '+rows.length+' recorded jobs · '+time(model.observedAt):'Private workforce activity unavailable';
@@ -2122,7 +2123,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   managerMode.setAttribute('aria-pressed',String(level==='management'));developerMode.setAttribute('aria-pressed',String(level==='developer'));
   system.dataset.level=level;
  }
- let latestLedger=null,latestUsage=null,latestEngineering=null,deferredUsage;
+ let latestLedger=null,lastVerifiedLedger=null,lastVerifiedTimeline=null,lastUsageReport=null,ledgerAuthLost=false,latestUsage=null,latestEngineering=null,deferredUsage;
  const appNodes=new Map();
  const actions={chat:()=>mountChat?navigate('ai'):openAsk(),assign:()=>openTaskComposer(),tasks:()=>openNative('tasks'),projects:()=>navigate('projects'),files:()=>navigate('files'),creative:()=>navigate('creative'),workforce:()=>navigate('work'),network:()=>navigate('network'),diagnostics:()=>openNative('systems'),website:()=>navigate('website')};
  const links={review:'/workforce-review.html',gateway:'/api/hud/owner/omniroute'};
@@ -2511,7 +2512,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(current==='creative'&&id!=='creative'){conceptCtl?.abort();win.clearTimeout(conceptTimer);clearConceptPreview();selectedConcept=null;mediaTools.clear();}
   if(current==='files'&&id!=='files'){ownerArchiveMode=false;ownerDocumentIntent=null;ownerCtl?.abort();ownerCtl=null;ownerRows.replaceChildren();ownerReady=false;closeOwnerPreview();ownerFormState();toolFiles.clear();fileController?.abort();fileController=null;win.clearTimeout(fileTimer);closePreview();}
   current=id;root.dataset.rwView=id;for(const [name,section] of views)section.hidden=name!==id;
-  if(leavingChat){renderLedger(overviewLedger,latestLedger);renderLedger(workLedger,latestLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage);renderEngineering();}
+  if(leavingChat){renderLedger(overviewLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderLedger(workLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage.report,deferredUsage.retained);renderEngineering();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
@@ -2535,40 +2536,41 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
   if(id==='files'){fileStack=[null];void loadFiles();void toolFiles.load();void loadOwnerFiles();}
  }
- function renderLedger(box,model){
+ function renderLedger(box,model,historical=false){
   box.replaceChildren();
-  const live=make(doc,'p','rw-ledger-state',model?model.enabled?'Dispatch enabled · provider checks apply':'STOP active · no new claims':'Workforce status unavailable');
-  live.dataset.state=model?model.enabled?'enabled':'stopped':'unknown';box.append(live);
+  const live=make(doc,'p','rw-ledger-state',historical?'Last known workforce reading · '+time(model.observedAt)+' · current status unavailable':model?model.enabled?'Dispatch enabled · provider checks apply':'STOP active · no new claims':'Workforce status unavailable');
+  live.dataset.state=model&&!historical?model.enabled?'enabled':'stopped':'unknown';box.append(live);
   const values=make(doc,'div','rw-metrics');
   const unknown=model?.unknownJobs?.length||0;
   for(const [key,label] of [['queued','Queued'],['running',unknown?(unknown===model.running?'Unknown outcome':'Active / unknown'):model?.unknownJobs?'Running':'In flight*'],['reviews','Review']]){
-   const m=metric(doc,label);m.value.textContent=showCount(model?.[key]??null);values.append(m.root);
+   const m=metric(doc,(historical?'Last ':'')+label);m.value.textContent=showCount(model?.[key]??null);values.append(m.root);
   }
   box.append(values);
   if(model?.sourceWaiting>0)box.append(make(doc,'p','rw-source',model.sourceWaiting+' saved source requests waiting automatically.'));
   if(model?.typedWaiting>0)box.append(make(doc,'p','rw-source',model.typedWaiting+' saved written assignments waiting automatically.'));
   if(model?.attempts){const a=model.attempts;box.append(make(doc,'p','rw-source',a.used+' / '+a.limit+' workforce attempts in the last 24 hours'+(a.nextAt!==null?' · earliest eligible '+time(a.nextAt):'')+(a.backgroundLimit?' · '+a.backgroundLimit+' background limit; additional reserve for real requested/source work':'')+' · separate from provider quota.'));}
   if(model?.transport==='hosted_omniroute'){
-   const contact=make(doc,'p','rw-contact',model.contact==='fresh'?'Hosted worker connected':
+   const contact=make(doc,'p','rw-contact',historical?'Last hosted worker contact · current connection unknown':model.contact==='fresh'?'Hosted worker connected':
     model.contact==='stale'?'Hosted worker contact stale':'Hosted worker contact unknown');
-   contact.dataset.state=model.contact;contact.prepend(make(doc,'i','rw-dot'));box.append(contact);
+   contact.dataset.state=historical?'unknown':model.contact;contact.prepend(make(doc,'i','rw-dot'));box.append(contact);
    if(model.contactAt!==null)box.append(make(doc,'p','rw-source','Private contact '+time(model.contactAt)+' · not proof of inference.'));
   }else if(model?.transport==='direct_gemini')box.append(make(doc,'p','rw-contact','Direct Cloudflare execution'));
-  if(model?.recurring!==null&&model?.recurring!==undefined)box.append(make(doc,'p','rw-source',model.recurring?'Recurring work authorized':'Recurring work not authorized'));
+  if(model?.recurring!==null&&model?.recurring!==undefined)box.append(make(doc,'p','rw-source',(historical?'Last recorded: ':'')+(model.recurring?'Recurring work authorized':'Recurring work not authorized')));
   box.append(make(doc,'p','rw-source',model?'D1 readback · '+time(model.observedAt)+(model.unknownJobs?'':' · *includes uncertain jobs.'):'No inferred job counts.'));
  }
  function updateLedger(ledger){
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
-  if(current!=='ai'){renderLedger(overviewLedger,ledger);renderLedger(workLedger,ledger);}
+  if(ledger){lastVerifiedLedger=ledger;ledgerAuthLost=false;}
+  if(current!=='ai'){const model=ledger||lastVerifiedLedger;renderLedger(overviewLedger,model,!ledger&&!!model);renderLedger(workLedger,model,!ledger&&!!model);}
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
   autonomousState.textContent=workforceAutonomyText(ledger,next);
   overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
   statusPill.textContent=ledger?(ledger.enabled?'Dispatch enabled':'STOP active'):'Status unavailable';
   statusPill.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
-  readContact.value.textContent=ledger?.contact==='fresh'?'Connected':ledger?.contact==='stale'?'Stale':ledger?.transport==='direct_gemini'?'Cloud':'Unknown';
-  readContactSub.textContent=ledger?.contact==='fresh'?'Worker contact only':ledger?.contact==='stale'?'Last contact not current':'No confirmed hosted contact';
+  readContact.value.textContent=ledger?.contact==='fresh'?'Connected':ledger?.contact==='stale'?'Stale':ledger?.transport==='direct_gemini'?'Cloud':!ledger&&lastVerifiedLedger?.contactAt?'Last seen':'Unknown';
+  readContactSub.textContent=ledger?.contact==='fresh'?(ledger.running>0?'In-flight / uncertain jobs · contact verified':ledger.queued>0?'Connected · queued work':'Connected · no jobs running'):ledger?.contact==='stale'?'Last contact '+time(ledger.contactAt)+' · not current':!ledger&&lastVerifiedLedger?.contactAt?'Private contact '+time(lastVerifiedLedger.contactAt)+' · current state unknown':'No confirmed hosted contact';
   attention.dataset.state=ledger?ledger.enabled?'enabled':'stopped':'unknown';
-  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;if(current==='overview'){if(ledger?.enabled!==true)homeModels.clear();homeModels.paint();if(ledger?.enabled===true)void homeModels.refresh();}assignmentControls();paintControls();renderCapabilities();
+  reviewBadge.hidden=false;reviewBadge.textContent=ledger?ledger.reviews+' review'+(ledger.reviews===1?'':'s')+' · '+(ledger.enabled?'Enabled':'STOP'):'Review / STOP';latestLedger=ledger;if(current==='overview'){if(ledger?.enabled===false||ledgerAuthLost)homeModels.clear(true);homeModels.paint();if(ledger?.enabled!==false&&!ledgerAuthLost)void homeModels.refresh();}assignmentControls();paintControls();renderCapabilities();
  }
  function renderEngineering(){
   if(current==='ai')return;
@@ -2576,21 +2578,25 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   renderMission(m);
   for(const [key,m] of engMetrics)m.value.textContent=showCount(e?.counts[key]??null);latestEngineering=e;renderCapabilities();
  }
- function updateUsage(report){
+ function updateUsage(report,retained=false){
+  // Invalid or delayed responses cannot erase a previous authenticated reading.
+  const checked=deriveHostedAtlas(report,now()),prior=deriveHostedAtlas(lastUsageReport,now());
+  if(checked.observedAt&&(prior.observedAt===null||checked.observedAt>=prior.observedAt)){if(!retained)lastUsageReport=report;}
+  else if(prior.observedAt){report=lastUsageReport;retained=true;}
   // Defer hidden usage painting, not reads or STOP.
-  const m=atlas.update(report,current!=='ai');latestUsage=m;
+  const m=atlas.update(report,current!=='ai',retained);latestUsage=m;
   status.textContent=m.observedAt?(m.fresh?'Usage reports':'Dated usage reports')+' · '+m.reported+'/9':'Usage reports unavailable';
-  if(current==='ai'){deferredUsage=report??null;return m;}
+  if(current==='ai'){deferredUsage={report:report??null,retained};return m;}
   deferredUsage=undefined;
   const inventory=m.connectionInventory;
   connectionMeta.hidden=!inventory;
   connectionMeta.textContent=inventory?inventory.configured+'/9 providers configured · '+inventory.enabled+' with enabled connections'+
-    (inventory.enabledUnknown?' · '+inventory.enabledUnknown+' enabled states unknown':'')+' · Last checked '+time(inventory.observedAt)+' · Separate from live model eligibility.':'';
+    (inventory.enabledUnknown?' · '+inventory.enabledUnknown+' enabled states unknown':'')+' · '+(retained?'Last verified ':'Last checked ')+time(inventory.observedAt)+(retained?' · current inventory read unavailable.':' · Separate from live model eligibility.'):'';
   directorySummary.textContent=inventory?'Connections & model catalog · '+inventory.configured+'/9 configured':'Connections & model catalog · 9 planned';
   calls.value.textContent=showCount(m.attempts);ok.value.textContent=showCount(m.successes);
   coverage.value.textContent=m.observedAt?m.reported+'/9':'—';
   const measured=measuredHostedLimits(m,now());hostedOpenRouterRead=measured.some(q=>q.provider==='openrouter'&&q.label==='Requests / day');paintDirectAllowance();
-  homeModels.measured(measured.length);
+  homeModels.measured(m.observedAt&&m.fresh?measured.length:null);
   const signature=JSON.stringify(measured);
   if(measuredSignature!==signature){measuredSignature=signature;allowanceRows.replaceChildren(...measured.map(q=>{
    const tile=make(doc,'article','rw-measured'),title=make(doc,'h3','',q.name+' · '+q.label);
@@ -2613,11 +2619,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    await Promise.allSettled([
     Promise.resolve().then(()=>readWorkforce(signal)).then(
      value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(workforceEvidence(value,now()));renderRuntime(runtimeEvidence(value,now()));updateTimeline(workforceTimeline(value,now()));}},
-     ()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
+     error=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){if(error?.message==='browser_access_required'){lastVerifiedLedger=null;lastVerifiedTimeline=null;ledgerAuthLost=true;}updateLedger(null);renderRuntime(null);updateTimeline(null);}}),
     typeof readWorkforceOwner==='function'?Promise.resolve().then(()=>readWorkforceOwner(signal)).then(value=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=value?.owner_authenticated===true;ownerSessionKnown=typeof value?.owner_authenticated==='boolean'&&typeof value?.configured==='boolean';ownerAccessConfigured=value?.configured===true;paintControls();resultControls();}},()=>{if(!destroyed&&!controlBusy&&epoch===controlEpoch){controlsOwner=false;ownerSessionKnown=false;ownerAccessConfigured=false;paintControls();resultControls();}}):Promise.resolve(),
     Promise.resolve().then(()=>readHostedUsage(signal,detail)).then(
      value=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch&&(detail||current!=='network'))updateUsage(value);},
-     ()=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch&&(detail||current!=='network'))updateUsage(null);})
+     error=>{if(!destroyed&&!usageRefreshCtl&&readingEpoch===usageEpoch&&(detail||current!=='network')){if(error?.message==='browser_access_required'){lastUsageReport=null;reauthNetwork.hidden=false;}updateUsage(null);}})
    ]);
    if(!destroyed){renderEngineering();if(current==='network'){void loadAdmission();void loadDirectAllowance();}}
   }finally{win.clearTimeout(timer);pending=null;if(!destroyed&&(refreshAgain||!detail&&current==='network'))void refresh();}
@@ -2635,7 +2641,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  win.addEventListener('popstate',followWorkspaceLocation);win.addEventListener('hashchange',followWorkspaceLocation);
  const openModelDirectory=()=>{if(destroyed||current!=='ai')return;navigate('network');directory.open=true;atlas.openModels();void refresh();};
  win.addEventListener('rovor:open-model-directory',openModelDirectory);
- const visible=()=>{if(doc.hidden&&current==='overview'){homeModels.clear();return;}if(!doc.hidden){void refresh();if(current==='overview')void homeModels.refresh();if(current==='network'&&!routeCtl&&latestLedger?.enabled!==false&&doc.hasFocus?.()!==false)void loadLiveRoutes(false);}};
+ const visible=()=>{if(doc.hidden&&current==='overview'){homeModels.clear();return;}if(!doc.hidden){void refresh();if(current==='overview')void homeModels.refresh();if(current==='network'&&!routeCtl&&latestLedger?.enabled!==false&&visibleRouteFocus())void loadLiveRoutes(false);}};
  win.addEventListener('focus',visible);
  doc.addEventListener('visibilitychange',visible);
  const poll=win.setInterval(()=>void refresh(),intervalMs);void refresh();

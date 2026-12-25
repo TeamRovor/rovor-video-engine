@@ -23,7 +23,7 @@ const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=n
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
-let routeCatalogStale=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
+let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
 const controlExpiry=Date.now()+7*86400000;
 const canonicalItem={job_id:'gc-'+'b'.repeat(48),task_id:'fixture-canonical-review',employee:'Mike',kind:'code_review',title:'Review public HUD source',prompt:'Review only the supplied public source. Return a concrete useful proposal.',source_commit:'c'.repeat(40),revision:'v2'};
@@ -149,6 +149,7 @@ async function main(){
       providerPauseWrites++;return respond(res,{source:'private_hosted_provider_pause',provider:b.provider,paused_at:providerPauseAt,model_call_started:false,global_stop_changed:false,connection_changed:false});
     }
     if(route==='/api/hud/omniroute/route-admission'){
+      if(privateReadFailure)return respond(res,{error:'fixture_unavailable'},503);
       const at=Date.now(),providers=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'].map(provider=>{
         if(groundedAdmissionCold)return {provider,verified_policy_routes:0,held_routes:0,selectable_routes:null,cooldown_retry_at:null,state:'no_current_free_policy',output_count_30d:0,last_output_at:null,owner_paused_at:null};
         if(provider==='mistral'&&providerPauseAt!==null)return {provider,verified_policy_routes:1,held_routes:0,selectable_routes:0,cooldown_retry_at:null,state:'owner_paused',output_count_30d:0,last_output_at:null,owner_paused_at:providerPauseAt};
@@ -167,7 +168,7 @@ async function main(){
       return respond(res,{source:'cloudflare_site_catalog_bridge',mac_required:false,providers,gemini_project_limits:{source:'google_service_usage_bound_project_limits',state:'verified_limits',observed_at:at,limits:[{model:'gemini-3.5-flash-lite',unit:'requests',window:'minute',location:null,location_dimension:null,limit:15}]}});
     }
     if(route==='/api/hud/omniroute/hosted-usage'){
-      hostedUsageReads++;
+      hostedUsageReads++;if(privateReadFailure)return respond(res,{error:'fixture_unavailable'},503);
       const at=Date.now(),summary=new URL(req.url,'http://127.0.0.1').searchParams.get('view')==='summary';
       return respond(res,{source:'hosted_omniroute_saved_usage',window:'retained_current_connections',
        connection_checks_excluded:true,observed_at:at,refresh:{source:'registered_vps_usage_refresh_lease',state:'last_refresh_confirmed',last_attempt_at:at-1000,next_eligible_at:at-1000+600000},connection_inventory:['openrouter','groq','gemini','nvidia','cloudflare-ai','mistral','cohere','sambanova','huggingface'].map(provider=>({provider,connection_count:provider==='groq'?2:provider==='gemini'?1:0,enabled_count:provider==='groq'?1:0})),providers:[{provider:'groq',calls:4,ok:3,tokens:21,limits:[{key:'requests_per_day',total:20,left:usageRemaining,used:20-usageRemaining,reset:at+3600000,currency:null}]}],
@@ -323,7 +324,7 @@ async function main(){
        return respond(res,{enabled:true,recurring_authorized:true,expires_at:controlExpiry});}
       assert.deepEqual(value,{action:'stop'});assert(canonicalEnabled);canonicalEnabled=false;return respond(res,{enabled:false});
     }
-    if(route==='/api/hud/workforce/status'){workforceStatusReads++;const observed=Date.now();return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
+    if(route==='/api/hud/workforce/status'){workforceStatusReads++;if(privateReadFailure)return respond(res,{error:'fixture_unavailable'},503);const observed=Date.now();return respond(res,{source:'existing_cloudflare_hud_gemini_workforce',mac_required:false,
       enabled:canonicalEnabled,execution_transport:'hosted_omniroute',recurring_execution_authorized:canonicalEnabled,
       standing_plan:{expires_at:canonicalEnabled?controlExpiry:null},
       start_readiness:{source:'read_only_private_D1',observed_at:observed,prior_owner_pass:true,stopped:!canonicalEnabled,standing_inactive:!canonicalEnabled,queue_clear:!uncertainFixture,review_slot_available:controlReady||canonicalEnabled,attempt_slot_available:true},
@@ -983,7 +984,8 @@ async function main(){
       await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=network] button")].find(b=>b.textContent==="Check live models").disabled'),'focused renewal settled');
       assert(await evaluate('return document.querySelector(".rw-live-route")===window.providerRenewButton'),'unchanged selectable models retain their actual button identity');
       await evaluate('Object.defineProperty(document,"hasFocus",{configurable:true,value:()=>false});window.dispatchEvent(new Event("focus"));return true');
-      await delay(150);assert.equal(readinessRequests,renewBefore+1,'unfocused network never renews demand');
+      await waitFor(()=>readinessRequests===renewBefore+2,'visible coarse-pointer phone renews despite false document focus');
+      await waitFor(()=>evaluate('return ![...document.querySelectorAll("[data-view-section=network] button")].find(b=>b.textContent==="Check live models").disabled'),'mobile renewal settled');
       await evaluate('delete document.hasFocus;delete window.providerRenewButton;return true');
       assert.equal(submits,0,'focus renewal never invokes inference');
       canonicalEnabled=false;
@@ -1009,6 +1011,16 @@ async function main(){
       await waitFor(()=>evaluate('return document.querySelector("[data-view-section=network]").textContent.includes("Provider readings updated")'),'inline actual usage receipt');
       assert.equal(usageRefreshes,before+1);assert.equal(submits,0,'provider refresh cannot invoke inference');
       assert.equal(await evaluate('return document.querySelector(".rw").dataset.rwView'),"network");
+      privateReadFailure=true;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-connection-admission").textContent.includes("Current route check unavailable")&&document.querySelector(".rw-connection-directory summary").textContent.includes("2/9 configured")&&document.querySelector(".rw-toolbar-status").textContent.includes("Dated usage reports")'),'dated real inventory retained on 503');
+      assert(await evaluate('return document.querySelectorAll("[data-provider-pause]").length===0&&document.querySelectorAll(".rw-measured-meter").length===0'),'historical provider values cannot authorize controls or allowances');
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');
+      await waitFor(()=>evaluate('return document.querySelector(".rw-ledger-state").textContent.includes("Last known workforce reading")'),'historical worker snapshot remains labeled');
+      assert(await evaluate('return document.querySelector(".rw-attention .rw-start-workforce").disabled&&document.querySelector(".rw-attention .rw-stop-workforce").disabled'),'stale workforce status never arms mutation');
+      privateReadFailure=false;
+      await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("network");window.ROVOR_OPERATOR_WORKSPACE.refresh();return true');
+      await waitFor(()=>evaluate('return document.querySelectorAll("[data-provider-pause]").length>0&&document.querySelectorAll(".rw-measured-meter").length===1'),'authenticated fresh provider controls recovered');
     }
     assert(await evaluate('return document.querySelector(".rw-connection-directory summary").textContent.includes("2/9 configured")'));
     assert.equal(await evaluate('return document.querySelectorAll(".rw-measured-meter").length'),1);
