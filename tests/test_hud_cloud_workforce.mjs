@@ -7,7 +7,7 @@ import './test_hud_hosted_bootstrap.mjs';
 import './test_hud_artifact_docx.mjs';
 import './test_hud_public_research.mjs';
 import './test_hud_public_research_assignment.mjs';
-import {ensureRovorProjectFromVerifiedWork} from '../integrations/hud-cloud/project-library.mjs';
+import {ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,CLIENT_OPERATIONS_PROJECT} from '../integrations/hud-cloud/project-library.mjs';
 import './test_hud_hosted_workforce.mjs'; // Protected release suite: private Railway claim/result and permanent allowlist.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -1305,6 +1305,28 @@ test('protected ordinary-key probe reaches real action validation and refreshes 
  assert.equal(s.db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
 });
 
+
+test('completed ordinary business work becomes a real private project once, with the verified artifact linked',async()=>{
+ const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Prepare a client onboarding checklist for ROVOR website and video editing services. Include scope confirmation, asset intake, usage rights, milestones, revision process and final delivery.'};
+ s.db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(now);
+ s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=?').run('a'.repeat(40),now-1000,now+3600000);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const task=await queueNaturalWork(s.env,request,session,now);
+ assert.equal(task.status,201);assert.equal(task.body.employee,'Jane');
+ const result='Client onboarding checklist: scope, asset intake, usage rights, revision and final delivery.';
+ const hash=createHash('sha256').update(result).digest('hex');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model=?,output=?,output_sha256=? WHERE id=?").run(now,now+1,'openai/gpt-oss-20b',result,hash,task.body.job_id);
+ assert.equal((await ensureClientOperationsFromVerifiedWork(s.DB,now+2)).state,'no_verified_work');
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd) VALUES(?,?,?,?,?,?,?,?,?,0)').run(task.body.job_id,hash,'groq','groq/openai/gpt-oss-20b','openai/gpt-oss-20b',20,25,now+1,'fixture-client-delivery');
+ const made=await ensureClientOperationsFromVerifiedWork(s.DB,now+2);
+ assert.equal(made.state,'created');assert.equal(made.project_id,CLIENT_OPERATIONS_PROJECT);
+ const project=s.db.prepare('SELECT stage,artifact_id,artifact_sha256,milestones FROM hud_project_revisions WHERE id=?').get(CLIENT_OPERATIONS_PROJECT);
+ assert.equal(project.stage,'active');assert.equal(project.artifact_id,task.body.job_id);assert.equal(project.artifact_sha256,hash);assert.equal(JSON.parse(project.milestones)[0].done,true);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links WHERE project_id=? AND job_id=?').get(CLIENT_OPERATIONS_PROJECT,task.body.job_id).n,1);
+ assert.equal((await ensureClientOperationsFromVerifiedWork(s.DB,now+3)).state,'existing_project');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+});
 
 test('typed task is durably saved while VPS unavailable; the normal cloud tick promotes exactly once on recovery',async()=>{
  const s=setup(),session='b'.repeat(64),request={confirm:'assign_public_typed_work_v1',text:'Assign someone to write a public digital services brochure.'};

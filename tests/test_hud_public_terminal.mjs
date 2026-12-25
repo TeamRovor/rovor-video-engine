@@ -15,7 +15,7 @@ function fixture(enabled=1){
  db.exec(readFileSync(new URL('../integrations/hud-cloud/schema.sql',import.meta.url),'utf8'));
  db.prepare('UPDATE hud_cloud_workforce_control SET enabled=? WHERE id=1').run(enabled);
  const DB={prepare(sql){const stmt=db.prepare(sql);let args=[];const handle={bind(...values){args=values;return handle;},
-  async first(){return stmt.get(...args)||null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};return handle;}};
+  async first(){return stmt.get(...args)||null;},async all(){return {results:stmt.all(...args)};},async run(){return {meta:{changes:Number(stmt.run(...args).changes)}};}};return handle;},async batch(stmts){db.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await stmt.run());db.exec('COMMIT');return out;}catch(e){db.exec('ROLLBACK');throw e;}}};
  return {db,env:{DB,ROVOR_GITHUB_PATCH_ENABLED:'true',ROVOR_GITHUB_APP_ID:'123',ROVOR_GITHUB_INSTALLATION_ID:'456',
   ROVOR_GITHUB_APP_PRIVATE_KEY:privateKey}};
 }
@@ -230,4 +230,79 @@ test('existing pre-v3 database is upgraded without altering old archived bytes o
  assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_tasks_v3 WHERE id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_tasks_current WHERE id=?").get(id));
  assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_archives_v3 WHERE task_id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_archives WHERE task_id=?").get(id));
  assert.deepEqual(db.prepare("SELECT * FROM hud_public_terminal_archive_diagnostics_v3 WHERE task_id=?").get(id),db.prepare("SELECT * FROM hud_public_terminal_archive_diagnostics WHERE task_id=?").get(id));
+});
+
+import {queueNativeTerminal,readNativeTerminal,maintainNativeTerminal} from '../integrations/hud-cloud/native-terminal.mjs';
+import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {selectPreflightJob} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {runPublicTerminal} from '../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+const h=x=>createHash('sha256').update(x).digest('hex');
+function enableNative(s){s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(head,time-1000,time+86400000*3);s.db.prepare('INSERT INTO hud_native_terminal_contact VALUES(1,?)').run(time);}
+async function actualToolReceipt(s,job,operation){
+ const token='a'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(time+1,job);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,'groq/openai/gpt-oss-20b','groq','openai/gpt-oss-20b','test-connection',?)").run(job,h(token),time+90000,time+2);
+ const output=JSON.stringify({format:'rovor.native_terminal.v1',id:'call-terminal',name:'run_public_terminal_recipe',arguments:{operation}});
+ const base={job_id:job,lease_token:token,state:'complete',provider:'groq',requested_model:'groq/openai/gpt-oss-20b',actual_model:'openai/gpt-oss-20b',tokens_input:10,tokens_output:8,cost_usd:0,request_id:'req-terminal'};
+ assert.notEqual((await finishHosted(s.env,{...base,output:'fake tool output'},time+3)).status,200);
+ assert.equal((await finishHosted(s.env,{...base,output},time+4)).status,200);
+ return output;
+}
+test('normal employee request links one exact native receipt to one actual sandbox artifact, no blind replay or second inference',async()=>{
+ const s=fixture(),gh=github(s);enableNative(s);
+ const q=await queueNativeTerminal(s.env,{operation:'brand_asset_kit',employee:'Mike'},time,gh.send);
+ assert.equal(q.status,202);assert.equal(q.body.employee,'Mike');assert.equal(q.body.inference_used,false);assert.equal(gh.dispatches.length,0);
+ const plan={active:0},routes=[{route:'groq/openai/gpt-oss-20b',provider:'groq',connection_id:'test-connection'}];
+ assert.equal((await selectPreflightJob(s.env.DB,plan,time,()=>true,24,routes,48,true,true,false)).next,null);
+ assert.equal((await selectPreflightJob(s.env.DB,plan,time,()=>true,24,routes,48,true,true,true)).next.id,q.body.job_id);
+ assert.equal((await queueNativeTerminal(s.env,{operation:'brand_asset_kit',employee:'Mike'},time+1,gh.send)).body.task_id,q.body.task_id);
+ const output=await actualToolReceipt(s,q.body.job_id,'brand_asset_kit');
+ const dispatched=await maintainNativeTerminal(s.env,time+5,gh.send);assert.equal(dispatched.status,202);
+ await maintainNativeTerminal(s.env,time+6,gh.send);assert.equal(gh.dispatches.length,1);
+ assert.deepEqual(gh.dispatches[0],{event_type:'rovor-public-terminal-v1',client_payload:{operation:'brand_asset_kit',request_id:q.body.task_id}});
+ await readPublicTerminalTask(s.env,q.body.task_id,time+15005,gh.send);
+ assert.equal((await readNativeTerminal(s.env,q.body.task_id,time+15006,gh.send)).body.state,'running'); // metadata alone isn't a deliverable
+ const dir=mkdtempSync(join(tmpdir(),'native-terminal-artifact-'));
+ try{
+  const r=spawnSync('python3',['tools/employee_public_terminal.py','--operation','brand_asset_kit','--request-id',q.body.task_id,'--revision',head,'--logo','dashboard/command-center/rovor-mark.svg','--output',dir],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);
+  const wrap=spawnSync('python3',['-c','import zipfile,sys,pathlib; p=pathlib.Path(sys.argv[1]); z=zipfile.ZipFile(p/"outer.zip","w",zipfile.ZIP_DEFLATED); z.write(p/"brand_asset_kit.zip","brand_asset_kit.zip"); z.write(p/"receipt.json","receipt.json"); z.close()',dir],{encoding:'utf8'});assert.equal(wrap.status,0,wrap.stderr);
+  const bytes=readFileSync(join(dir,'outer.zip')),sha=h(bytes);
+  s.db.prepare("UPDATE hud_public_terminal_tasks_v3 SET artifact_bytes=?,artifact_digest=? WHERE id=?").run(bytes.length,'sha256:'+sha,q.body.task_id);
+  s.db.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,432,?,?,1,?,'saved',?,?)").run(q.body.task_id,sha,bytes.length,time+16000,time+16000,bytes.toString('base64'));
+  const result=await readNativeTerminal(s.env,q.body.task_id,time+16001,gh.send);assert.equal(result.body.state,'complete');assert.equal(result.body.archive_url,'/api/hud/tools/terminal-file/'+q.body.task_id+'/'+sha);assert.equal(result.body.cost_usd,0);
+  const user=await runPublicTerminal({operation:'brand_asset_kit',employee:'Mike'},async()=>Response.json(result.body));assert.match(user.text,/Mike.*actual Groq tool call cost \$0/);assert.equal(user.terminal,true);
+  assert.equal(s.db.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(q.body.job_id).output,output);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1);
+  s.db.prepare("UPDATE hud_public_terminal_archives_v3 SET content_b64='dGFtcGVyZWQ=' WHERE task_id=?").run(q.body.task_id);
+  assert.equal((await readNativeTerminal(s.env,q.body.task_id,time+16002,gh.send)).body.state,'uncertain');
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});
+test('STOP, expired standing window or unavailable native worker never authorize new employee terminal dispatch',async()=>{
+ const s=fixture(),gh=github(s);
+ assert.equal((await queueNativeTerminal(s.env,{operation:'brand_asset_kit',employee:'Mike'},time,gh.send)).status,409);
+ enableNative(s);
+ const q=await queueNativeTerminal(s.env,{operation:'brand_asset_kit',employee:'Mike'},time,gh.send);assert.equal(q.status,202);
+ await actualToolReceipt(s,q.body.job_id,'brand_asset_kit');
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+ assert.equal(await maintainNativeTerminal(s.env,time+5,gh.send),null);
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();s.db.prepare('UPDATE hud_cloud_workforce_series SET approved_at=? WHERE id=1').run(time+6);
+ assert.equal(await maintainNativeTerminal(s.env,time+7,gh.send),null);assert.equal(gh.dispatches.length,0);
+});
+
+test('one explicitly requested native employee artifact may use the reserved public runner slot after two regular attempts',async()=>{
+ const s=fixture(),gh=github(s);enableNative(s);
+ const old=s.db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at) VALUES(?,?,'complete',?,?)");
+ old.run('1'.repeat(32),'website_starter_kit',time-100,time-100);
+ old.run('2'.repeat(32),'brand_motion_clip',time-50,time-50);
+ assert.equal((await startPublicTerminalTask(s.env,{operation:'brand_raster_kit'},time,gh.send)).status,409,'regular work cannot take reserved employee slot');
+ const q=await queueNativeTerminal(s.env,{operation:'brand_asset_kit',employee:'Mike'},time,gh.send);
+ assert.equal(q.status,202);await actualToolReceipt(s,q.body.job_id,'brand_asset_kit');
+ assert.equal((await maintainNativeTerminal(s.env,time+5,gh.send)).status,202);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_tasks_v3').get().n,3);
+ assert.equal(gh.dispatches.length,1);
+ assert.equal((await queueNativeTerminal(s.env,{operation:'brand_raster_kit',employee:'Gus'},time+6,gh.send)).status,409,'no fourth attempt or second reserve');
 });

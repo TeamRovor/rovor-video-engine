@@ -710,6 +710,27 @@ async function queueNativeDirectStage(env,row,series,scope,attempt,now){
  if(x.some(v=>v.meta?.changes!==1))return result(409,{error:'patch_task_duplicate_or_queue_busy'});
  return result(202,{request_id:row.id,job_id:id,state:'queued',target:row.target,employee:'Mike',deliverable:'source_patch',route_policy:'hosted_verified_free',provider_called:false,github_written:false});
 }
+const directSourceModes=async(env,now)=>(await import('./hosted-workforce.mjs')).hostedSourceModes(env,now);
+const noNativeCallSql=alias=>`(${alias}.output IS NULL AND ${alias}.output_sha256 IS NULL AND ${alias}.actual_model IS NULL AND ${alias}.human_review='not_recorded'
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=${alias}.id AND c.authorized_at IS NOT NULL)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=${alias}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE r.job_id=${alias}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_retry_history r WHERE r.job_id=${alias}.id)
+ AND NOT EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence r WHERE r.job_id=${alias}.id))`;
+// Move only an unclaimed/no-call native request back to the same durable
+// request queue. Preserve its original stage job, prompt and any claim record.
+async function withdrawNativeDirectStage(db,r,series,now){
+ const writes=await db.batch([db.prepare(`UPDATE hud_cloud_workforce_jobs AS j SET state='failed',finished_at=COALESCE(finished_at,?),error_code='native_route_unavailable_before_authorization'
+  WHERE id=? AND (state='queued' OR (state='failed' AND error_code IN ('hosted_claim_expired_before_authorization','stopped_or_admission_revoked')))
+  AND ${noNativeCallSql('j')} AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
+  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND source_commit=? AND approved_at=? AND expires_at>?)
+  AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=n.stage_job_id
+    WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.id=? AND a.state='queued' AND a.series_approved_at=? AND a.expires_at>?)`)
+ .bind(now,r.stage_job_id,series.source_commit,series.approved_at,now,r.id,series.approved_at,now),
+ db.prepare(`UPDATE hud_direct_source_requests SET state='waiting',job_id=NULL,error_code='native_route_unavailable_before_authorization'
+  WHERE id=? AND job_id=? AND state='queued' AND changes()=1`).bind(r.id,r.stage_job_id)]);
+ return writes.every(x=>x.meta?.changes===1);
+}
 async function maintainNativeDirectStage(env,series,now,send){
  const db=env.DB;
  const r=await db.prepare(`SELECT a.id,a.target,a.request_text,a.session_sha256,a.expires_at,s.stage_job_id,s.attempt,j.state,j.error_code,j.prompt,j.output,j.output_sha256,j.finished_at,j.created_at,j.human_review,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,u.request_id,c.authorized_at
@@ -718,6 +739,15 @@ async function maintainNativeDirectStage(env,series,now,send){
  LEFT JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model
  WHERE s.continuation_job_id IS NULL AND a.series_approved_at=? AND a.expires_at>? ORDER BY a.created_at LIMIT 1`).bind(series.approved_at,now).first();
  if(!r)return null;
+ const noCall=r.state==='queued'||r.state==='failed'&&['hosted_claim_expired_before_authorization','stopped_or_admission_revoked'].includes(r.error_code);
+ if(noCall){
+  const [modes,contact]=await Promise.all([directSourceModes(env,now),db.prepare('SELECT observed_at FROM hud_native_direct_source_contact WHERE id=1').first()]);
+  const nativeReady=modes.native&&Number.isSafeInteger(contact?.observed_at)&&contact.observed_at>=now-120000&&contact.observed_at<=now;
+  if((r.state==='failed'?modes.ordinary:!nativeReady&&modes.alternative)&&await withdrawNativeDirectStage(db,r,series,now))return null;
+  // No native call has been confirmed; wait for admission or the atomic
+  // withdrawal rather than marking a safe pre-authorization failure terminal.
+  if(r.state==='queued'||await db.prepare(`SELECT id FROM hud_cloud_workforce_jobs j WHERE id=? AND ${noNativeCallSql('j')}`).bind(r.stage_job_id).first())return null;
+ }
  if(r.state==='failed'&&r.error_code==='chat_rate_limited'){
   const pending=await db.prepare(`SELECT 1 ok FROM hud_hosted_workforce_claims c JOIN hud_hosted_workforce_rejections q ON q.job_id=c.job_id AND q.route=c.route WHERE c.job_id=? AND q.rerouted=0 AND (q.cooldown_until>? OR ((SELECT COUNT(*) FROM (SELECT lease_digest FROM hud_hosted_retry_history WHERE job_id=c.job_id UNION SELECT lease_digest FROM hud_hosted_rate_limit_evidence WHERE job_id=c.job_id UNION SELECT c.lease_digest))<3 AND (SELECT COUNT(*) FROM hud_hosted_retry_history WHERE job_id=c.job_id)<2))`).bind(r.stage_job_id,now).first();
   if(pending)return null;
@@ -747,7 +777,11 @@ async function processDirectHudRequest(env,row,series,now,send){
   const attempts=await env.DB.prepare('SELECT COUNT(*) n FROM hud_direct_source_attempt_outcomes WHERE request_id=?').bind(row.id).first();
   if(!Number.isSafeInteger(attempts?.n)||attempts.n<0||attempts.n>1)return result(409,{error:'source_retry_budget_exhausted'});
   const contact=await env.DB.prepare('SELECT observed_at FROM hud_native_direct_source_contact WHERE id=1').first();
-  if(Number.isSafeInteger(contact?.observed_at)&&contact.observed_at>=now-120000&&contact.observed_at<=now)return queueNativeDirectStage(env,row,series,scope,attempts.n,now);
+  // A withdrawn native stage is never recreated for this exact attempt even
+  // if Groq returns between withdrawal and this pin/readback.
+  const priorNative=await env.DB.prepare('SELECT stage_job_id FROM hud_native_direct_source_stages WHERE request_id=? AND attempt=?').bind(row.id,attempts.n).first();
+  if(!priorNative&&Number.isSafeInteger(contact?.observed_at)&&contact.observed_at>=now-120000&&contact.observed_at<=now&&(await directSourceModes(env,now)).native)
+   return queueNativeDirectStage(env,row,series,scope,attempts.n,now);
   const reply=await queueGithubPatchTask(env,{path,base_commit,blob_sha,start_line,end_line,snippet_sha256,brief:row.request_text,confirm:'authorize_public_safe_patch_inference'},now,send,{directSeries:series,directRequest:row.id,directAttempt:attempts.n,...(target.area?{chatArea:target.area,session:row.session_sha256}:{})});
   if(reply.status!==202){
    // The other browser may have won the exact source insertion while this
