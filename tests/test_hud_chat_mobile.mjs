@@ -1064,7 +1064,7 @@ test('ordinary same-conversation employee follow-ups read only the preceding exa
  assert.equal(decide('Write another quote',[entry]),null);
  assert.equal(decide('Show me the result',[entry,{role:'assistant',outcome:'complete'}]),null);
  assert.equal(decide('Did you finish?',[{...entry,typed_request:'invalid'}]),null);
- assert.match(src,/const typedStatus=typedStatusIntent\(text,history\)/);
+ assert.match(src,/const typed=typedStatusIntent\(text,history\)/);assert.match(src,/const saved=savedWorkIntent\(text,history\)/);
  assert.match(src,/if\(intent\[0\]==='typed-status'\)\{recordWorkExchange\(text,[^\n]+intent\[2\]\)/);
 });
 test('consecutive natural repair follow-ups retain the last substantive instruction and status reads use only its exact receipt',()=>{
