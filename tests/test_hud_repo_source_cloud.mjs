@@ -30,6 +30,10 @@ test('Snapshot builder only accepts verified exact git checkout and fixed source
   assert.equal(bounded.files[DOC].text.length,1800);
   assert.equal(bounded.files[DOC].truncated,true);
   assert.throws(()=>createRepoSnapshot(SHA,()=>('x'.repeat(270001))),/repo_source_invalid/);
+  const chat='dashboard/command-center/native-v8-9/hud-chat.js';
+  const enlargedChat=createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(274999):'other exact public source');
+  assert.equal(enlargedChat.files[chat].text.length,1800);
+  assert.throws(()=>createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(275001):'other exact public source'),/repo_source_invalid/);
   assert.throws(()=>createRepoSnapshot(SHA,()=>('é'.repeat(180000)),()=>('a'.repeat(64))),/repo_source_fingerprint_invalid/);
 });
 test('Source is read-only, bounded and carries exact reviewed commit, not a live Github claim',()=>{
