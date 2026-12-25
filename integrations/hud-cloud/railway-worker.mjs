@@ -5,7 +5,7 @@ import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,native
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
-import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
+import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
@@ -495,7 +495,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   try{
    const adjusted=providerRequest(route,request);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
-   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},timeout);
+   // Keep the existing lease budget. Reserve time for exact upstream receipt
+   // lookup before sending BazaarLink inference; no started inference is replayed.
+   const inferenceTimeout=route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:timeout;
+   if(inferenceTimeout<1000){if(route.route===BAZAAR_ROUTE)log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_receipt_budget_exhausted'});return failure('chat_upstream_failed');}
+   r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},inferenceTimeout);
    phase='response_body';
    if(!r.ok){
     if(r.status===429){
@@ -509,10 +513,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }
    const doc=await json(r,512*1024),answer=completionReceipt(doc,r.headers,route,mode);
    if(route.route===BAZAAR_ROUTE&&answer.state==='complete'){
+    // The pinned gateway strips upstream non-streaming headers, so their
+    // absence cannot prove anything. Its genuine response body ID is retained;
+    // account/route binding and exact settled upstream receipt are mandatory.
     const receiptId=doc?.id;
-    const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock}):null;
+    let rejection=r.headers.has('x-bl-free-fallback')?'bazaar_paid_fallback_header_present':'bazaar_actual_zero_cost_receipt_unconfirmed';
+    const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock,diagnostic:reason=>{rejection=reason;}}):null;
     if(!receipt){
-     log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_actual_zero_cost_receipt_unconfirmed'});
+     log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:rejection});
      return failure('invalid_receipt');
     }
     answer.bazaar_receipt=receipt;
