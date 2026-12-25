@@ -5,6 +5,7 @@ import {groundedIntent,naturalUsageRefresh} from './chat-read-intents.mjs';
 const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev';
 async function read(path,signal){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
+ if(r.status===401)throw Error('browser_access_required');
  if(!r.ok)throw Error('private read unavailable');return r.json();
 }
 // Both existing owner files and workforce artifacts are exact original
@@ -237,8 +238,14 @@ function start(){
   if(controller.getView()==='ai')winLatest();
   function winLatest(){requestAnimationFrame(()=>{const log=panel?.querySelector('#rvc-log');if(log)log.scrollTop=log.scrollHeight;});}
  }catch{
-  restoreFocus?.disconnect();controller?.destroy();host.hidden=true;host.replaceChildren();
-  document.body.classList.remove('rw-active');
+  restoreFocus?.disconnect();controller?.destroy();
+  // Do not silently expose the obsolete dashboard's empty/legacy counters
+  // when the authenticated native workspace fails to mount on a restored tab.
+  const recovery=document.createElement('section');recovery.className='rw-card';recovery.setAttribute('role','alert');
+  const title=document.createElement('h2');title.textContent='Private workspace could not open';
+  const note=document.createElement('p');note.textContent='Current provider and workforce status are unavailable, not zero. Reload the live private HUD to reconnect.';
+  const link=document.createElement('a');link.className='rw-button rw-primary';link.href='https://'+PRIVATE+'/#workspace=overview';link.textContent='Reload live HUD';
+  recovery.append(title,note,link);host.replaceChildren(recovery);host.hidden=false;document.body.classList.add('rw-active','motion-off');
  }
 }
 // Module scripts execute at interactive before DOMContentLoaded. The existing

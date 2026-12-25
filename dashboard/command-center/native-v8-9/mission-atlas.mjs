@@ -416,7 +416,8 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     for(const limit of measuredHostedLimits(current,checkedAt))measuredByProvider.get(limit.provider).push(limit);
     freshness.textContent=current.observedAt?(current.fresh?'Recorded log':'Saved log · dated')+' · '+current.reported+'/9 reported':'No reported evidence';
     freshness.dataset.state=current.fresh?'fresh':current.observedAt?'dated':'unknown';
-    hub.querySelector('.ma-hub-value').textContent=current.active===null?'—':current.active+'/9';
+    hub.querySelector('.ma-hub-value').textContent=live?String(live.providers):current.connectionInventory?(current.connectionInventory.enabledUnknown?'—':String(current.connectionInventory.enabled)):current.active===null?'—':String(current.active);
+    hub.querySelector('.ma-hub-label').textContent=live?'Providers selectable now':current.connectionInventory?'Enabled at inventory read':'Providers with logged calls';
     for(const row of current.rows){
       const node=nodes.get(row.id),entry=listNodes.get(row.id),edge=lines.get(row.id),isSelected=row.id===selected;
       for(const b of [node.button,entry.row]){b.dataset.state=row.state;b.setAttribute('aria-pressed',String(isSelected));
@@ -476,7 +477,7 @@ export function mountAtlas(root,{inspector=null,onSelect=()=>{},onInspect=()=>{}
     }
   }
   function select(id){if(!byId.has(id))return;if(details&&selected!==id)details.liveStatus.textContent='';selected=id;paint();onSelect(id);}
-  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report,shouldPaint=true){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());if(shouldPaint)paint();return current;},select,
+  return {setLiveRoutes(result){if(liveResult===result)return;liveResult=result;paint();},update(report,shouldPaint=true,retained=false){current=hostedOnly||report?.source==='hosted_omniroute_saved_usage'?deriveHostedAtlas(report,now()):deriveAtlas(report,now());if(retained&&current.observedAt)current={...current,fresh:false};if(shouldPaint)paint();return current;},select,
     openModels(query='',tab='catalog'){if(details){details.modelSummary.parentElement.open=true;modelTab=tab==='logged'?'logged':'catalog';details.input.value=typeof query==='string'?query.slice(0,180):'';modelLimit=30;renderModels();details.input.focus({preventScroll:true});details.modelSummary.scrollIntoView({block:'nearest'});}},
     getModel:()=>current,getSelected:()=>selected};
 }
@@ -582,16 +583,16 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
 }
 
 // Inventory, recent account limits and route admission expire independently.
-export function providerCards(usage,admission,at){
+export function providerCards(usage,admission,at,{historical=false}={}){
  const limits=measuredHostedLimits(usage,at);
  const inventory=usage?.connectionInventory;
- const valid=admission&&at-admission.observedAt<=120000&&
+ const valid=!historical&&admission&&at-admission.observedAt<=120000&&
   (admission.catalogAt===null||at-admission.catalogAt<=45000)&&
   !admission.rows.some(r=>r.retry!==null&&r.retry<=at);
- const rows=Object.keys(providerLabels).filter(provider=>provider!=='bazaarlink'||valid&&admission.rows.some(r=>r.provider===provider)).map(provider=>{
+ const rows=Object.keys(providerLabels).filter(provider=>provider!=='bazaarlink'||(valid||historical&&admission)&&admission.rows.some(r=>r.provider===provider)).map(provider=>{
   const id=provider==='cloudflare-ai'?'cloudflare':provider;
   const saved=inventory?.map.get(id);
-  const route=valid&&admission.rows.find(r=>r.provider===provider);
+  const route=(valid||historical&&admission)&&admission.rows.find(r=>r.provider===provider);
   const connection=provider==='bazaarlink'?(route?.policy>0?'Verified native candidate connection':'Candidate · current native connection unverified'):!saved?'Inventory unavailable':!saved.connectionCount?'Not connected':
    saved.enabledCount===null?'Connected · enabled state unknown':saved.enabledCount===0?'Disabled':
    saved.enabledCount===1&&saved.connectionCount===1?'Enabled':saved.enabledCount+' of '+saved.connectionCount+' enabled';
@@ -600,7 +601,7 @@ export function providerCards(usage,admission,at){
  });
  return {rows,enabled:inventory?.enabledUnknown?null:inventory?.enabled??null,
   selectable:!valid||admission.stopOpen&&admission.catalogAt===null?null:rows.filter(r=>r.state==='selectable').length,
-  outputs:valid?rows.reduce((sum,r)=>sum+r.outputCount,0):null,
+  outputs:valid||historical&&admission?rows.reduce((sum,r)=>sum+(r.outputCount??0),0):null,
   measured:new Set(limits.map(q=>q.provider)).size||null,valid:!!valid};
 }
 export const providerLabels=Object.freeze({'gemini':'Gemini','groq':'Groq','openrouter':'OpenRouter','cloudflare-ai':'Cloudflare AI','nvidia':'NVIDIA','mistral':'Mistral','cohere':'Cohere','sambanova':'SambaNova','huggingface':'Hugging Face','bazaarlink':'BazaarLink'});
@@ -621,28 +622,30 @@ export function hostedRouteEvidence(doc,now=Date.now()){
 // never sends a prompt. Keep the controller separate from the large reviewed
 // workspace source snapshot; its user-visible state is always live or unknown.
 export function mountHomeRouteReadiness({doc,win,now,active,ledger,readRoutes,requestRoutes,parseRoutes,value,note,onDemand=()=>{}}){
- let view=null,ctl=null,retryAt=0,timer=null,measured=0;
- const canWake=()=>active()&&!doc.hidden&&ledger()?.enabled===true;
+ let view=null,lastView=null,ctl=null,retryAt=0,timer=null,measured=null;
+ const canRead=()=>active()&&!doc.hidden&&ledger()?.enabled!==false,canWake=()=>canRead()&&ledger()?.enabled===true;
  note.setAttribute('role','status');
  function paint(checking=!!ctl){
   const live=view?.state==='selectable'&&Number.isSafeInteger(view.observedAt)&&now()-view.observedAt<=45000;
   const stopped=ledger()?.enabled===false||view?.state==='stopped';
   const label=stopped?'Paused':live?String(view.models.length):'—';
   if(value.textContent!==label)value.textContent=label;
-  const detail=(stopped?'STOP active':live?'Across '+new Set(view.models.map(m=>m.split('/')[0])).size+' providers · live catalog':checking?'Checking verified free models':'No current free-model check')+' · Account limits verified: '+measured;
+  const detail=(stopped?'STOP active':live?'Across '+new Set(view.models.map(m=>m.split('/')[0])).size+' providers · live catalog':checking?'Checking verified free models':lastView?'Last verified '+lastView.models.length+' models · '+new Date(lastView.observedAt).toLocaleString()+' · current readiness unknown':'No current free-model check')+(measured===null?' · Account limits unknown':' · Account limits verified: '+measured);
   if(note.textContent!==detail)note.textContent=detail;
  }
- function clear(){ctl?.abort();ctl=null;win.clearTimeout(timer);timer=null;view=null;retryAt=0;}
+ function clear(forget=false){ctl?.abort();ctl=null;win.clearTimeout(timer);timer=null;view=null;retryAt=0;if(forget)lastView=null;}
+ function accept(checked){view=checked;if(checked?.state==='selectable')lastView=checked;if(checked?.state==='stopped')lastView=null;}
  async function refresh(){
-  if(!canWake()||typeof readRoutes!=='function'||typeof requestRoutes!=='function'||ctl||now()<retryAt)return;
+  if(!canRead()||typeof readRoutes!=='function'||typeof requestRoutes!=='function'||ctl||now()<retryAt)return;
   if(view?.state==='selectable'&&now()-view.observedAt<30000)return;
   const controller=new AbortController();ctl=controller;retryAt=now()+45000;
-  const current=()=>canWake()&&!controller.signal.aborted&&ctl===controller;
+  const current=()=>canRead()&&!controller.signal.aborted&&ctl===controller;
   const deadline=win.setTimeout(()=>controller.abort(),48000);paint(true);
   try{
    let checked=null;try{checked=parseRoutes(await readRoutes(controller.signal),now());}catch{}
    if(!current())return;
-   if(checked?.state==='selectable'||checked?.state==='stopped'){view=checked;paint(false);return;}
+   if(checked?.state==='selectable'||checked?.state==='stopped'){accept(checked);paint(false);return;}
+   if(!canWake()){view=null;return;}
    onDemand(now());checked=parseRoutes(await requestRoutes(controller.signal),now());
    if(!current())return;
    for(let i=0;i<16&&checked?.state!=='selectable'&&checked?.state!=='stopped';i++){
@@ -651,18 +654,18 @@ export function mountHomeRouteReadiness({doc,win,now,active,ledger,readRoutes,re
     if(!current())return;
     checked=parseRoutes(await readRoutes(controller.signal),now());
    }
-   if(current()){view=checked;paint(false);}
+   if(current()){accept(checked);paint(false);}
   }catch{if(current())paint(false);}
   finally{
    win.clearTimeout(deadline);
    if(ctl===controller){
     ctl=null;paint();win.clearTimeout(timer);
-    if(canWake()&&view?.state!=='stopped'){
+    if(canRead()&&view?.state!=='stopped'){
      const delay=view?.state==='selectable'?Math.max(1000,Math.min(view.observedAt+45001-now(),45000)):60000;
      timer=win.setTimeout(()=>{paint();void refresh();},delay);
     }
    }
   }
  }
- return {refresh,clear,paint,measured(n){measured=Number.isSafeInteger(n)&&n>=0?n:0;paint();}};
+ return {refresh,clear,paint,measured(n){measured=Number.isSafeInteger(n)&&n>=0?n:null;paint();}};
 }

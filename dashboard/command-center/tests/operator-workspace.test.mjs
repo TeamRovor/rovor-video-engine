@@ -655,6 +655,9 @@ test('Connection Center keeps inventory separate from expiring route checks and 
  assert.equal(providerCards(null,admission,at).enabled,null);
  assert.equal(providerCards(usage,admission,at+45001).selectable,null);
  assert.equal(providerCards(usage,admission,at+45001).enabled,1);
+ const retained=providerCards({...usage,fresh:false},admission,at+45001,{historical:true});
+ assert.equal(retained.enabled,1);assert.equal(retained.selectable,null);assert.equal(retained.valid,false);assert.equal(retained.outputs,2);
+ assert.equal(retained.rows.find(r=>r.provider==='groq').state,'selectable');assert.equal(retained.measured,null);
  assert.equal(providerCards(usage,{...admission,catalogAt:null,stopOpen:false,rows:[]},at).selectable,0);
 });
 
@@ -707,4 +710,14 @@ test('direct public Web Studio summary uses only exact saved homepage/discovery 
  const search={source:'rovor_search_discovery_receipts',in_progress:false,receipt:{id:'audit',started_at:at-5,finished_at:at+5,result:{source:'rovor_public_search_discovery',observed_at:at,files:[{kind:'robots',url:'https://www.rovordigital.com/robots.txt',state:'observed_robots',http_status:200,bytes:20,sha256:'a'.repeat(64),wildcard_agent:true,root_disallow_directive:false,declares_site_sitemap:true,sitemap_directives:1},{kind:'sitemap',url:'https://www.rovordigital.com/sitemap.xml',state:'observed_sitemap',http_status:200,bytes:100,sha256:'b'.repeat(64),document_type:'urlset',location_elements:4,homepage_listed:true}]}}};
  const audited=publicWebToolSummary('search-discovery',search,now);assert.match(audited.text,/robots.txt: HTTP 200/);assert.match(audited.text,/4 locations; homepage listed/);assert.match(audited.text,/not Google indexing/);
  assert.equal(publicWebToolSummary('search-discovery',{...search,receipt:{...search.receipt,finished_at:now+6000}},now),null);
+});
+
+test('home preserves prior dated model counts after a private read fails without enabling stale selections',async()=>{
+ let stamp=now,ledger={enabled:true},fail=false,demands=0;
+ const doc={hidden:false},win={setTimeout(){return 1;},clearTimeout(){}},value={textContent:''},note={textContent:'',setAttribute(){}};
+ const m=mountHomeRouteReadiness({doc,win,now:()=>stamp,active:()=>true,ledger:()=>ledger,value,note,parseRoutes:hostedRouteEvidence,
+  readRoutes:async()=>{if(fail)throw Error('network interrupted');return {source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,online:true,models:['groq/model-one'],last_seen_at:stamp};},requestRoutes:async()=>{demands++;throw Error('read unavailable');}});
+ await m.refresh();assert.equal(value.textContent,'1');stamp+=60000;fail=true;ledger=null;
+ await m.refresh();assert.equal(value.textContent,'—');assert.match(note.textContent,/Last verified 1 models/);assert.equal(demands,0,'unknown STOP never sends a readiness wake');
+ m.clear(true);m.paint();assert.doesNotMatch(note.textContent,/Last verified/);
 });

@@ -206,7 +206,7 @@ def command(image, job, source_path):
             "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=4m,mode=1777", "--workdir=/tmp",
             "--env=LANG=C.UTF-8", "--env=PYTHONHASHSEED=0",
             "--mount=type=bind,source="+str(source_path)+",target=/job.py,readonly",
-            "--entrypoint=/usr/bin/timeout", image, "--signal=KILL", "6s",
+            "--entrypoint=/usr/bin/timeout", image, "-s", "KILL", "6",
             "/usr/local/bin/python3", "-I", "-B", "-S", "/job.py"]
 
 def docker_env():

@@ -29,6 +29,7 @@ different. No automatic image pull/tag resolution or paid provider is used.
    chmod 0600 /etc/rovor-python-sandbox.conf
    docker image inspect --format '{{.Id}} {{.Architecture}}' sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391
    systemctl daemon-reload
+   getent group 1000 >/dev/null || groupadd --gid 1000 rovor-sandbox-worker
    systemctl enable --now rovor-python-sandbox.socket
    stat --format '%u:%g %a %F' /run/rovor-python-sandbox.sock
    ```
