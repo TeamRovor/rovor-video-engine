@@ -193,7 +193,7 @@
     // Explicitly short output is interactive even when the prompt contains
     // a brand or mentions a creative task. Preserve genuinely technical and
     // analytical requests instead of sending them to a fast model blindly.
-    if(!scores.code&&!scores.reason&&/\b(?:one|single|1)[- ](?:sentence|line|phrase)|\bin (?:one|a single) (?:sentence|line)\b|\b(?:a few words|brief reply|short answer)\b/.test(text))scores.speed+=6;
+    if(!scores.code&&!scores.reason&&/\b(?:one|single|1)(?:[- ](?:short|brief|concise|friendly|clear|simple|professional|direct|punchy|plain|strong|polished|catchy|natural)){0,3}[- ](?:sentence|line|phrase)\b|\bin (?:one|a single) (?:sentence|line)\b|\b(?:a few words|brief reply|short answer)\b/.test(text))scores.speed+=6;
     const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);
     return ranked[0][1]>0?ranked[0][0]:'general';
   }
