@@ -904,7 +904,12 @@ async function main(){
       await evaluate('document.querySelector("#rvc .rvc-refresh").click();return true');
       await waitFor(()=>readinessRequests>beforeExplicitReadiness,'explicit recheck obtains post-click readiness');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("No hosted chat routes currently available")'),'legacy relay denied');
-      assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),true);
+      assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").disabled'),false,'Send can request fresh readiness with an unsent draft');
+      const beforeColdSend=readinessRequests;
+      await evaluate('document.querySelector("#rvc form").requestSubmit();return true');
+      await waitFor(()=>readinessRequests>beforeColdSend,'cold Send checks authoritative readiness');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-state").textContent.includes("No hosted chat routes currently available")&&!document.querySelector("#rvc form button[type=submit]").disabled'),'unavailable route keeps the draft, no inference');
+      assert.equal(submits,0);assert.equal(await evaluate('return document.querySelector("#rvc textarea").value'),'Owner draft, do not send');
       await evaluate('document.querySelector("#rvc textarea").value="Repair the real project workflow";document.querySelector("#rvc .rvc-queue-idea").click();return true');
       await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-idea-feedback").textContent.includes("IDEA SAVED")'),'cloud idea receipt');
       assert.equal(ideas.length,1);
