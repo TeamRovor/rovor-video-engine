@@ -1401,6 +1401,7 @@
             n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
+          else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable)$/.test(link?.label||'')&&/^https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
         }
       }else if(meta?.role==='assistant'&&['work_queued','work_notice'].includes(meta.outcome)){
@@ -2047,6 +2048,12 @@
       }
       return plan;
     }
+    function naturalTerminalIntent(text){
+      const terminal=/^(?:please )?(?:(?:have|ask) (?:Gus|Mike|Walter|Saul|Hank) (?:to )?)?(?:build|create|make|package|generate) (?:the |a |our |ROVOR )?(website starter kit|brand (?:asset )?kit)[.!]?$/i.exec(text.trim());
+      if(terminal)return ['terminal','Build',/website/i.test(terminal[1])?'website_starter_kit':'brand_asset_kit'];
+      if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
+      return null;
+    }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
@@ -2054,6 +2061,7 @@
       const usageRefresh=naturalUsageRefresh(text);if(usageRefresh)return ['usage-refresh','Send',usageRefresh];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
+      const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
       const project=naturalProjectAction(text);if(project)return project;
       if(naturalEvolutionIntent(text))return ['work-evolve','Send'];
       const explicit=naturalWorkIntent(text);
@@ -2725,6 +2733,13 @@
         recordWorkExchange(text,'The request outcome is not yet confirmed. Checking its original receipt without sending a second generation.',null,null,id);
       }finally{setBusy(false);updatePlan();}
     }
+    async function submitTerminal(text,operation){
+      setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the private terminal lane…';
+      try{const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);recordPrivateRead(text,result,'terminal');const pending=history.at(-1);
+        if(result.task_id&&!result.terminal)void tools.pollPublicTerminal(result.task_id,()=>history.includes(pending),value=>finishPrivateRead(pending,value));
+      }catch{recordPrivateRead(text,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover the original result; no retry was sent.',unavailable:true},'terminal');}
+      finally{setBusy(false);updatePlan();}
+    }
     async function submitProjectCreate(text,plan){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Saving the private project…';
       try{
@@ -2775,6 +2790,7 @@
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel)return;
       const intent=localIntent(text);
       if(intent){
+        if(intent[0]==='terminal'){void submitTerminal(text,intent[2]);return;}
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='usage-refresh'){void submitUsageRefresh(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}

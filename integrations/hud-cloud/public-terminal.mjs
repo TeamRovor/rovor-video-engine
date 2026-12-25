@@ -1,0 +1,213 @@
+// Fixed public terminal lane. Existing GitHub App scope and workflow, no
+// private task text, arbitrary commands, model calls, Mac or paid fallback.
+// Reservation is atomic and a lost dispatch receipt is never replayed.
+import {githubAppConfigured,mintGithubPublicTerminalToken,mintGithubTerminalReadToken} from './github-app.mjs';
+
+const REPO='TeamRovor/rovor-video-engine',API='https://api.github.com/repos/'+REPO;
+const WORKFLOW='.github/workflows/business-ops.yml',BOT='rovor-cloud-workforce[bot]';
+export const PUBLIC_TERMINAL_OPERATIONS=Object.freeze(['website_starter_kit','brand_asset_kit']);
+const ID=/^[a-f0-9]{32}$/,SHA=/^[a-f0-9]{40}$/,DIGEST=/^sha256:[a-f0-9]{64}$/;
+const DAY=86400000,READ_INTERVAL=10000,MAX_BYTES=1024*1024;
+const result=(status,body)=>({status,body}),fail=(status,error)=>result(status,{error});
+const validId=id=>typeof id==='string'&&ID.test(id);
+const validOperation=value=>PUBLIC_TERMINAL_OPERATIONS.includes(value);
+const isPositive=id=>Number.isSafeInteger(id)&&id>0;
+const validNow=now=>isPositive(now);
+const title=(operation,id)=>'ROVOR terminal / '+operation+' / '+id;
+const artifactName=(operation,id)=>'rovor-terminal-'+operation+'-'+id;
+const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+const headers=token=>({Authorization:'Bearer '+token,Accept:'application/vnd.github+json',
+ 'X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Public-Terminal'});
+const gate=async db=>(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;
+const configured=env=>env?.ROVOR_GITHUB_PATCH_ENABLED==='true'&&githubAppConfigured(env);
+const activeBrandProjectSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+ AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
+ AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`;
+const activeBrandProject=async(db,now)=>!!await db.prepare('SELECT 1 WHERE '+activeBrandProjectSql).bind(now).first();
+const getRow=(db,id)=>db.prepare('SELECT * FROM hud_public_terminal_tasks WHERE id=?').bind(id).first();
+
+async function boundedJson(response,max=MAX_BYTES){
+ if(response.status!==200||!response.body){await response.body?.cancel();throw Error('terminal_github_read_denied');}
+ const reader=response.body.getReader();let size=0;const parts=[];
+ try{for(;;){const item=await reader.read();if(item.done)break;size+=item.value.byteLength;
+   if(size>max)throw Error('terminal_github_response_too_large');parts.push(item.value);}}
+ finally{await reader.cancel().catch(()=>{});}
+ const all=new Uint8Array(size);let offset=0;for(const part of parts){all.set(part,offset);offset+=part.length;}
+ return JSON.parse(new TextDecoder().decode(all));
+}
+const get=(token,path,send)=>send(API+path,{method:'GET',headers:headers(token),redirect:'manual',signal:AbortSignal.timeout(10000)}).then(boundedJson);
+function receipt(row,now){
+ if(!row||!validId(row.id)||!validOperation(row.operation)||!validNow(row.created_at)||!validNow(row.updated_at))throw Error('terminal_invalid_receipt');
+ const artifactValid=isPositive(row.artifact_id)&&isPositive(row.run_id)&&isPositive(row.artifact_bytes)&&row.artifact_bytes<=MAX_BYTES&&
+  DIGEST.test(row.artifact_digest||'')&&SHA.test(row.commit_sha||'')&&validNow(row.artifact_expires_at);
+ const state=row.state==='complete'?(artifactValid?(row.artifact_expires_at>now?'complete':'expired'):'uncertain'):row.state;
+ const body={source:'github_public_terminal',task_id:row.id,operation:row.operation,state,
+  created_at:row.created_at,updated_at:row.updated_at,inference_used:false,external_publication:false};
+ if(row.run_id&&isPositive(row.run_id))body.run_url='https://github.com/'+REPO+'/actions/runs/'+row.run_id;
+ if(SHA.test(row.commit_sha||''))body.source_commit=row.commit_sha;
+ if(artifactValid){body.artifact_sha256=row.artifact_digest.slice(7);body.artifact_bytes=row.artifact_bytes;body.expires_at=row.artifact_expires_at;}
+ if(state==='complete')body.artifact_url=body.run_url+'/artifacts/'+row.artifact_id;
+ if(typeof row.error_code==='string'&&/^terminal_[a-z0-9_]{1,80}$/.test(row.error_code))body.error_code=row.error_code;
+ return body;
+}
+async function recent(db,operation,now){
+ return db.prepare('SELECT * FROM hud_public_terminal_tasks WHERE operation=? AND created_at>=? ORDER BY created_at DESC LIMIT 1').bind(operation,now-DAY).first();
+}
+async function updateClaim(db,id,state,now,error=null){
+ await db.prepare("UPDATE hud_public_terminal_tasks SET state=?,updated_at=?,error_code=? WHERE id=? AND state='dispatching'").bind(state,now,error,id).run();
+}
+
+// Caller MUST apply the normal authenticated HUD write/origin policy. The
+// model itself never supplies the raw request, GitHub token or event data.
+export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false){
+ if(autonomous&&body?.operation!=='brand_asset_kit')return fail(400,'terminal_invalid_operation');
+ if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
+   Object.keys(body).length!==1||!validOperation(body.operation))return fail(400,'terminal_invalid_operation');
+ if(!configured(env))return fail(503,'terminal_github_not_configured');
+ const db=env.DB,operation=body.operation,id=nonce();
+ try{
+  if(!await gate(db))return fail(409,'terminal_stopped');
+  const existing=await recent(db,operation,now);if(existing)return result(200,receipt(existing,now));
+  // Two fixed no-inference recipes, at most one attempt each per rolling day,
+  // one in flight. SQL checks STOP and all admission predicates atomically.
+  const reservation=await db.prepare(`INSERT INTO hud_public_terminal_tasks(id,operation,state,created_at,updated_at)
+   SELECT ?,?,'dispatching',?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE operation=? AND created_at>=?)
+   AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
+   AND (SELECT COUNT(*) FROM hud_public_terminal_tasks WHERE created_at>=?)<2
+   ${autonomous?' AND '+activeBrandProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE operation='brand_asset_kit')":''} RETURNING id`)
+   .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(autonomous?[now]:[])).first();
+  if(reservation?.id!==id){
+   const same=await recent(db,operation,now);if(same)return result(200,receipt(same,now));
+   return fail(409,await gate(db)?'terminal_attempt_in_progress_or_cap':'terminal_stopped');
+  }
+ }catch{return fail(503,'terminal_ledger_unavailable');}
+
+ let mayHaveDispatched=false;
+ try{
+  const token=await mintGithubPublicTerminalToken(env,now,send);
+  // Fail closed if the owner changes the repo to private: no paid runner
+  // usage, even if this module is later invoked on an authenticated HUD.
+  const repo=await get(token,'',send);
+  if(repo.full_name!==REPO||repo.private!==false||repo.default_branch!=='main'||repo.archived!==false||repo.disabled!==false){
+   await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
+   return result(409,receipt(await getRow(db,id),now));
+  }
+  if(!await gate(db)||autonomous&&!await activeBrandProject(db,now)){
+   await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
+   return result(409,receipt(await getRow(db,id),now));
+  }
+  mayHaveDispatched=true;
+  const response=await send(API+'/dispatches',{method:'POST',redirect:'manual',
+   headers:{...headers(token),'Content-Type':'application/json'},signal:AbortSignal.timeout(10000),
+   body:JSON.stringify({event_type:'rovor-public-terminal-v1',client_payload:{operation,request_id:id}})});
+  await response.body?.cancel();
+  // HTTP 204 proves request acceptance, never execution or a completed asset.
+  // Non-204 or network failure is nonreplayable, even with no run visible yet.
+  await updateClaim(db,id,response.status===204?'submitted':'uncertain',now,response.status===204?null:'terminal_dispatch_unconfirmed');
+  return result(response.status===204?202:503,receipt(await getRow(db,id),now));
+ }catch{
+  try{await updateClaim(db,id,mayHaveDispatched?'uncertain':'failed',now,mayHaveDispatched?'terminal_dispatch_unconfirmed':'terminal_dispatch_preflight_failed');
+   return result(503,receipt(await getRow(db,id),now));}
+  catch{return fail(503,'terminal_reservation_readback_unavailable');}
+ }
+}
+
+export function validTerminalRun(run,row){
+ return !!run&&isPositive(run.id)&&run.run_attempt===1&&run.event==='repository_dispatch'&&run.head_branch==='main'&&
+  (run.path===WORKFLOW||run.path===WORKFLOW+'@refs/heads/main')&&run.display_title===title(row.operation,row.id)&&
+  run.repository?.full_name===REPO&&run.head_repository?.full_name===REPO&&run.repository?.private===false&&
+  run.actor?.login===BOT&&SHA.test(run.head_sha||'')&&
+  Number.isFinite(Date.parse(run.created_at))&&Date.parse(run.created_at)>=row.created_at-1000&&
+  (!row.run_id||run.id===row.run_id)&&(!row.commit_sha||run.head_sha===row.commit_sha);
+}
+export function validTerminalArtifact(a,row,run,now){
+ const expires=Date.parse(a?.expires_at);
+ return !!a&&isPositive(a.id)&&a.name===artifactName(row.operation,row.id)&&a.expired===false&&
+  isPositive(a.size_in_bytes)&&a.size_in_bytes<=MAX_BYTES&&DIGEST.test(a.digest||'')&&
+  Number.isSafeInteger(expires)&&expires>now&&expires<=now+8*DAY&&
+  a.workflow_run?.id===run.id&&a.workflow_run?.head_branch==='main'&&a.workflow_run?.head_sha===run.head_sha;
+}
+const wait=(db,id,now,error)=>db.prepare(`UPDATE hud_public_terminal_tasks SET updated_at=?,error_code=?
+ WHERE id=? AND state IN ('dispatching','submitted','running','uncertain')`).bind(now,error,id).run();
+async function saveRun(db,row,run,now,state,error=null){
+ await db.prepare(`UPDATE hud_public_terminal_tasks SET state=?,run_id=?,commit_sha=?,updated_at=?,error_code=?
+ WHERE id=? AND state IN ('dispatching','submitted','running','uncertain') AND (run_id IS NULL OR run_id=?)`)
+ .bind(state,run.id,run.head_sha,now,error,row.id,run.id).run();
+}
+async function readRun(token,row,send){
+ if(row.run_id)return get(token,'/actions/runs/'+row.run_id,send);
+ const data=await get(token,'/actions/workflows/business-ops.yml/runs?event=repository_dispatch&branch=main&per_page=20&created='+encodeURIComponent('>='+new Date(row.created_at-1000).toISOString()),send);
+ if(!Array.isArray(data?.workflow_runs)||data.workflow_runs.length>20)throw Error('terminal_run_list_invalid');
+ const matches=data.workflow_runs.filter(r=>r.display_title===title(row.operation,row.id));
+ if(matches.length===0)return null;
+ if(matches.length!==1)throw Error('terminal_run_identity_ambiguous');
+ return matches[0];
+}
+
+// Readback is safe while STOP is on: it starts no tasks and uses an Actions-
+// read-only installation token. A submitted task is not marked complete until
+// the exact once-run workflow AND its unexpired digest-bearing artifact exist.
+export async function readPublicTerminalTask(env,id,now=Date.now(),send=fetch){
+ if(!validId(id)||!validNow(now))return fail(400,'terminal_invalid_task_id');
+ const db=env.DB;let row;
+ try{
+  row=await getRow(db,id);if(!row)return fail(404,'terminal_task_not_found');
+  if(!['dispatching','submitted','running','uncertain'].includes(row.state)||now-row.updated_at<READ_INTERVAL)return result(200,receipt(row,now));
+  // Coalesce repeated browser reads; no overlapping provider or remote work.
+  const claim=await db.prepare(`UPDATE hud_public_terminal_tasks SET updated_at=? WHERE id=?
+   AND updated_at<=? AND state IN ('dispatching','submitted','running','uncertain') RETURNING *`).bind(now,id,now-READ_INTERVAL).first();
+  if(!claim)return result(200,receipt(await getRow(db,id),now));
+  row=claim;
+ }catch{return fail(503,'terminal_ledger_unavailable');}
+ try{
+  const token=await mintGithubTerminalReadToken(env,now,send),run=await readRun(token,row,send);
+  if(!run){await wait(db,id,now,'terminal_run_not_yet_verified');return result(200,receipt(await getRow(db,id),now));}
+  if(!validTerminalRun(run,row))throw Error('terminal_run_identity_invalid');
+  if(run.status!=='completed'){
+   if(!['queued','in_progress','waiting','pending','requested'].includes(run.status))throw Error('terminal_run_state_invalid');
+   await saveRun(db,row,run,now,'running');
+  }else if(run.conclusion!=='success'){
+   await saveRun(db,row,run,now,'failed','terminal_run_not_successful');
+  }else{
+   const data=await get(token,'/actions/runs/'+run.id+'/artifacts?per_page=10',send);
+   if(!Array.isArray(data?.artifacts)||data.artifacts.length>10)throw Error('terminal_artifact_list_invalid');
+   const matching=data.artifacts.filter(a=>a.name===artifactName(row.operation,row.id));
+   if(matching.length!==1||!validTerminalArtifact(matching[0],row,run,now)){
+    await saveRun(db,row,run,now,'running','terminal_artifact_not_yet_verified');
+   }else{
+    const a=matching[0];
+    await db.prepare(`UPDATE hud_public_terminal_tasks SET state='complete',run_id=?,commit_sha=?,artifact_id=?,artifact_bytes=?,
+     artifact_digest=?,artifact_expires_at=?,updated_at=?,error_code=NULL WHERE id=? AND state IN ('dispatching','submitted','running','uncertain')
+     AND (run_id IS NULL OR run_id=?)`).bind(run.id,run.head_sha,a.id,a.size_in_bytes,a.digest,Date.parse(a.expires_at),now,id,run.id).run();
+   }
+  }
+  return result(200,receipt(await getRow(db,id),now));
+ }catch{
+  try{await wait(db,id,now,'terminal_github_readback_unavailable');return result(200,receipt(await getRow(db,id),now));}
+  catch{return fail(503,'terminal_ledger_unavailable');}
+ }
+}
+export async function listPublicTerminalTasks(env,now=Date.now()){
+ if(!validNow(now))return fail(400,'terminal_invalid_time');
+ try{const {results}=await env.DB.prepare('SELECT * FROM hud_public_terminal_tasks ORDER BY created_at DESC LIMIT 12').all();
+  return result(200,{source:'github_public_terminal_ledger',items:results.map(row=>receipt(row,now))});}
+ catch{return fail(503,'terminal_ledger_unavailable');}
+}
+
+// The existing scheduler reconciles actual submitted work without needing an
+// open browser. The owner's business-capabilities directive authorizes one
+// genuine public brand kit, not a recurring dispatch or a second scheduler.
+export async function maintainPublicTerminalTasks(env,now=Date.now(),send=fetch){
+ if(!validNow(now)||!configured(env))return;
+ const db=env.DB;
+ const pending=await db.prepare("SELECT id FROM hud_public_terminal_tasks WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=? ORDER BY created_at LIMIT 1").bind(now-DAY).first();
+ if(pending){await readPublicTerminalTask(env,pending.id,now,send);return;}
+ if(!await gate(db))return;
+ const initial=await db.prepare(`SELECT 1 AS eligible
+  WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
+   AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')
+  AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks WHERE operation='brand_asset_kit')`).bind(now).first();
+ if(initial?.eligible===1)await startPublicTerminalTask(env,{operation:'brand_asset_kit'},now,send,true);
+}

@@ -1,7 +1,10 @@
 name: Rovor business operations
+run-name: ${{ github.event_name == 'repository_dispatch' && format('ROVOR terminal / {0} / {1}', github.event.client_payload.operation, github.event.client_payload.request_id) || 'Rovor business operations' }}
 
 on:
   workflow_dispatch:
+  repository_dispatch:
+    types: [rovor-public-terminal-v1]
   pull_request:
     paths:
       - 'business/**'
@@ -11,6 +14,9 @@ on:
       - 'coordination/tasks.json'
       - 'coordination/work-routing.json'
       - 'tools/ops_worker.py'
+      - 'tools/employee_public_terminal.py'
+      - 'tools/run_employee_public_terminal.sh'
+      - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
       - 'tools/project_loop.py'
       - 'tests/test_ops_worker.py'
@@ -26,6 +32,9 @@ on:
       - 'coordination/tasks.json'
       - 'coordination/work-routing.json'
       - 'tools/ops_worker.py'
+      - 'tools/employee_public_terminal.py'
+      - 'tools/run_employee_public_terminal.sh'
+      - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
       - 'tools/project_loop.py'
       - 'tests/test_ops_worker.py'
@@ -36,11 +45,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: business-ops-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: business-ops-${{ github.workflow }}-${{ github.event_name == 'repository_dispatch' && 'terminal' || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'repository_dispatch' }}
 
 jobs:
   test:
+    if: github.event_name != 'repository_dispatch'
     name: Operations worker (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -60,13 +70,30 @@ jobs:
           python tools/project_loop.py check
           python -m unittest discover -s tests -p test_work_brief.py -v
           python -m unittest discover -s tests -p test_ops_worker.py -v
+          python -m unittest discover -s tests -p test_employee_public_terminal.py -v
           python -m unittest discover -s architecture/evaluations -p test_evaluate.py -v
           python architecture/evaluations/evaluate.py --answers architecture/evaluations/good-answers.json
           python architecture/evaluations/evaluate.py --answers architecture/evaluations/bad-answers.json --expect fail
           python -m unittest discover -s tests -p test_work_packet_contract.py -v
           python architecture/contracts/work-packet/validate.py --expect pass
           python architecture/contracts/work-packet/validate.py --examples architecture/contracts/work-packet/invalid-examples.json --expect fail
+      - name: Execute the public terminal recipe inside the actual sandbox (PR build proof)
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.event.repository.private == false
+        shell: bash
+        env:
+          ROVOR_TERMINAL_OPERATION: website_starter_kit
+          ROVOR_TERMINAL_REQUEST_ID: '00000000000000000000000000000001'
+          ROVOR_TERMINAL_REVISION: ${{ github.sha }}
+        run: bash tools/run_employee_public_terminal.sh
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && github.event_name == 'pull_request' && github.event.repository.private == false
+        with:
+          name: rovor-terminal-sandbox-smoke
+          path: ${{ runner.temp }}/rovor-terminal-result/
+          retention-days: 7
+          if-no-files-found: error
   report:
+    if: github.event_name != 'repository_dispatch'
     name: Business operations report (no task execution)
     needs: test
     runs-on: ubuntu-latest
@@ -97,3 +124,38 @@ jobs:
           path: ${{ runner.temp }}/rovor-ops-state
           retention-days: 7
           if-no-files-found: warn
+
+  # This is a bounded terminal lane, not another workforce clock. Only the
+  # installed ROVOR App's exact request on main is eligible; no protected
+  # environment, secrets, provider inference, deploy or repository writes.
+  terminal:
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]'
+    name: Public terminal deliverable (fixed recipe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate opaque fixed recipe request
+        shell: bash
+        env:
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          jq -e '.action == "rovor-public-terminal-v1" and (.client_payload | type == "object" and (keys | sort) == ["operation","request_id"] and (.request_id | type == "string" and test("^[a-f0-9]{32}$")) and (.operation == "website_starter_kit" or .operation == "brand_asset_kit"))' "$EVENT_PATH" >/dev/null
+      - name: Execute fixed recipe in networkless terminal sandbox
+        shell: bash
+        env:
+          ROVOR_TERMINAL_OPERATION: ${{ github.event.client_payload.operation }}
+          ROVOR_TERMINAL_REQUEST_ID: ${{ github.event.client_payload.request_id }}
+          ROVOR_TERMINAL_REVISION: ${{ github.sha }}
+        run: bash tools/run_employee_public_terminal.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rovor-terminal-${{ github.event.client_payload.operation }}-${{ github.event.client_payload.request_id }}
+          path: ${{ runner.temp }}/rovor-terminal-result/
+          retention-days: 7
+          if-no-files-found: error

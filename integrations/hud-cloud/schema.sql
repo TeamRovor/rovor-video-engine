@@ -1016,3 +1016,24 @@ CREATE INDEX IF NOT EXISTS hud_artwork_manual_wait ON hud_artwork_manual_request
 CREATE TABLE IF NOT EXISTS hud_autonomous_scan_requests (
  id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL
 );
+
+-- Cached fixed public-reference receipts for explicitly scoped research.
+-- Separate from existing company-home and link inspection receipts.
+CREATE TABLE IF NOT EXISTS hud_public_research_receipts(
+ id TEXT PRIMARY KEY,
+ topic TEXT NOT NULL CHECK(topic IN ('local-seo','web-performance')),
+ started_at INTEGER NOT NULL,
+ finished_at INTEGER,
+ report TEXT
+);
+
+-- Private ledger for fixed public GitHub terminal recipes. No prompts,
+-- arbitrary commands, new credentials, project content or inference budget.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_tasks (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit')),
+ state TEXT NOT NULL CHECK(state IN ('dispatching','submitted','running','uncertain','complete','failed')),
+ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+ run_id INTEGER,commit_sha TEXT,artifact_id INTEGER,artifact_bytes INTEGER,artifact_digest TEXT,artifact_expires_at INTEGER,error_code TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_public_terminal_operation ON hud_public_terminal_tasks(operation,created_at);

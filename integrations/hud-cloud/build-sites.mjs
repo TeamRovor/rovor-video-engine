@@ -31,7 +31,7 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   // The old Site has a distinct D1 and never gets Cloudflare-only catalog tables.
   const cloudCatalogUnavailable = "const catalogBridgeStatus=()=>({source:'cloudflare_only',provider_count:0,providers:[]}),refreshCatalogBridge=()=>({state:'cloudflare_only'}),refreshOpenRouterAccountQuota=()=>({state:'cloudflare_only'});\n";
   const cloudGeminiImport = "import {cloudGeminiModels,cloudGeminiChat,cloudGeminiUsage} from './cloud-gemini-chat.mjs';";
-  const workforceImport = "import {intake as workforceIntake,control as workforceControl,status as workforceStatus,\n  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork,typedWorkRequestStatus,typedWorkRequestId,validOwnerAssignmentProject}\n  from './approved-workforce.mjs';";
+  const workforceImport = "import {intake as workforceIntake,control as workforceControl,status as workforceStatus,\n  draft as workforceDraft,review as workforceReview,tick as workforceTick,recordNativeTick,cancelQueuedWorkforce,queueNaturalWork,typedWorkRequestStatus,typedWorkRequestId,validOwnerAssignmentProject,queueInitialBusinessProject}\n  from './approved-workforce.mjs';";
   if(core.split(workforceImport).length!==2)throw Error('Unexpected Cloudflare workforce import');
   // The original legacy Site is a separate private D1 and has no Cloudflare
   // workforce tables. Fail its new routes CLOSED rather than bundling a
@@ -40,7 +40,7 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
     'const __cloudflareOnlyWorkforce=()=>({status:404,body:{error:"cloudflare_workforce_not_on_site"}});',
     'const workforceIntake=__cloudflareOnlyWorkforce, workforceControl=__cloudflareOnlyWorkforce;',
     'const workforceStatus=__cloudflareOnlyWorkforce, workforceDraft=__cloudflareOnlyWorkforce;',
-    'const workforceReview=__cloudflareOnlyWorkforce, workforceTick=__cloudflareOnlyWorkforce, cancelQueuedWorkforce=__cloudflareOnlyWorkforce, queueNaturalWork=__cloudflareOnlyWorkforce, typedWorkRequestStatus=__cloudflareOnlyWorkforce,typedWorkRequestId=async()=>{throw Error("cloudflare_only")},validOwnerAssignmentProject=()=>false;'
+    'const workforceReview=__cloudflareOnlyWorkforce, workforceTick=__cloudflareOnlyWorkforce, cancelQueuedWorkforce=__cloudflareOnlyWorkforce, queueNaturalWork=__cloudflareOnlyWorkforce, typedWorkRequestStatus=__cloudflareOnlyWorkforce,typedWorkRequestId=async()=>{throw Error("cloudflare_only")},validOwnerAssignmentProject=()=>false,queueInitialBusinessProject=__cloudflareOnlyWorkforce;'
   ].join('\n')+'\n';
   const bootstrapImport="import {prepareBootstrap,activateBootstrap,bootstrapMode,recordHostedContact} from './hosted-bootstrap.mjs';";
   if(core.split(bootstrapImport).length!==2)throw Error('Unexpected bootstrap import');
@@ -58,15 +58,21 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
 
   if(core.split(conceptImport).length!==2)throw Error('Unexpected concept image import');
   const conceptUnavailable='const conceptIndex=__cloudflareOnlyWorkforce,generateConcept=__cloudflareOnlyWorkforce,conceptFile=__cloudflareOnlyWorkforce;\n';
-  const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision} from './project-library.mjs';";
+  const projectImport="import {readProjects,saveProject,changeProjectAssignment,changeProjectKnowledge,projectHandoff,projectReportQuery,readProjectRevision,ensureRovorProjectFromVerifiedWork} from './project-library.mjs';";
   if(core.split(projectImport).length!==2)throw Error('Unexpected project library import');
-  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce,readProjectRevision=__cloudflareOnlyWorkforce;\n';
+  const projectUnavailable='const readProjects=__cloudflareOnlyWorkforce,saveProject=__cloudflareOnlyWorkforce,changeProjectAssignment=__cloudflareOnlyWorkforce,changeProjectKnowledge=__cloudflareOnlyWorkforce,projectHandoff=__cloudflareOnlyWorkforce,projectReportQuery=__cloudflareOnlyWorkforce,readProjectRevision=__cloudflareOnlyWorkforce,ensureRovorProjectFromVerifiedWork=__cloudflareOnlyWorkforce;\n';
   const documentsImport="import {ownerDocumentIndex,saveOwnerDocument,removeOwnerDocument,ownerDocumentFile,readProjectDocuments,changeProjectDocument} from './owner-documents.mjs';";
   if(core.split(documentsImport).length!==2)throw Error('Unexpected owner documents import');
   const documentsUnavailable='const ownerDocumentIndex=__cloudflareOnlyWorkforce,saveOwnerDocument=__cloudflareOnlyWorkforce,removeOwnerDocument=__cloudflareOnlyWorkforce,ownerDocumentFile=__cloudflareOnlyWorkforce,readProjectDocuments=__cloudflareOnlyWorkforce,changeProjectDocument=__cloudflareOnlyWorkforce;\n';
   const artifactImport="import {listArtifacts} from './artifact-library.mjs';";
   if(core.split(artifactImport).length!==2)throw Error('Unexpected artifact library import');
   const artifactUnavailable='const listArtifacts=__cloudflareOnlyWorkforce;\n';
+  const terminalImport="import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';";
+  if(core.split(terminalImport).length!==2)throw Error('Unexpected terminal import');
+  const terminalUnavailable='const startPublicTerminalTask=__cloudflareOnlyWorkforce,readPublicTerminalTask=__cloudflareOnlyWorkforce,listPublicTerminalTasks=__cloudflareOnlyWorkforce,maintainPublicTerminalTasks=__cloudflareOnlyWorkforce;\n';
+  const docxImport="import {artifactDocx} from './artifact-docx.mjs';";
+  if(core.split(docxImport).length!==2)throw Error('Unexpected DOCX export import');
+  const docxUnavailable='const artifactDocx=__cloudflareOnlyWorkforce;\n';
   const runtimeImport="import {recordHostedRuntime} from './hosted-runtime-evidence.mjs';";
   if(core.split(runtimeImport).length!==2)throw Error('Unexpected hosted runtime import');
   const runtimeUnavailable='const recordHostedRuntime=()=>false;\n';
@@ -149,9 +155,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
   return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
-    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
+    canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + documentsUnavailable + artifactUnavailable + terminalUnavailable + docxUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
     noConsole + plain(core.replace(consoleImport,'').replace(canonicalAssignmentImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
-      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(catalogBridgeImport, '')
+      .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(terminalImport, '').replace(docxImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +
     '\n' + plain(adapter.replace(adapterImport, '')) +

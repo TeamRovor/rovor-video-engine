@@ -539,3 +539,45 @@ export function watchSourceRequest(id,container,statusLine,visible,job=null,pref
  };
  void read();
 }
+
+// Fixed public terminal commands are local workspace actions, not model
+// messages. Only exact operation IDs reach GitHub; links come from verified
+// native D1 receipts and are revalidated before being rendered.
+const terminalId=/^[a-f0-9]{32}$/;
+const terminalName=op=>op==='website_starter_kit'?'Website starter kit':op==='brand_asset_kit'?'ROVOR brand asset kit':null;
+function terminalReceipt(r){
+ const name=terminalName(r?.operation),base='https://github.com/TeamRovor/rovor-video-engine/actions/runs/';
+ if(r?.source!=='github_public_terminal'||!name||!terminalId.test(r.task_id||'')||r.inference_used!==false||r.external_publication!==false||
+  !['dispatching','submitted','running','uncertain','complete','failed','expired'].includes(r.state))throw Error('terminal_receipt_invalid');
+ const links=[],run=typeof r.run_url==='string'&&r.run_url.startsWith(base)&&/^[1-9][0-9]*$/.test(r.run_url.slice(base.length))?r.run_url:null;
+ if(run)links.push({label:'Open terminal run',href:run});
+ if(r.state==='complete'){
+  if(!run||typeof r.artifact_url!=='string'||!r.artifact_url.startsWith(run+'/artifacts/')||! /^[1-9][0-9]*$/.test(r.artifact_url.slice(run.length+11))||
+   !/^[a-f0-9]{64}$/.test(r.artifact_sha256||'')||! /^[a-f0-9]{40}$/.test(r.source_commit||''))throw Error('terminal_artifact_invalid');
+  links.unshift({label:'Download deliverable',href:r.artifact_url});
+ }
+ const complete=r.state==='complete',ended=['complete','failed','expired'].includes(r.state);
+ return {task_id:r.task_id,terminal:ended,unavailable:r.state==='uncertain',links,
+  text:name+': '+(complete?'Download the verified ZIP generated in the hosted terminal sandbox. No website was deployed; no AI inference was used.':r.state==='expired'?'The recorded GitHub artifact has expired.':r.state==='failed'?'The fixed task did not deliver an artifact.':r.state==='uncertain'?'Dispatch or artifact confirmation is pending; nothing was retried.':'The terminal request is recorded. The cloud runner will create the ZIP; you can close the HUD. No inference is used.')};
+}
+export async function runPublicTerminal(operation,fetcher=fetch){
+ const path='/api/hud/tools/terminal',opts={method:operation?'POST':'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),
+  ...(operation?{headers:{'Content-Type':'application/json'},body:JSON.stringify({operation})}:{})};
+ const response=await fetcher(path,opts),d=await response.json();
+ if(d?.source==='github_public_terminal')return terminalReceipt(d);
+ if(d?.source==='github_public_terminal_ledger'&&Array.isArray(d.items)&&d.items.length<=12){
+  const rows=d.items.map(terminalReceipt);
+  // Refresh the newest unfinished operation from GitHub, rather than report a
+  // stale saved ledger as a current run result.
+  if(rows[0]&&!rows[0].terminal){const r=await fetcher(path+'/'+rows[0].task_id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)});rows[0]=terminalReceipt(await r.json());}
+  return {text:rows.length?rows.map(r=>r.text).join('\n'):'No public terminal tasks are recorded yet.',links:rows.flatMap(r=>r.links).slice(0,5),...(rows[0]&&!rows[0].terminal?{task_id:rows[0].task_id,terminal:false}:{terminal:true}),unavailable:false};
+ }
+ const errors={terminal_stopped:'STOP is active. No terminal task was started.',terminal_attempt_in_progress_or_cap:'A fixed terminal task is already in flight or its daily cap was reached.',terminal_github_not_configured:'The existing GitHub App terminal scope is unavailable.'};
+ return {text:errors[d?.error]||'The terminal request was not confirmed. Show terminal tasks to recover its original receipt; no retry was sent.',links:[],unavailable:true,terminal:true};
+}
+export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,delay=ms=>new Promise(r=>setTimeout(r,ms))){
+ if(!terminalId.test(id||''))return;
+ for(let i=0;i<12;i++){await delay(12000);if(!visible())return;
+  try{const r=await fetcher('/api/hud/tools/terminal/'+id,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000)}),receipt=terminalReceipt(await r.json());if(receipt.terminal){confirmed(receipt);return;}}catch{}
+ }
+}
