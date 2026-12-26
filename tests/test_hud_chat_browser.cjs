@@ -2073,7 +2073,7 @@ async function main(){
   const beforeGroup=typedWorkSubmissions,groupChat=submits;
   const groupText='Fix the HUD:\n1. Improve the keyboard focus\n2. Fix chat scrolling';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(groupText)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Saved 2 independent HUD changes")&&document.querySelector("#rvc-log").textContent.includes("Change 1 · HUD change deployed")&&document.querySelector("#rvc-log").textContent.includes("Change 2 · Saved in cloud queue")&&!document.querySelector("#rvc textarea").disabled'),'one natural list records separately tracked source receipts');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Saved 2 HUD changes for Mike")&&document.querySelector("#rvc-log").textContent.includes("Change 1 · HUD change deployed")&&document.querySelector("#rvc-log").textContent.includes("Change 2 · Saved in cloud queue")&&!document.querySelector("#rvc textarea").disabled'),'one natural list records separately tracked source receipts');
   assert.equal(typedWorkSubmissions,beforeGroup+1);assert.equal(submits,groupChat);assert.equal(typedWorkPayload.text,groupText);
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Is it done?";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Change 1: HUD change deployed")&&document.querySelector("#rvc-log").textContent.includes("Change 2: Saved in cloud queue")&&!document.querySelector("#rvc textarea").disabled'),'natural follow-up reads both receipt statuses without claiming full completion');
@@ -2091,6 +2091,7 @@ async function main(){
   // a tutorial or send it to an unrelated employee/model.
   const layoutChat=submits,layoutWork=typedWorkSubmissions,layoutControl=controlWrites.length;
   const typeLayout=async text=>{
+    await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),"layout composer ready");
     await evaluate('const b=document.querySelector("#rvc textarea");b.value='+JSON.stringify(text)+';b.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
     await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&document.querySelector("#rvc textarea").value===""'),'short layout receipt');
   };
