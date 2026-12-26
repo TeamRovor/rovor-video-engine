@@ -4,7 +4,27 @@ import {githubAppConfigured,mintGithubReadToken,readGithubDiscovery,readGithubRe
 import {currentDiscoveryCandidates} from './discovery-candidates.mjs';
 import {recordRepoCatchup} from './repo-catchup.mjs';
 import {submitDiscovery,discoveryStatus,DAILY_AUTOMATED_LIMIT} from './discovery-inbox.mjs';
-const HOUR=3600000;
+import {bootstrapMode} from './hosted-bootstrap.mjs';
+import {freshDiscovery,refillDiscovery,HOSTED_BACKGROUND_DAILY} from './approved-workforce.mjs';
+const HOUR=3600000,IDLE_SCAN=15*60000,DAY=86400000;
+// A connected, genuinely empty hosted queue should not wait an hour to find
+// a new approved task. Polling is read-only; discovery and attempt caps remain.
+async function idleHostedSeries(db,now){
+ if(!await bootstrapMode(db))return null;
+ return db.prepare(`SELECT s.active,s.source_commit,s.approved_at,s.expires_at FROM hud_cloud_workforce_series s
+   JOIN hud_cloud_workforce_control g ON g.id=1 AND g.enabled=1
+   JOIN hud_hosted_worker_contact c ON c.id=1 AND c.observed_at BETWEEN ? AND ?
+   WHERE s.id=1 AND s.active=1 AND s.approved_at<=? AND s.expires_at>?
+   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND series_approved_at=s.approved_at AND expires_at>?)
+   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND series_approved_at=s.approved_at AND expires_at>?)
+   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`).bind(now-120000,now,now,now,now,now,now-DAY,now-DAY,HOSTED_BACKGROUND_DAILY).first();
+}
+async function promoteHostedDiscovery(db,now){
+ const series=await idleHostedSeries(db,now);
+ if(!series||!await freshDiscovery(db,now))return false;
+ return (await refillDiscovery(db,series,now,HOSTED_BACKGROUND_DAILY)).queued;
+}
 const stopped=async(db,now)=>!(await db.prepare(`SELECT 1 AS ready FROM hud_cloud_workforce_control c
  JOIN hud_cloud_workforce_series s ON s.id=1 WHERE c.id=1 AND c.enabled=1 AND s.active=1 AND s.expires_at>?`).bind(now).first());
 export async function nativeDiscoveryStatus(env){
@@ -26,12 +46,16 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
  if(record.status!==200)throw Error('discovery_store_unavailable');
  // The cap restricts new drafts, not an authorized hourly read-only proof.
  const draftBudgetReached=record.body.submitted_today>=DAILY_AUTOMATED_LIMIT;
+ // The existing immutable inbox can feed the actual queue immediately, even
+ // if the GitHub metadata clock is not due. This never authorizes inference.
+ if(await promoteHostedDiscovery(db,now))return {state:'hosted_assignment_queued',discovery_key:null,assignment_queued:true};
+ const idle= !draftBudgetReached&&!!await idleHostedSeries(db,now);
  const lease=await db.prepare(`INSERT INTO hud_native_discovery_clock(id,started_at,result_state)
   VALUES(1,?,'checking') ON CONFLICT(id) DO UPDATE SET started_at=excluded.started_at,
   finished_at=NULL,result_state='checking',discovery_key=NULL
-  WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-HOUR).first();
+  WHERE hud_native_discovery_clock.started_at<=? RETURNING id`).bind(now,now-(idle?IDLE_SCAN:HOUR)).first();
  if(!lease)return {state:'interval_not_due'};
- let state='github_read_unavailable',key=null;
+ let state='github_read_unavailable',key=null,assignmentQueued=false;
  try{
   const token=await mintGithubReadToken(env,now,send);
   if(await stopped(db,Math.max(now,Date.now())))state='stopped';
@@ -51,7 +75,11 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
     if(result.status===409)continue;
     if(result.status===429){state='daily_draft_budget_reached';break;}
     if(result.status!==202){state='discovery_store_unavailable';break;}
-    key=pick.key;state='owner_review_draft_queued';break;
+    key=pick.key;state='owner_review_draft_queued';
+    // Use the same production D1 queue and existing claim gate. A fresh
+    // discovery never sits waiting merely for another client or device poll.
+    assignmentQueued=await promoteHostedDiscovery(db,Math.max(now,Date.now()));
+    break;
    }
   }
  }catch{state='github_read_unavailable';}
@@ -59,5 +87,5 @@ export async function nativeDiscoveryTick(env,now=Date.now(),send=fetch){
   SET finished_at=?,result_state=?,discovery_key=? WHERE id=1 AND started_at=?`)
   .bind(Math.max(now,Date.now()),state,key,now).run();
  if(receipt.meta?.changes!==1)throw Error('native_discovery_receipt_unconfirmed');
- return {state,discovery_key:key};
+ return {state,discovery_key:key,...(assignmentQueued?{assignment_queued:true}:{})};
 }
