@@ -7,7 +7,7 @@ const ID='gc-biz-local-website-seo-kit-v1',DAY=86400000;
 export async function queueBusinessResearchNext(env,now=Date.now(),send=fetch){
  const db=env.DB;if(!Number.isSafeInteger(now)||now<=0)return false;
  if(await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=?').bind(ID).first()){
-  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='business_project_closed' WHERE id=? AND state='queued' AND NOT EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`).bind(now,ID,PROJECT).run();return false;
+  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='business_project_closed' WHERE id=? AND state='queued' AND NOT EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`).bind(now,ID,PROJECT).run();return queueInquiryResponseKit(env,now);
  }
  const p=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(PROJECT).first();
  const series=await db.prepare('SELECT approved_at,source_commit FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
@@ -42,4 +42,41 @@ export async function queueBusinessResearchNext(env,now=Date.now(),send=fetch){
  .bind(ID,'rovor-local-website-seo-kit-v1',prompt,series.source_commit,'v2',at,series.approved_at,series.source_commit,at,PROJECT,p.revision,PROJECT,at-120000,at,PROJECT,at-DAY,at-DAY);
  const r=await db.batch([insert,db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,ID,at)]);
  if(r[0]?.meta?.changes!==1)return false;if(r[1]?.meta?.changes!==1)throw Error('business_research_link_unconfirmed');return true;
+}
+
+// The website and SEO delivery kits do not handle replying to new inbound
+// inquiries. Create one distinct private editable sales asset, never outreach.
+// The real prior receipt and linked project gate it; no previous output,
+// private project content, prospect details or credentials are sent.
+export const INQUIRY_KIT_ID='gc-biz-inquiry-response-kit-v1';
+const hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),b=>b.toString(16).padStart(2,'0')).join('');
+export async function queueInquiryResponseKit(env,now=Date.now()){
+ const db=env.DB;if(!Number.isSafeInteger(now)||now<=0)return false;
+ if(await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=?').bind(INQUIRY_KIT_ID).first()){
+  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='business_project_closed' WHERE id=? AND state='queued' AND NOT EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`).bind(now,INQUIRY_KIT_ID,PROJECT).run();return false;
+ }
+ const row=await db.prepare(`SELECT j.output,j.output_sha256,p.revision,z.source_commit,z.approved_at FROM hud_cloud_workforce_jobs j
+ JOIN hud_project_assignment_links l ON l.job_id=j.id AND l.project_id=?
+ JOIN hud_project_revisions p ON p.id=l.project_id AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed'
+ JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at
+ JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at<=? AND z.expires_at>?
+ WHERE j.id=? AND j.state='needs_review' AND j.human_review<>'failed' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)`).bind(PROJECT,now,now,ID).first();
+ if(!row||typeof row.output!=='string'||!row.output.trim()||row.output.length>12000||! /^[a-f0-9]{64}$/.test(row.output_sha256||'')||await hash(row.output)!==row.output_sha256)return false;
+ const prompt='Create a directly usable ROVOR Digital inbound inquiry response kit, for the real public inquiry categories observed on https://www.rovordigital.com/ on 2026-12-26 UTC: Website, Branding, Social & content, Advertising & local presence, Customer experience, Complete digital renovation, Not sure yet. This fills the pre-quote gap before the existing client intake and delivery templates, not a generic strategy report. Return seven short copy-ready first response messages, each for its exact category, with one or two relevant qualification questions per message, a short common follow-up template and a compact lead tracking table with blank editable fields. Use clear headings and natural language; keep each message ready to personalize with placeholders. No invented customers, contact records, prices, deadlines, guarantees, results, client facts or outreach. Nothing is sent or published. No private project text or previous employee output is supplied.';
+ const sql=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+ SELECT ?,?,'Saul','plan','Create the ROVOR client inquiry response kit',?,?,?,?,'queued','not_recorded'
+ WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
+ AND EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage<>'closed' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0 WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review<>'failed')
+ AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+ AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<24`)
+ .bind(INQUIRY_KIT_ID,'rovor-inquiry-response-kit-v1',prompt,row.source_commit,row.output_sha256,now,row.approved_at,row.source_commit,now,PROJECT,row.revision,PROJECT,ID,row.output_sha256,now-120000,now,PROJECT,now-DAY,now-DAY);
+ const r=await db.batch([sql,db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,INQUIRY_KIT_ID,now)]);
+ if(r[0]?.meta?.changes!==1)return false;if(r[1]?.meta?.changes!==1)throw Error('inquiry_kit_link_unconfirmed');return true;
 }
