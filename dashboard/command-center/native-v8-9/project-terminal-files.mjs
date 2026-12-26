@@ -5,10 +5,15 @@ export function mountProjectTerminalFiles({doc,make,linked}){
  const box=make(doc,'section','rw-panel');box.hidden=true;
  const title=make(doc,'h3','','Generated project files'),list=make(doc,'div','rw-list');
  box.append(title,list);
- function load(rows,website,python){
+ function load(rows,website,python,social){
   list.replaceChildren();box.hidden=true;
   if(website&&['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1'].includes(website.job_id)&&/^[a-f0-9]{64}$/.test(website.sha256||'')&&website.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+website.job_id+'/'+website.sha256){
    const card=make(doc,'div','rw-list-item'),link=linked(doc,'Open website preview',website.href,'rw-button');link.target='_blank';link.rel='noopener noreferrer';card.append(make(doc,'strong','','Employee-built ROVOR website draft'),make(doc,'small','','Private preview from the verified employee result'),link);list.append(card);box.hidden=false;
+  }
+  if(social&&social.job_id==='gc-biz-social-content-copy-v1'&&/^[a-f0-9]{64}$/.test(social.sha256||'')&&social.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+social.job_id+'/'+social.sha256){
+   const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open service page',social.href,'rw-button'),download=linked(doc,'Download editable HTML',social.href,'rw-button');
+   preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-social-content.html';
+   actions.append(preview,download);card.append(make(doc,'strong','','Social & content service page'),make(doc,'small','','Private HTML · verified employee copy'),actions);list.append(card);box.hidden=false;
   }
   if(Array.isArray(python)&&python.length<=12)for(const r of python){
    if(!r||!['csv','html','svg'].includes(r.artifact_type)||!/^[a-f0-9]{32}$/.test(r.id||'')||!/^[a-f0-9]{64}$/.test(r.artifact_sha256||'')||r.href!=='/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>22000)continue;
