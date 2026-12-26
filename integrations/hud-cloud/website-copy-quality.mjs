@@ -1,3 +1,4 @@
+import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 // Independent quality check of actual, already verified public-safe website
 // drafts. No owner/customer data, new project, auto-acceptance, or publication.
 // Review IDs bind to exact immutable parent output; the normal hosted queue
@@ -74,4 +75,34 @@ export async function advanceWebsiteQuality(db,now=Date.now()){
   if(result.meta?.changes===1)return {queued:true};
  }
  return {queued:false};
+}
+
+/** Attach the exact independently reviewed result to the existing private file.
+ * The status list deliberately hides completed Walter rows; the project must
+ * still show their verdict without a second inference or a human PASS. */
+export async function websiteQualityReference(db,ref,now=Date.now()){
+ if(!ref||!parents.includes(ref.job_id)||!SHA.test(ref.sha256||''))return ref;
+ const id='wr-'+ref.job_id;
+ try{
+ const row=await db.prepare(`SELECT w.state,w.error_code,w.output,w.output_sha256,w.finished_at,
+   u.provider, u.tokens_input,u.tokens_output, pu.provider AS parent_provider
+ FROM hud_cloud_workforce_jobs w JOIN hud_cloud_workforce_jobs p ON p.id=w.task_id AND w.revision=p.output_sha256
+ JOIN hud_hosted_workforce_usage pu ON pu.job_id=p.id AND pu.output_sha256=p.output_sha256 AND pu.actual_model=p.actual_model AND pu.recorded_at=p.finished_at AND pu.cost_usd=0 AND pu.tokens_input>0 AND pu.tokens_output>0
+ LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=w.id AND u.output_sha256=w.output_sha256 AND u.actual_model=w.actual_model AND u.recorded_at=w.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.provider<>pu.provider AND length(u.request_id)>0
+ AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=w.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at)
+ WHERE w.id=? AND p.id=? AND p.output_sha256=? AND w.employee='Walter' AND w.kind='checklist' AND p.employee='Jane' AND p.state='needs_review' AND p.human_review<>'failed'`).bind(id,ref.job_id,ref.sha256).first();
+ if(!row||!['queued','running','uncertain','failed','needs_review'].includes(row.state))return ref;
+ const review={state:row.state,verified:false,verdict:null};
+ if(row.state==='needs_review'&&['walter_accepted','walter_escalated'].includes(row.error_code)&&row.error_code===walterVerdict(row.output)&&
+   typeof row.output==='string'&&row.output.length<=1200&&SHA.test(row.output_sha256||'')&&await hash(row.output)===row.output_sha256&&
+   Number.isSafeInteger(row.finished_at)&&row.finished_at>0&&row.finished_at<=now&&
+   new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']).has(row.provider)&&row.provider!==row.parent_provider&&
+   Number.isSafeInteger(row.tokens_input)&&row.tokens_input>0&&Number.isSafeInteger(row.tokens_output)&&row.tokens_output>0){
+  Object.assign(review,{verified:true,verdict:row.error_code,provider:row.provider,tokens_input:row.tokens_input,tokens_output:row.tokens_output,format:walterReviewFormat(row.output)});
+  const lines=row.output.trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const reason=lines.length===2?lines[1]:lines.length===1&&/^ACCEPT\s*:\s+/.test(lines[0])?lines[0].replace(/^ACCEPT\s*:\s+/,''):null;
+  if(['exact_accept','accept_normalizable','explicit_escalation'].includes(review.format)&&typeof reason==='string'&&reason.length>=1&&reason.length<=800&&!/[\x00-\x1f\x7f]/.test(reason))review.reason=reason;
+ }
+ return {...ref,independent_review:review};
+ }catch{return ref;} // Optional quality read must not hide the verified file.
 }
