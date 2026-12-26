@@ -1109,6 +1109,10 @@ test('consecutive natural repair follow-ups retain the last substantive instruct
  const unrelated=[...history,{role:'user',content:'Tell me a story'},{role:'assistant',content:'A story'}];
  assert.equal(c.status('Is it done?',unrelated),null);assert.equal(c.status('Check the status of my last HUD edit',unrelated),id);
  assert.equal(c.repair('Fix it',c.previous(unrelated)),null);
+ const revised=[...history,{role:'user',content:'Make it easier to read',work_request:true,source_objective:q+'\nFollow-up: Make it easier to read'},{role:'assistant',source_request:id}];
+ assert.equal(c.previous(revised),q+'\nFollow-up: Make it easier to read');
+ const writing=[...history,{role:'user',content:'Make it shorter'},{role:'assistant',outcome:'complete'}];
+ assert.equal(c.previous(writing),'Make it shorter');assert.equal(c.repair('Do it for me',c.previous(writing)),null);
  const base={request_id:id,job_id:job,employee:'Mike',deliverable:'source_patch',github_written:false,state:'queued'};
  assert.equal(privateReadTools.sourceStatusReceipt({...base,job_state:'failed'},id).text,'Source attempt failed · no confirmed change');
  assert.equal(privateReadTools.sourceStatusReceipt({...base,job_state:'uncertain'},id).live,false);

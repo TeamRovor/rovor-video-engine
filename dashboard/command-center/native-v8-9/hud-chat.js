@@ -311,7 +311,7 @@
     if(last?.role!=='assistant'||last.source_clarification!==true||prior?.role!=='user'||!prior.content||!q||/[?]$/.test(q)||/^(?:what|how|why|when|where|which|who|can|could|would|tell|explain|write|draft|research|create|build)\b/i.test(q)||
        /\b(?:do not|don't|never|cancel|stop)\b/i.test(q)||!/^\s*(?:the |my |our |on |in |for |just |only )?(?:[a-z][\w -]{0,100})[.!]?$/i.test(q)||
        !/\b(?:hud|overview|dashboard|panel|widget|card|sidebar|navigation|chat|composer|button|header|employee|provider|project|file|usage|activity|layout|text|font|spacing|color|colour|screen)\b/i.test(q))return null;
-    const combined=prior.content.trim()+'\nTarget detail: '+q;
+    const combined=(prior.source_objective||prior.content).trim()+'\nTarget detail: '+q;
     return new TextEncoder().encode(combined).length<=500?['work-source','Send',combined]:null;
   }
   const sourceStatusQuestion=text=>/^(?:(?:is|was) (?:it|that|the (?:change|fix|edit)) (?:done|fixed|deployed|live|finished|complete)|did you (?:fix|finish|deploy) (?:it|that|the (?:change|fix|edit))|(?:where(?:'s| is)|what(?:'s| is) the status of|check (?:the )?status of) (?:that|my|the last|the) (?:hud )?(?:change|fix|edit))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim());
@@ -319,7 +319,8 @@
   const previousSourceUser=history=>{
     for(let i=history.length-1;i>=0;i--){
       const m=history[i];if(m?.role!=='user')continue;
-      if(sourceFollowup(m.content)||sourceRevisionFollowup(m.content)||m.work_request===true&&(sourceStatusQuestion(m.content)||explicitSourceStatus(m.content)))continue;
+      if(m.work_request===true&&typeof m.source_objective==='string'&&m.source_objective.trim())return m.source_objective;
+      if(m.work_request===true&&(sourceFollowup(m.content)||sourceRevisionFollowup(m.content)||sourceStatusQuestion(m.content)||explicitSourceStatus(m.content)))continue;
       return m.content||'';
     }
     return '';
@@ -2938,6 +2939,9 @@
       setBusy(true);stop.hidden=true;
       const confirm=sourceRepair?'assign_public_hud_source_v1':'assign_public_typed_work_v1',lookup={confirm,text:trimmed,submitted_at:Date.now(),...(project?{project}:{})};
       recordWorkExchange(text,'Sending your request…',null,null,null,null,null,lookup);
+      // Remember the exact user-authored source objective on this turn.
+      // An amended instruction must not fall back to an earlier edit.
+      if(sourceRepair){history.at(-2).source_objective=trimmed;save();}
       const pending=history.at(-1);
       try{
         const queue=async data=>{try{return await rpc('work-queue',data);}catch(e){if(e.status!==403||e.message!=='chat_session_required')throw e;await rpc('ready',{});return rpc('work-queue',data);}};
