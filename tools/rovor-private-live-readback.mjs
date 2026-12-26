@@ -164,9 +164,9 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
   if(social&&detail.assignments.some(j=>j.id===social.id&&j.state===social.state&&j.output_sha256===social.output_sha256)){
    const positive=verifiedHostedWorkforceReceipt(social,clock())===true&&social.human_review!=='failed';
    socialContentPage={state:social.state,positive_zero_cost_receipt:positive,packet_verified:positive&&projectPacket?.social_content_page_verified===true,preview_verified:false,...(positive?{provider:social.provider,tokens_input:social.tokens_input,tokens_output:social.tokens_output}:{})};
-   const review=work.items.find(j=>j.id==='wr-'+SOCIAL_CONTENT_COPY_JOB&&j.task_id===social.id&&j.employee==='Walter');
+   const review=detail.social_content_preview?.independent_review;
    if(review&&['queued','running','uncertain','failed','needs_review'].includes(review.state)){
-    const independent=positive&&verifiedHostedWorkforceReceipt(review,clock())===true&&review.provider!==social.provider&&social.walter_id===review.id&&social.walter_state==='needs_review'&&['walter_accepted','walter_escalated'].includes(social.walter_verdict)&&review.error_code===social.walter_verdict;
+    const independent=positive&&review.verified===true&&review.provider!==social.provider&&social.walter_id==='wr-'+SOCIAL_CONTENT_COPY_JOB&&social.walter_state==='needs_review'&&['walter_accepted','walter_escalated'].includes(social.walter_verdict)&&review.verdict===social.walter_verdict&&num(review.tokens_input)&&review.tokens_input>0&&num(review.tokens_output)&&review.tokens_output>0;
     socialContentPage.independent_review={state:review.state,verified:independent,verdict:independent?social.walter_verdict:null,...(independent?{provider:review.provider,tokens_input:review.tokens_input,tokens_output:review.tokens_output}:{})};
    }
    if(socialContentPage.packet_verified){
