@@ -97,3 +97,13 @@ export async function projectWebsitePreviewReference(db,projectId,now=Date.now()
  }
  return null;
 }
+
+export async function projectSocialContentPreviewReference(db,projectId,now=Date.now()){
+ if(projectId!==WEBSITE_PREVIEW_PROJECT)return null;
+ const row=await db.prepare("SELECT output_sha256 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review'").bind(SOCIAL_CONTENT_COPY_JOB).first();
+ if(!HASH.test(row?.output_sha256||''))return null;
+ const checked=await projectWebsitePreview(db,projectId,SOCIAL_CONTENT_COPY_JOB,row.output_sha256,now);
+ if(!(checked instanceof Response))return null;
+ await checked.body?.cancel();
+ return {job_id:SOCIAL_CONTENT_COPY_JOB,sha256:row.output_sha256,href:'/api/hud/projects/website-preview/'+projectId+'/'+SOCIAL_CONTENT_COPY_JOB+'/'+row.output_sha256};
+}

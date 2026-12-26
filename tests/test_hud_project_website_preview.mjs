@@ -1,4 +1,5 @@
-import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK} from '../integrations/hud-cloud/project-website-preview.mjs';
+import {mountProjectTerminalFiles} from '../dashboard/command-center/native-v8-9/project-terminal-files.mjs';
+import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK,projectSocialContentPreviewReference} from '../integrations/hud-cloud/project-website-preview.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -121,10 +122,26 @@ test('distinct corrective service-page copy serves safe private responsive HTML 
  f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
  f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,digest,'groq','groq/free-model','free-model',20,45,now-1000,'exact-service-receipt',0);
  assert.equal((await projectWebsitePreview(f.db,project,id,digest,now)).status,409);
+ assert.equal(await projectSocialContentPreviewReference(f.db,project,now),null);
  f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'f'.repeat(64),now+1000,'groq/free-model','groq','free-model','fixture',now-2000);
+ const ref=await projectSocialContentPreviewReference(f.db,project,now);assert.deepEqual(ref,{job_id:id,sha256:digest,href:'/api/hud/projects/website-preview/'+project+'/'+id+'/'+digest});
  const r=await projectWebsitePreview(f.db,project,id,digest,now);assert.equal(r.status,200);assert.match(r.headers.get('Content-Security-Policy'),/form-action 'none'/);
  const html=await r.text();assert.match(html,/Social &amp; content/);assert.match(html,/color-scheme:dark/);assert.doesNotMatch(html,/<script|<form|<iframe/i);
  const {handle}=await import('../integrations/hud-cloud/worker.mjs'),token='r'.repeat(40),url='https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/projects/website-preview/'+project+'/'+id+'/'+digest;
  assert.equal((await handle(new Request(url),{DB:f.db,HUD_READER_TOKEN:token},now)).status,401);
  assert.equal((await handle(new Request(url,{headers:{Authorization:'Bearer '+token}}),{DB:f.db,HUD_READER_TOKEN:token},now)).status,200);
+});
+
+test('direct generated project file card opens verified Social & content HTML and downloads it individually',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked});
+ const id=SOCIAL_CONTENT_COPY_JOB,digest='b'.repeat(64),href='/api/hud/projects/website-preview/'+project+'/'+id+'/'+digest;
+ view.load([],null,[],{job_id:id,sha256:digest,href:'https://foreign.example'});
+ assert.equal(view.box.hidden,true);
+ view.load([],null,[],{job_id:id,sha256:digest,href});
+ assert.equal(view.box.hidden,false);
+ const card=view.box.children[1].children[0],actions=card.children.at(-1).children;
+ assert.equal(card.children[0].text,'Social & content service page');assert.equal(actions[0].href,href);
+ assert.equal(actions[0].target,'_blank');assert.equal(actions[1].href,href);assert.equal(actions[1].download,'rovor-social-content.html');
 });
