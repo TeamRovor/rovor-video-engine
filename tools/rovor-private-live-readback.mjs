@@ -166,6 +166,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    socialContentPage={state:social.state,positive_zero_cost_receipt:positive,packet_verified:positive&&projectPacket?.social_content_page_verified===true,preview_verified:false,...(positive?{provider:social.provider,tokens_input:social.tokens_input,tokens_output:social.tokens_output}:{})};
    if(socialContentPage.packet_verified){
     const href='/api/hud/projects/website-preview/'+detail.project.id+'/'+SOCIAL_CONTENT_COPY_JOB+'/'+social.output_sha256;
+    const v=detail.social_content_preview;if(v?.job_id!==SOCIAL_CONTENT_COPY_JOB||v.sha256!==social.output_sha256||v.href!==href)throw Error('social_website_preview_reference_invalid');
     const denied=await get(href,false);if(denied.status!==401)throw Error('anonymous_social_website_preview_exposed');await denied.body?.cancel();
     const view=await get(href,true),html=Buffer.from(await view.arrayBuffer()),csp=view.headers.get('Content-Security-Policy')||'';
     if(view.status!==200||!view.headers.get('Content-Type')?.startsWith('text/html')||view.headers.get('X-ROVOR-Output-SHA256')!==social.output_sha256||!html.toString().includes('Social &amp; content')||!csp.includes("default-src 'none'")||!csp.includes("form-action 'none'")||!csp.includes('sandbox'))throw Error('social_website_preview_unverified');
