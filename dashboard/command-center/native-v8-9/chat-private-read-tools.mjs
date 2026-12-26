@@ -23,13 +23,13 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     }
     return {stopped:false,counts,models:c.models.length,at:c.last_seen_at};
   }
-  export function groundedProviders(data,usage,now,catalog=null,PROVIDERS=defaultProviderNames){
+  export function groundedProviders(data,usage,now,catalog=null,PROVIDERS=defaultProviderNames,view=null){
     const live=groundedLiveCatalog(catalog,now,PROVIDERS);
     const valid=data?.source==='private_hosted_route_admission'&&data.mac_required===false&&groundedRecent(data.observed_at,now)&&Array.isArray(data.providers);
     if(!valid&&!live)throw Error('provider_snapshot_unavailable');
     const rows=valid?data.providers.filter(p=>p&&groundedText(p.provider)&&(p.selectable_routes===null||groundedCount(p.selectable_routes)!==null)):PROVIDERS.map(([provider])=>({provider,selectable_routes:null}));
     if(valid&&(rows.length!==data.providers.length||new Set(rows.map(p=>p.provider)).size!==rows.length))throw Error('provider_snapshot_invalid');
-    if(live&&!live.stopped&&rows.some(p=>live.counts.has(p.provider)&&['owner_paused','cooldown','stopped'].includes(p.state)))throw Error('provider_snapshots_conflict');
+    if(rows.some(p=>['owner_paused','cooldown','stopped'].includes(p.state)&&(live&&!live.stopped?live.counts.has(p.provider):!live&&p.selectable_routes>0)))throw Error('provider_snapshots_conflict');
     const selected=rows.filter(p=>p.selectable_routes>0),unknown=rows.filter(p=>p.selectable_routes===null).length;
     const lines=live?.stopped?['STOP is active. No model submission is currently allowed.']:
       live? [live.counts.size+' providers have '+live.models+' selectable free model'+(live.models===1?'':'s')+' in Ask ROVOR’s current catalog.',
@@ -37,9 +37,13 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
       selected.length?[unknown?selected.length+' providers have confirmed selectable free routes; '+unknown+' provider readings are not yet verified.':selected.length+' of '+rows.length+' reported providers currently have selectable free routes.',
         'Confirmed selectable models: '+selected.reduce((n,p)=>n+p.selectable_routes,0)+'.']:
       ['No current selectable route is confirmed by this reading. That is not a count of saved OmniRoute connections.'];
+    let inventoryBrief=null;const states=[];
     if(usage?.source==='hosted_omniroute_saved_usage'&&groundedTime(usage.observed_at,now)&&Array.isArray(usage.connection_inventory)){
       const known=usage.connection_inventory.filter(p=>groundedCount(p.connection_count)!==null&&groundedCount(p.enabled_count)!==null);
-      if(known.length===usage.connection_inventory.length)lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
+      if(known.length===usage.connection_inventory.length){
+        inventoryBrief='Last saved inventory: '+known.filter(p=>p.connection_count>0).length+' configured, '+known.filter(p=>p.enabled_count>0).length+' enabled.';
+        lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
+      }
     }
     const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[])].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
     for(const p of display){
@@ -47,6 +51,7 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
       const n=live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
       const state=live?.stopped?'dispatch stopped':p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':
         n>0?n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':p.state==='awaiting_live_check'&&p.verified_policy_routes>0?'Free route configured; live connection check pending':p.state==='no_current_free_policy'?'No current verified free route':n===null?'selectability unverified':'no verified selectable route';
+      states.push({provider:p.provider,name,state,selectable:n>0&&!live?.stopped&&!['owner_paused','cooldown','stopped'].includes(p.state)});
       lines.push('• '+name+': '+state+'.');
       if(live&&!live.stopped&&n>0){
         const exact=catalog.models.filter(id=>id.startsWith(p.provider+'/'));
@@ -55,9 +60,16 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     }
     lines.push((live?.stopped?'Read from the authenticated chat STOP state.':live?'Read from the authenticated live chat catalog at '+groundedStamp(live.at)+'.':'Read from private route admission at '+groundedStamp(data.observed_at)+'.')+' A selectable route is not proof of current quota or successful inference.');
     if(live&&!live.stopped)lines.push('Type Use followed by a provider or an exact listed model to select it. Use Smart restores automatic selection; neither command sends inference.');
-    return lines.join('\n');
+    const text=lines.join('\n');if(!view)return text;
+    const focus=states.find(p=>p.provider===view.provider),available=states.filter(p=>p.selectable).map(p=>p.name);
+    const count=live&&!live.stopped?live.counts.size:selected.length,models=live&&!live.stopped?live.models:selected.reduce((n,p)=>n+p.selectable_routes,0);
+    const first=live?.stopped?'STOP active. No model submissions.':focus?focus.name+': '+focus.state+'.':view.provider?'Current selectability for '+(PROVIDERS.find(x=>x[0]===view.provider)?.[1]||'that provider')+' is unverified.':count?count+' provider'+(count===1?'':'s')+' selectable ('+models+' free route'+(models===1?'':'s')+').'+(!live&&unknown?' '+unknown+' unverified.':''):'No current selectable route confirmed. Saved connections are separate.';
+    const brief=[first,!view.provider&&!live?.stopped&&available.length?'Selectable: '+available.join(', ')+'.':null,!view.provider&&!view.overview?inventoryBrief:null].filter(Boolean);
+    if(!live?.stopped)brief[0]+=' Quota not checked here.';
+    if(view.overview&&inventoryBrief)brief[0]+=' '+inventoryBrief;
+    return {text,brief:brief.join('\n')};
   }
-  export function groundedWork(data,intent,now){
+  export function groundedWork(data,intent,now,view=false){
     const a=data?.admission;
     if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||
        a?.source!=='read_only_private_D1'||!groundedRecent(a.observed_at,now)||
@@ -73,17 +85,20 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
       online?'Hosted worker contact is current.':'Current hosted worker contact is not verified.',
       'Jobs: '+a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.',
       'Attempts in the rolling day: '+a.rolling_day_attempts+' / '+a.rolling_day_limit+'.'];
+    let diagnosis=null;const waiting=[];
     if(intent.diagnose===true){
       const model=workforceEvidence(data,now);if(!model)throw Error('workforce_snapshot_unavailable');
-      const next=workforceNext(model);summary.unshift(next.title+'. '+next.detail);
+      const next=workforceNext(model);diagnosis=next.title+'. '+next.detail;summary.unshift(diagnosis);
     }
 
     if(data.enabled&&Number.isSafeInteger(a.source_requests_waiting)&&a.source_requests_waiting>0&&a.source_requests_waiting<=12&&
        Number.isSafeInteger(a.oldest_source_request_at)&&a.oldest_source_request_at>0&&a.oldest_source_request_at<=a.observed_at)
-      summary.push(a.source_requests_waiting+' source edit request'+(a.source_requests_waiting===1?' is':'s are')+' saved and waiting for automatic pickup. No repeated instruction is needed.');
+      {waiting.push(a.source_requests_waiting+' saved source edit'+(a.source_requests_waiting===1?'':'s'));
+      summary.push(a.source_requests_waiting+' source edit request'+(a.source_requests_waiting===1?' is':'s are')+' saved and waiting for automatic pickup. No repeated instruction is needed.');}
     if(data.enabled&&Number.isSafeInteger(a.typed_requests_waiting)&&a.typed_requests_waiting>0&&a.typed_requests_waiting<=20&&
        Number.isSafeInteger(a.oldest_typed_request_at)&&a.oldest_typed_request_at>0&&a.oldest_typed_request_at<=a.observed_at)
-      summary.push(a.typed_requests_waiting+' written assignment'+(a.typed_requests_waiting===1?' is':'s are')+' saved for automatic worker pickup.');
+      {waiting.push(a.typed_requests_waiting+' saved written assignment'+(a.typed_requests_waiting===1?'':'s'));
+      summary.push(a.typed_requests_waiting+' written assignment'+(a.typed_requests_waiting===1?' is':'s are')+' saved for automatic worker pickup.');}
 
     if(data.enabled&&online&&a.priority_reserve_active===true&&Number.isSafeInteger(a.background_attempt_limit)&&a.background_attempt_limit>0&&
        a.rolling_day_attempts>=a.background_attempt_limit&&a.rolling_day_attempts<a.rolling_day_limit&&a.priority_queued_jobs===0&&
@@ -92,17 +107,28 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
 
     if(intent.employee)summary.push(intent.employee+' — '+(shown.length?'recent recorded work:':'no work returned in this recent ledger.'));
     else if(shown.length)summary.push('Recent recorded work:');
-    for(const r of shown){
+    const rowSummary=r=>{
       const verdict=r.applied_commit?'Applied on main':r.superseded_commit?'Independently superseded':r.native_source_resolution?'Not applied; other work can continue':r.state==='needs_review'&&r.human_review==='passed'?'Human review passed':r.state==='needs_review'&&r.human_review==='failed'?'Human review failed':r.state==='needs_review'&&r.walter_verdict==='walter_accepted'?'Walter reviewed':labels[r.state]||'State unverified';
-      summary.push('• '+groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.');
-    }
+      return groundedText(r.employee)+': '+groundedText(r.title)+' — '+verdict+'.';
+    };
+    for(const r of shown)summary.push('• '+rowSummary(r));
     summary.push('Read from the private workforce ledger at '+groundedStamp(a.observed_at)+'.');
-    return summary.join('\n');
+    const text=summary.join('\n');if(!view)return text;
+    const jobs=a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.';
+    const contact=online?'worker connected':'worker contact unverified';
+    const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;
+    const latest=shown[0],active=shown.find(r=>['running','queued','uncertain'].includes(r.state));
+    let brief;
+    if(intent.employee){
+      brief=[diagnosis||(!latest?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(active||latest)),diagnosis&&latest?rowSummary(active||latest):null,(!online||!data.enabled)?header:null].filter(Boolean);
+    }else brief=[header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':latest?(active?'Current: ':'Latest recorded: ')+rowSummary(active||latest):null)].filter(Boolean);
+        const result=[...rows].sort((a,b)=>(Number(b.finished_at)||0)-(Number(a.finished_at)||0)).find(r=>r.state==='needs_review'&&r.human_review!=='failed'&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||''));
+    return {text,brief:brief.join('\n'),...(result?{links:[{label:groundedText(result.title),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
   }
-  export function groundedProjects(data,now){
+  export function groundedProjects(data,now,view=false){
     if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
     const rows=data.items.filter(p=>p&&groundedText(p.title));
-    if(!rows.length)return 'No projects are recorded in the private project library as of '+groundedStamp(data.observed_at)+'.';
+    if(!rows.length){const text='No projects are recorded in the private project library as of '+groundedStamp(data.observed_at)+'.';return view?{text,brief:text}:text;}
     const lines=[rows.length+' recorded project'+(rows.length===1?'':'s')+'.'];
     for(const p of rows.slice(0,6)){
       const done=groundedCount(p.milestones_done),total=groundedCount(p.milestones_total);
@@ -114,7 +140,9 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     const deadlines=data.deadline_agenda;
     if(groundedCount(deadlines?.total)!==null&&deadlines.total)lines.push(deadlines.total+' open milestone deadline'+(deadlines.total===1?'':'s')+' recorded.');
     lines.push('Read from the private project library at '+groundedStamp(data.observed_at)+'.');
-    return lines.join('\n');
+    const text=lines.join('\n');if(!view)return text;
+    const brief=rows.length+' recorded project'+(rows.length===1?'':'s')+': '+lines[1].replace(/^• /,'')+(rows.length>1?'\n'+lines[2].replace(/^• /,''):'')+(rows.length>2?' '+(rows.length-2)+' more in the full reading.':'');
+    return {text,brief};
   }
 export function groundedGithub(data,now=Date.now()){
     const snap=data?.snapshot,sha=/^[a-f0-9]{40}$/,ids=v=>Array.isArray(v)&&v.length<=8&&v.every(n=>Number.isSafeInteger(n)&&n>0)&&new Set(v).size===v.length;
@@ -135,7 +163,7 @@ export function groundedGithub(data,now=Date.now()){
     lines.push('Recent sampled GitHub runs: '+snap.recent_success_run_ids.length+' successful and '+snap.failed_run_ids.length+' failed. Failed runs may have been superseded; this is not an unresolved-failure count.',
       'Open issues: '+snap.open_issue_numbers.length+' sampled; open pull requests: '+snap.open_pr_numbers.length+' sampled.',
       'Last successful read: '+new Date(data.observed_at).toLocaleString()+'. GitHub commits do not by themselves prove a live HUD deployment.');
-    return {text:lines.join('\n'),unavailable:!fresh,links:snap.recent_commit_shas.map((id,i)=>({label:(i===0?'Open main commit ':'Open commit ')+id.slice(0,12),href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+id}))};
+    return {text:lines.join('\n'),brief:(fresh?'Saved GitHub main: ':'Current GitHub state unverified. Last saved main: ')+snap.head_sha.slice(0,12)+'. '+snap.recent_success_run_ids.length+' successful and '+snap.failed_run_ids.length+' failed sampled runs (may be superseded). This is not live deployment proof.',unavailable:!fresh,links:snap.recent_commit_shas.map((id,i)=>({label:(i===0?'Open main commit ':'Open commit ')+id.slice(0,12),href:'https://github.com/TeamRovor/rovor-video-engine/commit/'+id}))};
   }
 export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaAtlas,admission=null){
     // Reuse the exact same source, consistency, age, reset and estimate
@@ -143,7 +171,7 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     const model=atlas.deriveHostedAtlas(usage,now),limits=atlas.measuredHostedLimits(model,now);
     const open=atlas.directOpenRouterAllowance(direct,now),lastOpen=atlas.lastReportedOpenRouterAllowance(direct,now),lastHosted=atlas.lastReportedHostedLimits(model,now);
     const providers=Array.isArray(intent.providers)&&intent.providers.length?intent.providers:atlas.PROVIDERS.map(p=>p.id);
-    const known=[],unknown=[],activity=[],historical=[],chatActivity=[],employeeActivity=[];
+    const known=[],unknown=[],activity=[],historical=[],chatActivity=[],employeeActivity=[],capacityBrief=[];
     const chat=atlas.recordedChatUsage(admission?.chat_recorded_usage,now),employee=atlas.hostedAdmissionEvidence(admission,now);
     const number=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
     for(const id of providers){
@@ -156,7 +184,10 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
       if(id==='openrouter'&&lastOpen&&!readings.some(q=>q.label==='Requests / day'))old.push({...lastOpen,label:'Free requests / day (direct account)',currency:null});
       for(const q of old)historical.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' reported left at '+new Date(q.observedAt).toLocaleString()+'. Current remaining allowance is unknown.');
 
-      for(const q of readings)known.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' left; '+number(q.used)+' used. '+(q.reset===null?'Reset not reported.':'Reset '+new Date(q.reset).toLocaleString()+'.')+' Read '+new Date(q.observedAt).toLocaleString()+'.'+(q.direct?' Separate direct account, not verified hosted access.':q.currency?' Account budget, not free inference entitlement.':''));
+      for(const q of readings){
+        capacityBrief.push(name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' left.'+(q.reset===null?' Reset unknown.':' Resets '+new Date(q.reset).toLocaleString()+'.')+(q.direct?' Separate direct account, not verified hosted access.':q.currency?' Account budget, not free entitlement.':''));
+        known.push('• '+name+' · '+q.label+': '+number(q.left)+' / '+number(q.total)+(q.currency?' '+q.currency:'')+' left; '+number(q.used)+' used. '+(q.reset===null?'Reset not reported.':'Reset '+new Date(q.reset).toLocaleString()+'.')+' Read '+new Date(q.observedAt).toLocaleString()+'.'+(q.direct?' Separate direct account, not verified hosted access.':q.currency?' Account budget, not free inference entitlement.':''));
+      }
       const provider=id==='cloudflare'?'cloudflare-ai':id;
       const work=employee?.rows.find(r=>r.provider===provider);
       if(work?.outputCount>0)employeeActivity.push('• '+name+': '+number(work.outputCount)+' verified outputs'+(work.receiptInput!==undefined?', '+number(work.receiptInput)+' input / '+number(work.receiptOutput)+' output tokens':'')+' at $0.');
@@ -180,7 +211,11 @@ export function groundedCapacity(usage,direct,intent,now=Date.now(),atlas=quotaA
     if(employeeActivity.length)lines.push('Verified employee output receipts (30 days, separate from OmniRoute logs):',...employeeActivity);
     if(chatActivity.length)lines.push('Recorded Ask AI replies (separate from OmniRoute log history; older replies were not backfilled):',...chatActivity);
     lines.push('Limits have different units and cannot be added into one free-credit total. Cloudflare neuron estimates are not exact account allowance.');
-    return {text:lines.join('\n'),unavailable:known.length===0,links:[{label:'Provider usage and limits',href:'/usage?view=cloud'}]};
+    const brief=capacityBrief.slice(0,3);
+    if(unknown.length)brief.push((unknown.length<=3?unknown.join(', '):unknown.length+' providers')+': remaining allowance unknown, not zero.');
+    if(!known.length&&!unknown.length)brief.push('No current exact remaining allowance is verified.');
+    if(!known.length&&providers.length===1&&(employeeActivity.length||chatActivity.length))brief.push((employeeActivity[0]||chatActivity[0]).replace(/^• /,'')+' Recorded usage is not remaining quota.');
+    return {text:lines.join('\n'),brief:brief.join('\n'),unavailable:known.length===0,links:[{label:'Provider usage and limits',href:'/usage?view=cloud'}]};
   }
 export async function runUsageRefresh(intent,fetcher=fetch,clock=Date.now,loadAtlas=()=>Promise.resolve(quotaAtlas)){
     const links=[{label:'Provider usage and limits',href:'/usage?view=cloud'}];
@@ -202,7 +237,7 @@ export async function runUsageRefresh(intent,fetcher=fetch,clock=Date.now,loadAt
       if(usage?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(usage.observed_at)||usage.observed_at<receipt.observed_at||
          usage.observed_at>now+60000||model.observedAt!==usage.observed_at)return unconfirmed();
       const result=groundedCapacity(usage,direct,intent,now,atlas,admission);
-      return {...result,text:(receipt.state==='reused'&&usage.observed_at===receipt.observed_at?'Recent hosted reading reused':'Hosted provider readings updated')+' · '+new Date(usage.observed_at).toLocaleString()+'. No inference.\n\n'+result.text,refreshConfirmed:true};
+      return {...result,brief:(receipt.state==='reused'?'Recent readings reused.':'Provider readings refreshed.')+'\n'+(result.brief||result.text),text:(receipt.state==='reused'&&usage.observed_at===receipt.observed_at?'Recent hosted reading reused':'Hosted provider readings updated')+' · '+new Date(usage.observed_at).toLocaleString()+'. No inference.\n\n'+result.text,refreshConfirmed:true};
     }catch{return unconfirmed();}
   }
 
@@ -376,11 +411,11 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
         }
         if(kind==='workforce'||kind==='projects'){
           const data=await get(kind==='workforce'?'/api/hud/workforce/status':'/api/hud/projects');
-          return {text:kind==='workforce'?groundedWork(data,intent,suppliedNow??Date.now()):groundedProjects(data,suppliedNow??Date.now())};
+          return kind==='workforce'?groundedWork(data,intent,suppliedNow??Date.now(),true):groundedProjects(data,suppliedNow??Date.now(),true);
         }
         if(kind==='providers'){
           const [d,u,c]=await Promise.all([get('/api/hud/omniroute/route-admission').catch(()=>null),get('/api/hud/omniroute/hosted-usage?view=summary').catch(()=>null),catalog()]);
-          return {text:groundedProviders(d,u,suppliedNow??Date.now(),c,providers)};
+          return groundedProviders(d,u,suppliedNow??Date.now(),c,providers,{provider:intent.provider,overview:intent.kind==='overview'});
         }
         if(kind==='capacity'){
           if(intent.refreshStatus===true){
@@ -399,7 +434,10 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
       }catch{}
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
-    return {text:results.map(r=>r.text).join('\n\n'),links:results.flatMap(r=>r.links||[]),
+    const text=results.map(r=>r.text).join('\n\n');
+    // Overview is three factual top-lines, not three concatenated reports.
+    const brief=results.map((r,i)=>intent.kind==='overview'?(r.brief||r.text).split('\n').slice(0,kinds[i]==='workforce'?2:1).join(' '):r.brief||r.text).join('\n');
+    return {text,...(brief!==text?{brief}:{}),links:results.flatMap(r=>r.links||[]),
       unavailable:results.every(r=>r.unavailable===true)};
   }
 

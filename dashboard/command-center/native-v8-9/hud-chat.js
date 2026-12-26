@@ -347,6 +347,9 @@
   }
   function savedWorkIntent(text,history){
     const last=history.at(-1);
+    if(last?.role==='assistant'&&last.outcome==='local_read'&&typeof last.local_brief==='string'&&last.local_brief!==last.content&&
+       /^(?:show(?: me)?|give me|read|open) (?:the )?(?:(?:full|more) )?(?:details|reading|report)[.!]?$/i.test(String(text||'').trim()))
+      return ['read-details','Read',last];
     if(last?.role==='assistant'&&last.local_kind==='layout'&&last.layout_intent?.kind==='layout'&&
        /^(?:(?:is|was) (?:it|that|the change) (?:done|finished|complete|ready)|did you (?:do|change|finish) (?:it|that|the change)|what did you change|show me the result)(?: yet| now)?[.!?]?$/i.test(String(text||'').trim()))
       return ['layout-status','Read',last.layout_intent];
@@ -1494,7 +1497,9 @@
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
       // Older stored failures may contain an internal error code, not a user-facing explanation.
       if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.';
-      const inner=el('div',{className:'rvc-message-body'});renderText(inner,text);n.append(inner);
+      const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
+      const inner=el('div',{className:'rvc-message-body'});renderText(inner,brief||text);n.append(inner);
+      if(brief){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Full reading'}),body);n.append(detail);}
       if(meta?.role==='assistant'&&meta.outcome==='local_read'){
         n.classList.add('rvc-work-message');
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
@@ -2765,7 +2770,7 @@
       input.value='';flushDraft();save();drawSessions();appendRecordedExchange();
     }
     function recordPrivateRead(text,result,kind,extra={}){
-      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,...extra});
+      appendPrivateExchange(text,{content:result.text,outcome:'local_read',local_kind:kind,local_unavailable:result.unavailable,local_links:result.links,local_brief:result.brief,...extra});
     }
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
@@ -2777,7 +2782,7 @@
     }
     function finishPrivateRead(pending,result){
       if(!history.includes(pending))return;
-      Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links});
+      Object.assign(pending,{content:result.text,local_unavailable:!!result.unavailable,local_links:result.links,local_brief:result.brief});
       save();replaceRecordedMessage(pending);
     }
     async function submitGroundedRead(text,intent){
@@ -2976,6 +2981,7 @@
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='usage-refresh'){void submitUsageRefresh(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
+        if(intent[0]==='read-details'){const saved=intent[2];recordPrivateRead(text,{text:'Earlier saved reading (not a new check):\n'+saved.content,links:saved.local_links,unavailable:saved.local_unavailable},saved.local_kind);updatePlan();return;}
         if(intent[0]==='layout-status'){
           try{recordPrivateRead(text,window.ROVOR_OPERATOR_WORKSPACE.readAppearance(intent[2]),'layout',{layout_intent:intent[2]});}
           catch{recordPrivateRead(text,{text:'I couldn’t verify that display setting.',unavailable:true},'layout');}

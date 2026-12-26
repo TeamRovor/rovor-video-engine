@@ -812,3 +812,7 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-prompt-notice[data
 /* Ordinary replies put their content first; technical receipt remains one tap away. */
 #rvc .rvc-receipt-details{margin-top:6px;color:#8ca4bc;font-size:11px}
 #rvc .rvc-receipt-details summary{cursor:pointer;width:max-content;max-width:100%;padding:4px 0}
+
+#rvc .rvc-private-reading{margin-top:6px;color:#a4bfd7;font-size:12px}
+#rvc .rvc-private-reading summary{cursor:pointer;width:max-content;max-width:100%;padding:6px 0}
+#rvc .rvc-private-reading .rvc-message-body{margin:6px 0 8px;font-size:13px}

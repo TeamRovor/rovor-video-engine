@@ -103,7 +103,8 @@ export function groundedIntent(text,previous=null){
   }
   if(/\b(?:providers?|omniroute|models?|usage|quotas?|tokens? (?:left|remaining)|requests? (?:left|remaining)|groq|gemini|openrouter|cloudflare|mistral|nvidia|huggingface|cohere|sambanova|bazaarlink)\b/.test(q)){
     if(/\b(?:best|better|recommend|difference between|compare|meaning|choose|which model should)\b/.test(q))return null;
-    return {kind:'providers'};
+    const named=capacityProviderIds(q);
+    return {kind:'providers',...(named?.length===1?{provider:named[0]==='cloudflare'?'cloudflare-ai':named[0]}:{})};
   }
   if(/\b(?:files?|documents?|deliverables?|artifacts?)\b/.test(q))return {kind:'files'};
   if(/\b(?:status|progress)\b/.test(q)&&/\b(?:hud|rovor|workflow|project)\b/.test(q))return {kind:'overview'};

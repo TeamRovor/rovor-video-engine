@@ -755,6 +755,14 @@ async function main(){
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("confirmed selectable")||document.querySelector("#rvc-log").textContent.includes("Confirmed selectable")'));
       assert(await evaluate('return document.querySelector("#rvc-log").textContent.includes("2 providers have 2 selectable free models")&&document.querySelector("#rvc-log").textContent.includes("authenticated live chat catalog")'),'normal-key chat catalog wins over the idle provider-admission snapshot');
       assert(readinessRequests>reconnectChecks,'the visible mobile session reconnects before a status reply even with focus false');
+      assert(await evaluate('const message=document.querySelector("#rvc-log").lastElementChild,d=message.querySelector(".rvc-private-reading");return !!d&&!d.open&&d.textContent.includes("Attempts in the rolling day")&&!message.querySelector(".rvc-message-body").textContent.includes("Attempts in the rolling day")&&message.querySelector(".rvc-message-body").textContent.split(String.fromCharCode(10)).length<=3'),'overview shows three concise verified facts with exact technical reading collapsed');
+      await evaluate('document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading summary").click();return true');
+      assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.querySelector(".rvc-private-reading").open'),'full reading expands in place');
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'overview composer ready');
+      await runAction('Show me the full reading');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")'),'plain-language follow-up reads the exact previous reading, no new model call');
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored without blocking private status reply');
       await evaluate('delete document.hasFocus;return true');
       await delay(250);
