@@ -318,10 +318,10 @@ test('Ask AI exposes the connected provider directory without enabling unverifie
 test('Walter-accepted multiline HUD edits retain a manual draft decision only before a write',()=>{
  const path='dashboard/command-center/native-v8-9/hud-chat.js';
  const eligible=vm.runInNewContext(pageJS.slice(pageJS.indexOf('function manualPatchReview('),pageJS.indexOf('async function inspect(entry'))+'\nmanualPatchReview',{browserPaths:[path]});
- const row={id:'gc-patch-src-'+'a'.repeat(40),state:'needs_review',kind:'code_review',human_review:'not_recorded',walter_state:'needs_review',walter_verdict:'walter_accepted',patch_state:null};
+ const row={id:'gc-patch-src-'+'a'.repeat(40),state:'needs_review',kind:'code_review',human_review:'not_recorded',walter_state:'needs_review',walter_verdict:'walter_accepted'};
  const output=JSON.stringify({version:1,change:{path,before:'one',after:'one\ntwo'}});
  assert.equal(eligible(row,output),true);
- for(const patch_state of ['running','queued','opened','uncertain','failed',undefined])assert.equal(eligible({...row,patch_state},output),false);
- for(const field of ['applied_commit','superseded_commit','native_source_resolution','functional_rejection','human_review','walter_state'])assert.equal(eligible({...row,[field]:'closed'},output),false);
+ for(const source_write_state of ['running','queued','opened','uncertain','failed'])assert.equal(eligible({...row,source_write_state},output),false);
+ for(const field of ['source_write_at','source_write_pr','applied_commit','superseded_commit','native_source_resolution','functional_rejection','human_review','walter_state'])assert.equal(eligible({...row,[field]:'closed'},output),false);
  for(const bad of ['{}','invalid',output.replace('hud-chat.js','other.js'),output.replace('\\ntwo','')])assert.equal(eligible(row,bad),false);
 });
