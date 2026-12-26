@@ -66,7 +66,7 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     const first=live?.stopped?'STOP active. No model submissions.':focus?focus.name+': '+focus.state+'.':view.provider?'Current selectability for '+(PROVIDERS.find(x=>x[0]===view.provider)?.[1]||'that provider')+' is unverified.':count?count+' provider'+(count===1?'':'s')+' selectable ('+models+' free route'+(models===1?'':'s')+').'+(!live&&unknown?' '+unknown+' unverified.':''):'No current selectable route confirmed. Saved connections are separate.';
     const brief=[first,!view.provider&&!live?.stopped&&available.length?'Selectable: '+available.join(', ')+'.':null,!view.provider&&!view.overview?inventoryBrief:null].filter(Boolean);
     if(!live?.stopped)brief[0]+=' Quota not checked here.';
-    if(view.overview&&inventoryBrief)brief[0]+=' '+inventoryBrief;
+
     return {text,brief:brief.join('\n')};
   }
   export function groundedWork(data,intent,now,view=false){
@@ -439,8 +439,9 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
     const text=results.map(r=>r.text).join('\n\n');
-    // Overview is three factual top-lines, not three concatenated reports.
-    const brief=results.map((r,i)=>intent.kind==='overview'?(r.brief||r.text).split('\n').slice(0,kinds[i]==='workforce'?2:1).join(' '):r.brief||r.text).join('\n');
+    // Leave project names and saved connection totals in Full reading.
+    // Always surface a failed read, even for a secondary section.
+    const brief=results.flatMap((r,i)=>intent.kind==='overview'&&kinds[i]==='projects'&&!r.unavailable?[]:intent.kind==='overview'?(r.brief||r.text).split('\n').slice(0,kinds[i]==='workforce'?2:1).join(' '):r.brief||r.text).join('\n');
     return {text,...(brief!==text?{brief}:{}),links:results.flatMap(r=>r.links||[]),
       unavailable:results.every(r=>r.unavailable===true)};
   }
