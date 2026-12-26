@@ -973,7 +973,7 @@
 `}));
     const fab=el('button',{id:'rvc-fab',type:'button',textContent:'ASK ROVOR',title:'Chat with your models and check on your employees'});
     fab.setAttribute('aria-expanded','false');fab.setAttribute('aria-controls','rvc');
-    const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';
+    const reviewHost=['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com'].includes(window.location.hostname);
     const sourceSelect=el('select',{id:'rvc-source',className:'rvc-source'});
     sourceSelect.setAttribute('aria-label','Inference source');
     if(reviewHost)sourceSelect.append(el('option',{value:'omniroute',textContent:'OmniRoute · Cloud'}));

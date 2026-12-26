@@ -79,7 +79,7 @@ test('Private review JS verifies exact output SHA-256 before immutable user PASS
 
 test('Existing Ask ROVOR shows real D1 pending count and an obvious review link only on Cloudflare host',()=>{
  assert.match(chat,/className:'rvc-review-link',href:'\/workforce-review\.html'/);
- assert.match(chat,/window\.location\.hostname==='rovor-hud-telemetry\.rovordigital\.workers\.dev'/);
+ assert.match(chat,/\['rovor-hud-telemetry\.rovordigital\.workers\.dev','employees\.rovordigital\.com'\]\.includes\(window\.location\.hostname\)/);
  assert.match(chat,/const count=data\.admission\?\.pending_reviews/);
  assert.match(chat,/REVIEW '\+count\+' RESULT'/);
  assert.match(chat,/if\(open\)\{load\(\);refreshProviderInventory\(\);void refreshReviewShortcut\(\);/);

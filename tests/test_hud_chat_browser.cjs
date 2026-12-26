@@ -72,7 +72,7 @@ async function main(){
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
       // fixture substitutes its own host to exercise otherwise identical UI.
-      if(route==='/operator-workspace-start.mjs')body=body.replace("const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev'","const PRIVATE='127.0.0.1'");
+      if(route==='/operator-workspace-start.mjs')body=body.replace("const PRIVATE=new Set(['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com'])","const PRIVATE=new Set(['127.0.0.1'])");
       res.writeHead(200,{'Content-Type':route.endsWith('.css')?'text/css':'text/javascript'});return res.end(body);
     }
     if(route==='/fixture-github/head'){fixtureCoordinationReads.head++;return respond(res,{sha:fixtureMainSha},fixtureMainStatus);}
@@ -349,7 +349,7 @@ async function main(){
       res.writeHead(200,{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:"});
       return res.end(home.replace('</head>','<style>'+css+'</style></head>'));
     }
-    if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';","const reviewHost=window.location.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'||new URLSearchParams(location.search).has('workspaceFixture');"));}
+    if(route==='/hud-chat.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(js.replace("const reviewHost=['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com'].includes(window.location.hostname);","const reviewHost=['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com'].includes(window.location.hostname)||new URLSearchParams(location.search).has('workspaceFixture');"));}
     if(route==='/api/hud/chat/ready'){readinessRequests++;routeCatalogStale=false;return respond(res,{online:true,models:providerPauseAt===null?[model,otherModel]:[model],...(hostedCatalogVerified?{source:'registered_private_railway_chat',transport:'hosted_omniroute',mac_required:false,last_seen_at:Date.now()}:{source:'omniroute_outbound_bridge'})});}
     if(route==='/api/hud/chat/edit-options')return respond(res,{source:'rovor_hud_css_edit',configured:true,areas:[{id:'header',label:'Mobile panel headers'}],draft_only:true});
     if(route==='/api/hud/chat/edit-preview'){let raw='';for await(const part of req)raw+=part.toString();assert.deepEqual(JSON.parse(raw),{area:'header'});return respond(res,{area:'header',base_commit:'a'.repeat(40),blob_sha:'b'.repeat(40),snippet_sha256:editFixtureHash,snippet:editFixtureSource,start_line:1,end_line:3,github_written:false,provider_called:false});}

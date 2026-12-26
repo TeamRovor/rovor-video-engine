@@ -94,6 +94,10 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const terminalArchiveImport="import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';";
   if(core.split(terminalArchiveImport).length!==2)throw Error('Unexpected terminal archive import');
   const terminalArchiveUnavailable='const archiveTerminalArtifact=__cloudflareOnlyWorkforce,terminalArchiveFile=__cloudflareOnlyWorkforce;\n';
+  // The employee gateway is Cloudflare-only; the legacy Sites bundle must not proxy it.
+  const employeeGatewayImport="import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';";
+  if(core.split(employeeGatewayImport).length!==2)throw Error('Unexpected employee gateway import');
+  const employeeGatewayUnavailable="const EMPLOYEE_GATEWAY='/_rovor-employee-v1/',employeeGateway=async()=>new Response(null,{status:404});\n";
   const nativePythonImport="import {queueNativePython,readNativePython,claimNativePython,finishNativePython,pythonDemand,nativePythonFile} from './native-python.mjs';";
   if(core.split(nativePythonImport).length!==2)throw Error('Unexpected native Python import');
   const nativePythonUnavailable='const queueNativePython=__cloudflareOnlyWorkforce,readNativePython=__cloudflareOnlyWorkforce,claimNativePython=__cloudflareOnlyWorkforce,finishNativePython=__cloudflareOnlyWorkforce,pythonDemand=()=>false,nativePythonFile=()=>null;\n';
@@ -187,9 +191,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
     '\nreturn {submitDiscovery,discoveryStatus};})();\n';
   const repoSource = 'const {getRepoSource} = (() => {\n'+
     plain(sourceSrc)+'\nreturn {getRepoSource};})();\n';
-  return dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
+  return employeeGatewayUnavailable + dependency + relay + groqQuota + groqCloud + idea + discovery + repoSource + geminiCloud +
     canonicalAssignmentUnavailable + workforceUnavailable + bootstrapUnavailable + cfBootstrapUnavailable + bazaarBootstrapUnavailable + searchUnavailable + conceptUnavailable + artworkUnavailable + projectUnavailable + projectPacketUnavailable + documentsUnavailable + artifactUnavailable + nativePythonUnavailable + nativeTerminalUnavailable + terminalUnavailable + terminalArchiveUnavailable + terminalPreviewUnavailable + websitePreviewUnavailable + websiteRepairUnavailable + businessResearchUnavailable + businessQualityUnavailable + businessNextUnavailable + businessAutonomyUnavailable + docxUnavailable + runtimeUnavailable + hostedWorkerUnavailable + hostedChatUnavailable + nativeDiscoveryUnavailable + repoCatchupUnavailable + githubPatchUnavailable + reviewEvidenceUnavailable + cloudCatalogUnavailable +
-    noConsole + plain(core.replace(consoleImport,'').replace(canonicalAssignmentImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
+    noConsole + plain(core.replace(employeeGatewayImport,'').replace(consoleImport,'').replace(canonicalAssignmentImport,'').replace(monitorImport, '').replace(relayImport, '').replace(cloudGeminiImport, '')
       .replace(groqImport, '').replace(groqProbeImport, '').replace(workforceImport, '').replace(hostedWorkerImport, '').replace(hostedChatImport, '').replace(bootstrapImport, '').replace(cfBootstrapImport, '').replace(bazaarBootstrapImport, '').replace(runtimeImport, '').replace(searchImport, '').replace(conceptImport, '').replace(artworkImport, '').replace(projectImport, '').replace(projectPacketImport, '').replace(documentsImport, '').replace(artifactImport, '').replace(nativePythonImport, '').replace(nativeTerminalImport, '').replace(terminalImport, '').replace(terminalArchiveImport, '').replace(terminalPreviewImport, '').replace(websitePreviewImport, '').replace(websiteRepairImport, '').replace(businessResearchImport, '').replace(businessQualityImport, '').replace(businessNextImport, '').replace(businessAutonomyImport, '').replace(docxImport, '').replace(catalogBridgeImport, '')
       .replace(ideaImport, '').replace(discoveryImport, '').replace(sourceImport, '').replace(nativeDiscoveryImport, '').replace(repoCatchupImport, '').replace(githubPatchImport, '').replace(reviewEvidenceImport, '').replace(scheduledLanesImport, '')
       .replace(coreEnd, '')) +

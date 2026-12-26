@@ -1047,3 +1047,32 @@ test('release marker belongs to the authenticated deployed HUD, never the anonym
  assert.match(good.headers.get('Cache-Control'),/no-store/);
  env.ROVOR_HUD_RELEASE_SHA='not-a-release';assert.equal((await handle(request('/api/hud/release'),env,NOW)).status,503);
 });
+
+test('employee website gateway uses the real hosted HUD login and exact cookie-bound read without expanding auth',async()=>{
+ const env=environment();await ingest(env);
+ const upstream='https://rovor-hud-telemetry.rovordigital.workers.dev',alias='https://employees.rovordigital.com',parent='https://www.rovordigital.com',prefix='/_rovor-employee-v1/';
+ const call=(p,opts={})=>handle(new Request(upstream+prefix+p,opts),env,NOW);
+ const page=await call('login');assert.equal(page.status,200);assert.equal(page.headers.get('X-Frame-Options'),null);
+ assert.match(page.headers.get('Content-Security-Policy'),/frame-ancestors https:\/\/www\.rovordigital\.com$/);
+ assert.match(page.headers.get('Content-Security-Policy'),/connect-src 'self'/);assert.match(page.headers.get('Cache-Control'),/no-store/);
+ const direct=await handle(new Request(upstream+'/login'),env,NOW);assert.equal(direct.headers.get('X-Frame-Options'),'DENY');assert.match(direct.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);
+ const login=(origin,site='same-origin',token=READER)=>call('login',{method:'POST',headers:{'Content-Type':'application/json',Origin:origin,'Sec-Fetch-Site':site},body:JSON.stringify({token})});
+ for(const origin of [parent,upstream,'https://unrelated.example'])assert.equal((await login(origin)).status,403);
+ assert.equal((await login(alias,'same-site')).status,403);assert.equal((await login(alias,'same-origin','incorrect')).status,401);
+ const signed=await login(alias);assert.equal(signed.status,204);const cookie=signed.headers.getSetCookie().find(v=>v.startsWith('rovor_hud_reader='));assert.ok(cookie);assert.match(cookie,/Secure; HttpOnly; SameSite=Strict/);assert.doesNotMatch(cookie,/Domain=/i);
+ assert.equal((await call('api/hud/status')).status,401);
+ const actual=await call('api/hud/status',{headers:{Cookie:cookie.split(';')[0]+'; _ga=unrelated'}});assert.equal(actual.status,200);assert.equal((await actual.json()).connection,'fresh');assert.match(actual.headers.get('Cache-Control'),/no-store/);
+ const gated=await call('usage');assert.equal(gated.status,303);assert.equal(new URL(gated.headers.get('Location')).origin,alias);
+ for(const p of ['mcp','api/hud/hosted-worker/policy','api/hud/workforce/intake','api/hud/ingest','api/hud/chat/bridge','api/hud/omniroute/console-channel'])assert.equal((await call(p,{headers:{Cookie:cookie.split(';')[0]}})).status,403);
+ assert.equal((await call('api/hud/status',{headers:{Authorization:'Bearer '+READER}})).status,403);
+});
+test('employee gateway drops unrelated cookies and does not relax private artifact frame restrictions',async()=>{
+ const {employeeGateway}=await import('../integrations/hud-cloud/employee-portal-gateway.mjs');
+ const root='https://rovor-hud-telemetry.rovordigital.workers.dev/_rovor-employee-v1/';let seen;
+ const result=await employeeGateway(new Request(root+'api/hud/tools/native-preview/example',{headers:{Cookie:'_ga=customer; rovor_hud_reader=fixture; __Host-rovor_chat=fixture2','X-ROVOR-Console-Origin':'https://wrong.example'}}),async r=>{
+  seen=r;return new Response('<html></html>',{headers:{'Content-Type':'text/html','Content-Security-Policy':"default-src 'none'; sandbox; frame-ancestors 'none'",'X-Frame-Options':'DENY'}});
+ });
+ assert.equal(seen.headers.get('Cookie'),'rovor_hud_reader=fixture; __Host-rovor_chat=fixture2');assert.equal(seen.headers.get('X-ROVOR-Console-Origin'),null);
+ assert.equal(result.headers.get('X-Frame-Options'),'DENY');assert.match(result.headers.get('Content-Security-Policy'),/sandbox; frame-ancestors 'none'/);
+ assert.equal((await employeeGateway(new Request(root+'login'),async()=>new Response('bad',{headers:{'Set-Cookie':'rovor_hud_reader=x; Domain=rovordigital.com'}}))).status,403);
+});
