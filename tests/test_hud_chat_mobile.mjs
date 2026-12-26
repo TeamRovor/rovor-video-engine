@@ -857,7 +857,7 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.equal(mike.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
 
  assert.match(result.text,/2 queued, 1 running or uncertain, 3 awaiting review/);
- assert.match(result.brief,/2 queued, 1 running or uncertain, 3 awaiting review/);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);
+ assert.match(result.brief,/1 assignment is running or awaiting confirmation; 2 waiting. 3 results await review/);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);assert.doesNotMatch(result.brief,/configured|enabled providers|ROVOR Workspace|Attempts in the rolling day/);
  assert.match(jane.brief,/No recent recorded assignment for Jane/);assert.doesNotMatch(jane.brief,/Mike|7 \/ 24/);
  const focused=await api.readGroundedWorkspace(groundedIntent('Is Groq available?'),fetcher,now,async()=>privateReadTools);
  assert.match(focused.brief,/Groq: 2 selectable routes/);assert.doesNotMatch(focused.brief,/Gemini|configured providers/);
@@ -1352,7 +1352,7 @@ test('broad Work uses the authenticated business lane, explicit HUD/GitHub reque
   if(JSON.parse(opts.body).confirm==='continue_public_business_work_v1')return Response.json({source:'authorized_business_autonomy',state:'already_working',project_present:true,active_jobs:1,active_terminal:0,saved_project_results:1,inference_started:false,mac_required:false});
   return Response.json({source:'authorized_hud_autonomy',state:'already_working',job_id:'gc-patch-src-'+'a'.repeat(40),inference_started:false,mac_required:false});
  };
- const broad=await runAutonomyCommand('Keep working',send);assert.equal(broad.source,false);assert.match(broad.text,/real project or terminal work/);assert.equal(broad.links[0].href,'/#workspace=projects');
+ const broad=await runAutonomyCommand('Keep working',send);assert.equal(broad.source,false);assert.match(broad.text,/real project or terminal work/);assert.equal(broad.brief,'The workforce is already working.');assert.equal(broad.links[0].href,'/#workspace=projects');
  const exact=await runAutonomyCommand('Keep improving the HUD and GitHub',send);assert.equal(exact.source,true);assert.match(exact.text,/exact HUD change/);
  assert.deepEqual(calls.map(x=>x.path),['/api/hud/chat/ready','/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
  assert.equal(calls[1].body.confirm,'continue_public_business_work_v1');assert.equal(calls[3].body.confirm,'continue_public_hud_improvements_v1');
@@ -1376,7 +1376,7 @@ test('native coding task specifically preserves the unsent pre-intake draft, no 
 test('normal-key Work shows the real parked project assignment as queued at capacity, not running',async()=>{
  const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
  const send=async path=>path==='/api/hud/chat/ready'?Response.json({ready:true}):Response.json({source:'authorized_business_autonomy',state:'waiting_capacity',project_present:true,operations_project_present:true,active_jobs:1,queued_project_jobs:1,in_flight_project_jobs:0,active_terminal:0,saved_project_results:1,inference_started:false,mac_required:false,client_operations_state:'waiting_capacity',stage_errors:[]});
- const r=await runAutonomyCommand('Keep working',send);assert.equal(r.queued,true);assert.match(r.text,/rolling inference allowance is full; no inference has started/);assert.match(r.text,/1 queued project job and 0 running or uncertain project jobs/);assert.equal(r.links[0].href,'/#workspace=projects');
+ const r=await runAutonomyCommand('Keep working',send);assert.equal(r.queued,true);assert.match(r.text,/rolling inference allowance is full; no inference has started/);assert.match(r.text,/1 queued project job and 0 running or uncertain project jobs/);assert.match(r.brief,/queued.*free inference allowance resets/);assert.doesNotMatch(r.brief,/Client Delivery Operations|active terminal/);assert.equal(r.links[0].href,'/#workspace=projects');
 });
 
 
