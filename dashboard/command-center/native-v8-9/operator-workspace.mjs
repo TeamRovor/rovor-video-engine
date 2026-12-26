@@ -903,6 +903,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   sidebar.prepend(historyHeading);restores.push(()=>historyHeading.remove());
   move(clear,sidebar,q('.rvc-export')?.nextSibling||null);
   relabel(summary,'Tools & saved ideas');
+  const composer=form.querySelector('textarea');
+  if(composer)attr(composer,'placeholder','Message ROVOR…');
   // Tools must never share vertical space with the message log or composer.
   move(advanced,sidebar,q('.rvc-sessions')||null);
   const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
@@ -2549,6 +2551,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  function navigate(id,preferredRoute=null,rememberLocation=true){
   if(!views.has(id))return;
+  const changingView=current!==id;
   const leavingChat=current==='ai'&&id!=='ai';
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
@@ -2563,6 +2566,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(leavingChat){renderLedger(overviewLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderLedger(workLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage.report,deferredUsage.retained);renderEngineering();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
+  if(changingView&&doc.scrollingElement?.scrollTop>0)doc.scrollingElement.scrollTop=0;
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat,stageSavedIdea)===true;}catch{}
