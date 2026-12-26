@@ -582,11 +582,13 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
      AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE task_id=?)
+   AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
+   AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
-   series.approved_at,series.source_commit,now,job.task_id,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
+   series.approved_at,series.source_commit,now,job.task_id,now,now,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
 }
 
