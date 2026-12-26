@@ -135,7 +135,7 @@
   ];
   const HOME_LIMITS={groq:{requests_per_day:'requests/day',tokens_per_minute:'tokens/min'},
     cloudflare:{neurons:'estimated neurons/day'},mistral:{'API Budget':'API budget'}};
-  const privateHome=()=>window.location?.hostname==='rovor-hud-telemetry.rovordigital.workers.dev';
+  const privateHome=()=>['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com'].includes(window.location?.hostname);
   let previewRoot=null,previewPaint=null,previewTimer=null;
   let previewBusy=false,previewSnapshot=null,previewCheckedAt=0;
   let compactTab='providers';

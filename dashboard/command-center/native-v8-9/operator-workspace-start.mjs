@@ -2,7 +2,7 @@
 import {mountOperatorWorkspace,SOURCE_REVIEW_FILES} from './operator-workspace.mjs';
 import {createChatDraftStore} from './chat-draft-store.mjs';
 import {groundedIntent,naturalUsageRefresh} from './chat-read-intents.mjs';
-const PRIVATE='rovor-hud-telemetry.rovordigital.workers.dev';
+const PRIVATE=new Set(['rovor-hud-telemetry.rovordigital.workers.dev','employees.rovordigital.com']);
 async function read(path,signal){
  const r=await fetch(path,{credentials:'same-origin',cache:'no-store',signal});
  if(r.status===401)throw Error('browser_access_required');
@@ -57,7 +57,7 @@ export function watchHudRelease(doc,win,baseline,workspace,{readRelease=signal=>
  return ()=>{stopped=true;controller?.abort();win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('pageshow',visible);win.removeEventListener('focus',visible);};
 }
 function start(){
- if(location.hostname!==PRIVATE||!['/','/index.html'].includes(location.pathname))return;
+ if(!PRIVATE.has(location.hostname)||!['/','/index.html'].includes(location.pathname))return;
  const host=document.getElementById('rovor-workspace-host'),chat=document.getElementById('rvc-fab'),native=window.ROVOR_NATIVE;
  if(!host||!chat||!native?.open||host.firstElementChild)return;
  window.ROVOR_HUD_CHAT?.attachReadIntents?.(groundedIntent,naturalUsageRefresh);
