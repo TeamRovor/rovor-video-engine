@@ -145,3 +145,38 @@ test('direct generated project file card opens verified Social & content HTML an
  assert.equal(card.children[0].text,'Social & content service page');assert.equal(actions[0].href,href);
  assert.equal(actions[0].target,'_blank');assert.equal(actions[1].href,href);assert.equal(actions[1].download,'rovor-social-content.html');
 });
+
+test('private project preview exposes exact completed independent hosted quality receipt, not a human approval',async()=>{
+ const {websiteQualityReference}=await import('../integrations/hud-cloud/website-copy-quality.mjs');
+ const {projectWebsitePreviewReference}=await import('../integrations/hud-cloud/project-website-preview.mjs');
+ const f=fixture(),ref=await projectWebsitePreviewReference(f.db,project,now),id='wr-'+job;
+ const body='ACCEPT\nThe offer and next step are clear without unsupported claims.',digest=createHash('sha256').update(body).digest('hex');
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code)
+ VALUES(?,?,'Walter','checklist','Independent review','Private review prompt',?,?,?,?,?,'needs_review','free-model',?,?,'walter_accepted')`).run(id,job,source,sha,now-900,now-800,now-500,body,digest);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,digest,'gemini','gemini/free-model','free-model',31,12,now-500,'review-request',0);
+ const read=()=>websiteQualityReference(f.db,ref,now);
+ assert.equal((await read()).independent_review.verified,false);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'e'.repeat(64),now+1000,'gemini/free-model','gemini','free-model','fixture',now-800);
+ const result=await read(),r=result.independent_review;
+ assert.deepEqual(r,{state:'needs_review',verified:true,verdict:'walter_accepted',provider:'gemini',tokens_input:31,tokens_output:12,format:'exact_accept',reason:'The offer and next step are clear without unsupported claims.'});
+ assert.equal(f.sqlite.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(job).human_review,'not_recorded');
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_jobs SET output=output||? WHERE id=?').run(' ',id);
+ assert.equal((await read()).independent_review.verified,false);
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run(body,id);
+ f.sqlite.prepare('UPDATE hud_hosted_workforce_usage SET provider=?,requested_model=? WHERE job_id=?').run('groq','groq/free-model',id);
+ f.sqlite.prepare('UPDATE hud_hosted_workforce_claims SET provider=?,route=? WHERE job_id=?').run('groq','groq/free-model',id);
+ assert.equal((await read()).independent_review.verified,false);
+});
+test('project card shows an actual review reason without treating it as publication authorization',()=>{
+ const make=(_doc,tag,css,text='')=>({tag,css,text,children:[],append(...x){this.children.push(...x)},replaceChildren(...x){this.children=x}});
+ const linked=(_doc,text,href,css)=>({...make(null,'a',css,text),href});
+ const view=mountProjectTerminalFiles({doc:{},make,linked}),id=SOCIAL_CONTENT_COPY_JOB,digest='b'.repeat(64),href='/api/hud/projects/website-preview/'+project+'/'+id+'/'+digest;
+ const ref={job_id:id,sha256:digest,href,independent_review:{state:'needs_review',verified:true,verdict:'walter_accepted',provider:'gemini',tokens_input:31,tokens_output:12,reason:'The offer is clear.'}};
+ view.load([],null,[],ref);
+ let card=view.box.children[1].children[0];
+ assert(card.children.some(x=>x.text==='Independent copy review: accepted (not publication approval)'));
+ assert(card.children.some(x=>x.text==='The offer is clear.'));
+ ref.independent_review.verified=false;view.load([],null,[],ref);card=view.box.children[1].children[0];
+ assert(card.children.some(x=>x.text==='Independent copy review not verified'));
+ assert(!card.children.some(x=>x.text==='The offer is clear.'));
+});
