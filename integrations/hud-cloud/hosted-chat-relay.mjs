@@ -189,6 +189,18 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
  if(a.meta?.changes!==1||mailbox&&m?.meta?.changes!==1||alt&&z?.meta?.changes!==1)throw Error('chat_access_binding_unconfirmed');
  return ret(202,{job_id:id,state:'queued',requested_model:request.model});
 }
+// The owner's explicitly requested conversational preference is public-safe
+// instruction, not hidden workspace data or a fabricated action/receipt.
+// Apply it at dispatch (even with an older open browser), preserving every
+// original message and the immutable request body. No extra inference.
+export const OWNER_CHAT_PREFERENCE='Owner chat preference: Answer naturally. Start with the answer or result; default to 1–3 short sentences or up to 3 useful bullets. No boilerplate, jargon, effort estimates, tutorials or tasks for me unless requested. Use prior context. Provide a real result or one short question if blocked; never claim an action without a receipt. Give detail or full deliverables when requested.';
+export function withOwnerChatPreference(request){
+ const messages=request?.messages;
+ if(!Array.isArray(messages)||!messages.length||messages.at(-1)?.role!=='user'||messages.length>=30||
+    messages.some(m=>typeof m?.content!=='string')||
+    messages.reduce((n,m)=>n+m.content.length,OWNER_CHAT_PREFERENCE.length)>40000)return request;
+ return {...request,messages:[...messages.slice(0,-1),{role:'user',content:OWNER_CHAT_PREFERENCE},messages.at(-1)]};
+}
 export async function claimHostedChat(db,routes,now){
  await expireHostedChat(db,now);
  if(!await gate(db)||!Array.isArray(routes)||!routes.length)return ret(200,{job:null});
@@ -213,7 +225,7 @@ export async function claimHostedChat(db,routes,now){
   await recordHostedChatTransition(db,now,'claim_unconfirmed');return ret(503,{error:'chat_claim_unconfirmed'});
  }
  await recordHostedChatTransition(db,now,'claim_accepted');
- return ret(200,{job:{id:row.id,model:row.model,request,lease_token:token,route:p,expires_at:expires}});
+ return ret(200,{job:{id:row.id,model:row.model,request:withOwnerChatPreference(request),lease_token:token,route:p,expires_at:expires}});
 }
 async function lease(db,b,now){
  if(!ID.test(b?.job_id||'')||!HASH.test(b?.lease_token||''))return null;

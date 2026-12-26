@@ -448,7 +448,7 @@ export function workSubmissionReceipt(r,source){
   if(!Array.isArray(r.receipts)||r.receipts.length<2||r.receipts.length>3)return null;
   const rows=r.receipts.map(x=>x?.source==='private_hud_source_batch'?null:workSubmissionReceipt(x,true));
   if(rows.some(x=>!x?.source_request)||new Set(rows.map(x=>x.source_request)).size!==rows.length)return null;
-  return {content:'Saved '+rows.length+' independent HUD changes. Mike will handle them through the existing source lane; track each below.',outcome:'work_notice',source_requests:rows.map(x=>x.source_request)};
+  return {content:'Saved '+rows.length+' HUD changes for Mike.',outcome:'work_notice',source_requests:rows.map(x=>x.source_request)};
  }
  const out=(content,job=null,request=null)=>({content,outcome:job?'work_queued':'work_notice',...(job?{work_id:job}:{}),...(request?{[source?'source_request':'typed_request']:request}:{})});
  const request=/^[a-f0-9]{64}$/.test(r.request_id||'')?r.request_id:null;
@@ -456,10 +456,13 @@ export function workSubmissionReceipt(r,source){
   if(r.employee!=='Mike'||r.deliverable!=='source_patch'||!request||r.github_written!==false)return null;
   if(r.state==='queued'&&/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')){
    const draft=r.draft_exists===true&&r.patch_state==='opened'&&Number.isSafeInteger(r.pr_number)&&r.pr_number>0;
-   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. The VPS employee will read the authorized source with its own tool and continue the code edit automatically. You can close the HUD.':'Assigned to Mike. The exact current HUD source is pinned for a code patch. The workforce can continue while you close the HUD.',r.job_id,request);
+   return out(draft?(r.deployment_verified===true?'This exact change is already deployed. Open its verified GitHub change below.':'This request already has a GitHub change. Follow the verified release status below.'):r.reused_existing_request===true?'This exact request is already assigned. Follow the same cloud work here; no duplicate task was created.':r.job_id.startsWith('gc-native-src-')?'Assigned to Mike. He’ll handle the code change.':'Assigned to Mike. He’ll handle the code change.',r.job_id,request);
   }
-  if(r.state==='waiting'&&r.job_id===null)return out(r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. It will be picked up automatically when the source-edit lane is available; no selector or repeat request is needed.',null,request);
-  if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||'')))return out(r.error_code==='matching_source_already_attempted'?'An identical pinned source attempt already exists. No new model request or duplicate edit was started.':'Your instruction is saved, but the current safe source boundary or authorization prevented an assignment. No change has been claimed.',null,request);
+  if(r.state==='waiting'&&r.job_id===null)return out(r.reused_existing_request===true?'This identical request is already waiting in the cloud queue. Follow its progress here.':'Your instruction is saved in the cloud. Mike will pick it up automatically.',null,request);
+  if(['blocked','expired'].includes(r.state)&&(r.job_id===null||/^gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(r.job_id||''))){
+   if(r.state==='blocked'&&r.error_code==='hud_repair_target_unclear')return {...out('Which part of the HUD should change? I have your original request.',null,request),source_clarification:true};
+   return out(r.error_code==='matching_source_already_attempted'?'That exact edit was already attempted. I won’t repeat it.':'I saved your request, but couldn’t start the edit. No change was made.',null,request);
+  }
   return null;
  }
  if(!['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'].includes(r.employee)||r.execution_started!==false)return null;

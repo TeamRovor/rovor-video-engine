@@ -1789,18 +1789,27 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const options=[
   ['quiet','Reduce motion and blur'],
   ['globe','Hide Earth artwork'],
-  ['stats','Hide overview metrics']
+  ['stats','Hide overview metrics'],
+  ['recent','Hide recent activity panel'],
+  ['tools','Hide more tools panel']
  ];
+ const overviewPanels={recent,tools:ownerApps},panelLabels={quiet:'Motion and blur',globe:'Earth artwork',stats:'Overview metrics',recent:'Recent activity',tools:'More tools'};
+ const defaultPanelOrder=['recent','tools'];
+ function normalizedPanelOrder(value){return Array.isArray(value)&&value.length===2&&new Set(value).size===2&&value.every(x=>defaultPanelOrder.includes(x))?value.slice():defaultPanelOrder.slice();}
+
  function syncLayout(){
   for(const [id] of options)root.dataset[id]=String(layout[id]===true);
+  for(const [id,panel] of Object.entries(overviewPanels))panel.hidden=layout[id]===true;
+  const order=normalizedPanelOrder(layout.overview_order);
+  for(const id of order)if(layout.overview_pinned===id)overview.insertBefore(overviewPanels[id],readout);else overview.append(overviewPanels[id]);
   for(const b of appearanceChoices.querySelectorAll('button'))b.setAttribute('aria-pressed',String(layout[b.dataset.setting]===true));
  }
  let layout={};
- try{const saved=JSON.parse(win.localStorage.getItem(layoutKey));for(const [id] of options)layout[id]=saved?.[id]===true;}catch{}
+ try{const saved=JSON.parse(win.localStorage.getItem(layoutKey));for(const [id] of options)layout[id]=saved?.[id]===true;layout.overview_order=normalizedPanelOrder(saved?.overview_order);layout.overview_pinned=defaultPanelOrder.includes(saved?.overview_pinned)?saved.overview_pinned:null;}catch{}
  function saveLayout(){
   syncLayout();
-  try{win.localStorage.setItem(layoutKey,JSON.stringify(layout));appearanceStatus.textContent='Saved in this browser.';}
-  catch{appearanceStatus.textContent='Applied for this session only. Browser storage is unavailable.';}
+  try{const written=JSON.stringify(layout);win.localStorage.setItem(layoutKey,written);if(win.localStorage.getItem(layoutKey)!==written)throw Error('layout_unconfirmed');appearanceStatus.textContent='Saved in this browser.';return true;}
+  catch{appearanceStatus.textContent='Applied for this session only. Browser storage is unavailable.';return false;}
  }
  for(const [id,label] of options){
   const toggle=button(doc,label,()=>{layout[id]=!layout[id];saveLayout();});
@@ -1809,6 +1818,36 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  syncLayout();
  appearance.append(appearanceSummary,appearanceChoices,appearanceStatus,button(doc,'Reset appearance',()=>{layout={};saveLayout();}),button(doc,'View Home',()=>navigate('overview')));
  launch.prepend(appearance);launch.append(dockSettings);
+ // The same safe presentation controls now work as direct chat commands.
+ // No model, source write, provider/STOP mutation, or navigation is needed.
+ function setAppearance(intent){
+  if(destroyed||current!=='ai'||intent?.kind!=='layout'||!options.some(([id])=>id===intent.key))throw Error('layout_unavailable');
+  const {key,value,position}=intent;
+  if(typeof value==='boolean'&&position===undefined){
+   layout[key]=value;const persisted=saveLayout();
+   if(root.dataset[key]!==String(value)||Object.hasOwn(overviewPanels,key)&&overviewPanels[key].hidden!==value)throw Error('layout_unconfirmed');
+   const result=key==='quiet'?(value?'Reduced motion and blur.':'Restored motion and blur.'):(value?'Hid ':'Restored ')+panelLabels[key].toLowerCase()+'.';
+   return {text:result+(persisted?' Saved on this device.':' Applied for this session only.'),persisted};
+  }
+  if(!Object.hasOwn(overviewPanels,key)||!['top','bottom'].includes(position)||value!==undefined)throw Error('layout_unavailable');
+  const order=normalizedPanelOrder(layout.overview_order).filter(x=>x!==key);
+  if(position==='top'){order.unshift(key);layout.overview_pinned=key;}else{order.push(key);if(layout.overview_pinned===key)layout.overview_pinned=null;}
+  layout.overview_order=order;const persisted=saveLayout(),panel=overviewPanels[key];
+  if(position==='top'?panel.nextElementSibling!==readout:overview.lastElementChild!==panel)throw Error('layout_unconfirmed');
+  return {text:'Moved '+panelLabels[key].toLowerCase()+' '+(position==='top'?'above the overview metrics.':'to the bottom of Home.')+(persisted?' Saved on this device.':' Applied for this session only.'),persisted};
+ }
+ function readAppearance(intent){
+  if(destroyed||current!=='ai'||intent?.kind!=='layout'||!options.some(([id])=>id===intent.key))throw Error('layout_unavailable');
+  const {key,position}=intent;
+  if(typeof intent.value==='boolean'){
+   const observed=root.dataset[key]==='true';
+   if(Object.hasOwn(overviewPanels,key)&&overviewPanels[key].hidden!==observed)throw Error('layout_unconfirmed');
+   return {text:key==='quiet'?(observed?'Motion and blur are reduced.':'Motion and blur are restored.'):(panelLabels[key]+' is '+(observed?'hidden.':'visible.')),unavailable:false};
+  }
+  if(!Object.hasOwn(overviewPanels,key)||!['top','bottom'].includes(position))throw Error('layout_unavailable');
+  const panel=overviewPanels[key],atPosition=position==='top'?panel.nextElementSibling===readout:overview.lastElementChild===panel;
+  return {text:panelLabels[key]+(atPosition?' is ':' is not ')+(position==='top'?'above the overview metrics.':'at the bottom of Home.'),unavailable:false};
+ }
  const creative=views.get('creative');
  const concept=group(doc,'CONCEPT STUDIO','Generate ROVOR artwork','Cloudflare FLUX.2 · existing Workers Free account, approved logo reference and independent AI review. No paid fallback.');
  const conceptLayout=make(doc,'div','rw-concept-layout'),conceptForm=make(doc,'form','rw-concept-form'),conceptPreview=make(doc,'div','rw-concept-preview');
@@ -2664,7 +2703,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   try{if(kind==='website-link')return await runWebsitePathTool({checkWebsiteLink,inspectWebsite,path:intent?.path,mode:intent?.mode,signal:ctl.signal,now});const result=publicWebToolSummary(kind,await tool(ctl.signal),now());if(!result)throw Error('website_read_unconfirmed');return result;}
   finally{win.clearTimeout(timer);}
  }
- return {navigate,chatAction,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
+ return {navigate,chatAction,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
    destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

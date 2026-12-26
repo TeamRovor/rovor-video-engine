@@ -2036,7 +2036,7 @@ async function main(){
   assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").textContent'),'Send');
   assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("independently of chat-model readiness")&&document.querySelector("#rvc .rvc-routing-note").dataset.error==="false"'));
   await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("exact current HUD source is pinned for a code patch")'),'natural keyboard complaint routes to real source repair');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Assigned to Mike. He’ll handle the code change.")'),'natural keyboard complaint routes to real source repair');
   assert.equal(typedWorkPayload.confirm,'assign_public_hud_source_v1');assert.equal(typedWorkPayload.text,naturalRepair);
   assert.equal(submits,beforeRepair,'repair requests do not go to ordinary model chat');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Fix the keyboard input focus from my phone";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
@@ -2087,6 +2087,29 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Keep improving the HUD and GitHub.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(async()=>evolveRequests===requestsBeforeEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("No duplicate assignment was created")&&!document.querySelector("#rvc .rvc-edit-dialog").open'),'broad continuation follows actual authorized worker without category or model prompt');
   assert.equal(submits,beforeEvolution);
+  // A real browser must apply the typed display change, not give the owner
+  // a tutorial or send it to an unrelated employee/model.
+  const layoutChat=submits,layoutWork=typedWorkSubmissions,layoutControl=controlWrites.length;
+  const typeLayout=async text=>{
+    await evaluate('const b=document.querySelector("#rvc textarea");b.value='+JSON.stringify(text)+';b.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&document.querySelector("#rvc textarea").value===""'),'short layout receipt');
+  };
+  await typeLayout('Hide the activity panel on my HUD');
+  assert(await evaluate('return [...document.querySelectorAll("[data-view-section=overview] h2")].find(x=>x.textContent==="Latest workforce activity").closest(".rw-card").hidden&&JSON.parse(localStorage.getItem("rovor.hud.layout.v1")).recent===true'));
+  assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Hid recent activity. Saved on this device.")'));
+  await typeLayout('Is it done?');
+  assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Recent activity is hidden.")'));
+  await typeLayout('Put it back');
+  assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=overview] h2")].find(x=>x.textContent==="Latest workforce activity").closest(".rw-card").hidden'));
+  await typeLayout('Move more tools to the top of home');
+  assert(await evaluate('return document.querySelector(".rw-secondary-apps").nextElementSibling===document.querySelector(".rw-readout")'));
+  await typeLayout('Move more tools to the bottom of home');
+  assert(await evaluate('return document.querySelector("[data-view-section=overview]").lastElementChild===document.querySelector(".rw-secondary-apps")'));
+  await typeLayout('Hide the globe');
+  assert(await evaluate('return document.querySelector(".rw").dataset.globe==="true"&&getComputedStyle(document.querySelector(".rw-orbit")).display==="none"'));
+  await typeLayout('Show the globe');
+  assert(await evaluate('return document.querySelector(".rw").dataset.globe==="false"'));
+  assert.equal(submits,layoutChat);assert.equal(typedWorkSubmissions,layoutWork);assert.equal(controlWrites.length,layoutControl);
   const beforeControl=providerPauseWrites,beforeControlChat=submits;
   privateReadFailure=true; // fine-grained control stays usable while heavy reads fail
   for(const instruction of ['Pause Mistral','Resume Mistral']){
