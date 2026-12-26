@@ -1593,6 +1593,38 @@ test('actual website draft autonomously unlocks a real source-backed local SEO d
  const j=s.db.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE id='gc-biz-local-website-seo-kit-v1'").get();
  assert.equal(j.employee,'Hank');assert(j.prompt.includes(createHash('sha256').update(raw).digest('hex')));assert(j.prompt.includes('LocalBusiness markup'));assert(!j.prompt.includes('Never disclose'));
  assert.equal(await hostedPriorityJob(s.DB,j.id),true);assert.equal(await queueBusinessResearchNext(s.env,now+1,send),false);assert.equal(fetches,1);
+ // A completed *real* source-backed asset can unlock a distinct, actual
+ // inquiry-response deliverable. No synthetic work or repeat SEO fetch.
+ const {INQUIRY_KIT_ID}=await import('../integrations/hud-cloud/business-research-next.mjs');
+ const {initialBusinessProjectSql}=await import('../integrations/hud-cloud/approved-workforce.mjs');
+ const output='Actual source verified local SEO kit, immutable evidence.',digest=createHash('sha256').update(output).digest('hex');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',started_at=?,finished_at=?,actual_model='free-model',output=?,output_sha256=? WHERE id=?").run(now,now+1,output,digest,j.id);
+ assert.equal(await queueBusinessResearchNext(s.env,now+2,send),false,'state alone is insufficient');
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(j.id,digest,'groq','groq/free-model','free-model',30,60,now+1,'seo-receipt');
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(j.id,'c'.repeat(64),now+1000,'groq/free-model','groq','free-model','fixture',now);
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=0');
+ assert.equal(await queueBusinessResearchNext(s.env,now+2,send),false,'STOP');
+ s.db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET output='tampered' WHERE id=?").run(j.id);
+ assert.equal(await queueBusinessResearchNext(s.env,now+2,send),false,'immutable receipt digest must match');
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run(output,j.id);
+ const old=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state) VALUES(?,?,'Hank','research','History','Draft',?,'v2',?,?,'failed')");
+ for(let i=0;i<22;i++)old.run('gc-response-history-'+i,'history-'+i,h,now,now);
+ assert.equal(await queueBusinessResearchNext(s.env,now+2,send),false,'24-attempt background cap is preserved');
+ s.db.prepare("DELETE FROM hud_cloud_workforce_jobs WHERE id='gc-response-history-0'").run();
+ assert.equal(await queueBusinessResearchNext(s.env,now+2,send),true);
+ const kit=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(INQUIRY_KIT_ID);
+ assert.equal(kit.employee,'Saul');assert.equal(kit.state,'queued');assert.equal(kit.revision,digest);assert.match(kit.prompt,/seven short copy-ready first response messages/);
+ assert(!kit.prompt.includes(output));assert(!kit.prompt.includes('Never disclose'));
+ assert.equal(await hostedPriorityJob(s.DB,kit.id),false,'no requested/priority reserve is consumed');
+ assert.equal(s.db.prepare('SELECT project_id FROM hud_project_assignment_links WHERE job_id=?').get(kit.id).project_id,id);
+ assert.equal(s.db.prepare(`SELECT ${initialBusinessProjectSql('j.id')} AS allowed FROM hud_cloud_workforce_jobs j WHERE j.id=?`).get(kit.id).allowed,1);
+ assert.equal(await queueBusinessResearchNext(s.env,now+3,send),false,'no duplicate intake');assert.equal(fetches,1);
+ s.db.prepare("UPDATE hud_project_revisions SET stage='closed' WHERE id=?").run(id);
+ assert.equal(s.db.prepare(`SELECT ${initialBusinessProjectSql('j.id')} AS allowed FROM hud_cloud_workforce_jobs j WHERE j.id=?`).get(kit.id).allowed,0,'closed project cannot execute');
+ assert.equal(await queueBusinessResearchNext(s.env,now+4,send),false);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(kit.id).state,'failed');
+
 });
 
 test('historical verified normal-key client output creates project after renewed standing window even if quality needs work and another lane fails',async()=>{

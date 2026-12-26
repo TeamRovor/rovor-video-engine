@@ -107,3 +107,17 @@ test('raster kit exact private archive is included in the linked project deliver
  assert.deepEqual(m.get('terminal/'+terminal+'.zip'),archive);
  assert.equal(JSON.parse(m.get('MANIFEST.json')).entries.find(x=>x.path==='terminal/'+terminal+'.zip').operation,'brand_raster_kit');
 });
+
+test('inquiry response kit counts only actual digest-verified project packet bytes and all public categories',async()=>{
+ const id='gc-biz-inquiry-response-kit-v1';
+ for(const complete of [true,false]){
+  const f=fixture(),body=Buffer.from(complete?'Website\nBranding\nSocial & content\nAdvertising & local presence\nCustomer experience\nComplete digital renovation\nNot sure yet':'Website only'),sha=hash(body);
+  f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review)
+   VALUES(?,?,'Saul','plan','Inquiry response kit','Public task',?,'v2',?,?,?,'needs_review','free-model',?,?,'not_recorded')`).run(id,id,'a'.repeat(40),now-3000,now-2000,now-1000,body.toString(),sha);
+  f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,sha,'groq','groq/free-model','free-model',20,45,now-1000,'actual-kit-fixture');
+  f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
+  const bytes=Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now)).arrayBuffer());
+  const detail={project:{id:project,revision:1,artifact:{id:'gc-delivery',sha256:hash(output)}},assignments:[{id:'gc-delivery',output_sha256:hash(output),state:'needs_review'},{id:'gc-draft',output_sha256:hash(Buffer.from('Draft result')),state:'needs_review'},{id,output_sha256:sha,state:'needs_review'}],terminal_files:[{id:terminal,sha256:hash(archive),bytes:archive.length}]};
+  assert.deepEqual(verifyProjectPacket(bytes,detail).inquiry_kit,{verified:true,complete_categories:complete});
+ }
+});
