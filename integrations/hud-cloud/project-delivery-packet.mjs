@@ -1,3 +1,4 @@
+import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from './client-quote-workbook.mjs';
 import {parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
 import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedCsvSource} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
@@ -114,6 +115,15 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
     review:r.human_review==='passed'?'kept':'unreviewed_draft',source_commit:r.source_commit,output_sha256:r.output_sha256,
     hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.finished_at}}))
     omit('employee',r.id,'packet_byte_limit');
+   // A real, blank editable workbook turns the completed Gus intake into
+   // a reusable calculation and asset-tracking tool. Only the exact existing
+   // authorized source can expose it; no model content becomes a formula.
+   if(projectId===CLIENT_QUOTE_PROJECT&&r.id===CLIENT_QUOTE_JOB&&r.employee==='Gus'&&r.source_authorized===1&&files.some(([name])=>name==='employee/'+r.id+'.txt')){
+    const workbook=clientQuoteWorkbookBytes();
+    if(workbook.length!==CLIENT_QUOTE_BYTES||await digest(workbook)!==CLIENT_QUOTE_SHA256)return ret(409,'project_quote_workbook_integrity_mismatch');
+    if(!await add(CLIENT_QUOTE_PATH,workbook,{kind:'derived_client_quote_workbook',job_id:r.id,source_commit:r.source_commit,output_sha256:r.output_sha256,rendering:'blank_quote_workbook_v1'}))
+     omit('client_workbook',r.id,'packet_byte_limit');
+   }
    // One private editable HTML derivation from this exact verified source.
    // The failed Python attempt stays failed; never represent this as execution
    // of its tool call. The renderer is deterministic and has no external I/O.
@@ -160,7 +170,7 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
-  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. client/ contains a blank editable quote and asset intake workbook with local calculations, included only against the verified intake result. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
    additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length},null,2)+'\n');
