@@ -72,6 +72,20 @@ input{padding:10px 14px;border:1px solid #476679;background:#0a1521;color:#f1f8f
 button{margin-top:15px;border:1px solid #afe7ff;background:#bcecff;color:#102b3b;font-weight:700;cursor:pointer}button:disabled{opacity:.65;cursor:wait}button:focus-visible{outline:2px solid #e2f8ff;outline-offset:4px}
 #status{min-height:22px;color:#f2c994;margin:12px 0 0;overflow-wrap:anywhere}.footer{margin:18px 0 0;padding-top:14px;border-top:1px solid #304453;color:#8faabd;font-size:12px;line-height:1.5}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+body{background:radial-gradient(ellipse at 50% 25%,#103e65,transparent 62%),linear-gradient(135deg,#030916,#091726 60%,#020712)}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;background:linear-gradient(#88dfff0c 1px,transparent 1px),linear-gradient(90deg,#88dfff0c 1px,transparent 1px);background-size:46px 46px;mask-image:radial-gradient(ellipse,#000,transparent 85%)}
+main{position:relative;background:linear-gradient(145deg,#23496699,#0a192cd9 48%,#071121e8);border:1px solid #a4ddff49;box-shadow:inset 0 1px #efffff38,0 30px 100px #0008;border-radius:32px;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
+.brand{flex-direction:column;text-align:center;gap:20px;margin:8px 0 26px}
+.brand span:last-child{letter-spacing:.24em;color:#bcefff;font-size:12px}
+.brand small{display:none}
+.mark{position:relative;isolation:isolate;width:84px;height:84px;border-radius:50%;background:radial-gradient(circle at 45% 38%,#185a87,#071a32 65%);border:1px solid #80e9ff;box-shadow:0 0 36px #21bfff61,inset 0 0 16px #34c9ff52;font:italic 800 38px system-ui;text-shadow:0 0 16px #79eeff}
+.mark:before,.mark:after{content:"";position:absolute;inset:-8px;border-radius:50%;background:conic-gradient(#5de5ff 0 19%,transparent 19% 24%,#5992da 24% 49%,transparent 49% 54%,#bbfaff 54% 79%,transparent 79% 86%,#5de5ff 86%);mask:radial-gradient(closest-side,transparent 94%,black 95%);-webkit-mask:radial-gradient(closest-side,transparent 94%,black 95%)}
+.mark:after{inset:-15px;background:repeating-conic-gradient(#9ceaffaa 0deg 1deg,transparent 1deg 6deg)}
+h1,main>p{text-align:center}h1{font-size:32px}main>p{font-size:14px;margin-bottom:22px}
+input{background:#020a1588;border-color:#9bdcff55;border-radius:16px}
+button{border-radius:16px;background:linear-gradient(115deg,#acfbff,#63c4ff);box-shadow:inset 0 1px white,0 6px 26px #22acff25;color:#031931}
+#status:empty{display:none}.footer{margin-top:20px;color:#a9c1d6}
+@media(max-height:620px){body{padding-block:12px}main{padding-block:20px}.brand{flex-direction:row;margin:4px 0 16px;justify-content:center}.mark{width:40px;height:40px;font-size:22px}.mark:after{display:none}h1{font-size:25px}main>p{margin-bottom:12px}}
 </style></head><body><main>
 <div class="brand"><div class="mark" aria-hidden="true">R</div><span>ROVOR DIGITAL<small>Private cloud workspace</small></span></div>
 <h1>Welcome back</h1><p>Use your existing ROVOR access key to open Ask ROVOR, provider controls and the workforce. No second sign-in is needed.</p>
