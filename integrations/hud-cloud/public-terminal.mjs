@@ -20,13 +20,37 @@ const headers=token=>({Authorization:'Bearer '+token,Accept:'application/vnd.git
  'X-GitHub-Api-Version':'2022-11-28','User-Agent':'ROVOR-Public-Terminal'});
 const gate=async db=>(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;
 const configured=env=>env?.ROVOR_GITHUB_PATCH_ENABLED==='true'&&githubAppConfigured(env);
-const activeBrandProjectSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
+const activeBusinessProjectSql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND expires_at>?)
  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901'
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`;
 const brandCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation='brand_asset_kit' AND state='complete' AND run_id>0 AND artifact_id>0 AND artifact_bytes>0 AND length(artifact_digest)=71)";
 const motionCompleteSql="EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 t JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved' WHERE t.operation='brand_motion_clip' AND t.state='complete' AND t.run_id>0 AND t.artifact_id>0 AND t.artifact_bytes>0 AND length(t.artifact_digest)=71)";
-const predecessorSql=operation=>operation==='brand_motion_clip'?' AND '+brandCompleteSql:operation==='brand_raster_kit'?' AND '+motionCompleteSql:'';
-const activeBrandProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBrandProjectSql+predecessorSql(operation)).bind(now).first();
+// The project already has independently reviewed website copy. Its next
+// missing tool deliverable is editable, offline client-site source, not another
+// written plan. Reuse the existing zero-inference terminal recipe; require
+// exact source/reviewer links and positive hosted receipts from distinct routes.
+const websiteStarterReadySql=`EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p
+ JOIN hud_project_assignment_links l ON l.job_id=p.id AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901'
+ JOIN hud_hosted_workforce_usage u ON u.job_id=p.id AND u.output_sha256=p.output_sha256 AND u.actual_model=p.actual_model AND u.recorded_at=p.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
+ JOIN hud_hosted_workforce_claims c ON c.job_id=p.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+ JOIN hud_cloud_workforce_jobs w ON w.id='wr-'||p.id AND w.task_id=p.id AND w.revision=p.output_sha256 AND w.employee='Walter' AND w.kind='checklist' AND w.state='needs_review' AND w.error_code='walter_accepted' AND w.human_review<>'failed'
+ JOIN hud_hosted_workforce_usage v ON v.job_id=w.id AND v.output_sha256=w.output_sha256 AND v.actual_model=w.actual_model AND v.recorded_at=w.finished_at AND v.cost_usd=0 AND v.tokens_input>0 AND v.tokens_output>0 AND v.provider<>u.provider AND length(v.request_id)>0
+ JOIN hud_hosted_workforce_claims d ON d.job_id=w.id AND d.provider=v.provider AND d.route=v.requested_model AND d.actual_model=v.actual_model AND d.authorized_at BETWEEN 1 AND v.recorded_at
+ WHERE p.id IN ('gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1','gc-biz-social-content-copy-v1') AND p.employee='Jane' AND p.kind='plan' AND p.state='needs_review' AND p.human_review<>'failed' AND length(p.output_sha256)=64 AND length(w.output_sha256)=64)
+ AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))`;
+// Bounded missing-artifact registry, not a repeating inference backlog. Each
+// recipe has a verified predecessor or actual project scope, then one durable
+// reservation for its operation. A failed/uncertain reservation is retained.
+const businessRecipes=Object.freeze([
+ {operation:'website_starter_kit',ready:websiteStarterReadySql},
+ {operation:'brand_asset_kit',ready:'1'},
+ {operation:'brand_motion_clip',ready:brandCompleteSql},
+ {operation:'brand_raster_kit',ready:motionCompleteSql}
+]);
+const predecessorSql=operation=>' AND '+(businessRecipes.find(r=>r.operation===operation)?.ready||'0');
+const activeBusinessProject=async(db,now,operation)=>!!await db.prepare('SELECT 1 WHERE '+activeBusinessProjectSql+predecessorSql(operation)).bind(now).first();
 const withArchive=`SELECT t.*,a.saved_at AS archive_saved_at,a.attempts AS archive_attempts,a.state AS archive_state,d.stage AS archive_stage FROM hud_public_terminal_tasks_v3 t
  LEFT JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes LEFT JOIN hud_public_terminal_archive_diagnostics_v3 d ON d.task_id=t.id`;
 const getRow=(db,id)=>db.prepare(withArchive+' WHERE t.id=?').bind(id).first();
@@ -78,7 +102,7 @@ const linkedTerminalSql=`EXISTS(SELECT 1 FROM hud_native_terminal_requests n JOI
  WHERE n.id=? AND n.operation=? AND j.output_sha256=? AND n.expires_at>? AND z.expires_at>? AND j.state='needs_review' AND j.error_code='native_tool_call_recorded' AND j.human_review='not_recorded'
  AND u.provider='groq' AND u.requested_model='groq/openai/gpt-oss-20b' AND u.actual_model='openai/gpt-oss-20b' AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND u.recorded_at=j.finished_at AND c.authorized_at>0 AND c.authorized_at<=j.finished_at)`;
 export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch,autonomous=false,linked=null){
- if(autonomous&&!['brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(body?.operation))return fail(400,'terminal_invalid_operation');
+ if(autonomous&&!businessRecipes.some(r=>r.operation===body?.operation))return fail(400,'terminal_invalid_operation');
  if(!validNow(now)||!body||typeof body!=='object'||Array.isArray(body)||
    Object.keys(body).length!==1||!validOperation(body.operation))return fail(400,'terminal_invalid_operation');
  if(!configured(env))return fail(503,'terminal_github_not_configured');
@@ -98,7 +122,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=?)
    AND (SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<${linked?3:2}
    ${linked?" AND ((SELECT COUNT(*) FROM hud_public_terminal_tasks_v3 WHERE created_at>=?)<2 OR NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 t JOIN hud_native_terminal_requests n ON n.id=t.id WHERE t.created_at>=?)) AND "+linkedTerminalSql:''}
-   ${autonomous?' AND '+activeBrandProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
+   ${autonomous?' AND '+activeBusinessProjectSql+" AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation=?)"+predecessorSql(operation):''} RETURNING id`)
    .bind(id,operation,now,now,operation,now-DAY,now-DAY,now-DAY,...(linked?[now-DAY,now-DAY]:[]),...linkArgs,...(autonomous?[now,operation]:[])).first();
   if(reservation?.id!==id){
    const same=linked?await getRow(db,id):await recent(db,operation,now);if(same)return same.operation===operation?result(200,receipt(same,now)):fail(409,'terminal_invalid_operation');
@@ -116,7 +140,7 @@ export async function startPublicTerminalTask(env,body,now=Date.now(),send=fetch
    await updateClaim(db,id,'failed',now,'terminal_repository_not_public_ready');
    return result(409,receipt(await getRow(db,id),now));
   }
-  if(!await gate(db)||autonomous&&!await activeBrandProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
+  if(!await gate(db)||autonomous&&!await activeBusinessProject(db,now,operation)||linked&&!await db.prepare('SELECT 1 WHERE '+linkedTerminalSql).bind(...linkArgs).first()){
    await updateClaim(db,id,'failed',now,'terminal_stopped_before_dispatch');
    return result(409,receipt(await getRow(db,id),now));
   }
@@ -218,19 +242,15 @@ export async function listPublicTerminalTasks(env,now=Date.now()){
  catch{return fail(503,'terminal_ledger_unavailable');}
 }
 
-// The existing scheduler reconciles actual submitted work without needing an
-// open browser. The owner's business-capabilities directive authorizes one
-// genuine brand kit and one follow-up motion asset, not recurring dispatch.
+// The existing scheduler reconciles actual submitted work without an open
+// browser, then chooses a missing, authorized project artifact from evidence.
 export async function maintainPublicTerminalTasks(env,now=Date.now(),send=fetch){
  if(!validNow(now)||!configured(env))return;
  const db=env.DB;
  const pending=await db.prepare("SELECT id FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain') AND created_at>=? ORDER BY created_at LIMIT 1").bind(now-DAY).first();
  if(pending){await readPublicTerminalTask(env,pending.id,now,send);return;}
  if(!await gate(db))return;
- const next=await db.prepare(`SELECT CASE
-  WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation='brand_asset_kit') THEN 'brand_asset_kit'
-  WHEN ${brandCompleteSql} AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation='brand_motion_clip') THEN 'brand_motion_clip'
-  WHEN ${motionCompleteSql} AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation='brand_raster_kit') THEN 'brand_raster_kit'
-  ELSE NULL END AS operation WHERE ${activeBrandProjectSql}`).bind(now).first();
+ const candidates=businessRecipes.map(r=>"WHEN ("+r.ready+") AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE operation='"+r.operation+"') THEN '"+r.operation+"'").join('\n');
+ const next=await db.prepare("SELECT CASE "+candidates+" ELSE NULL END AS operation WHERE "+activeBusinessProjectSql).bind(now).first();
  if(next?.operation)await startPublicTerminalTask(env,{operation:next.operation},now,send,true);
 }
