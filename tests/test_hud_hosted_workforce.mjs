@@ -1,5 +1,5 @@
 import './test_hud_native_code_tools.mjs';
-import {chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches} from '../integrations/hud-cloud/hosted-workforce.mjs';
+import {preferPatchRoute,chooseHostedTaskRoute,verifiedReviewRouteEvidence,hostedProviderDispatches} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -742,4 +742,25 @@ test('workforce balancing reads each authorized attempt once, never unclaimed or
  const counts=await hostedProviderDispatches(f.DB,NOW);
  assert.deepEqual([...counts].sort(),[['cloudflare-ai',1],['groq',3]]);
  assert.equal(await hostedProviderDispatches({prepare(){throw Error('unavailable');}},NOW),null);
+});
+
+test('patch receipt failure only breaks equal code ties for a bounded time on that connection',async()=>{
+ const f=setup(),db=f.sqlite,cf={route:'cloudflare-ai/@cf/zai-org/glm-4.7-flash',connection_id:'cf1'},groq={route:'groq/openai/gpt-oss-20b',connection_id:'g1'},routes=[cf,groq];
+ const add=(id,r,at,state='failed')=>{
+  db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code,human_review)
+   VALUES(?,?,'Mike','code_review','Patch','Public code',?,'v2',?,?,?,?,'invalid_receipt','not_recorded')`).run(id,id,'a'.repeat(40),at-2000,at-1000,at,state);
+  const [provider,...model]=r.route.split('/');
+  db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'c'.repeat(64),at+1000,r.route,provider,model.join('/'),r.connection_id,at-500);
+ };
+ add('gc-patch-src-old',groq,NOW-3600001);
+ add('gc-patch-src-unknown',groq,NOW-2000,'uncertain');
+ add('gc-patch-src-rejected',cf,NOW-1000);
+ assert.deepEqual(await preferPatchRoute(f.DB,routes,NOW),[groq]);
+ assert.deepEqual(await preferPatchRoute(f.DB,[cf],NOW),[cf]);
+ assert.equal(await preferPatchRoute(f.DB,routes,NOW+3600001),routes);
+ assert.equal(await preferPatchRoute(f.DB,routes,null),routes);
+ assert.equal((await preferPatchRoute(f.DB,[{...cf,connection_id:'new'},groq],NOW)).length,2);
+ add('gc-patch-src-both',groq,NOW);
+ assert.equal(await preferPatchRoute(f.DB,routes,NOW),routes);
+ assert.equal(f.posts.length,0);
 });

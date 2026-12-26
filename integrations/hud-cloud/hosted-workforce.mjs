@@ -216,9 +216,30 @@ export async function hostedProviderDispatches(db,now){
   return new Map(rows.map(r=>[r.provider,r.count]));
  }catch{return null;}
 }
+// A rejected patch is evidence about that exact account and model only.
+// Break equal code-affinity ties for future jobs, never replay a failed job.
+export async function preferPatchRoute(db,routes,now){
+ if(routes.length<2||!Number.isSafeInteger(now))return routes;
+ const score=r=>WORK_AFFINITY[r.route]?.code??0;
+ const best=Math.max(...routes.map(score)),peers=routes.filter(r=>score(r)===best);
+ if(!best||peers.length<2)return routes;
+ try{
+  const rows=(await db.prepare(`SELECT c.route,c.connection_id,j.state,j.error_code,j.finished_at
+   FROM hud_hosted_workforce_claims c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
+   WHERE j.employee='Mike' AND j.id LIKE 'gc-patch-src-%'
+    AND c.authorized_at>0 AND c.authorized_at<=j.finished_at AND j.finished_at BETWEEN ? AND ?
+    AND (j.state='needs_review' OR (j.state='failed' AND j.error_code='invalid_receipt'
+     AND j.output IS NULL AND j.output_sha256 IS NULL
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)))
+   ORDER BY j.finished_at DESC,j.id DESC LIMIT 48`).bind(now-3600000,now).all()).results;
+  const clean=peers.filter(r=>rows.find(x=>x.route===r.route&&x.connection_id===r.connection_id)?.state!=='failed');
+  return clean.length&&clean.length<peers.length?clean:routes;
+ }catch{return routes;}
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
+ if(job?.employee==='Mike'&&id.startsWith('gc-patch-src-'))routes=await preferPatchRoute(db,routes,now);
  let priorProvider=null;
  if(job?.employee==='Walter'&&job.id.startsWith('wr-')){
   const parent=await db.prepare(`SELECT u.provider FROM hud_hosted_workforce_usage u JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id
