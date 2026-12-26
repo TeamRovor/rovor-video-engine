@@ -764,7 +764,7 @@ async function loadExactDraft(entry,expectedReview){
 function manualPatchReview(entry,output){
  if(entry.state!=='needs_review'||entry.human_review!=='not_recorded'||entry.kind!=='code_review'||
     !/^gc-patch-src-[a-f0-9]{40}$/.test(entry.id)||entry.walter_verdict!=='walter_accepted'||entry.walter_state!=='needs_review'||
-    entry.patch_state!==null||entry.applied_commit||entry.superseded_commit||entry.functional_rejection||entry.native_source_resolution)return false;
+    entry.source_write_state!=null||entry.source_write_at!=null||entry.source_write_pr!=null||entry.applied_commit||entry.superseded_commit||entry.functional_rejection||entry.native_source_resolution)return false;
  try{
   const {version,change:c}=JSON.parse(output);
   return version===1&&typeof c?.path==='string'&&browserPaths.includes(c.path)&&c.path.endsWith('.js')&&
@@ -823,7 +823,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   const word=make('a','download-result','Download Word document (.docx)');
   word.href=download.getAttribute('href')+'/docx';word.download='rovor-'+entry.id+'.docx';word.rel='noreferrer';
   const patch=entry.id.startsWith('gc-patch-src-');
-  const manual=browserActive&&patchConfigured&&latestWorkforce?.enabled===true&&manualPatchReview(entry,draft.output);
+  const manual=browserActive&&patchConfigured&&latestWorkforce?.enabled===true&&!draft.source_write_state&&manualPatchReview(entry,draft.output);
   const awaiting=needsOwner(entry)||manual;
   if(manual)box.append(make('p','review-note','Walter accepted this proposal. It changes the number of source lines, so the automatic writer cannot open a draft. Review the exact change above before authorizing GitHub.'));
   if(awaiting){
