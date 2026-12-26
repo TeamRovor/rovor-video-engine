@@ -181,3 +181,22 @@ test('public discovery evidence distinguishes the exact new queue and actual rec
  assert.equal(queued.state,'queued');assert.equal(queued.positive_zero_cost_receipt,false);assert.equal(queued.provider,undefined);
  assert(!JSON.stringify(r.public_discoveries).includes(id));assert(!JSON.stringify(r.public_discoveries).includes(original.output_sha256));
 });
+
+test('failed exact landing draft reports only allowlisted job transition evidence',async()=>{
+ const f=fixture(),job={id:BUSINESS_LANDING_JOB,employee:'Mike',title:'Exact authorized landing draft',state:'failed',created_at:now-3000,started_at:null,finished_at:now-1000,claim_authorized_at:null,human_review:'not_recorded',error_code:'background_yielded_to_owner'};
+ f.work.items.push(job);
+ const send=async(url,init)=>{
+  const path=new URL(url).pathname;if(!init.headers.Authorization)return f.send(url,init);
+  if(path==='/api/hud/projects'&&!new URL(url).search)return Response.json({source:'private_d1_project_library',items:[{id:BUSINESS_LANDING_PROJECT}]});
+  if(path==='/api/hud/projects')return Response.json({source:'private_d1_project_library',project:{id:BUSINESS_LANDING_PROJECT,revision:1},assignments:[{id:BUSINESS_LANDING_JOB,state:'failed'}],python_files:[]});
+  if(path==='/api/hud/tools/python/'+BUSINESS_LANDING_ID)return Response.json({source:'private_python_artifact',task_id:BUSINESS_LANDING_ID,job_id:BUSINESS_LANDING_JOB,artifact_type:'html',external_publication:false,inference_used:false,state:'failed'});
+  return f.send(url,init);
+ };
+ const read=()=>observePrivateHud({token,send,clock:()=>now});
+ let r=await read();
+ assert.deepEqual(r.landing_draft.failure,{job_state:'failed',job_started:false,claim_authorized:false,reason:'background_yielded_to_owner'});
+ assert.equal(r.landing_draft.positive_zero_cost_receipt,false);
+ job.error_code='private unknown diagnostic';job.started_at=now-2000;job.claim_authorized_at=now-1900;
+ r=await read();assert.deepEqual(r.landing_draft.failure,{job_state:'failed',job_started:true,claim_authorized:true,reason:null});
+ assert(!JSON.stringify(r.landing_draft).includes('private unknown diagnostic'));assert(!JSON.stringify(r.landing_draft).includes(BUSINESS_LANDING_JOB));
+});

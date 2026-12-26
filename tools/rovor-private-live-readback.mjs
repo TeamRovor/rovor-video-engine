@@ -160,6 +160,16 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    if(r?.source!=='private_python_artifact'||r.task_id!==BUSINESS_LANDING_ID||r.job_id!==BUSINESS_LANDING_JOB||r.artifact_type!=='html'||r.external_publication!==false||!['submitted','running','failed','uncertain','complete'].includes(r.state))throw Error('landing_receipt_invalid');
    const positive=r.inference_used===true&&r.provider==='groq'&&r.cost_usd===0&&num(r.tokens_input)&&r.tokens_input>0&&num(r.tokens_output)&&r.tokens_output>0&&DIGEST.test(r.tool_call_sha256||'');
    landingDraft={state:r.state,positive_zero_cost_receipt:positive,preview_verified:false,packet_verified:false,...(positive?{provider:r.provider,tokens_input:r.tokens_input,tokens_output:r.tokens_output}:{})};
+    if(['failed','uncertain'].includes(r.state)){
+     // Exact fixed public task only. Never publish a raw error, payload,
+     // provider request ID, lease, or private job identifier.
+     const j=work.items.find(item=>item.id===BUSINESS_LANDING_JOB);
+     const reasons=new Set(['background_scope_changed','background_yielded_to_owner','owner_cancelled_before_claim','stopped_before_claim','stopped_before_hosted_authorization','stopped_or_admission_revoked','standing_approval_expired','hosted_claim_expired_before_authorization','hosted_claim_expired','chat_rate_limited','invalid_receipt','owner_closed_unknown_result','native_tool_call_recorded','project_closed_or_standing_expired']);
+     landingDraft.failure={job_state:j&&['queued','running','failed','uncertain','needs_review'].includes(j.state)?j.state:null,
+      job_started:j?(at(j.started_at,clock())?true:j.started_at===null?false:null):null,
+      claim_authorized:j?(at(j.claim_authorized_at,clock())?true:j.claim_authorized_at===null?false:null):null,
+      reason:j&&reasons.has(j.error_code)?j.error_code:null};
+    }
    if(r.state==='complete'){
     if(!positive||!landingFile||landingFile.artifact_type!=='html'||landingFile.artifact_sha256!==r.artifact_sha256||landingFile.bytes!==r.artifact_bytes||!DIGEST.test(r.artifact_sha256||'')||!num(r.artifact_bytes)||r.artifact_bytes<1||r.artifact_bytes>22000||r.preview_url!=='/api/hud/tools/python-preview/'+BUSINESS_LANDING_ID+'/'+r.artifact_sha256)throw Error('landing_artifact_invalid');
     const denied=await get(r.preview_url,false);if(denied.status!==401)throw Error('anonymous_landing_preview_exposed');await denied.body?.cancel().catch(()=>{});
