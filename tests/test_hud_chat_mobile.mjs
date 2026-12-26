@@ -1439,3 +1439,14 @@ test('HTML worker receipt opens only the exact matching private preview and orig
  await assert.rejects(()=>privateReadTools.readPublicTerminal('py-'+id,async()=>Response.json({...receipt,preview_url:'https://example.com'})),/python_preview_invalid/);
  await assert.rejects(()=>privateReadTools.runPublicTerminal({python:'csv',employee:'Mike',brief:'Make a public table'},async()=>Response.json(receipt)),/python_intake_receipt_mismatch/);
 });
+
+test('GitHub execution follow-ups route prior HUD instructions or ask for a target without chat inference',()=>{
+ const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
+ const route=vm.runInNewContext(src.slice(start,end)+'\nnaturalSourceIntent',{TextEncoder});
+ for(const command of ['Push this to GitHub for me','Commit it to GitHub','Can you put the change in GitHub yourself?']){
+  assert.equal(route(command,'Fix the HUD chat welcome heading')[2],'Fix the HUD chat welcome heading');
+  assert.equal(route(command,'How can I simplify the HUD dashboard layout?')[0],'work-source');
+  for(const previous of ['', 'Write me a poem', 'Do not change the HUD', 'Push this to GitHub'])assert.equal(route(command,previous)[0],'work-detail');
+ }
+ for(const question of ['How do I push this to GitHub?', 'Do not push this to GitHub','Explain how to commit it to GitHub'])assert.equal(route(question),null);
+});
