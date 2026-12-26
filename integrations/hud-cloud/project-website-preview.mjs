@@ -6,6 +6,8 @@ export const WEBSITE_PREVIEW_JOB='gc-biz-client-website-copy-v1';
 export const WEBSITE_PREVIEW_REPAIR_JOB='gc-biz-client-website-copy-schema-v1';
 export const WEBSITE_PREVIEW_REPAIR_TASK='rovor-website-copy-schema-v1';
 export const WEBSITE_PREVIEW_TASK='rovor-website-copy-package-v1';
+export const SOCIAL_CONTENT_COPY_JOB='gc-biz-social-content-copy-v1';
+export const SOCIAL_CONTENT_COPY_TASK='rovor-social-content-copy-v1';
 export const WEBSITE_COPY_DISCLAIMER='Draft preview only. Scope, price and timeline are not agreed.';
 const HASH=/^[a-f0-9]{64}$/,SOURCE=/^[a-f0-9]{40}$/;
 const encoder=new TextEncoder();
@@ -38,18 +40,20 @@ body{margin:0;min-width:0;overflow-wrap:anywhere}.notice{background:#162b43;colo
 `;
 export function renderWebsitePreview(copy,receipt){
  if(!parseWebsiteCopy(JSON.stringify(copy)))throw Error('invalid_website_copy');
- if(![WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB].includes(receipt?.job_id)||!HASH.test(receipt.output_sha256||'')||!SOURCE.test(receipt.source_commit||''))throw Error('invalid_website_receipt');
+ if(![WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,SOCIAL_CONTENT_COPY_JOB].includes(receipt?.job_id)||!HASH.test(receipt.output_sha256||'')||!SOURCE.test(receipt.source_commit||''))throw Error('invalid_website_receipt');
+ const social=receipt.job_id===SOCIAL_CONTENT_COPY_JOB;
+ if(social&&(!/\bsocial\b/i.test(copy.headline)||!/\bcontent\b/i.test(copy.headline)))throw Error('invalid_social_content_copy');
  const cards=copy.services.map(s=>'<article class="card"><h3>'+esc(s.title)+'</h3><p>'+esc(s.description)+'</p></article>').join('');
- return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>ROVOR Digital — private website preview</title><style>'+css+'</style></head><body>'+
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><title>ROVOR Digital — '+(social?'Social &amp; content service':'private website preview')+'</title><style>'+css+(social?':root{color-scheme:dark;color:#f0f6ff;background:#0a101b}.site{background:#101b2b}.header{border-color:#2b405b}.brandnote,.cta-note{color:#afc4da}.hero{background:radial-gradient(ellipse at 92% 12%,#183e63,transparent 55%),linear-gradient(135deg,#1c2d47,#0d1726)}.eyebrow{color:#8ed8fc}.lede,.card p{color:#c3d7e9}.cta{background:#9bdaf4;color:#0b2335}.card{background:#172940;border-color:#39536d}.card h3{color:#e3f4ff}.footer{background:#07111e}.receipt{background:#0c1727;border-color:#263c55;color:#b2c6dc}':'')+'</style></head><body>'+
   '<aside class="notice" role="note"><strong>PRIVATE DRAFT PREVIEW</strong><span>Employee-generated copy · not approved or published</span></aside><main class="site">'+
   '<header class="header"><span class="wordmark">ROVOR DIGITAL</span><span class="brandnote">Website concept</span></header>'+
-  '<section class="hero"><p class="eyebrow">Digital services</p><h1>'+esc(copy.headline)+'</h1><p class="lede">'+esc(copy.subheadline)+'</p><span class="cta">'+esc(copy.cta)+'</span><p class="cta-note">Visual only — no contact form or submission.</p></section>'+
+  '<section class="hero"><p class="eyebrow">'+(social?'Social &amp; content':'Digital services')+'</p><h1>'+esc(copy.headline)+'</h1><p class="lede">'+esc(copy.subheadline)+'</p><span class="cta">'+esc(copy.cta)+'</span><p class="cta-note">Visual only — no contact form or submission.</p></section>'+
   '<section class="content" aria-labelledby="services"><h2 id="services">How we can help</h2><div class="services">'+cards+'</div></section>'+
   '<footer class="footer"><strong>ROVOR DIGITAL</strong><br>'+esc(copy.disclaimer)+'</footer>'+
   '<section class="receipt" aria-label="Source verification"><p>Private source: '+esc(receipt.job_id)+' · employee Jane</p><p>Original output SHA-256: <code>'+esc(receipt.output_sha256)+'</code></p><p>Source commit: <code>'+esc(receipt.source_commit)+'</code></p><p>Source bytes verified; marketing assertions are not independently verified.</p></section></main></body></html>';
 }
 export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now()){
- if(projectId!==WEBSITE_PREVIEW_PROJECT||![WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB].includes(jobId)||!HASH.test(sha||'')||!Number.isSafeInteger(now)||now<=0)
+ if(projectId!==WEBSITE_PREVIEW_PROJECT||![WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,SOCIAL_CONTENT_COPY_JOB].includes(jobId)||!HASH.test(sha||'')||!Number.isSafeInteger(now)||now<=0)
   return ret(400,'invalid_website_preview_reference');
  try{
   const row=await db.prepare(`SELECT j.id,j.output,j.output_sha256,j.source_commit,j.finished_at
@@ -64,7 +68,7 @@ export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now(
     AND j.finished_at BETWEEN 1 AND ? AND j.started_at BETWEEN 1 AND j.finished_at
     AND (?<>? OR EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs original JOIN hud_hosted_workforce_usage ou ON ou.job_id=original.id AND ou.output_sha256=original.output_sha256 AND ou.recorded_at=original.finished_at AND ou.cost_usd=0 AND ou.tokens_input>0 AND ou.tokens_output>0 WHERE original.id=? AND original.output_sha256=j.revision AND original.state='needs_review' AND original.human_review<>'failed'))
     AND length(u.provider)>0 AND length(u.request_id)>0 AND length(u.actual_model)>0`)
-   .bind(projectId,jobId,jobId===WEBSITE_PREVIEW_JOB?WEBSITE_PREVIEW_TASK:WEBSITE_PREVIEW_REPAIR_TASK,sha,now,jobId,WEBSITE_PREVIEW_REPAIR_JOB,WEBSITE_PREVIEW_JOB).first();
+   .bind(projectId,jobId,jobId===WEBSITE_PREVIEW_JOB?WEBSITE_PREVIEW_TASK:jobId===SOCIAL_CONTENT_COPY_JOB?SOCIAL_CONTENT_COPY_TASK:WEBSITE_PREVIEW_REPAIR_TASK,sha,now,jobId,WEBSITE_PREVIEW_REPAIR_JOB,WEBSITE_PREVIEW_JOB).first();
   if(!row||row.id!==jobId||row.output_sha256!==sha||!SOURCE.test(row.source_commit||'')||typeof row.output!=='string'||row.output.length>8000)
    return ret(409,'verified_website_copy_unavailable');
   const bytes=encoder.encode(row.output);
@@ -72,7 +76,7 @@ export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now(
   const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   if(actual!==sha)return ret(409,'website_copy_digest_mismatch');
   const copy=parseWebsiteCopy(row.output);
-  if(!copy)return ret(409,'website_copy_schema_invalid');
+  if(!copy||jobId===SOCIAL_CONTENT_COPY_JOB&&(!/\bsocial\b/i.test(copy.headline)||!/\bcontent\b/i.test(copy.headline)))return ret(409,'website_copy_schema_invalid');
   const html=renderWebsitePreview(copy,{job_id:jobId,output_sha256:actual,source_commit:row.source_commit});
   return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8',
    'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff',

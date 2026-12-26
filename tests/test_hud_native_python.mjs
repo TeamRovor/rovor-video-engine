@@ -1,3 +1,5 @@
+import {queueSocialContentCopy} from '../integrations/hud-cloud/business-research-next.mjs';
+import {SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -291,4 +293,30 @@ test('owner file intake does not cancel a background page after an authorized co
  assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB).state,'needs_review');
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(BUSINESS_LANDING_JOB).n,1);
  const claim=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+5);assert.equal(claim.body.job.artifact_type,'html');
+});
+
+test('invalid native service-page receipt permits one distinct normal copy job, never a replay',async()=>{
+ const {s,id,output}=businessLandingFixture();
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW),true);
+ assert.equal(await queueSocialContentCopy(s.env,NOW),false);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='failed',started_at=?,finished_at=?,error_code='invalid_receipt' WHERE id=?").run(NOW+1,NOW+2,BUSINESS_LANDING_JOB);
+ assert.equal(await queueSocialContentCopy(s.env,NOW+3),false,'failure without exact authorization is not sufficient');
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(BUSINESS_LANDING_JOB,'9'.repeat(64),NOW+60000,route.route,route.provider,route.actual_model,'native-test-connection',NOW+1);
+ const original=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB);
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=0").run();
+ assert.equal(await queueSocialContentCopy(s.env,NOW+3),false);
+ s.db.prepare("UPDATE hud_cloud_workforce_control SET enabled=1").run();
+ addBackgroundHistory(s,22);assert.equal(await queueSocialContentCopy(s.env,NOW+3),false,'at 24 background attempts');
+ s.db.prepare("DELETE FROM hud_cloud_workforce_jobs WHERE id='gc-bg-page-history-0'").run();
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET output='tampered' WHERE id=?").run(id);
+ assert.equal(await queueSocialContentCopy(s.env,NOW+3),false);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?").run(output,id);
+ assert.equal(await queueSocialContentCopy(s.env,NOW+3),true);
+ assert.deepEqual(s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB),original);
+ const job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(SOCIAL_CONTENT_COPY_JOB);
+ assert.equal(job.employee,'Jane');assert.equal(job.state,'queued');assert.match(job.prompt,/NOT code/);assert.doesNotMatch(job.prompt,/Private original inquiry kit/);
+ assert.equal(await hostedPriorityJob(s.env.DB,SOCIAL_CONTENT_COPY_JOB),false);
+ assert.equal(s.db.prepare('SELECT project_id FROM hud_project_assignment_links WHERE job_id=?').get(SOCIAL_CONTENT_COPY_JOB).project_id,PROJECT);
+ assert.equal(await queueSocialContentCopy(s.env,NOW+4),false);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,1);
 });

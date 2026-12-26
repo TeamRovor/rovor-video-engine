@@ -1,3 +1,4 @@
+import {parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
 import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedCsvSource} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
 // an offline working packet, not client publication/acceptance. No writes,
@@ -40,7 +41,8 @@ const jobsQuery=(db,id,revision)=>db.prepare(`WITH candidates AS (
  SELECT refs.id,refs.expected_sha,refs.chosen,j.id AS job_id,j.title,j.employee,j.state,j.human_review,j.source_commit,j.finished_at,j.output_sha256,
  CASE WHEN j.state='needs_review' AND j.human_review<>'failed' AND length(j.output)<=30000
   AND length(CAST(j.output AS BLOB))<=120000 THEN j.output END AS output,
- u.provider,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
+ u.provider,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at,
+ CASE WHEN EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at) THEN 1 ELSE 0 END source_authorized
  FROM refs LEFT JOIN hud_cloud_workforce_jobs j ON j.id=refs.id
  LEFT JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256
   AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
@@ -111,6 +113,17 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
     review:r.human_review==='passed'?'kept':'unreviewed_draft',source_commit:r.source_commit,output_sha256:r.output_sha256,
     hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.finished_at}}))
     omit('employee',r.id,'packet_byte_limit');
+   // One private editable HTML derivation from this exact verified source.
+   // The failed Python attempt stays failed; never represent this as execution
+   // of its tool call. The renderer is deterministic and has no external I/O.
+   if(projectId===ROVOR&&r.id===SOCIAL_CONTENT_COPY_JOB&&r.employee==='Jane'&&r.source_authorized===1&&files.some(([name])=>name==='employee/'+r.id+'.txt')){
+    const copy=parseWebsiteCopy(r.output);
+    if(copy&&/\bsocial\b/i.test(copy.headline)&&/\bcontent\b/i.test(copy.headline)){
+     const html=enc.encode(renderWebsitePreview(copy,{job_id:r.id,output_sha256:r.output_sha256,source_commit:r.source_commit}));
+     if(!await add('website/social-content.html',html,{kind:'rendered_employee_website',job_id:r.id,output_sha256:r.output_sha256,source_commit:r.source_commit,rendering:'deterministic_website_copy_v1'}))
+      omit('website',r.id,'packet_byte_limit');
+    }else omit('website',r.id,'website_copy_schema_invalid');
+   }
   }
   for(const r of docs){
    if(!UUID.test(r.id||'')||!HASH.test(r.sha256||'')||!NAME.test(r.name||''))return ret(409,'project_packet_document_invalid');
@@ -145,7 +158,7 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
-  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. terminal/ contains exact nested private archives associated with the canonical operating project only. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. terminal/ contains exact nested private archives associated with the canonical operating project only. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
    additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length},null,2)+'\n');

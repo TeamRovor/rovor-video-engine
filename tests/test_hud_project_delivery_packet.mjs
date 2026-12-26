@@ -1,3 +1,4 @@
+import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK,WEBSITE_COPY_DISCLAIMER,renderWebsitePreview} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {verifyProjectPacket} from '../tools/rovor-private-live-readback.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -120,4 +121,23 @@ test('inquiry response kit counts only actual digest-verified project packet byt
   const detail={project:{id:project,revision:1,artifact:{id:'gc-delivery',sha256:hash(output)}},assignments:[{id:'gc-delivery',output_sha256:hash(output),state:'needs_review'},{id:'gc-draft',output_sha256:hash(Buffer.from('Draft result')),state:'needs_review'},{id,output_sha256:sha,state:'needs_review'}],terminal_files:[{id:terminal,sha256:hash(archive),bytes:archive.length}]};
   assert.deepEqual(verifyProjectPacket(bytes,detail).inquiry_kit,{verified:true,complete_categories:complete});
  }
+});
+
+test('private packet turns exact authorized Social & content copy into separately verified editable HTML',async()=>{
+ const f=fixture(),id=SOCIAL_CONTENT_COPY_JOB,model='free-model',commit='a'.repeat(40);
+ const copy={version:1,headline:'Social & content that communicates clearly',subheadline:'Plan creative content around your business goals.',services:[{title:'Content planning',description:'Clarify priorities and formats.'},{title:'Creative delivery',description:'Prepare cohesive assets for review.'},{title:'Refinement',description:'Discuss feedback before the next step.'}],cta:'Discuss your project',disclaimer:WEBSITE_COPY_DISCLAIMER};
+ const outputBytes=Buffer.from(JSON.stringify(copy)),sha=hash(outputBytes);
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review)
+ VALUES(?,?,'Jane','plan','Social copy','Public task',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')`).run(id,SOCIAL_CONTENT_COPY_TASK,commit,now-3000,now-2000,now-1000,model,outputBytes.toString(),sha);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,sha,'groq','groq/'+model,model,20,45,now-1000,'exact-social-receipt');
+ f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
+ const read=async()=>Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now)).arrayBuffer());
+ assert(!members(await read()).has('website/social-content.html'),'receipt without authorized claim cannot render');
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'e'.repeat(64),now+1000,'groq/'+model,'groq',model,'fixture',now-2000);
+ const packet=await read(),m=members(packet),html=m.get('website/social-content.html');
+ assert.deepEqual(html,Buffer.from(renderWebsitePreview(copy,{job_id:id,output_sha256:sha,source_commit:commit})));
+ assert.match(html.toString(),/Social &amp; content/);assert.doesNotMatch(html.toString(),/<script|<form|<iframe/i);
+ const detail={project:{id:project,revision:1,artifact:{id:'gc-delivery',sha256:hash(output)}},assignments:[{id:'gc-delivery',output_sha256:hash(output),state:'needs_review'},{id:'gc-draft',output_sha256:hash(Buffer.from('Draft result')),state:'needs_review'},{id,output_sha256:sha,state:'needs_review'}],terminal_files:[{id:terminal,sha256:hash(archive),bytes:archive.length}]};
+ assert.equal(verifyProjectPacket(packet,detail).social_content_page_verified,true);
+ const bad=Buffer.from(packet);bad[bad.indexOf(html)]^=1;assert.throws(()=>verifyProjectPacket(bad,detail),/private_project_packet_unverified/);
 });

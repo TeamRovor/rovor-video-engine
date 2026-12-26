@@ -1,3 +1,4 @@
+import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK} from '../integrations/hud-cloud/project-website-preview.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -111,4 +112,19 @@ test('one actual corrected Jane result can render while the original prose recei
  assert.equal(f.sqlite.prepare('SELECT output FROM hud_cloud_workforce_jobs WHERE id=?').get(job).output,original);
  f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET revision=? WHERE id=?").run('f'.repeat(64),WEBSITE_PREVIEW_REPAIR_JOB);
  assert.equal((await projectWebsitePreview(f.db,project,WEBSITE_PREVIEW_REPAIR_JOB,sha,now)).status,409);
+});
+
+test('distinct corrective service-page copy serves safe private responsive HTML without replaying the native tool',async()=>{
+ const f=fixture(),id=SOCIAL_CONTENT_COPY_JOB,serviceCopy={...copy,headline:'Social & content for your business'},body=JSON.stringify(serviceCopy),digest=createHash('sha256').update(body).digest('hex');
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256)
+ VALUES(?,?,'Jane','plan','Social content','Public task',?,'v2',?,?,?,'needs_review','free-model',?,?)`).run(id,SOCIAL_CONTENT_COPY_TASK,source,now-3000,now-2000,now-1000,body,digest);
+ f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,digest,'groq','groq/free-model','free-model',20,45,now-1000,'exact-service-receipt',0);
+ assert.equal((await projectWebsitePreview(f.db,project,id,digest,now)).status,409);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'f'.repeat(64),now+1000,'groq/free-model','groq','free-model','fixture',now-2000);
+ const r=await projectWebsitePreview(f.db,project,id,digest,now);assert.equal(r.status,200);assert.match(r.headers.get('Content-Security-Policy'),/form-action 'none'/);
+ const html=await r.text();assert.match(html,/Social &amp; content/);assert.match(html,/color-scheme:dark/);assert.doesNotMatch(html,/<script|<form|<iframe/i);
+ const {handle}=await import('../integrations/hud-cloud/worker.mjs'),token='r'.repeat(40),url='https://rovor-hud-telemetry.rovordigital.workers.dev/api/hud/projects/website-preview/'+project+'/'+id+'/'+digest;
+ assert.equal((await handle(new Request(url),{DB:f.db,HUD_READER_TOKEN:token},now)).status,401);
+ assert.equal((await handle(new Request(url,{headers:{Authorization:'Bearer '+token}}),{DB:f.db,HUD_READER_TOKEN:token},now)).status,200);
 });
