@@ -585,7 +585,7 @@ function reviewContext(entry){
   benefit:'If the proposed replacement is correct, it could improve the selected file. No performance, security or reliability improvement has been demonstrated.',
   concerns:'The model saw only a small excerpt, not the full application. The proposal may break surrounding code or introduce regressions and requires separate technical tests and approval.',
   decision:'Is the proposed change worth retaining for technical review? Do not keep it just because it has a verified receipt.',
-  next:'Keeping the proposal does not change GitHub. Draft pull-request creation needs a separate owner authorization; a merge is not authorized.',
+  next:'PASS requests a GitHub draft pull request for this exact change. It does not approve a merge.',
   criteria:'Reject if the proposal does not address your requested improvement. If the code is unclear, review later and ask for a technical explanation.'};
  const names={plan:'Work plan',checklist:'Checklist',research:'Research draft',code_review:'Engineering draft'};
  return {type:names[entry.kind]||'Employee draft',title:entry.title,
@@ -761,6 +761,16 @@ async function loadExactDraft(entry,expectedReview){
  if(hash!==entry.output_sha256)throw Error('private_digest_mismatch');
  return {draft,hash};
 }
+function manualPatchReview(entry,output){
+ if(entry.state!=='needs_review'||entry.human_review!=='not_recorded'||entry.kind!=='code_review'||
+    !/^gc-patch-src-[a-f0-9]{40}$/.test(entry.id)||entry.walter_verdict!=='walter_accepted'||entry.walter_state!=='needs_review'||
+    entry.patch_state!==null||entry.applied_commit||entry.superseded_commit||entry.functional_rejection||entry.native_source_resolution)return false;
+ try{
+  const {version,change:c}=JSON.parse(output);
+  return version===1&&typeof c?.path==='string'&&browserPaths.includes(c.path)&&c.path.endsWith('.js')&&
+   typeof c.before==='string'&&typeof c.after==='string'&&c.before.split('\n').length!==c.after.split('\n').length;
+ }catch{return false;}
+}
 async function inspect(entry,card,inspectButton,generation=refreshGeneration){
  inspectButton.disabled=true;inspectButton.textContent='Checking the saved work…';
  try{
@@ -812,7 +822,10 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
   download.download='rovor-'+entry.id+'.txt';download.rel='noreferrer';
   const word=make('a','download-result','Download Word document (.docx)');
   word.href=download.getAttribute('href')+'/docx';word.download='rovor-'+entry.id+'.docx';word.rel='noreferrer';
-  const awaiting=needsOwner(entry);
+  const patch=entry.id.startsWith('gc-patch-src-');
+  const manual=browserActive&&patchConfigured&&latestWorkforce?.enabled===true&&manualPatchReview(entry,draft.output);
+  const awaiting=needsOwner(entry)||manual;
+  if(manual)box.append(make('p','review-note','Walter accepted this proposal. It changes the number of source lines, so the automatic writer cannot open a draft. Review the exact change above before authorizing GitHub.'));
   if(awaiting){
    box.append(make('div','review-note',context.criteria+' '+context.next));
    let armedVerdict=null,submitting=false;
@@ -823,12 +836,12 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
    };
    for(const verdict of ['passed','failed']){
     const human=verdict==='passed'?'PASS':'FAIL';
-    const label=verdict==='passed'?'Keep this work (PASS)':'Reject this work (FAIL)';
+    const label=verdict==='passed'?(patch?'Approve and request GitHub draft (PASS)':'Keep this work (PASS)'):'Reject this work (FAIL)';
     const button=actionButton(label,async()=>{
      if(submitting)return;
      if(armedVerdict!==verdict){
       resetDecision();armedVerdict=verdict;button.textContent='Confirm '+human+' decision';
-      feedback.textContent=(verdict==='passed'?'Keep this exact result. ':'Reject this exact result. ')+'Your decision is permanent. Confirm or choose Review later.';
+      feedback.textContent=(verdict==='passed'?(patch?'Request a GitHub draft for this exact proposal. ':'Keep this exact result. '):'Reject this exact result. ')+'Your decision is permanent. Confirm or choose Review later.';
       return;
      }
      submitting=true;
@@ -844,7 +857,8 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
       if(check.human_review!==verdict||check.output_sha256!==hash)
        throw Error('private_review_readback_mismatch');
       deferred.delete(entry.id);
-      announce(verdict==='passed'?'Work kept. Your PASS is saved. Nothing was published or executed.':'Work rejected. Your FAIL is saved. No retry was started.');
+      if(patch&&verdict==='passed')announce(saved.patch_queue?.status===202&&saved.patch_queue.job_id===entry.id&&saved.patch_queue.state==='queued'?'PASS saved. GitHub draft queued. No merge approved.':'PASS saved. GitHub draft queue not confirmed. Check the writer status before retrying.');
+      else announce(verdict==='passed'?'Work kept. Your PASS is saved. Nothing was published or executed.':'Work rejected. Your FAIL is saved. No retry was started.');
       await refresh(false);
      }catch(error){
       feedback.textContent=errorMessage(error);submitting=false;resetDecision();
