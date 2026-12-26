@@ -871,4 +871,15 @@ test('normal chat claim carries concise owner preference without modifying origi
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1);
  const full={messages:Array.from({length:30},(_,i)=>({role:'user',content:'message '+i}))};assert.equal(withOwnerChatPreference(full),full);
  const max={messages:[{role:'user',content:'x'.repeat(20000)},{role:'user',content:'y'.repeat(20000)}]};assert.equal(withOwnerChatPreference(max),max);
+ // Older clients or full conversations may not receive the extra relay message.
+ // The actual worker system instruction must still honor the owner’s style.
+ const validate=(await import('../integrations/hud-cloud/railway-worker.mjs')).validatedRequest;
+ const maximum=validate({...job,request:{...job.request,messages:full.messages}});
+ assert.match(maximum.messages[0].content,/1–3 short sentences/);
+ assert.match(maximum.messages[0].content,/address the correction rather than repeating it/);
+ assert.deepEqual(maximum.messages.slice(1),full.messages);
+ const long=Array.from({length:29},(_,i)=>({role:'user',content:'a'.repeat(1300)})).concat({role:'user',content:'b'.repeat(2300)});
+ const exact=validate({...job,request:{...job.request,messages:long}});
+ assert.match(exact.messages[0].content,/No boilerplate, jargon/);assert.deepEqual(exact.messages.slice(1),long);
+
 });
