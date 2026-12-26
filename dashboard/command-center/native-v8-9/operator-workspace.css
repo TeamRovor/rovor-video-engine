@@ -205,7 +205,7 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw[data-rw-view=overview] .rw-content{max-width:1440px;padding-top:26px}
 .rw[data-rw-view=overview] .rw-heading{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:18px}
 .rw[data-rw-view=overview] .rw-heading .rw-kicker{display:none}
-.rw[data-rw-view=overview] .rw-heading h1{font-size:clamp(32px,4vw,48px);letter-spacing:-.055em;font-weight:620;margin:0}
+.rw[data-rw-view=overview] .rw-heading h1{font-size:clamp(32px,4.5vw,62px);line-height:1.02;max-width:62%;letter-spacing:-.055em;color:#f2faff;text-shadow:0 2px 18px #001328font-weight:620;margin:0}
 .rw-readout{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;border:1px solid #28394b;border-radius:14px;background:#0e1824;padding:15px 0}
 .rw-readout .rw-metric{padding:0 18px;border-right:1px solid #26394a;gap:6px}
 .rw-readout .rw-metric:last-child{border-right:0}
@@ -864,3 +864,66 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{padding:9
 @media(max-height:500px) and (min-width:881px){
  body.rw-active #rvc.rw-chat-focused[data-workspace=true]{height:calc(100dvh - 100px)!important;min-height:0!important}
 }
+
+/* Employee workspace. Put the orbital artwork in the first viewport. */
+.rw[data-rw-view] .rw-main{
+ background:radial-gradient(ellipse at 88% 0%,#163e646e,transparent 55%),radial-gradient(ellipse at 0% 64%,#23376747,transparent 55%),#040915}
+.rw[data-rw-view] .rw-sidebar{background:linear-gradient(165deg,#132b46,#091221 45%,#080f1c);border-color:#bae4ff21}
+.rw[data-rw-view] .rw-toolbar{background:#091526d9;border-color:#bcf4ff20;box-shadow:0 8px 28px #0002}
+.rw[data-rw-view] .rw-nav-button.selected{background:linear-gradient(110deg,#14688a88,#2852a855);box-shadow:inset 0 0 0 1px #76e1ff59,inset 0 1px #dcffff40,0 4px 20px #0088ff18;color:#efffff}
+.rw[data-rw-view] .rw-card:not(.rw-command):not(.rw-secondary-apps):not(.rw-attention){
+ background:linear-gradient(140deg,#1b354dbc,#0d1d32cd 55%,#101f34b0);border:1px solid #acdafa33;
+ box-shadow:inset 0 1px #e8ffff12,0 12px 34px #01051330;border-radius:22px}
+.rw[data-rw-view=overview] .rw-heading{
+ position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;
+ padding:clamp(18px,3vw,38px);min-height:clamp(144px,17vw,220px);margin:0 0 14px;border:1px solid #94dfff4d;border-radius:26px;
+ background:radial-gradient(circle at 77% 48%,#1377a980,transparent 35%),linear-gradient(115deg,#112842,#081222 65%,#0f3256);
+ box-shadow:inset 0 1px #c7faff30,0 12px 40px #0003}
+.rw[data-rw-view=overview] .rw-heading .rw-kicker{display:block;margin:0;color:#93e4ff;font:600 11px/1.4 system-ui;letter-spacing:.23em}
+
+.rw[data-rw-view=overview]:not([data-globe=true]) .rw-heading::before,
+.rw[data-rw-view=overview]:not([data-globe=true]) .rw-heading::after{
+ content:"";position:absolute;z-index:-1;pointer-events:none;top:50%;right:5%;width:clamp(154px,26vw,352px);aspect-ratio:1;translate:0 -50%;border-radius:50%}
+.rw[data-rw-view=overview] .rw-heading::before{
+ background:radial-gradient(circle at 29% 27%,#8dfaff26,#0957a155 34%,#02112bd9 69%,#020917 82%),var(--rd-art-2,linear-gradient(145deg,#2781bf,#041630)) center/200% 100%;
+ box-shadow:inset 4px 1px 7px #afffff,inset 12px 2px 27px #00bfff99,0 0 32px #0dbeff80,0 0 0 8px #55eaff15,0 0 0 9px #55eaff42,0 0 0 30px #00aaff08,0 0 0 31px #6beaff40}
+.rw[data-rw-view=overview] .rw-heading::after{
+ scale:1.14;background:repeating-conic-gradient(#b8f5ff 0deg .55deg,transparent .55deg 4deg);
+ -webkit-mask:radial-gradient(closest-side,transparent 96%,black 96%);mask:radial-gradient(closest-side,transparent 96%,black 96%)}
+@media(prefers-reduced-motion:no-preference){
+ .rw[data-rw-view=overview]:not([data-quiet=true]) .rw-heading::after{animation:rw-dial 100s linear infinite}
+}
+@keyframes rw-dial{to{rotate:360deg}}
+.rw[data-rw-view=overview] .rw-readout{background:linear-gradient(115deg,#17334ca8,#09192edf);border:1px solid #87dbff42;border-radius:20px;box-shadow:inset 0 1px #fff1}
+.rw[data-rw-view=overview] .rw-readout strong{font-variant-numeric:tabular-nums;letter-spacing:-.035em}
+.rw[data-rw-view=overview] .rw-command .rw-quick{
+ border:1px solid #c1edff30!important;background:linear-gradient(150deg,#223c58bf,#0e1b31eb)!important;
+ box-shadow:inset 0 1px #fff2,0 7px 14px #0002;border-radius:19px;gap:8px}
+.rw[data-rw-view=overview] .rw-command .rw-quick:first-child{background:linear-gradient(135deg,#176487,#133861)!important;border-color:#78ddff73!important}
+.rw[data-rw-view=overview] .rw-command .rw-quick svg{width:38px;height:38px;padding:8px;border-radius:12px;background:linear-gradient(145deg,#83f2ff,#2984ff);box-shadow:inset 0 1px #ffffff9c,0 4px 12px #0003;color:#04172f}
+.rw[data-rw-view=overview] .rw-command .rw-quick:nth-child(2n) svg{background:linear-gradient(150deg,#d3c7ff,#9284ff)}
+.rw[data-rw-view=overview] .rw-command .rw-quick:nth-child(3n) svg{background:linear-gradient(145deg,#9bfff4,#26b5ae)}
+.rw[data-rw-view=overview] .rw-command .rw-quick:is(:hover,:focus-visible){border-color:#7ceaff!important;background:#1b4163!important}
+@media(max-width:880px){
+ .rw[data-rw-view] .rw-nav{border-radius:26px;background:#0e1e34f7;border:1px solid #d8f8ff40;box-shadow:0 9px 32px #0008,inset 0 1px #fff2}
+ .rw[data-rw-view=overview] .rw-heading{min-height:128px;border-radius:22px}
+ .rw[data-rw-view=overview] header.rw-heading h1{font-size:clamp(26px,7.6vw,42px);max-width:58%}
+ .rw[data-rw-view=overview] .rw-heading .rw-kicker{font-size:10px;letter-spacing:.17em}
+ .rw[data-rw-view=overview] .rw-heading:is(header)::before,.rw[data-rw-view=overview] .rw-heading:is(header)::after{right:-18px;width:clamp(130px,38vw,218px)}
+ .rw[data-rw-view=overview] .rw-command .rw-quick svg{width:31px;height:31px;padding:6px;border-radius:10px}
+}
+@supports(backdrop-filter:blur(16px)){
+ .rw:not([data-quiet=true]) .rw-toolbar,.rw:not([data-quiet=true]) .rw-nav:where(nav){backdrop-filter:blur(16px) saturate(135%)}
+}
+/* Give the conversation the same material and a single floating input. */
+body.rw-active .rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true]{
+ border:1px solid #8bdcff33!important;border-radius:24px!important;overflow:hidden;box-shadow:0 12px 44px #0004!important}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log{
+ background:radial-gradient(ellipse at 98% 0,#163c5e77,transparent 57%),linear-gradient(145deg,#0a182b,#050c19 80%)!important}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{
+ background:linear-gradient(115deg,#1c354b,#101f36)!important;box-shadow:inset 0 1px #d3faff26}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{
+ background:linear-gradient(120deg,#144c72,#1c3860)!important;border:1px solid #98deff40!important;box-shadow:inset 0 1px #fff1}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{
+ background:linear-gradient(120deg,#1d354c,#102139)!important;border:1px solid #99e2ff55!important;box-shadow:inset 0 1px #fff2,0 6px 22px #0004}
+body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form:focus-within{border-color:#86edff!important;box-shadow:0 0 0 3px #5edefb18}
