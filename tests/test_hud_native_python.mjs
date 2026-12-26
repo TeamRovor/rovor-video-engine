@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {nativePythonPrompt,nativePythonReceipt,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource} from '../integrations/hud-cloud/native-python-tools.mjs';
-import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles} from '../integrations/hud-cloud/native-python.mjs';
+import {nativePythonPrompt,nativePythonReceipt,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles,queueBusinessLandingDraft} from '../integrations/hud-cloud/native-python.mjs';
 import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
-import {selectPreflightJob} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {selectPreflightJob,hostedPriorityJob} from '../integrations/hud-cloud/approved-workforce.mjs';
 import {createWorker,completionReceipt} from '../integrations/hud-cloud/railway-worker.mjs';
 import {listArtifacts} from '../integrations/hud-cloud/artifact-library.mjs';
 import {projectDeliveryPacket} from '../integrations/hud-cloud/project-delivery-packet.mjs';
@@ -194,4 +194,96 @@ test('a real HTML artifact has an exact authenticated static preview, original e
  s.db.prepare('UPDATE hud_native_python_attempts SET bytes=?,artifact_sha256=?,content_b64=? WHERE id=?').run(altered.length,H(altered),altered.toString('base64'),q.body.task_id);
  assert.equal(await nativePythonFile(s.env.DB,q.body.task_id,H(altered),true,NOW+7),null);
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage').get().n,1);
+});
+
+
+function businessLandingFixture(){
+ const s=fixture(),id='gc-biz-inquiry-response-kit-v1',output='Private original inquiry kit; do not send this previous text.',sha=H(output),model='gemini-3.5-flash-lite';
+ s.db.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(NOW);
+ s.db.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([route.route]));
+ s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,human_review,actual_model,output,output_sha256) VALUES(?,?,'Saul','plan','Actual inquiry kit','Public task',?,'v2',?,?,?,'needs_review','not_recorded',?,?,?)").run(id,id,HEAD,NOW-9000,NOW-8000,NOW-7000,model,output,sha);
+ s.db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)').run(PROJECT,id,NOW-9000);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'3'.repeat(64),NOW-2000,'gemini/'+model,'gemini',model,'prior-connection',NOW-8000);
+ s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,sha,'gemini','gemini/'+model,model,218,1800,NOW-7000,'exact-prior-receipt');
+ return {s,id,output,sha};
+}
+function addBackgroundHistory(s,count){
+ const q=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state) VALUES(?,?,'Hank','research','Old attempt','Public task',?,'v2',?,?,'failed')");
+ for(let i=0;i<count;i++)q.run('gc-bg-page-history-'+i,'bg-page-history-'+i,HEAD,NOW-20000,NOW-20000);
+}
+test('autonomous landing-page work requires a real prior receipt, current native free route, project, STOP and background budget; one immutable job only',async()=>{
+ const {s,id,output}=businessLandingFixture();
+ s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW),false);s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
+ s.db.prepare("UPDATE hud_hosted_chat_presence SET models='[]'").run();assert.equal(await queueBusinessLandingDraft(s.env,NOW),false);
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route]));
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET output='tampered' WHERE id=?").run(id);assert.equal(await queueBusinessLandingDraft(s.env,NOW),false);
+ s.db.prepare('UPDATE hud_cloud_workforce_jobs SET output=? WHERE id=?').run(output,id);
+ addBackgroundHistory(s,23);
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW),false,'no use of requested reserve after 24 attempts');
+ s.db.prepare("DELETE FROM hud_cloud_workforce_jobs WHERE id='gc-bg-page-history-0'").run();
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW),true);
+ const row=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB);
+ assert.equal(row.state,'queued');assert.match(row.prompt,/Social & content/);assert.doesNotMatch(row.prompt,/Private original inquiry kit/);assert.equal(row.employee,'Mike');
+ assert.equal(await hostedPriorityJob(s.env.DB,BUSINESS_LANDING_JOB),false);
+ assert.equal(s.db.prepare('SELECT project_id FROM hud_project_assignment_links WHERE job_id=?').get(BUSINESS_LANDING_JOB).project_id,PROJECT);
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW+1),false);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_native_python_requests WHERE id=?').get(BUSINESS_LANDING_ID).n,1);
+ s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,state) VALUES('gc-extra','gc-extra','Hank','research','Old','Public',?,'v2',?,?,'failed')").run(HEAD,NOW,NOW);
+ const picked=await selectPreflightJob(s.env.DB,{active:0},NOW,()=>true,24,[route],48,true,true,true,true);
+ assert.equal(picked.next,null,'queued background page cannot claim at 24');
+});
+test('an accepted explicit file request atomically preempts only the unstarted business page; invalid intake never does',async()=>{
+ const {s}=businessLandingFixture();assert.equal(await queueBusinessLandingDraft(s.env,NOW),true);
+ const invalid=await queueNativePython(s.env,{...body,project:{id:PROJECT,revision:2}},NOW+1);assert.equal(invalid.status,409);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB).state,'queued');
+ const explicit=await queueNativePython(s.env,body,NOW+2);assert.equal(explicit.status,202);
+ const old=s.db.prepare('SELECT state,error_code,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB);
+ assert.deepEqual({...old},{state:'failed',error_code:'background_yielded_to_owner',started_at:null});
+ assert.equal(await hostedPriorityJob(s.env.DB,explicit.body.job_id),true);
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW+3),false);
+ assert.equal(s.db.prepare("SELECT count(*) n FROM hud_hosted_workforce_usage WHERE job_id=?").get(BUSINESS_LANDING_JOB).n,0);
+});
+test('background draft yields to pending explicit work without consuming inference and is not resurrected',async()=>{
+ const {s}=businessLandingFixture();assert.equal(await queueBusinessLandingDraft(s.env,NOW),true);
+ s.db.prepare("INSERT INTO hud_pending_typed_work(id,job_id,session_sha256,request_text,employee,kind,series_approved_at,source_commit,created_at,expires_at,state) VALUES(?,? ,?,'Public owner task','Mike','plan',?,?,?,?,'waiting')").run('a'.repeat(64),'gc-chat-task-'+'a'.repeat(40),'b'.repeat(64),NOW-1000,HEAD,NOW+1,NOW+60000);
+ const picked=await selectPreflightJob(s.env.DB,{active:0},NOW+2,()=>true,24,[route],48,true,true,true,true);
+ assert.equal(picked.next,null);
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW+3),false);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB).state,'failed');
+ s.db.prepare("UPDATE hud_pending_typed_work SET state='expired'").run();assert.equal(await queueBusinessLandingDraft(s.env,NOW+5),false);
+});
+test('one autonomous service page executes through the same exact HTML tool, immutable bytes and authenticated preview',async()=>{
+ const {s}=businessLandingFixture();assert.equal(await queueBusinessLandingDraft(s.env,NOW),true);
+ const html=Buffer.from('<!doctype html><html><head><title>ROVOR Digital</title><style>main{color:navy}</style></head><body><main><h1>Social &amp; content</h1><p>Discuss your content needs with ROVOR.</p></main></body></html>');
+ await actualModelReceipt(s,{job_id:BUSINESS_LANDING_JOB},'print('+JSON.stringify(html.toString())+',end="")','html');
+ const claim=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+4);assert.equal(claim.body.job.artifact_type,'html');
+ const j=claim.body.job;assert.equal((await finishNativePython(s.env,{job_id:j.job_id,lease_token:j.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:j.job_id,code_sha256:j.code_sha256,artifact_type:'html',state:'complete',bytes:html.length,sha256:H(html),content_b64:html.toString('base64')}},NOW+5)).status,200);
+ const receipt=(await readNativePython(s.env,BUSINESS_LANDING_ID,NOW+6)).body;assert.equal(receipt.state,'complete');assert.equal(receipt.cost_usd,0);
+ const page=await nativePythonFile(s.env.DB,BUSINESS_LANDING_ID,H(html),true,NOW+6);assert.deepEqual(Buffer.from(await page.arrayBuffer()),html);
+ const linked=await projectPythonFiles(s.env.DB,PROJECT);assert.equal(linked[0].id,BUSINESS_LANDING_ID);
+ const packet=await projectDeliveryPacket(s.env.DB,PROJECT,1,NOW+6,false);assert.equal(packet.status,200);
+ const previous=s.db.prepare("SELECT id,state,output_sha256 FROM hud_cloud_workforce_jobs WHERE id='gc-biz-inquiry-response-kit-v1'").get();
+ const verified=verifyProjectPacket(Buffer.from(await packet.arrayBuffer()),{project:{id:PROJECT,revision:1},assignments:[previous],python_files:linked});
+ assert.equal(verified.landing_page_verified,true);
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW+7),false);
+});
+
+
+test('background job leaves one project link for explicitly requested work',async()=>{
+ const {s}=businessLandingFixture();
+ const add=s.db.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES(?,?,'Mike','plan','Prior saved job','Public',?,'v2',?,'failed')");
+ const link=s.db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) VALUES(?,?,?)');
+ for(let i=0;i<10;i++){const id='gc-prior-link-'+i;add.run(id,id,HEAD,NOW-5000);link.run(PROJECT,id,NOW-5000);}
+ assert.equal(await queueBusinessLandingDraft(s.env,NOW),false,'do not use final link reserved for an actual owner assignment');
+ assert.equal((await queueNativePython(s.env,body,NOW+1)).status,202);
+});
+
+test('owner file intake does not cancel a background page after an authorized code receipt',async()=>{
+ const {s}=businessLandingFixture();assert.equal(await queueBusinessLandingDraft(s.env,NOW),true);
+ await actualModelReceipt(s,{job_id:BUSINESS_LANDING_JOB},'print("<html><body><h1>ROVOR Social &amp; content</h1></body></html>")','html');
+ const explicit=await queueNativePython(s.env,body,NOW+4);assert.equal(explicit.status,409);
+ assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(BUSINESS_LANDING_JOB).state,'needs_review');
+ assert.equal(s.db.prepare('SELECT count(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(BUSINESS_LANDING_JOB).n,1);
+ const claim=await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+5);assert.equal(claim.body.job.artifact_type,'html');
 });
