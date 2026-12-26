@@ -865,7 +865,6 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{padding:9
  body.rw-active #rvc.rw-chat-focused[data-workspace=true]{height:calc(100dvh - 100px)!important;min-height:0!important}
 }
 
-/* Employee workspace. Put the orbital artwork in the first viewport. */
 .rw[data-rw-view] .rw-nav-button.selected{background:linear-gradient(110deg,#14688a88,#2852a855);box-shadow:inset 0 0 0 1px #76e1ff59,inset 0 1px #dcffff40,0 4px 20px #0088ff18;color:#efffff}
 .rw[data-rw-view] .rw-card:not(.rw-command):not(.rw-secondary-apps):not(.rw-attention){
  background:linear-gradient(140deg,#1b354dbc,#0d1d32cd 55%,#101f34b0);border:1px solid #acdafa33;
@@ -890,7 +889,7 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form:focus-within{b
 /* A single continuous desktop with a live launch surface and a work column. */
 .rd-desktop.rw[data-rw-view] .rw-main{background:radial-gradient(ellipse at 7% 5%,#16263a66,transparent 52%),#060911}
 .rd-desktop.rw[data-rw-view] .rw-toolbar{background:#060911e8;border:none;box-shadow:none}
-.rd-desktop.rw[data-rw-view=overview] .rw-heading::before,.rd-desktop.rw[data-rw-view=overview] .rw-heading::after{content:none}
+.rd-desktop.rw[data-rw-view=overview] .rw-heading{position:absolute;width:1px;height:1px;margin:0;clip-path:inset(100%);overflow:hidden}
 .rd-desktop.rw[data-rw-view=overview] .rw-content{padding-top:0;max-width:1540px}
 .rd-desktop [data-view-section=overview]{grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
 .rd-desktop .rd-stage{isolation:isolate;position:relative;overflow:hidden;border-radius:32px;background:#030711;box-shadow:inset 0 0 0 1px #bceaff26,0 22px 52px #0003}
@@ -953,7 +952,7 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form:focus-within{b
  .rd-desktop [data-view-section=overview]>*{grid-column:1}
  .rd-desktop [data-view-section=overview]>.rw-attention{grid-column:2;grid-row:1 / span 2;align-self:start;margin-top:1px}
  .rd-desktop [data-view-section=overview]>.rd-recent:not([hidden]){grid-column:2;grid-row:3 / span 3}
- .rd-desktop .rw-secondary-apps{grid-column:1/-1}
+ .rd-desktop [data-view-section=overview]>.rw-secondary-apps{grid-column:1/-1}
 }
 @media(max-width:880px){
  .rd-desktop.rw[data-rw-view=overview] .rw-content{padding-inline:14px}
