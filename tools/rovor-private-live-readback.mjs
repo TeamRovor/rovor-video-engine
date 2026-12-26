@@ -166,8 +166,8 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
      const j=work.items.find(item=>item.id===BUSINESS_LANDING_JOB);
      const reasons=new Set(['background_scope_changed','background_yielded_to_owner','owner_cancelled_before_claim','stopped_before_claim','stopped_before_hosted_authorization','stopped_or_admission_revoked','standing_approval_expired','hosted_claim_expired_before_authorization','hosted_claim_expired','chat_rate_limited','invalid_receipt','owner_closed_unknown_result','native_tool_call_recorded','project_closed_or_standing_expired']);
      landingDraft.failure={job_state:j&&['queued','running','failed','uncertain','needs_review'].includes(j.state)?j.state:null,
-      job_started:j?(at(j.started_at,now)?true:j.started_at===null?false:null):null,
-      claim_authorized:j?(at(j.claim_authorized_at,now)?true:j.claim_authorized_at===null?false:null):null,
+      job_started:j?(at(j.started_at,clock())?true:j.started_at===null?false:null):null,
+      claim_authorized:j?(at(j.claim_authorized_at,clock())?true:j.claim_authorized_at===null?false:null):null,
       reason:j&&reasons.has(j.error_code)?j.error_code:null};
     }
    if(r.state==='complete'){
