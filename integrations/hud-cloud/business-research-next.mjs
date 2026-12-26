@@ -3,6 +3,7 @@
 // research tool; a model is never asked to pretend it browsed.
 import {projectWebsitePreviewReference,WEBSITE_PREVIEW_PROJECT as PROJECT} from './project-website-preview.mjs';
 import {collectPublicResearch,publicResearchPrompt} from './public-research.mjs';
+import {queueBusinessLandingDraft} from './native-python.mjs';
 const ID='gc-biz-local-website-seo-kit-v1',DAY=86400000;
 export async function queueBusinessResearchNext(env,now=Date.now(),send=fetch){
  const db=env.DB;if(!Number.isSafeInteger(now)||now<=0)return false;
@@ -53,7 +54,7 @@ const hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA
 export async function queueInquiryResponseKit(env,now=Date.now()){
  const db=env.DB;if(!Number.isSafeInteger(now)||now<=0)return false;
  if(await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=?').bind(INQUIRY_KIT_ID).first()){
-  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='business_project_closed' WHERE id=? AND state='queued' AND NOT EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`).bind(now,INQUIRY_KIT_ID,PROJECT).run();return false;
+  await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='business_project_closed' WHERE id=? AND state='queued' AND NOT EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`).bind(now,INQUIRY_KIT_ID,PROJECT).run();return queueBusinessLandingDraft(env,now);
  }
  const row=await db.prepare(`SELECT j.output,j.output_sha256,p.revision,z.source_commit,z.approved_at FROM hud_cloud_workforce_jobs j
  JOIN hud_project_assignment_links l ON l.job_id=j.id AND l.project_id=?

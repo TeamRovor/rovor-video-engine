@@ -5,6 +5,11 @@ export const NATIVE_PYTHON_FORMAT='rovor.native_python.v1';
 export const PYTHON_SANDBOX_FORMAT='rovor.python_sandbox.v1';
 export const PYTHON_IMAGE='sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391';
 export const NATIVE_PYTHON_JOB=/^gc-native-python-[a-f0-9]{32}$/;
+// One fixed public business assignment is not an owner-priority file job.
+export const BUSINESS_LANDING_ID='bdb40955d08c0a8f6acc804e64449e1e';
+export const BUSINESS_LANDING_JOB='gc-native-python-'+BUSINESS_LANDING_ID;
+export const BUSINESS_LANDING_PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901';
+
 export const PYTHON_KINDS=Object.freeze(['csv','html','svg']);
 const NAME='run_python_artifact',ID=/^[A-Za-z0-9_-]{1,128}$/;
 const keys=(x,k)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).sort().join(',')===k;
@@ -41,7 +46,12 @@ export function prepareNativePythonRequest(job,route){
  {role:'system',content:'Use the real run_python_artifact function once. Generate substantive Python 3 code to satisfy the public task. Print ONLY the final complete UTF-8 CSV, HTML, or SVG to stdout (no explanation, markdown fences, file writes, or network). Standard library safe modules math, statistics, decimal, fractions, itertools, functools, collections, csv, json, io.StringIO, re, datetime, calendar, textwrap, html, string and random only. HTML has strict balanced ordinary document tags, optional safe inline CSS, no scripts, external resources or forms. SVG uses simple local shapes and text, no external references. CSV must have a header and consistent columns without formulas. Use only the correct Python CSV pattern: import csv, io; buffer = io.StringIO(); writer = csv.writer(buffer); writer.writerow(["column1","column2"]); print(buffer.getvalue(), end=""). Never import sys; csv has no StringIO. Do not use sys.stdout. CSV quoting may be omitted or use csv.QUOTE_MINIMAL. No credentials, private data, external actions, requests for a host shell, file access or publication. The trusted broker runs the script in an isolated container; never claim it already ran.'},
  {role:'user',content:job.prompt}],tools:[{type:'function',function:{name:NAME,description:'Execute Python in the restricted networkless artifact sandbox and save its exact stdout as the requested file type.',parameters:{type:'object',properties:{artifact_type:{type:'string',enum:[p.artifact_type]},code:{type:'string',description:'Complete bounded Python script printing only the requested file.'}},required:['artifact_type','code'],additionalProperties:false},strict:true}}],tool_choice:'auto'}};
 }
-export const nativePythonAdmissionSql=(job,now)=>`(${job} NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.job_id=${job} AND n.expires_at>${now} AND z.expires_at>${now}))`;
+export const nativePythonAdmissionSql=(job,now)=>`(${job} NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.job_id=${job} AND n.expires_at>${now} AND z.expires_at>${now}
+ AND (n.id<>'${BUSINESS_LANDING_ID}' OR (
+  n.project_id='${BUSINESS_LANDING_PROJECT}' AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=n.project_id AND p.revision=n.project_revision AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')
+  AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.project_id=n.project_id AND l.job_id=n.job_id)
+  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work a WHERE a.state='waiting' AND a.expires_at>${now})
+  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.state='waiting' AND a.expires_at>${now})))))`;
 export const pythonExecutionIdleSql=now=>`NOT EXISTS(SELECT 1 FROM hud_native_python_effective_attempts WHERE state='running' AND expires_at>${now})`;
 
 // Narrow deterministic normalization of only the common exact CSV stdlib

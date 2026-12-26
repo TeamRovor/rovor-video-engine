@@ -1,5 +1,5 @@
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
-import {nativePythonAdmissionSql,pythonExecutionIdleSql} from './native-python-tools.mjs';
+import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB} from './native-python-tools.mjs';
 import {nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {readHostedRuntime} from './hosted-runtime-evidence.mjs';
@@ -31,7 +31,7 @@ export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_ta
  OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_native_terminal_requests t WHERE t.job_id=${id})
- OR EXISTS(SELECT 1 FROM hud_native_python_requests t WHERE t.job_id=${id})
+ OR EXISTS(SELECT 1 FROM hud_native_python_requests t WHERE t.job_id=${id} AND t.job_id<>'${BUSINESS_LANDING_JOB}')
  OR (${id} IN ${clientOperationsIdsSql} AND ${clientOperationsProjectSql(id)})
  OR ${id}='gc-agent-code-tool-v1' OR (${id} LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n WHERE n.stage_job_id=${id}))
  OR ((${id}='gc-biz-client-website-package-v1' OR ${id}='gc-biz-client-website-copy-v1' OR ${id}='gc-biz-client-website-copy-schema-v1' OR ${id}='gc-biz-local-website-seo-kit-v1' OR ${id} GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=CASE WHEN ${id} IN ('gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1','gc-biz-local-website-seo-kit-v1') THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901')))`;
@@ -119,7 +119,7 @@ const queuedOwnerCancellationSql=`j.state='queued' AND j.started_at IS NULL AND 
    OR (j.id LIKE 'gc-patch-src-%' AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
    OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id)
    OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
-   OR j.id='gc-biz-client-website-package-v1' OR j.id='gc-biz-client-website-copy-v1' OR j.id='gc-biz-client-website-copy-schema-v1' OR j.id='gc-biz-local-website-seo-kit-v1' OR j.id='gc-biz-inquiry-response-kit-v1' OR j.id IN ${clientOperationsIdsSql} OR j.id='gc-agent-code-tool-v1')
+   OR j.id='gc-biz-client-website-package-v1' OR j.id='gc-biz-client-website-copy-v1' OR j.id='gc-biz-client-website-copy-schema-v1' OR j.id='gc-biz-local-website-seo-kit-v1' OR j.id='gc-biz-inquiry-response-kit-v1' OR j.id='${BUSINESS_LANDING_JOB}' OR j.id IN ${clientOperationsIdsSql} OR j.id='gc-agent-code-tool-v1')
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_usage u WHERE u.job_id=j.id)
@@ -890,7 +890,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
      OR EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.cancelled_at IS NULL)
      OR EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id AND a.state='queued')
      OR EXISTS(SELECT 1 FROM hud_native_terminal_requests n WHERE n.job_id=j.id)
-     OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id) THEN 1
+     OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id AND n.job_id<>'${BUSINESS_LANDING_JOB}') THEN 1
    WHEN j.id IN ${clientOperationsIdsSql} THEN 2
    WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 3
    WHEN j.id LIKE 'gc-rec-%' THEN 5 ELSE 4 END,j.created_at,j.id LIMIT 1`;

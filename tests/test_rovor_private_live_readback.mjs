@@ -1,3 +1,4 @@
+import {BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB,BUSINESS_LANDING_PROJECT} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -146,4 +147,24 @@ test('authenticated read failures report only fixed route, status and a validate
   assert.deepEqual(error.diagnostic,{code:'private_transport_unavailable',route:'release',status:null,request_id:null});
   assert(!JSON.stringify(error).includes(token));return true;
  });
+});
+
+
+test('readback verifies only the exact autonomous public-service draft bytes, reports bounded proof and never exposes private markup',async()=>{
+ const f=fixture(),bytes=Buffer.from('<html><body><main><h1>ROVOR Social &amp; content</h1><p>Private draft example</p></main></body></html>'),sha=createHash('sha256').update(bytes).digest('hex');
+ const preview='/api/hud/tools/python-preview/'+BUSINESS_LANDING_ID+'/'+sha,receiptPath='/api/hud/tools/python/'+BUSINESS_LANDING_ID;
+ const proof={source:'private_python_artifact',task_id:BUSINESS_LANDING_ID,job_id:BUSINESS_LANDING_JOB,artifact_type:'html',external_publication:false,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:120,tokens_output:250,tool_call_sha256:'a'.repeat(64),artifact_sha256:sha,artifact_bytes:bytes.length,preview_url:preview};
+ const send=async(url,init)=>{
+  const path=new URL(url).pathname;if(!init.headers.Authorization)return f.send(url,init);
+  if(path==='/api/hud/projects'&&!new URL(url).search)return Response.json({source:'private_d1_project_library',items:[{id:BUSINESS_LANDING_PROJECT}]});
+  if(path==='/api/hud/projects')return Response.json({source:'private_d1_project_library',project:{id:BUSINESS_LANDING_PROJECT,revision:1},assignments:[{id:BUSINESS_LANDING_JOB,state:'needs_review'}],python_files:[{id:BUSINESS_LANDING_ID,artifact_type:'html',artifact_sha256:sha,bytes:bytes.length}]});
+  if(path===receiptPath)return Response.json(proof);
+  if(path===preview)return new Response(bytes,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Disposition':'inline','Content-Security-Policy':"default-src 'none'; form-action 'none'; sandbox",'X-ROVOR-Artifact-SHA256':sha}});
+  return f.send(url,init);
+ };
+ const r=await observePrivateHud({token,send,clock:()=>now});
+ assert.deepEqual(r.landing_draft,{state:'complete',positive_zero_cost_receipt:true,preview_verified:true,packet_verified:false,provider:'groq',tokens_input:120,tokens_output:250,category_terms_present:true,bytes:bytes.length});
+ assert(!JSON.stringify(r).includes('Private draft example'));assert(!JSON.stringify(r).includes(sha));
+ const bad=async(url,init)=>new URL(url).pathname===preview&&init.headers.Authorization?new Response('wrong'):send(url,init);
+ await assert.rejects(()=>observePrivateHud({token,send:bad,clock:()=>now}),/landing_preview_unverified/);
 });
