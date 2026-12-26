@@ -458,8 +458,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const accessRow=make(doc,'div','rw-actions rw-home-access'),signInAgain=linked(doc,'Sign in with your existing access key','/login');signInAgain.hidden=true;
  accessRow.append(accessState,signInAgain,customize);views.get('overview').append(accessRow);
 
- // Keep common owner actions inside the workspace. The original links remain
- // usable through modified clicks or when the native result reader is unavailable.
+ // Keep native links usable with modified clicks.
+
  function followInWorkspace(link,action){
   link.addEventListener('click',event=>{
    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
@@ -528,9 +528,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     controlNote='Control not confirmed. Refresh current state before trying again.';updateLedger(null);}
   }finally{win.clearTimeout(timer);controlCtl=null;controlBusy=false;if(!destroyed){paintControls();void refresh();}}
  }
- // Assignment shortcuts stage only the public instruction prefix in the
- // real conversation. They never choose an obsolete task, queue work, or
- // replace an existing unsent user draft.
+ // Stage the task prefix only in an empty chat draft.
+
+
  function openTaskComposer(role=''){
   if(!mountChat){openAsk();return true;}
   navigate('ai');
@@ -556,8 +556,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   ...(mountChat?[[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']]:[])
  ];
  for(const [action,path,label] of quickItems){action.classList.add('rw-quick');const name=make(doc,'strong','',action.textContent);action.replaceChildren(icon(doc,path),name,make(doc,'small','',label));commandActions.append(action);}
- // One homeLaunch surface for the existing chat. Keep the original controller,
- // draft, history and keyboard handling even when returning from another view.
+ // Reuse the live chat and draft.
+
  const stage=make(doc,'section','rd-stage');
  stage.setAttribute('aria-label','Ask ROVOR and live work');
  const wordmark=make(doc,'div','rd-wordmark','ROVOR');
@@ -672,8 +672,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(r?.source!=='hosted_omniroute_owner_refresh'||!['refreshed','reused'].includes(r.state)||r.model_call_started!==false||!Number.isSafeInteger(r.observed_at)||r.observed_at<=0||Math.abs(now()-r.observed_at)>120000)throw Error('hosted_reading_unconfirmed');
    const report=await readHostedUsage(ctl.signal);
    if(destroyed||usageRefreshCtl!==ctl||current!=='network')return;
-   // A simultaneous automatic read may be newer; never overwrite it with
-   // a dated acknowledgement. The actual report timestamp must confirm.
+ // Only a newer timestamp confirms refresh.
+
    if(report?.source!=='hosted_omniroute_saved_usage'||!Number.isSafeInteger(report.observed_at)||report.observed_at<r.observed_at||report.observed_at>now()+60000)throw Error('hosted_reading_unconfirmed');
    const rendered=updateUsage(report);void loadDirectAllowance(true);void loadAdmission(true);
    if(rendered?.observedAt!==report.observed_at)throw Error('hosted_reading_unconfirmed');
@@ -787,8 +787,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  function clearLiveRoutes(){
   routeCtl?.abort();routeCtl=null;win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);routeTimer=null;routeDeadline=null;routeView=null;routeRows.replaceChildren();routeRows.hidden=true;routeCheck.disabled=false;atlas.setLiveRoutes(null);
  }
- // Refresh the live model list only while the user is actually viewing it.
- // Readiness wakes the existing VPS proof refresh; it never submits inference.
+ // Visible readiness demand never submits inference.
+
  function scheduleVisibleRouteRefresh(ms){
   win.clearTimeout(routeTimer);
   routeTimer=win.setTimeout(()=>{routeTimer=null;if(current==='network'&&visibleRouteFocus()&&!destroyed&&latestLedger?.enabled!==false&&!routeCtl)void loadLiveRoutes(false);},ms);
@@ -816,8 +816,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  async function loadLiveRoutes(explicit=false){
   if(typeof readChatRoutes!=='function'||typeof requestChatRoutes!=='function')return;
-  // A background refresh must not flash an empty model list if valid
-  // evidence is still visible. Only its current readback can renew it.
+ // Keep valid evidence until the fresh read returns.
+
   if(explicit||!routeView||routeView.state!=='selectable'||now()-routeView.observedAt>45000)clearLiveRoutes();
   else {routeCtl?.abort();win.clearTimeout(routeTimer);win.clearTimeout(routeDeadline);}
   const ctl=new AbortController();routeCtl=ctl;routeCheck.disabled=true;
@@ -827,9 +827,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   routeStatus.textContent=(explicit?'Checking live models…':'Reading last cloud route check…')+(lastRouteView?' · Last verified '+lastRouteView.models.length+' at '+time(lastRouteView.observedAt):'');
   try{
    if(!explicit){
-    // An owner opening Connection Center should see the current selectable
-    // models, not have to initiate a second action when idle made the saved
-    // catalogue stale. A fresh focused view can renew readiness; STOP never wakes work.
+ // Renew stale routes on entry unless stopped.
+
+
     let saved=null;try{saved=hostedRouteEvidence(await readChatRoutes(ctl.signal),now());}catch{}
     if(!currentCheck())return;
     if(saved?.state==='stopped'){
@@ -837,11 +837,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
     }
     if(saved?.state==='selectable'){
      paintLiveRoutes(saved);void loadAdmission(false);
-     // Passive reads alone eventually let the VPS idle. A visible focused
-     // provider panel is explicit model-readiness demand, never inference.
-     // A just-completed Home readiness request belongs to the same signed
-     // browser. Do not repeat it during this Network entry even if a mobile
-     // browser reports no focus. Subsequent visible focus can renew normally.
+ // Avoid duplicate Home and Network readiness wakes. Focus gates later renewals.
+
+
+
+
      const fromHome=homeRouteLastDemandAt!==null&&now()-homeRouteLastDemandAt<10000;
      if(fromHome)homeRouteLastDemandAt=null;
      if(!fromHome&&visibleRouteFocus()&&latestLedger?.enabled!==false){
@@ -850,15 +850,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
      return;
     }
     if(routeView?.state==='selectable')paintLiveRoutes(null);
-    // Explicit entry to a visible provider view is readiness demand even on
-    // mobile browsers that report no document focus. Background timers and
-    // focus renewal remain separately guarded.
+ // Explicit mobile entry can precede document focus.
+
+
     if(doc.hidden)return;
     if(latestLedger?.enabled===false){paintLiveRoutes({state:'stopped',models:[]});void loadAdmission(false);return;}
     routeStatus.textContent='Checking live models…';setDeadline(55000);
    }
-   // One existing model-readiness request only, on explicit refresh or entry
-   // with no usable fresh catalogue. No inference, queued work or repeat wake.
+ // Wake once on demand without inference.
+
    const initial=hostedRouteEvidence(await requestChatRoutes(ctl.signal),now());
    if(!currentCheck())return;
    if(initial?.state==='selectable'||initial?.state==='stopped'){paintLiveRoutes(initial);void loadAdmission(true);return;}
@@ -897,9 +897,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   else aiPromptNotice.textContent='';
  }
 
- // The existing private chat controller remains authoritative. Reuse its live
- // controls (not clones), move secondary actions out of the main conversation,
- // and restore their original positions before returning to the classic drawer.
+ // Reparent the chat controls and restore on unmount.
+
+
  let aiFocusCleanup=null;
  function focusMountedChat(){
   if(aiFocusCleanup)return;
@@ -939,8 +939,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    feedback.textContent='';
    restores.push(()=>{if(!feedback.textContent)feedback.textContent=defaultFeedback;advanced.querySelector('.rw-chat-inbox-note')?.remove();});
   }
-  // An exact single source cannot be switched. Keep its actual value
-  // discoverable in Tools, without occupying the model selection bar.
+ // Show a single fixed source in Tools.
+
   if(source.options.length===1){
    const sourceLabel=make(doc,'label','rw-chat-source-label','Inference source');
    sourceLabel.htmlFor=source.id;advanced.append(sourceLabel);restores.push(()=>sourceLabel.remove());
@@ -948,8 +948,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
   const provider=q('.rvc-provider-inspect');if(provider){provider.open=false;move(provider,advanced);}
   const reviewLink=q('.rvc-review-link');move(reviewLink,advanced);
-  // Keep the real model state and refresh beside the picker. In narrow
-  // viewports the same bar wraps below it; unmount restores its original DOM.
+ // Keep live route state with the picker.
+
   move(q('.rvc-connection-bar'),header);
   if(reviewLink){const inWorkspace=event=>{
    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
