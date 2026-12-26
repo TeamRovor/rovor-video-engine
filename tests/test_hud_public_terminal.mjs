@@ -306,3 +306,42 @@ test('one explicitly requested native employee artifact may use the reserved pub
  assert.equal(gh.dispatches.length,1);
  assert.equal((await queueNativeTerminal(s.env,{operation:'brand_raster_kit',employee:'Gus'},time+6,gh.send)).status,409,'no fourth attempt or second reserve');
 });
+
+test('missing reusable website source is selected after independent copy receipt, once, without a model or live client',async()=>{
+ const project='a8c81b20-2dd6-4cf6-a839-881339d22901',parent='gc-biz-social-content-copy-v1',review='wr-'+parent;
+ const setup=()=>{
+  const s=fixture(),gh=github(s);
+  s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(head,time-1000,time+86400000*3);
+  s.db.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,1,?,'ROVOR','Business work','','high','active','[]',?)").run(project,'a8c81b20-2dd6-4cf6-a839-881339d22902',time-3000);
+  const insert=s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,error_code) VALUES(?,?,?,?,'Draft','Public source',?,?,?,?,?,'needs_review','free-model',?,?,?)`);
+  const a='Public service copy',b='ACCEPT\nThe draft offers clear, scoped services.',aSha=createHash('sha256').update(a).digest('hex'),bSha=createHash('sha256').update(b).digest('hex');
+  insert.run(parent,'rovor-social-content-copy-v1','Jane','plan',head,'v2',time-900,time-800,time-700,a,aSha,null);
+  insert.run(review,parent,'Walter','checklist',head,aSha,time-600,time-500,time-400,b,bSha,'walter_accepted');
+  s.db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,parent,time-900);
+  const usage=s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)'),claim=s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)');
+  usage.run(parent,aSha,'openrouter','openrouter/free-model','free-model',20,30,time-700,'source-receipt',0);
+  claim.run(parent,'a'.repeat(64),time+1000,'openrouter/free-model','openrouter','free-model','source-connection',time-800);
+  usage.run(review,bSha,'gemini','gemini/free-model','free-model',20,30,time-400,'review-receipt',0);
+  claim.run(review,'b'.repeat(64),time+1000,'gemini/free-model','gemini','free-model','review-connection',time-500);
+  for(const [i,operation] of ['brand_asset_kit','brand_motion_clip','brand_raster_kit'].entries())s.db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at) VALUES(?,?,'failed',?,?)").run(String(i+1).repeat(32),operation,time-86400000-1000,time-86400000-1000);
+  return {s,gh};
+ };
+ for(const sql of [
+  "UPDATE hud_cloud_workforce_control SET enabled=0",
+  "UPDATE hud_project_revisions SET stage='closed'",
+  "DELETE FROM hud_hosted_workforce_claims WHERE job_id LIKE 'wr-%'",
+  "UPDATE hud_cloud_workforce_jobs SET error_code='walter_escalated' WHERE id LIKE 'wr-%'",
+  "UPDATE hud_cloud_workforce_jobs SET revision='different' WHERE id LIKE 'wr-%'",
+  "UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=1 WHERE id LIKE 'wr-%'",
+ ]){
+  const {s,gh}=setup();s.db.exec(sql);await maintainPublicTerminalTasks(s.env,time,gh.send);assert.equal(gh.dispatches.length,0,sql);
+ }
+ const {s,gh}=setup();
+ await maintainPublicTerminalTasks(s.env,time,gh.send);
+ assert.equal(gh.dispatches.length,1);assert.equal(gh.dispatches[0].client_payload.operation,'website_starter_kit');
+ await maintainPublicTerminalTasks(s.env,time+15000,gh.send);
+ const receipt=(await listPublicTerminalTasks(s.env,time+15001)).body.items[0];
+ assert.equal(receipt.operation,'website_starter_kit');assert.equal(receipt.state,'complete');assert.equal(receipt.inference_used,false);assert.equal(receipt.external_publication,false);
+ await maintainPublicTerminalTasks(s.env,time+86400000+1,gh.send);assert.equal(gh.dispatches.length,1,'no replay after durable recipe receipt');
+ assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM hud_hosted_workforce_usage').get().n,2);
+});
