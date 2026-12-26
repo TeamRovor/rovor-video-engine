@@ -1,3 +1,4 @@
+import {parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
 // A bounded GET-only observer of the one existing private production HUD.
 // No worker tick, model call, provider credential, GitHub write or deploy.
@@ -17,7 +18,7 @@ const nativeAreas=new Map([['Improve tool connection status legibility','app_sta
 const artStates=['artwork_disabled_or_account_unbound','artwork_entitlement_or_stop_hold','artwork_storage_or_preflight_unavailable','recipe_invalid','brand_reference_invalid','idle_or_safety_limited','artwork_claim_unconfirmed','artwork_generated','failed','uncertain','artwork_result_unconfirmed','review_image_unconfirmed','review_safety_limited','shortlisted','rejected','unconfirmed','review_result_unconfirmed','review_recovered','artwork_tick_unconfirmed'];
 const diagnostics=['accepted','missing_text','empty','review_too_long','label_line_count','duplicate_or_embedded_label','duplicate_label','embedded_label','unexpected_label_or_line','unexpected_intro','unlabeled_after_score_or_verdict','score_missing_or_invalid','reason_missing','verdict_conflict','positive_use_missing','review_schema','score_or_verdict_invalid','reason_length_or_type','use_length_or_type','text_control_characters','response_digest_unconfirmed'];
 const paths=new Set(['/api/hud/release','/api/hud/workforce/status','/api/hud/omniroute/route-admission','/api/hud/workforce/github-patch','/api/hud/tools/artwork','/api/hud/tools/website-link','/api/hud/tools/search-discovery','/api/hud/omniroute/hosted-usage?view=summary','/api/hud/provider-catalogs','/api/hud/projects','/api/hud/tools/terminal-summary']);
-const projectWebsitePath=/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/;
+const projectWebsitePath=/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/(?:gc-biz-client-website-copy-(?:v1|schema-v1)|gc-biz-social-content-copy-v1)\/[a-f0-9]{64}$/;
 const previewPath=/^\/api\/hud\/tools\/terminal-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/;
 const packagePath=/^\/api\/hud\/tools\/terminal-package\/[a-f0-9]{32}\/[a-f0-9]{64}$/;
 const archivePath=/^\/api\/hud\/tools\/terminal-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/;
@@ -32,17 +33,17 @@ export function verifyProjectPacket(bytes,detail){
  if(!Buffer.isBuffer(bytes)||bytes.length<100||bytes.length>2*1024*1024)return fail();
  const members=new Map();let off=0;
  while(off+30<=bytes.length&&bytes.readUInt32LE(off)===0x04034b50){
-  if(members.size>=27||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
+  if(members.size>=28||bytes.readUInt16LE(off+6)!==0||bytes.readUInt16LE(off+8)!==0)return fail();
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
-  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg))$/.test(name)||members.has(name))return fail();
+  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|website\/social-content\.html|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg))$/.test(name)||members.has(name))return fail();
   members.set(name,bytes.subarray(start,start+size));off=start+size;
  }
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
  let manifest;try{manifest=JSON.parse(members.get('MANIFEST.json').toString('utf8'));}catch{return fail();}
  if(manifest?.schema!=='rovor.private_delivery_packet.v1'||manifest.private!==true||manifest.owner_document_access!==false||manifest.project_id!==detail.project.id||manifest.revision!==detail.project.revision||!Array.isArray(manifest.entries)||manifest.entries.length!==members.size-2)return fail();
- const seen=new Set();let employees=0,terminals=0,python=0,inquiryKit=null,landingPage=false;
+ const seen=new Set();let employees=0,terminals=0,python=0,inquiryKit=null,landingPage=false,socialPage=false;
  for(const entry of manifest.entries){
   const b=members.get(entry.path);if(!b||seen.has(entry.path)||entry.bytes!==b.length||createHash('sha256').update(b).digest('hex')!==entry.sha256)return fail();seen.add(entry.path);
   if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
@@ -54,10 +55,17 @@ export function verifyProjectPacket(bytes,detail){
   }else if(entry.kind==='project_python_artifact'){
    if(!['csv','html','svg'].includes(entry.artifact_type)||entry.path!=='python/'+entry.task_id+'.'+entry.artifact_type||entry.job_id!=='gc-native-python-'+entry.task_id||entry.artifact_sha256!==entry.sha256||entry.hosted_receipt?.cost_usd!==0||!num(entry.hosted_receipt.tokens_input)||entry.hosted_receipt.tokens_input<1||!num(entry.hosted_receipt.tokens_output)||entry.hosted_receipt.tokens_output<1||!detail.python_files?.some(t=>t.id===entry.task_id&&t.artifact_sha256===entry.sha256&&t.bytes===entry.bytes&&t.artifact_type===entry.artifact_type))return fail();python++;
    if(entry.task_id===BUSINESS_LANDING_ID&&entry.artifact_type==='html')landingPage=true;
+  }else if(entry.kind==='rendered_employee_website'){
+   const sourcePath='employee/'+SOCIAL_CONTENT_COPY_JOB+'.txt',source=members.get(sourcePath);
+   if(entry.path!=='website/social-content.html'||entry.job_id!==SOCIAL_CONTENT_COPY_JOB||entry.rendering!=='deterministic_website_copy_v1'||!source||!SHA.test(entry.source_commit||'')||createHash('sha256').update(source).digest('hex')!==entry.output_sha256||
+    !manifest.entries.some(v=>v.kind==='verified_employee_result'&&v.path===sourcePath&&v.job_id===SOCIAL_CONTENT_COPY_JOB&&v.output_sha256===entry.output_sha256&&v.source_commit===entry.source_commit))return fail();
+   const copy=parseWebsiteCopy(source.toString('utf8'));if(!copy)return fail();
+   let rendered;try{rendered=Buffer.from(renderWebsitePreview(copy,{job_id:entry.job_id,output_sha256:entry.output_sha256,source_commit:entry.source_commit}));}catch{return fail();}
+   if(!b.equals(rendered))return fail();socialPage=true;
   }else return fail();
  }
  if(manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||employees+python<1)return fail();
- return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),bytes:bytes.length};
+ return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),bytes:bytes.length};
 }
 
 class PrivateReadFailure extends Error {
@@ -125,7 +133,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
     (sample.operation==='brand_motion_clip'?(type!=='video/mp4'||rendered.subarray(4,8).toString()!=='ftyp'):(!type?.startsWith('text/html')||!csp.includes("form-action 'none'")||!csp.includes('sandbox'))))throw Error('terminal_preview_unverified');
   previewSampleVerified=true;
  }
- let linkedProjectVerified=false,documentSampleVerified=false,businessProject=null,projectPacket=null,inquiryKit=null,landingDraft=null;
+ let linkedProjectVerified=false,documentSampleVerified=false,businessProject=null,projectPacket=null,inquiryKit=null,landingDraft=null,socialContentPage=null;
  if(projects.items.some(p=>p.id==='a8c81b20-2dd6-4cf6-a839-881339d22901')){
   const detail=await read(projectDetail);
   if(detail?.source!=='private_d1_project_library'||!Array.isArray(detail.assignments)||detail.project?.id!=='a8c81b20-2dd6-4cf6-a839-881339d22901')throw Error('private_project_detail_invalid');
@@ -152,6 +160,18 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
    inquiryKit={state:inquiry.state,positive_zero_cost_receipt:verified,packet_verified:verified&&projectPacket?.inquiry_kit?.verified===true,complete_categories:verified&&projectPacket?.inquiry_kit?.complete_categories===true,...(verified?{provider:inquiry.provider,tokens_input:inquiry.tokens_input,tokens_output:inquiry.tokens_output}: {})};
   }
 
+  const social=work.items.find(j=>j.id===SOCIAL_CONTENT_COPY_JOB&&j.employee==='Jane'&&['queued','running','uncertain','failed','needs_review'].includes(j.state));
+  if(social&&detail.assignments.some(j=>j.id===social.id&&j.state===social.state&&j.output_sha256===social.output_sha256)){
+   const positive=verifiedHostedWorkforceReceipt(social,clock())===true&&social.human_review!=='failed';
+   socialContentPage={state:social.state,positive_zero_cost_receipt:positive,packet_verified:positive&&projectPacket?.social_content_page_verified===true,preview_verified:false,...(positive?{provider:social.provider,tokens_input:social.tokens_input,tokens_output:social.tokens_output}:{})};
+   if(socialContentPage.packet_verified){
+    const href='/api/hud/projects/website-preview/'+detail.project.id+'/'+SOCIAL_CONTENT_COPY_JOB+'/'+social.output_sha256;
+    const denied=await get(href,false);if(denied.status!==401)throw Error('anonymous_social_website_preview_exposed');await denied.body?.cancel();
+    const view=await get(href,true),html=Buffer.from(await view.arrayBuffer()),csp=view.headers.get('Content-Security-Policy')||'';
+    if(view.status!==200||!view.headers.get('Content-Type')?.startsWith('text/html')||view.headers.get('X-ROVOR-Output-SHA256')!==social.output_sha256||!html.toString().includes('Social &amp; content')||!csp.includes("default-src 'none'")||!csp.includes("form-action 'none'")||!csp.includes('sandbox'))throw Error('social_website_preview_unverified');
+    socialContentPage.preview_verified=true;socialContentPage.bytes=html.length;
+   }
+  }
   // Observe only this exact one-time project assignment. Never create an
   // inference merely to probe the website workflow or print private HTML.
   const landing=detail.assignments.find(j=>j.id===BUSINESS_LANDING_JOB),landingFile=detail.python_files?.find(f=>f.id===BUSINESS_LANDING_ID);
@@ -287,7 +307,7 @@ export async function observePrivateHud({token,send=fetch,clock=Date.now,expecte
 
 
  return {source:'read_only_private_production_observation',observed_at:now,live_release_sha:release.release_sha,mac_required:false,inference_sent:false,repository_written:false,
-  projects:{count:projects.items.length,initial_link_verified:linkedProjectVerified,delivery_packet:projectPacket},document_export_sample_verified:documentSampleVerified,business_project:businessProject,inquiry_kit:inquiryKit,landing_draft:landingDraft,terminal:{count:terminal.items.length,archive_scan:terminal.archive_scan&&at(terminal.archive_scan.observed_at,now)&&['scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'].includes(terminal.archive_scan.state)?{state:terminal.archive_scan.state,observed_at:terminal.archive_scan.observed_at}:null,deliverables:terminalDeliverables,archive_evidence:terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&num(t.archive_attempts)&&t.archive_attempts<=3&&['pending','saved'].includes(t.archive_state)).map(t=>({operation:t.operation,attempts:t.archive_attempts,state:t.archive_state,stage:['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(t.archive_stage)?t.archive_stage:null})),archived_count:savedTerminals.length,archive_sample_verified:archiveSampleVerified,preview_sample_verified:previewSampleVerified,package_sample_verified:packageSampleVerified},
+  projects:{count:projects.items.length,initial_link_verified:linkedProjectVerified,delivery_packet:projectPacket},document_export_sample_verified:documentSampleVerified,business_project:businessProject,inquiry_kit:inquiryKit,landing_draft:landingDraft,social_content_page:socialContentPage,terminal:{count:terminal.items.length,archive_scan:terminal.archive_scan&&at(terminal.archive_scan.observed_at,now)&&['scanning','no_candidate','reservation_blocked','attempted','saved','failed_before_reservation'].includes(terminal.archive_scan.state)?{state:terminal.archive_scan.state,observed_at:terminal.archive_scan.observed_at}:null,deliverables:terminalDeliverables,archive_evidence:terminal.items.filter(t=>['brand_asset_kit','website_starter_kit','brand_motion_clip','brand_raster_kit'].includes(t.operation)&&num(t.archive_attempts)&&t.archive_attempts<=3&&['pending','saved'].includes(t.archive_state)).map(t=>({operation:t.operation,attempts:t.archive_attempts,state:t.archive_state,stage:['app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved'].includes(t.archive_stage)?t.archive_stage:null})),archived_count:savedTerminals.length,archive_sample_verified:archiveSampleVerified,preview_sample_verified:previewSampleVerified,package_sample_verified:packageSampleVerified},
   workforce:{observed_at:model.observedAt,enabled:model.enabled,contact_fresh:model.contact==='fresh',contact_at:model.contactAt,queued:model.queued,running_or_uncertain:model.running,pending_reviews:model.reviews,rolling_attempts:model.attempts?.used??null,rolling_attempt_limit:model.attempts?.limit??null,background_next_at:model.attempts?.backgroundNextAt??null,fresh_unattempted_discoveries:discoveryCount,source_waiting:model.sourceWaiting,typed_waiting:model.typedWaiting,outputs_30d:admission.rows.reduce((total,r)=>total+r.outputCount,0),visible_receipts:timeline.hostedOutputs.count,visible_applied:timeline.hostedOutputs.applied},
   provider_admission:{observed_at:admission.observedAt,catalog_observed_at:admission.catalogAt,independent_catalog_current:admission.independentCatalog,policy_providers:admission.rows.filter(r=>r.policy>0).length,selectable_provider_count:admission.catalogAt===null?null:admission.rows.filter(r=>r.state==='selectable').length,states:admission.rows.map(r=>({provider:r.provider,state:r.state,output_count_30d:r.outputCount}))},
   provider_usage:{observed_at:atlas.observedAt,age_ms:atlas.observedAt!==null&&now>=atlas.observedAt?now-atlas.observedAt:null,fresh:atlas.fresh,
