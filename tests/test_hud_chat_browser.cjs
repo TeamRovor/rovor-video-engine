@@ -816,7 +816,7 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ai-mount #rvc")?.dataset.open==="true"'),'return to same Ask AI');
       await runAction('Assign a task');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Tell me what you want done")'),'explicit task command invites a natural instruction instead of a picker');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("What would you like me to change or get done?")'),'explicit task command invites a natural instruction instead of a picker');
       const priorEvolution=evolveRequests;await runAction('work');
       await waitFor(async()=>evolveRequests===priorEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("already doing real project or terminal work")&&!document.querySelector(".rw-assign-dialog")?.open'),'bare Work advances actual business project without a picker');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
@@ -2036,7 +2036,7 @@ async function main(){
   assert.equal(await evaluate('return document.querySelector("#rvc form button[type=submit]").textContent'),'Send');
   assert(await evaluate('return document.querySelector("#rvc .rvc-routing-note").textContent.includes("independently of chat-model readiness")&&document.querySelector("#rvc .rvc-routing-note").dataset.error==="false"'));
   await evaluate('document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("exact current HUD source is pinned for a code patch")'),'natural keyboard complaint routes to real source repair');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Assigned to Mike. He’ll handle the code change.")'),'natural keyboard complaint routes to real source repair');
   assert.equal(typedWorkPayload.confirm,'assign_public_hud_source_v1');assert.equal(typedWorkPayload.text,naturalRepair);
   assert.equal(submits,beforeRepair,'repair requests do not go to ordinary model chat');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Fix the keyboard input focus from my phone";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
@@ -2073,7 +2073,7 @@ async function main(){
   const beforeGroup=typedWorkSubmissions,groupChat=submits;
   const groupText='Fix the HUD:\n1. Improve the keyboard focus\n2. Fix chat scrolling';
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(groupText)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Saved 2 independent HUD changes")&&document.querySelector("#rvc-log").textContent.includes("Change 1 · HUD change deployed")&&document.querySelector("#rvc-log").textContent.includes("Change 2 · Saved in cloud queue")&&!document.querySelector("#rvc textarea").disabled'),'one natural list records separately tracked source receipts');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Saved 2 HUD changes for Mike")&&document.querySelector("#rvc-log").textContent.includes("Change 1 · HUD change deployed")&&document.querySelector("#rvc-log").textContent.includes("Change 2 · Saved in cloud queue")&&!document.querySelector("#rvc textarea").disabled'),'one natural list records separately tracked source receipts');
   assert.equal(typedWorkSubmissions,beforeGroup+1);assert.equal(submits,groupChat);assert.equal(typedWorkPayload.text,groupText);
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Is it done?";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Change 1: HUD change deployed")&&document.querySelector("#rvc-log").textContent.includes("Change 2: Saved in cloud queue")&&!document.querySelector("#rvc textarea").disabled'),'natural follow-up reads both receipt statuses without claiming full completion');
@@ -2087,6 +2087,30 @@ async function main(){
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Keep improving the HUD and GitHub.";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
   await waitFor(async()=>evolveRequests===requestsBeforeEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("No duplicate assignment was created")&&!document.querySelector("#rvc .rvc-edit-dialog").open'),'broad continuation follows actual authorized worker without category or model prompt');
   assert.equal(submits,beforeEvolution);
+  // A real browser must apply the typed display change, not give the owner
+  // a tutorial or send it to an unrelated employee/model.
+  const layoutChat=submits,layoutWork=typedWorkSubmissions,layoutControl=controlWrites.length;
+  const typeLayout=async text=>{
+    await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),"layout composer ready");
+    await evaluate('const b=document.querySelector("#rvc textarea");b.value='+JSON.stringify(text)+';b.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
+    await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&document.querySelector("#rvc textarea").value===""'),'short layout receipt');
+  };
+  await typeLayout('Hide the activity panel on my HUD');
+  assert(await evaluate('return [...document.querySelectorAll("[data-view-section=overview] h2")].find(x=>x.textContent==="Latest workforce activity").closest(".rw-card").hidden&&JSON.parse(localStorage.getItem("rovor.hud.layout.v1")).recent===true'));
+  assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Hid recent activity. Saved on this device.")'));
+  await typeLayout('Is it done?');
+  assert(await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Recent activity is hidden.")'));
+  await typeLayout('Put it back');
+  assert(await evaluate('return ![...document.querySelectorAll("[data-view-section=overview] h2")].find(x=>x.textContent==="Latest workforce activity").closest(".rw-card").hidden'));
+  await typeLayout('Move more tools to the top of home');
+  assert(await evaluate('return document.querySelector(".rw-secondary-apps").nextElementSibling===document.querySelector(".rw-readout")'));
+  await typeLayout('Move more tools to the bottom of home');
+  assert(await evaluate('return document.querySelector("[data-view-section=overview]").lastElementChild===document.querySelector(".rw-secondary-apps")'));
+  await typeLayout('Hide the globe');
+  assert(await evaluate('return document.querySelector(".rw").dataset.globe==="true"&&getComputedStyle(document.querySelector(".rw-orbit")).display==="none"'));
+  await typeLayout('Show the globe');
+  assert(await evaluate('return document.querySelector(".rw").dataset.globe==="false"'));
+  assert.equal(submits,layoutChat);assert.equal(typedWorkSubmissions,layoutWork);assert.equal(controlWrites.length,layoutControl);
   const beforeControl=providerPauseWrites,beforeControlChat=submits;
   privateReadFailure=true; // fine-grained control stays usable while heavy reads fail
   for(const instruction of ['Pause Mistral','Resume Mistral']){

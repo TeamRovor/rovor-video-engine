@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,expireHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT,recordHostedChatTransition,pruneHostedChatTransitions,pruneHostedChatUsage,hostedChatUsageSummary} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
+import {readyHostedChat,hostedChatCatalog,hostedChatDemand,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,expireHostedChat,cancelHostedChat,HOSTED_CHAT_CONSENT,recordHostedChatTransition,pruneHostedChatTransitions,pruneHostedChatUsage,hostedChatUsageSummary,withOwnerChatPreference,OWNER_CHAT_PREFERENCE} from '../integrations/hud-cloud/hosted-chat-relay.mjs';
 import {prepareBootstrap,activateBootstrap,BOOTSTRAP_ROUTE} from '../integrations/hud-cloud/hosted-bootstrap.mjs';
 import {verifiedHostedChatRoutes,policyResponse,claimHosted,authorizeHosted,finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {control,intake} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -810,7 +810,7 @@ test('Smart fallback queues exactly one preauthorized distinct free route only a
  assert.equal((await statusHostedChat(f.DB,nextId,NOW,'f'.repeat(64))).status,404);
  assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
  const second=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(second.id,nextId);assert.equal(second.model,alt.route);
- assert.deepEqual(second.request.messages,prompt.messages);
+ assert.deepEqual(second.request.messages,[{role:'user',content:OWNER_CHAT_PREFERENCE},...prompt.messages]);
  const lease2={job_id:nextId,lease_token:second.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease2,routes,NOW)).body.authorized,true);
  assert.equal((await finishHostedChat(f.DB,{...lease2,state:'complete',requested_model:alt.route,provider:alt.provider,actual_model:alt.actual_model,tokens_input:8,tokens_output:9,cost_usd:0,request_id:'smart-alternate-fixture',output:'The actual alternate response'},NOW)).status,200);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,2);
@@ -852,4 +852,23 @@ test('a first genuine chat after quiet time goes before starting another employe
  assert.equal((await policyResponse(f.env,NOW)).body.work_demand,'pending','after the first claim, fair employee dispatch resumes even with another chat');
  await control(f.DB,false,null,NOW+1);
  assert.equal((await policyResponse(f.env,NOW+1)).body.chat_demand,false);
+});
+
+
+test('normal chat claim carries concise owner preference without modifying original durable messages, extra calls or private workspace data',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
+ const messages=[{role:'user',content:'What could improve the HUD?'},{role:'assistant',content:'Prior model response.'},{role:'user',content:'Make that answer shorter.'}];
+ const accepted=await enqueueHostedChat(f.DB,{...prompt,messages},NOW,session);assert.equal(accepted.status,202);
+ const row=f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(accepted.body.job_id);
+ assert.deepEqual(JSON.parse(row.request_body).messages,messages);
+ const job=(await claimHostedChat(f.DB,routes,NOW)).body.job;
+ assert.deepEqual(job.request.messages,[...messages.slice(0,-1),{role:'user',content:OWNER_CHAT_PREFERENCE},messages.at(-1)]);
+ assert.match(OWNER_CHAT_PREFERENCE,/1–3 short sentences/);assert.match(OWNER_CHAT_PREFERENCE,/never claim an action without a receipt/);
+ const parsed=(await import('../integrations/hud-cloud/railway-worker.mjs')).validatedRequest(job);
+ assert.equal(parsed.messages.at(-1).content,messages.at(-1).content);
+ assert.equal(parsed.messages.at(-2).content,OWNER_CHAT_PREFERENCE);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1);
+ const full={messages:Array.from({length:30},(_,i)=>({role:'user',content:'message '+i}))};assert.equal(withOwnerChatPreference(full),full);
+ const max={messages:[{role:'user',content:'x'.repeat(20000)},{role:'user',content:'y'.repeat(20000)}]};assert.equal(withOwnerChatPreference(max),max);
 });

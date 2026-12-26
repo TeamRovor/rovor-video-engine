@@ -1053,6 +1053,8 @@ test('natural source repair and local follow-up recognize complaints but not ord
  const refusal="It just told me again it can't edit it again.";
  assert.equal(c.repair(refusal)[2],'Fix chat editing access: '+refusal);
  assert.equal(c.repair('Fix it then',refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair('Fix it then','Fix chat editing access: '+refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair('Fix it then','Fix HUD chat responsiveness: The HUD typing is slow')[2],'Fix HUD chat responsiveness: The HUD typing is slow');
  assert.equal(c.repair("It said it can't edit PDFs"),null);
  assert.equal(c.repair("Don't fix the HUD. It said it can't edit it."),null);
  assert.equal(c.repair('fix it','Tell me a story'),null);
@@ -1109,6 +1111,10 @@ test('consecutive natural repair follow-ups retain the last substantive instruct
  const unrelated=[...history,{role:'user',content:'Tell me a story'},{role:'assistant',content:'A story'}];
  assert.equal(c.status('Is it done?',unrelated),null);assert.equal(c.status('Check the status of my last HUD edit',unrelated),id);
  assert.equal(c.repair('Fix it',c.previous(unrelated)),null);
+ const revised=[...history,{role:'user',content:'Make it easier to read',work_request:true,source_objective:q+'\nFollow-up: Make it easier to read'},{role:'assistant',source_request:id}];
+ assert.equal(c.previous(revised),q+'\nFollow-up: Make it easier to read');
+ const writing=[...history,{role:'user',content:'Make it shorter'},{role:'assistant',outcome:'complete'}];
+ assert.equal(c.previous(writing),'Make it shorter');assert.equal(c.repair('Do it for me',c.previous(writing)),null);
  const base={request_id:id,job_id:job,employee:'Mike',deliverable:'source_patch',github_written:false,state:'queued'};
  assert.equal(privateReadTools.sourceStatusReceipt({...base,job_state:'failed'},id).text,'Source attempt failed · no confirmed change');
  assert.equal(privateReadTools.sourceStatusReceipt({...base,job_state:'uncertain'},id).live,false);
@@ -1148,7 +1154,7 @@ test('explicit provider usage refresh performs one existing normal-key refresh a
  assert.equal(attempts,1);assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/updated/);
 });
 test('ordinary exact provider and workforce commands use verified existing controls, not a model or selector',async()=>{
- const start=src.indexOf('  function naturalHudControl('),end=src.indexOf('  function groundedIntent(',start);
+ const start=src.indexOf('  function naturalLayoutIntent('),end=src.indexOf('  function groundedIntent(',start);
  const context={PROVIDERS:[['groq','Groq'],['mistral','Mistral'],['cloudflare-ai','Cloudflare Workers AI']],AbortSignal};
  vm.runInNewContext(src.slice(start,end)+'\nthis.decide=naturalHudControl;this.execute=executeHudControl;',context);
  const command=context.decide('Could you pause Mistral?');assert.equal(command.kind,'provider');assert.equal(command.provider,'mistral');assert.equal(command.action,'pause');
@@ -1173,7 +1179,7 @@ test('ordinary exact provider and workforce commands use verified existing contr
 });
 
 test('standalone model choices are local commands, not chat prompts or provider mutations',()=>{
- const start=src.indexOf('  function naturalHudControl('),end=src.indexOf('  async function executeHudControl(',start);
+ const start=src.indexOf('  function naturalLayoutIntent('),end=src.indexOf('  async function executeHudControl(',start);
  const context={PROVIDERS:[['groq','Groq'],['mistral','Mistral'],['cloudflare-ai','Cloudflare'],['openrouter','OpenRouter']],AUTO_ROUTE:'smart',exactRoute:id=>/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/.test(id)};
  vm.runInNewContext(src.slice(start,end)+'\nthis.decide=naturalHudControl;',context);
  for(const [text,model] of [['Use Groq','groq'],['Switch to Cloudflare Workers AI','cloudflare-ai'],['Select openrouter/example:free','openrouter/example:free'],['Use Smart','smart']]){
@@ -1356,4 +1362,32 @@ test('normal-key Work shows the real parked project assignment as queued at capa
  const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
  const send=async path=>path==='/api/hud/chat/ready'?Response.json({ready:true}):Response.json({source:'authorized_business_autonomy',state:'waiting_capacity',project_present:true,operations_project_present:true,active_jobs:1,queued_project_jobs:1,in_flight_project_jobs:0,active_terminal:0,saved_project_results:1,inference_started:false,mac_required:false,client_operations_state:'waiting_capacity',stage_errors:[]});
  const r=await runAutonomyCommand('Keep working',send);assert.equal(r.queued,true);assert.match(r.text,/rolling inference allowance is full; no inference has started/);assert.match(r.text,/1 queued project job and 0 running or uncertain project jobs/);assert.equal(r.links[0].href,'/#workspace=projects');
+});
+
+
+test('conversational display controls act on actual existing settings only; ordinary questions and unrelated requests never mutate the HUD',()=>{
+ const start=src.indexOf('  function naturalLayoutIntent('),end=src.indexOf('  async function executeHudControl(',start);
+ const context={AUTO_ROUTE:'auto',PROVIDERS:[],exactRoute:()=>false,sourceFollowup:q=>/^do it for me$/i.test(q),previousSourceUser:history=>history.at(-2)?.content||''};
+ const decide=vm.runInNewContext(src.slice(start,end)+'\nnaturalHudControl',context);
+ for(const [text,key,value] of [['Hide the activity panel on my HUD','recent',true],['Can you show the activity panel?','recent',false],['I want the globe hidden','globe',true],['Reduce motion and blur','quiet',true],['Show overview metrics','stats',false]]){
+  const action=decide(text);assert.equal(action?.kind,'layout',text);assert.equal(action.key,key);assert.equal(action.value,value);
+ }
+ const undo=decide('Put it back',[{role:'assistant',local_kind:'layout',layout_intent:{kind:'layout',key:'recent',value:true}}]);assert.equal(undo.key,'recent');assert.equal(undo.value,false);
+ const move=decide('Move more tools to the top of home');assert.equal(move.key,'tools');assert.equal(move.position,'top');
+ const followup=decide('Do it for me',[{role:'user',content:'How can I hide the Earth artwork?'},{role:'assistant',content:'Discussion'}]);assert.equal(followup.key,'globe');assert.equal(followup.value,true);
+ for(const text of ['How can I hide the activity panel?','Do not hide the globe','Explain how to hide a panel','Hide the STOP button','Move all system controls to the bottom','Show recent activity','Add a new widget','Tell me what the dashboard metrics mean'])assert.equal(decide(text),null,text);
+});
+
+test('explicit same-thread follow-up keeps the user’s concrete source objective and asks only for missing target information',()=>{
+ const start=src.indexOf('  function naturalSourceIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
+ const c={TextEncoder};vm.runInNewContext(src.slice(start,end)+'\nthis.repair=naturalSourceIntent;this.clarify=sourceClarificationIntent;',c);
+ assert.equal(c.repair('Do it for me','How can I simplify the HUD dashboard layout?')?.[0],'work-source');
+ assert.equal(c.repair('Go ahead and fix it','The chat keyboard is broken')[2],'The chat keyboard is broken');
+ assert.equal(c.repair('Make it more readable','Fix the overview heading')[2],'Fix the overview heading\nFollow-up: Make it more readable');
+ assert.equal(c.repair('Do it for me','Tell me a story'),null);
+ assert.equal(c.repair('Do it for me','How does the keyboard work?'),null);
+ const history=[{role:'user',content:'Fix the HUD layout'},{role:'assistant',source_clarification:true}];
+ assert.equal(c.clarify('the provider panel',history)[2],'Fix the HUD layout\nTarget detail: the provider panel');
+ assert.equal(c.clarify('what is the provider panel',history),null);
+ assert.equal(c.clarify('the provider panel',[history[0],{role:'assistant'}]),null);
 });

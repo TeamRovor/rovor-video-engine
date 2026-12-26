@@ -2070,3 +2070,15 @@ test('ordinary HUD source repair bypasses missing native admission and withdraws
  stopped.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();
  await maintainDirectHudRequests(stopped.s.env,NOW+1,stopped.send);assert.equal(stopped.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(staged).state,'queued');
 });
+
+
+test('structural HUD requests never spend inference on the chat intent regex or unrelated UI references',async()=>{
+ const {rankHudRepairSource}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const path='dashboard/command-center/native-v8-9/operator-workspace.mjs',chat='dashboard/command-center/native-v8-9/hud-chat.js';
+ const routing='function naturalIntent(text){\n  if(/hide recent activity panel/.test(text))return "hide recent activity panel";\n}';
+ assert.equal(rankHudRepairSource('Hide the recent activity panel',[{path:chat,content:routing}]),null);
+ const real='function renderOverview(){\n const recent=group(doc,"ACTIVITY","Recent activity");\n recent.hidden=false;\n}';
+ const result=rankHudRepairSource('Hide the recent activity panel',[{path:chat,content:routing},{path,content:real}]);
+ assert.equal(result?.path,path);assert.match(result.snippet,/group\(doc,"ACTIVITY","Recent activity"/);
+ assert.equal(rankHudRepairSource('Add a new widget to the HUD that shows employees working',[{path,content:real},{path:chat,content:routing}]),null);
+});

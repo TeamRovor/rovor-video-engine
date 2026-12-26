@@ -530,18 +530,30 @@ function groupHit(tokens,term){
 export function rankHudRepairSource(text,sources){
  const wanted=directSearchTerms(text);
  if(!wanted.length||!Array.isArray(sources))return null;
- let best=null;
+ let best=null;const structuralMatches=new Set();
  const wantsLabels=/\b(?:labels?|title|heading|appearance|design|style|wording)\b/i.test(text);
+ const structural=/\b(?:hide|move|reorder|rearrange|collapse|expand|toggle|add|remove)\b/i.test(text)&&/\b(?:panel|widget|card|section|sidebar)\b/i.test(text);
+ if(structural&&/\b(?:add|create|build|implement)\b/i.test(text)&&/\b(?:new|another)\b/i.test(text))return null;
+ const structuralTerms=wanted.filter(x=>!['hide','show','move','reorder','rearrange','collapse','expand','toggle','widget','card','section','panel','new','top','bottom','left','right','display','show','working'].includes(x));
  const wantsChat=/\b(?:chat|conversation|composer|chatbot|message)\b/i.test(text),wantsProvider=/\b(?:providers?|quotas?|models?|usage|allowances?)\b/i.test(text);
  for(const entry of sources){
   if(!HUD_BROWSER_PATHS.has(entry?.path)||typeof entry.content!=='string'||!safeText(entry.content,fileLimit(entry.path)))continue;
   const lines=entry.content.split('\n'),isCode=HUD_CODE_PATHS.has(entry.path);
+  if(structural&&!isCode)continue;
   let heading='',headingAt=-1;
   for(let at=0;at<lines.length;at++){
    const line=lines[at];
    if(isCode&&/^\s*(?:(?:export\s+)?(?:async\s+)?function\s+\w+|const\s+\w+\s*=.*=>\s*\{)/.test(line)){heading=line.length<=240?line:'';headingAt=at;}
    if(at-headingAt>35)heading='';
    if(!line.trim()||line.trim().startsWith('//')||isCode&&!wantsLabels&&/^(?:\s*import\b|\s*\{id:|\s*\[\s*['"])/.test(line)||isCode&&line.length>750||!safeText(line,1800)||unsafeScope.test(line)||riskyHeading.test(words(heading).join(' ')))continue;
+   // A keyword appearing in an intent regex is not the UI that implements it.
+   // Structural requests must pin real DOM construction/presentation code.
+   if(isCode&&structural){
+    if(!/\bgroup\(doc,/.test(line)||/\.test\(|(?:Intent|RepairTarget)\(/.test(line)||!structuralTerms.length)continue;
+    const labelTokens=scopeTokens([...line.matchAll(/['"]([^'"]{1,100})['"]/g)].map(m=>m[1]).join(' '));
+    if(!structuralTerms.every(t=>labelTokens.has(t)))continue;
+    structuralMatches.add(entry.path+':'+at);
+   }
    const exact=scopeTokens(line),headline=scopeTokens(heading);
    if(!wanted.some(t=>groupHit(exact,t)===4||groupHit(headline,t)===4))continue;
    // Single native CSS rule, or a coherent code window around actual evidence.
@@ -560,7 +572,7 @@ export function rankHudRepairSource(text,sources){
    if(!best||score>best.score)best={path:entry.path,start_line:from+1,end_line:to+1,score,snippet,base_commit:entry.base_commit,blob_sha:entry.blob_sha};
   }
  }
- return best;
+ return structural&&structuralMatches.size!==1?null:best;
 }
 function headLineExact(tokens,word){return tokens.has(word);}
 function targetAllowed(env,target){
@@ -610,8 +622,12 @@ function directVisualArea(text){
 }
 export function directHudRepairTarget(text,{visual=true}={}){
  if(typeof text!=='string'||!safeText(text,500)||looksSensitive(text))return null;
- if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(text))return null;
- if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor|please use|told me to use|asks me to use|keeps asking|cannot|can.t|won.t|should not have to|shouldn.t have to)\b/i.test(text))return null;
+ if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|hide|move|reorder|rearrange|resize|collapse|expand|simplify|remove|add)\b/i.test(text))return null;
+ if(!/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor|hide|move|reorder|rearrange|resize|collapse|expand|simplify|toggle|please use|told me to use|asks me to use|keeps asking|cannot|can.t|won.t|should not have to|shouldn.t have to)\b/i.test(text))return null;
+ // Structural UI edits need actual source search, not a one-rule visual
+ // patch that cannot create, hide or move a real panel.
+ const structural=/\b(?:hide|move|reorder|rearrange|collapse|expand|toggle)\b/i.test(text)&&/\b(?:hud|workspace|dashboard|overview|sidebar|navigation|panel|widget|card|section)\b/i.test(text);
+ if(structural&&directSearchTerms(text).length)return {id:'search'};
  const area=visual?directVisualArea(text):null;
  if(area&&!/\b(?:keyboard|typing|viewport|scroll(?:ing)?|owner login|restricted actions|edit selector)\b/i.test(text))
   return {id:'visual_'+area,area,path:areaPath(area),anchor:HUD_EDIT_AREAS[area].anchor};
@@ -629,7 +645,7 @@ export function directHudRepairTarget(text,{visual=true}={}){
   return target;
  }
  if(found.length>1&&!/\band\b/i.test(text)&&directSearchTerms(text).length)return {id:'search'};
- if(found.length===0&&(/\b(?:hud|github|repo(?:sitory)?|workspace|dashboard|interface|screen|page|button|controls?|menu|layout|sidebar|preview|filters?|provider|quota|usage|model|chat|activity list|task list|job list|employee list|workforce progress)\b/i.test(text)||/\b(?:fix|repair|broken|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing)\b/i.test(text)&&/\b(?:employee|workforce|gallery|artwork|file|document|storage|navigation|search|project)\b/i.test(text))&&directSearchTerms(text).length)return {id:'search'};
+ if(found.length===0&&(/\b(?:hud|github|repo(?:sitory)?|workspace|dashboard|overview|interface|screen|page|panel|widget|card|button|controls?|menu|layout|sidebar|preview|filters?|provider|quota|usage|model|chat|activity list|task list|job list|employee list|workforce progress)\b/i.test(text)||/\b(?:fix|repair|broken|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing)\b/i.test(text)&&/\b(?:employee|workforce|gallery|artwork|file|document|storage|navigation|search|project)\b/i.test(text))&&directSearchTerms(text).length)return {id:'search'};
  return null;
 }
 function validDirectRequestSeries(series,now){

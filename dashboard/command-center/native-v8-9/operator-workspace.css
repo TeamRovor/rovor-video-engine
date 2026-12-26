@@ -808,3 +808,7 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-quick-new:disabled
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-quick-new:focus-visible{outline:2px solid #9dcfff;outline-offset:2px}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-prompt-notice[data-error=true]:not([hidden]){
  padding:9px 11px;margin:4px 0;border:1px solid #9a6068;border-radius:10px;background:#261a24;color:#ffd7d5;font-size:13px}
+
+/* Ordinary replies put their content first; technical receipt remains one tap away. */
+#rvc .rvc-receipt-details{margin-top:6px;color:#8ca4bc;font-size:11px}
+#rvc .rvc-receipt-details summary{cursor:pointer;width:max-content;max-width:100%;padding:4px 0}

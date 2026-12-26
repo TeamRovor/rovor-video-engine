@@ -52,7 +52,7 @@
     if(bytes>HOSTED_BODY_TARGET)return {error:'Message exceeds the cloud request size. Split it into smaller messages. Your draft is preserved. Nothing will be sent.'};
     const eligible=(Array.isArray(previous)?previous:[]).filter(m=>m&&conversationContext(m)&&typeof m.content==='string'&&m.content.trim());
     let total=current.length;
-    for(let i=eligible.length-1;i>=0&&messages.length<30;i--){
+    for(let i=eligible.length-1;i>=0&&messages.length<29;i--){
       const m=eligible[i],candidate={role:m.role,content:m.content};
       if(m.content.length>HOSTED_MESSAGE_CHARS||total+m.content.length>40000)break;
       const added=encoder.encode(JSON.stringify(candidate)).length+1;
@@ -267,19 +267,35 @@
   }
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
-    if(sourceFollowup(q)&&previous){const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];}
-    if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair)\b/i.test(q))return null;
+    if(sourceFollowup(q)&&previous){
+      const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];
+      // A prior question can identify a concrete change without authorizing it.
+      // Only a subsequent explicit "do it" authorizes that same user-written action.
+      const proposed=String(previous).trim().replace(/^\s*how (?:can|could|do|would|should) (?:i|we|you)\s+/i,'').replace(/[?]$/,'');
+      if(proposed!==String(previous).trim()&&/^(?:hide|move|reorder|rearrange|resize|collapse|expand|fix|edit|change|update|improve|simplify|remove|add|adjust|make|implement)\b/i.test(proposed)){
+        const decision=naturalSourceIntent(proposed);if(decision)return decision;
+      }
+    }
+    // Keep a concrete HUD subject in the same conversation on a follow-up,
+    // without feeding unrelated model replies or private receipts into tools.
+    if(sourceRevisionFollowup(q)&&previous&&naturalSourceIntent(previous)){
+      const combined=previous.trim()+'\nFollow-up: '+q;
+      if(new TextEncoder().encode(combined).length<=500)return ['work-source','Send',combined];
+    }
+    if(/\b(?:do not|don't|never)\s+(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|hide|move|reorder|rearrange|resize|collapse|expand|simplify|remove|add)\b/i.test(q))return null;
     const asked=q.replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/i,'').replace(/^(?:use|ask|query|run through) (?:groq|gemini|google ai|open ?router|cloudflare(?: ai)?|nvidia|mistral|cohere|samba ?nova|hugging ?face|bazaar ?link)(?:\/\S+)? to /i,'');
     if(/^(?:answer|write|draft|compose|summari[sz]e|translate|compare|recommend|brainstorm|tell me a story|imagine|pretend|roleplay|explain|describe)\b/i.test(asked)||
        /^(?:make|build|create|design|implement|add) (?:me )?(?:a|an|one) (?:new )?(?:model|provider|file|document|project|website|page|app|script|story)\b/i.test(asked)&&! /\b(?:hud|ask rovor|existing workspace|our repo|my repo)\b/i.test(asked))return null;
     // Pasted code and general examples are ordinary chat without an exact HUD target.
     if(!/\b(?:hud|ask rovor|rovor dashboard|my (?:repo|workspace)|our (?:repo|workspace)|existing workspace|teamrovor)\b/i.test(q)&&(/\x60\x60\x60/.test(q)||/\b(?:example|hypothetical|fictional|sample|tutorial|in general|my (?:react|vue|angular|python|javascript|typescript|html|css) (?:app|project|website|code))\b/i.test(q)))return null;
     if(/\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b.{0,60}\b(?:slow|laggy|lagging|unresponsive)\b/i.test(q)||
-       /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send','Fix HUD chat responsiveness: '+q];
+       /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send',/^Fix HUD chat responsiveness: /i.test(q)?q:'Fix HUD chat responsiveness: '+q];
     // An explicit report of blocked editing is a HUD repair request.
     const refusal=/\b(?:said|told me|tells me|keeps saying|responded|says|claims?)\b/i.test(q)&&/\b(?:it|the (?:ai|chatbot|assistant)|ai|chatbot|assistant|chat)\s+(?:(?:still|just|again)\s+)*(?:can['’]t|cannot|won['’]t|is unable to)\s+(?:edit|change|modify)\s+(?:it|anything|(?:the |my )?hud|(?:the |my )?github)(?:\b|$)/i.test(q);
-    if(refusal){const objective='Fix chat editing access: '+q;if(new TextEncoder().encode(objective).length<=500)return ['work-source','Send',objective];}
+    if(refusal){const objective=/^Fix chat editing access: /i.test(q)?q:'Fix chat editing access: '+q;if(new TextEncoder().encode(objective).length<=500)return ['work-source','Send',objective];}
     if(/^(?:what|how|why|when|where|which|who|explain|describe)\b/i.test(q)&&! /\b(?:broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|can.t edit|cannot edit|won.t edit|edit selector|restricted actions|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck)\b/i.test(q))return null;
+    const structural=/^(?:hide|move|reorder|rearrange|resize|collapse|expand|simplify|remove|add|toggle)\b/i.test(asked)&&/\b(?:hud|rovor dashboard|workspace|dashboard|overview|sidebar|navigation|composer|activity panel|employee panel|provider panel)\b/i.test(asked);
+    if(structural)return ['work-source','Send',q];
     const subject=/\b(?:hud edit selector|edit selector|edit picker|assignment picker|task selector|select a category|choose a category|restricted actions|owner login|sign in as owner|ask rovor|chat (?:can't|cannot|won't) edit|ai (?:can't|cannot|won't) edit|chat editing access|chat action routing|direct editing|chat welcome|welcome heading|ask ai welcome|chat suggestions|suggested actions|prompt chips|connection status|ask ai status|chat status|tool status badges?|app status badges?|network metric values?|ai network metrics?|hud|css|keyboard|typing|viewport|iphone zoom|input focus|software keyboard|scroll(?:ing)?|jump to latest|jump button|latest message|composer|send button|return key|enter key|message input|model (?:selector|picker|dropdown)|chat (?:messages?|text|controls?|layout)|conversation text|message bubbles?|workspace navigation|sidebar|navigation buttons|mobile nav(?:igation)?|overview (?:heading|title|layout)|dashboard heading|job details?|task details?|workforce (?:job|task) (?:details?|inspector)|runtime (?:meter|display)|worker resource (?:meter|display)|github|repo(?:sitory)?|workspace|providers?|models?|quotas?|usage|employees?|workforce|artwork|gallery|files?|documents?|projects?|storage|navigation|search|dashboard|interface|screen|page|buttons?|controls?|menu|layout|sidebar|preview|filters?)\b/i.test(q);
     const action=/\b(?:fix|edit|change|update|modify|redesign|improve|adjust|repair|make|remove|prevent|stop|broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck|too (?:small|large)|implement|build|add|enable|refactor)\b/i.test(q);
     const obstructed=/\b(?:please use|told me to use|asks me to use|keeps asking|requires?|cannot|can't|won't|should not have to|shouldn't have to)\b/i.test(q)&&/\b(?:edit selector|edit picker|task selector|choose a category|select a category|sign in as owner|restricted actions|chat editing access)\b/i.test(q);
@@ -288,13 +304,23 @@
     return subject&&(action||obstructed)&&(clearUi||malfunction||obstructed)?['work-source','Send',q]:null;
   }
 
-  const sourceFollowup=text=>/^(?:please\s+)?(?:fix|repair|change|do) (?:it|that|this)(?: (?:now|then|please))?[.!]?$/i.test(String(text||'').trim());
+  const sourceFollowup=text=>/^(?:(?:yes|okay|ok)[, ]+)?(?:please\s+)?(?:(?:go ahead and )?(?:fix|repair|change|do|implement|apply|make) (?:it|that|this|that change|the change)(?: (?:now|then|please|for me))?|go ahead and do it|do it yourself|do it for me|just do it)[.!]?$/i.test(String(text||'').trim());
+  const sourceRevisionFollowup=text=>/^(?:please\s+)?(?:make|move|hide|resize|simplify|remove|adjust|change) (?:it|that|this)\s+(?:[a-z][\w -]{0,90})[.!]?$/i.test(String(text||'').trim())&&!/\b(?:not|never|don't|do not)\b/i.test(text);
+  function sourceClarificationIntent(text,history){
+    const last=history.at(-1),prior=history.at(-2),q=String(text||'').trim();
+    if(last?.role!=='assistant'||last.source_clarification!==true||prior?.role!=='user'||!prior.content||!q||/[?]$/.test(q)||/^(?:what|how|why|when|where|which|who|can|could|would|tell|explain|write|draft|research|create|build)\b/i.test(q)||
+       /\b(?:do not|don't|never|cancel|stop)\b/i.test(q)||!/^\s*(?:the |my |our |on |in |for |just |only )?(?:[a-z][\w -]{0,100})[.!]?$/i.test(q)||
+       !/\b(?:hud|overview|dashboard|panel|widget|card|sidebar|navigation|chat|composer|button|header|employee|provider|project|file|usage|activity|layout|text|font|spacing|color|colour|screen)\b/i.test(q))return null;
+    const combined=(prior.source_objective||prior.content).trim()+'\nTarget detail: '+q;
+    return new TextEncoder().encode(combined).length<=500?['work-source','Send',combined]:null;
+  }
   const sourceStatusQuestion=text=>/^(?:(?:is|was) (?:it|that|the (?:change|fix|edit)) (?:done|fixed|deployed|live|finished|complete)|did you (?:fix|finish|deploy) (?:it|that|the (?:change|fix|edit))|(?:where(?:'s| is)|what(?:'s| is) the status of|check (?:the )?status of) (?:that|my|the last|the) (?:hud )?(?:change|fix|edit))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim());
   const explicitSourceStatus=text=>/^(?:show|check|what(?:'s| is)) (?:me )?(?:the )?(?:status (?:of|for) )?(?:my |the )?last (?:hud )?(?:edit|repair|source change|fix)[.!?]?$/i.test(String(text||'').trim());
   const previousSourceUser=history=>{
     for(let i=history.length-1;i>=0;i--){
       const m=history[i];if(m?.role!=='user')continue;
-      if(sourceFollowup(m.content)||m.work_request===true&&(sourceStatusQuestion(m.content)||explicitSourceStatus(m.content)))continue;
+      if(m.work_request===true&&typeof m.source_objective==='string'&&m.source_objective.trim())return m.source_objective;
+      if(m.work_request===true&&(sourceFollowup(m.content)||sourceRevisionFollowup(m.content)||sourceStatusQuestion(m.content)||explicitSourceStatus(m.content)))continue;
       return m.content||'';
     }
     return '';
@@ -320,6 +346,10 @@
     return /^(?:did you (?:finish|complete)(?: (?:it|that|the file))?|(?:is|was) (?:it|that|the (?:file|spreadsheet|result|deliverable)) (?:done|finished|complete|ready)|(?:show(?: me)?|open|read|give me|download|check) (?:it|(?:the|that) (?:file|spreadsheet|result|deliverable|output|status))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim())?last.terminal_task:null;
   }
   function savedWorkIntent(text,history){
+    const last=history.at(-1);
+    if(last?.role==='assistant'&&last.local_kind==='layout'&&last.layout_intent?.kind==='layout'&&
+       /^(?:(?:is|was) (?:it|that|the change) (?:done|finished|complete|ready)|did you (?:do|change|finish) (?:it|that|the change)|what did you change|show me the result)(?: yet| now)?[.!?]?$/i.test(String(text||'').trim()))
+      return ['layout-status','Read',last.layout_intent];
     const source=sourceStatusIntent(text,history);if(source)return ['source-status','Send',source];
     const typed=typedStatusIntent(text,history);if(typed)return ['typed-status','Read assignment',typed];
     const terminal=terminalStatusIntent(text,history);return terminal?['terminal','Read file',{task_id:terminal}]:null;
@@ -418,7 +448,38 @@
   }
   // A clearly directed, reversible hosted control is processed locally in
   // the existing signed-in browser. A model never chooses an action/provider.
-  function naturalHudControl(text){
+  function naturalLayoutIntent(text){
+    const raw=String(text||'').trim().toLowerCase();
+    if(raw.endsWith('?')&&!/^(?:please )?(?:can|could|would) you\b/.test(raw))return null;
+    let q=raw.replace(/[.!?]+$/,'').replace(/\s+/g,' ').replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
+    q=q.replace(/^i want (.+) hidden$/,'hide $1').replace(/^i want (.+) (?:visible|back)$/,'show $1').replace(/^i (?:don't|do not) want to see (.+?)(?: anymore)?$/,'hide $1').replace(/^get rid of /,'hide ');
+    const target=s=>({
+      'earth':'globe','earth artwork':'globe','earth globe':'globe','globe':'globe','globe artwork':'globe',
+      'overview metrics':'stats','home metrics':'stats','dashboard metrics':'stats','at a glance':'stats',
+      'activity panel':'recent','recent activity':'recent','recent activity panel':'recent','latest workforce activity':'recent',
+      'more tools':'tools','more tools panel':'tools','explore the workspace':'tools'
+    })[s]||null;
+    if(/^(?:reduce|turn off|disable) (?:the )?(?:hud )?(?:motion|animations?|motion and blur)$/.test(q))return {kind:'layout',key:'quiet',value:true};
+    if(/^(?:restore|enable|turn on) (?:the )?(?:hud )?(?:motion|animations?|motion and blur)$/.test(q))return {kind:'layout',key:'quiet',value:false};
+    const visible=/^(hide|show|restore|remove) (?:the |my )?(.+?)(?: (?:on|from|in) (?:the |my )?(?:hud|home|overview|dashboard))?$/.exec(q);
+    if(visible){
+      const key=target(visible[2]);if(key&&(/^(?:hide|remove)$/.test(visible[1])||/\b(?:panel|metrics|artwork|globe|earth|home|overview|hud|dashboard|more tools)\b/.test(q)))
+        return {kind:'layout',key,value:['hide','remove'].includes(visible[1])};
+    }
+    const move=/^move (?:the |my )?(.+?) (?:to (?:the )?)?(top|bottom)(?: of (?:the |my )?(?:hud|home|overview|dashboard))?$/.exec(q);
+    if(move){const key=target(move[1]);if(key==='recent'||key==='tools')return {kind:'layout',key,position:move[2]};}
+    return null;
+  }
+  function naturalHudControl(text,priorHistory){
+    const layout=naturalLayoutIntent(text);if(layout)return layout;
+    const last=Array.isArray(priorHistory)?priorHistory.at(-1):null;
+    if(last?.role==='assistant'&&last.local_kind==='layout'&&last.layout_intent?.kind==='layout'&&typeof last.layout_intent.value==='boolean'&&
+       /^(?:please )?(?:undo (?:it|that|the change)|put it back|reverse that|restore it)[.!]?$/i.test(String(text||'').trim()))
+      return {...last.layout_intent,value:!last.layout_intent.value};
+    if(Array.isArray(priorHistory)&&priorHistory.length&&sourceFollowup(text)){
+      const previous=previousSourceUser(priorHistory),action=previous.replace(/^\s*how (?:can|could|do|would|should) (?:i|we|you)\s+/i,'').replace(/[?]$/,'');
+      const remembered=naturalLayoutIntent(action);if(remembered)return remembered;
+    }
     const raw=String(text||'').trim().toLowerCase();
     if(raw.endsWith('?')&&!/^(?:can|could|would) you\b/.test(raw))return null;
     const q=raw.replace(/[.!?]+$/,'').replace(/\s+/g,' ')
@@ -1437,7 +1498,7 @@
       if(meta?.role==='assistant'&&meta.outcome==='local_read'){
         n.classList.add('rvc-work-message');
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
-        n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
+        n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open '+link.label}));
           else if(link?.label==='Open assignment'&&/^\/workforce-review\.html#job-gc-(?:patch-src|native-src)-[a-f0-9]{40}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label}));
@@ -1517,7 +1578,10 @@
         if(meta.outcome==='complete'&&meta.repo_file&&meta.platform==='omniroute')
           receipt.textContent+=' · READ-ONLY GIT SNAPSHOT '+String(meta.repo_file).slice(0,100);
         if(meta.receipt&&/^[a-f0-9-]{36}$/i.test(meta.receipt))receipt.title='Private job receipt '+meta.receipt+' (this is a local copy of its last known result)';
-        n.append(receipt);
+        if(reviewHost&&meta.outcome==='complete'&&verified){
+          const detail=el('details',{className:'rvc-receipt-details'});
+          detail.append(el('summary',{textContent:'Verified reply · $0'}),receipt);n.append(detail);
+        }else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
           recover.setAttribute('aria-label','Check existing hosted response');
@@ -2127,20 +2191,22 @@
   if(/^(?:show|check|list|view) (?:my )?(?:terminal (?:tasks|deliverables)|terminal status)[?.!]?$/i.test(text.trim()))return ['terminal','Read',null];
   return null;
  }
+    function evolutionCommand(text){
+      if(!naturalEvolutionIntent(text))return null;
+      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees|workers)\b/i.test(text);
+      return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
+    }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
-      const control=naturalHudControl(text);if(control)return ['hud-control','Send',control];
+      const control=naturalHudControl(text,history);if(control)return ['hud-control','Send',control];
       const usage=naturalUsageRefresh(text);if(usage)return ['usage-refresh','Send',usage];
       const web=naturalWebsiteToolIntent(text);if(web)return ['web-tool','Send',web];
       const artwork=naturalArtworkIntent(text);if(artwork)return ['work-artwork','Send',artwork];
       const terminal=naturalTerminalIntent(text);if(terminal)return terminal;
       const project=naturalProjectAction(text);if(project)return project;
-      if(naturalEvolutionIntent(text)){
-        const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees|workers)\b/i.test(text);
-        if(last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope)return null;
-        return ['work-evolve','Send'];
-      }
+      const evolution=evolutionCommand(text);
+      if(evolution)return evolution==='work'?['work-evolve','Send']:null;
       const explicit=naturalWorkIntent(text);
       if(explicit?.[0]==='work-edit'||explicit?.[2]==='business-deliverable')return explicit;
       const saved=savedWorkIntent(text,history);if(saved)return saved;
@@ -2149,7 +2215,7 @@
       if(why?.diagnose)return ['grounded-read','Read workspace',why];
       const prev=previousSourceUser(history);
       if(sourceFollowup(text)&&naturalEvolutionIntent(prev))return ['work-evolve','Send'];
-      const repair=naturalSourceIntent(text,prev);
+      const repair=sourceClarificationIntent(text,history)||naturalSourceIntent(text,prev);
       if(repair)return repair;
       if(explicit)return explicit;
       const local=groundedIntent(text,prior);
@@ -2738,6 +2804,13 @@
       }finally{setBusy(false);updatePlan();}
     }
     async function submitHudControl(text,intent){
+      if(intent.kind==='layout'){
+        try{
+          const result=window.ROVOR_OPERATOR_WORKSPACE.setAppearance(intent);
+          recordPrivateRead(text,result,'layout',{layout_intent:intent});
+        }catch{recordPrivateRead(text,{text:'I couldn’t confirm that display change.',unavailable:true},'layout');}
+        updatePlan();return;
+      }
       if(intent.kind==='model-choice'){
         if(choosingModel)return;choosingModel=true;select.disabled=true;
         const thread=currentId;
@@ -2853,7 +2926,7 @@
     }
     async function submitNaturalWork(text,intent,project=null,projectTask=null){
       if(intent[0]==='work-detail'){
-        recordWorkExchange(text,'Tell me what you want done, in your own words. For example, “Have the workforce draft a public service brief” or “Make the HUD mobile navigation text more readable.” You do not need to select an employee or a category.');
+        recordWorkExchange(text,'What would you like me to change or get done?');
         updatePlan();return;
       }
       const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source'||edit,trimmed=(projectTask??(intent[0]==='work-source'?intent[2]:text)).trim();
@@ -2865,7 +2938,10 @@
       };
       setBusy(true);stop.hidden=true;
       const confirm=sourceRepair?'assign_public_hud_source_v1':'assign_public_typed_work_v1',lookup={confirm,text:trimmed,submitted_at:Date.now(),...(project?{project}:{})};
-      recordWorkExchange(text,'Sending your instruction · awaiting its original assignment receipt.',null,null,null,null,null,lookup);
+      recordWorkExchange(text,'Sending your request…',null,null,null,null,null,lookup);
+      // Remember the exact user-authored source objective on this turn.
+      // An amended instruction must not fall back to an earlier edit.
+      if(sourceRepair){history.at(-2).source_objective=trimmed;save();}
       const pending=history.at(-1);
       try{
         const queue=async data=>{try{return await rpc('work-queue',data);}catch(e){if(e.status!==403||e.message!=='chat_session_required')throw e;await rpc('ready',{});return rpc('work-queue',data);}};
@@ -2873,10 +2949,10 @@
         if(!receipt)throw Error('work_unconfirmed');
         Object.assign(pending,receipt);delete pending.work_lookup;save();replaceRecordedMessage(pending);
       }catch(e){
-        const messages={invalid_source_batch:'Use two or three separately actionable numbered HUD changes. Your draft is preserved.',hud_repair_target_unclear:'Which HUD behavior should change? Your request is preserved. Describe one concrete issue, such as the keyboard covering the composer, so I can pin the right source.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',project_revision_closed_or_link_capacity:'The project changed, closed or reached its assignment limit. Your task was not sent; your draft is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',source_request_capacity_unavailable:'The source queue has no room for the entire list. Your draft is preserved.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'This is a source change. Describe the exact HUD behavior or file you want changed; no generic job was created.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
+        const messages={invalid_source_batch:'Use two or three separately actionable numbered HUD changes. Your draft is preserved.',hud_repair_target_unclear:'Which part of the HUD should I change? I have your original request.',patch_source_scope_invalid:'The current source no longer matches its safe repair boundary. Your request is preserved.',patch_source_unavailable:'Current public source could not be pinned. Your request is preserved.',project_revision_closed_or_link_capacity:'The project changed, closed or reached its assignment limit. Your task was not sent; your draft is preserved.',workforce_stopped:'STOP is active; no assignment was created.',standing_authorization_inactive:'The recurring work window is not active.',source_request_capacity_unavailable:'The source queue has no room for the entire list. Your draft is preserved.',hosted_queue_or_capacity_unavailable:'The bounded cloud queue is busy or at its daily limit. Your request is preserved.',patch_task_duplicate_or_queue_busy:'A source assignment is already in progress. Your request is preserved.',exact_source_change_required:'What exactly should change? I have your original request.',public_safe_work_required:'Remove any credentials or private data and keep the task under 1,800 bytes.',patch_source_changed_preview_again:'The source changed during preview. Your request is preserved.'};
         const definite=e.status===400||e.status===401||e.status===403||e.status===409&&['hud_repair_target_unclear','workforce_stopped','standing_authorization_inactive','exact_source_change_required','source_request_capacity_unavailable','project_revision_closed_or_link_capacity'].includes(e.message);
-        if(definite){pending.content=messages[e.message]||'This assignment was not accepted. Your draft is preserved.';delete pending.work_lookup;input.value=text;}
-        else pending.content='The assignment acknowledgement was interrupted. Checking its original receipt automatically; no duplicate instruction will be sent.';
+        if(definite){pending.content=messages[e.message]||'I couldn’t start that assignment. Your request is saved.';if(sourceRepair&&['hud_repair_target_unclear','exact_source_change_required'].includes(e.message))pending.source_clarification=true;delete pending.work_lookup;input.value=text;}
+        else pending.content='Checking whether your request was accepted. I won’t send it twice.';
         stateLabel.textContent=pending.content;save();replaceRecordedMessage(pending);
       }finally{setBusy(false);updatePlan();}
     }
@@ -2900,6 +2976,11 @@
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
         if(intent[0]==='usage-refresh'){void submitUsageRefresh(text,intent[2]);return;}
         if(intent[0]==='grounded-read'){void submitGroundedRead(text,intent[2]);return;}
+        if(intent[0]==='layout-status'){
+          try{recordPrivateRead(text,window.ROVOR_OPERATOR_WORKSPACE.readAppearance(intent[2]),'layout',{layout_intent:intent[2]});}
+          catch{recordPrivateRead(text,{text:'I couldn’t verify that display setting.',unavailable:true},'layout');}
+          updatePlan();return;
+        }
         if(intent[0]==='source-status'){void submitSourceStatus(text,intent[2]);return;}
         if(intent[0]==='typed-status'){recordWorkExchange(text,'Checking the original saved assignment. No new work was sent.',null,null,null,null,intent[2]);updatePlan();return;}
         if(intent[0]==='web-tool'){void submitWebsiteTool(text,intent[2]);return;}
