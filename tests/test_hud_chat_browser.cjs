@@ -816,7 +816,7 @@ async function main(){
       await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("ai");return true');
       await waitFor(()=>evaluate('return document.querySelector(".rw-ai-mount #rvc")?.dataset.open==="true"'),'return to same Ask AI');
       await runAction('Assign a task');
-      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("Tell me what you want done")'),'explicit task command invites a natural instruction instead of a picker');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("What would you like me to change or get done?")'),'explicit task command invites a natural instruction instead of a picker');
       const priorEvolution=evolveRequests;await runAction('work');
       await waitFor(async()=>evolveRequests===priorEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("already doing real project or terminal work")&&!document.querySelector(".rw-assign-dialog")?.open'),'bare Work advances actual business project without a picker');
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
