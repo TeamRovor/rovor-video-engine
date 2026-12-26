@@ -1,5 +1,3 @@
-/* Native workspace visual language: real controls, restrained glass and
-   meaningful spatial data. All rules scoped to the mounted workspace. */
 .rw{--rw-bg:#090e17;--rw-sidebar:#0e1521;--rw-card:#121d2a;--rw-line:#253646;--rw-text:#f2f6fc;--rw-sub:#aebed0;--rw-accent:#8de2ff;--rw-warning:#ebc584;color:var(--rw-text);background:var(--rw-bg);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;line-height:1.45;min-height:100svh;display:grid;grid-template-columns:218px minmax(0,1fr);isolation:isolate;color-scheme:dark;text-align:left}
 .rw *{box-sizing:border-box}.rw [hidden]{display:none!important}.rw :focus-visible{outline:2px solid var(--rw-accent);outline-offset:3px}.rw button,.rw a{font:inherit;touch-action:manipulation}.rw button{cursor:pointer}.rw a{text-decoration:none}.rw h1,.rw h2,.rw p{margin:0}.rw h1,.rw h2{letter-spacing:-.04em}.rw h1{font-size:clamp(32px,3.6vw,48px);font-weight:680;line-height:1.12}.rw h2{font-size:21px;font-weight:650;line-height:1.2}.rw svg{fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}.rw-kicker{font-size:10px;color:#9bbac5;font-weight:660;letter-spacing:.115em}.rw-muted{font-size:14px;color:var(--rw-sub);line-height:1.5}.rw-source{font-size:11px;color:#9aafbc;line-height:1.5}.rw-dot{display:inline-block;background:#8bcfde;width:7px;height:7px;border-radius:50%;flex:none}
 .rw-sidebar{position:sticky;top:0;height:100svh;background:var(--rw-sidebar);border-right:1px solid #293541;display:flex;flex-direction:column;gap:26px;padding:24px 13px}.rw-brand{display:flex;align-items:center;gap:10px;padding:5px 9px}.rw-mark{display:grid;place-items:center;height:39px;width:39px;border-radius:12px;background:linear-gradient(150deg,#246080,#112c46);border:1px solid #6a8791;box-shadow:inset 0 1px 0 #ccf3ff29,0 9px 25px #0004;color:#dbf6f8;font-weight:750;font-size:24px}.rw-brand-text{font-size:17px;font-weight:750;letter-spacing:.15em}.rw-brand-text small{display:block;letter-spacing:0;font-size:10px;font-weight:500;color:var(--rw-sub)}.rw-nav{display:grid;gap:4px}.rw-nav-button{display:flex;gap:11px;align-items:center;min-height:46px;border:0;border-radius:10px;background:transparent;color:var(--rw-sub);font-size:14px!important;font-weight:570!important;text-align:left;padding:10px 12px}.rw-nav-button svg{width:19px;height:19px;flex:none}.rw-nav-button.selected{background:#1a364d;color:#eff6f9;box-shadow:inset 0 1px 0 #d1f6ff10}.rw-nav-button.selected svg{color:var(--rw-accent)}.rw-sidebar-foot{display:flex;align-items:center;gap:7px;margin-top:auto;padding:10px;font-size:11px;color:var(--rw-sub)}
@@ -17,8 +15,6 @@
 @media(max-width:350px){.rw .ma-plot{display:none}.rw .ma-list{display:grid}.rw-nav-button{font-size:9px!important}}
 @media(prefers-reduced-motion:reduce){.rw *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
-/* Retain the same underlying private drawer and chat, with matching surfaces.
-   Classic is deliberately accessible through the same root query parameter. */
 body.rw-active{background:#090e17;color:#f2f6fc;min-height:100svh}
 body.rw-active #hud[hidden]{display:none!important}
 body.rw-active #rvc-fab{display:none!important}
@@ -71,8 +67,6 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 
 .rw .ma-model-details summary::after{content:'›';margin-left:auto;color:var(--rw-accent);font-size:18px;line-height:1}.rw .ma-model-details[open] summary::after{transform:rotate(90deg)}
 
-/* Put the real operating state ahead of optional usage inspection. */
-.rw-attention{background:radial-gradient(ellipse at 0 0,#20334e,#132536 74%);border-color:#4b6570;gap:12px}
 .rw-attention[data-state=stopped]{border-color:#796a48}
 .rw-attention h2{font-size:clamp(24px,3vw,32px)}
 .rw-contact{display:flex;align-items:center;gap:7px;color:var(--rw-sub);font-size:13px;font-weight:620}
@@ -83,8 +77,6 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw-contact[data-state=stale] .rw-dot{background:var(--rw-warning)}
 @media(max-width:620px){.rw-attention .rw-primary{width:100%}}
 
-/* ROVOR OS: everyday actions are separate from management and developer
-   resources. Capability state is textual, never a fake usage indicator. */
 .rw .rw-app-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .rw .rw-app{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:17px;border:1px solid #3a4853;background:#18232c;border-radius:14px}
 .rw .rw-app h3{font-size:17px;letter-spacing:-.015em;margin:0;line-height:1.3;color:var(--rw-text)}
@@ -100,7 +92,6 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 @media(min-width:1050px){.rw .rw-app-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.rw .rw-command{padding:24px}.rw .rw-command h2{font-size:30px}}
 @media(max-width:620px){.rw .rw-app-grid{grid-template-columns:minmax(0,1fr);gap:9px}.rw .rw-app{padding:14px}.rw .rw-app .rw-button{width:100%}.rw .rw-workspace-switch button{font-size:12px!important}.rw .rw-system-section{gap:10px}}
 
-/* Real owner activity uses existing private ledger rows and exact review links. */
 .rw .rw-job-list{display:grid;gap:3px;min-width:0}
 .rw .rw-job-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;min-height:60px;border:1px solid transparent;border-bottom-color:#3b4a56;padding:11px 8px;color:var(--rw-text);border-radius:9px;text-align:left}
 .rw .rw-job-row:last-child{border-bottom-color:transparent}
@@ -114,8 +105,6 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw .rw-job-filter{align-self:flex-start;width:min(100%,260px);min-width:0;min-height:44px;padding:8px 12px;border:1px solid #4b616d;border-radius:10px;background:#24333e;color:#f0f6fa;font:inherit;font-size:16px}
 @media(max-width:620px){.rw .rw-job-row{gap:8px;padding:10px 4px}.rw .rw-job-state{max-width:11ch;font-size:11px}.rw .rw-job-desc strong{font-size:14px}.rw .rw-job-desc small{font-size:12px}}
 
-/* ROVOR OS shell: one navigation hierarchy, content-first workspaces.
-   The fixed mobile dock exposes daily destinations; System includes the app library. */
 .rw{grid-template-columns:244px minmax(0,1fr);font-weight:470}
 .rw-sidebar{padding:22px 12px 12px;gap:22px;overflow:auto;scrollbar-width:thin}
 .rw-brand{padding:5px 8px 12px;border-bottom:1px solid #253747}
@@ -132,10 +121,8 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw-heading .rw-muted{font-size:15px}
 .rw-heading{margin-bottom:24px}
 .rw-card{border:1px solid #26394b;border-radius:18px;background:linear-gradient(155deg,#142236,#101c2a);padding:22px;box-shadow:0 12px 30px #0002;gap:12px}
-.rw-command{background:radial-gradient(ellipse at 100% 0,#24507688,transparent 68%),linear-gradient(145deg,#162f49,#111e30);min-height:250px}
 .rw-command h2{font-size:clamp(28px,3vw,42px);line-height:1.04;max-width:14ch;margin-top:9px}
 .rw-command .rw-actions{margin-top:auto}
-.rw-attention{background:linear-gradient(155deg,#18283b,#111e2c);border-color:#435970}
 .rw-attention[data-state=stopped]{border-color:#8c7751}
 .rw-mission{grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:18px}
 .rw-metrics,.rw-net-summary{background:#0c1929;border-color:#2b4053}
@@ -199,9 +186,6 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 @media(max-width:880px){.rw-app-finder{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:7px 10px;border:1px solid #405d76;border-radius:11px;background:#193049;color:#e5f2ff;font-size:12px!important;font-weight:630!important;margin-left:auto}.rw-app-finder svg{width:16px;height:16px}.rw-ask{margin-left:0}}
 @media(max-width:375px){.rw-ask{padding:7px 9px;font-size:11px!important;gap:4px}.rw-app-finder{padding:7px 8px;gap:3px}}
 
-/* Command Center: action hierarchy before navigation and secondary detail.
-   Typography and real status drive the visual, not gradients or decorative charts. */
-.rw[data-rw-view=overview] .rw-main{background:#0a1019}
 .rw[data-rw-view=overview] .rw-content{max-width:1440px;padding-top:26px}
 .rw[data-rw-view=overview] .rw-heading{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:18px}
 .rw[data-rw-view=overview] .rw-heading .rw-kicker{display:none}
@@ -214,9 +198,7 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw-readout-note{font-size:11px;color:#92a7bc;line-height:1.35}
 .rw .rw-mission{display:flex;flex-direction:column;gap:17px}
 .rw .rw-attention{position:relative;isolation:isolate;overflow:hidden;border:1px solid #3b617a;border-radius:18px;background:#0e1b27;padding:0;box-shadow:none}
-.rw .rw-attention::before{content:"";position:absolute;right:-120px;top:-200px;width:580px;height:580px;z-index:-1;border-radius:50%;border:1px solid #75ddff12;box-shadow:0 0 0 34px #75ddff08,0 0 0 100px #75ddff06;pointer-events:none}
 .rw .rw-attention[data-state=stopped]{border-color:#7f6643;background:#1c1a1a}
-.rw .rw-attention[data-state=stopped]::before{border-color:#efc98b15;box-shadow:0 0 0 34px #efc98b08,0 0 0 100px #efc98b05}
 .rw .rw-priority{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(250px,.84fr);gap:32px;align-items:center;padding:30px}
 .rw .rw-priority-copy{display:flex;flex-direction:column;align-items:flex-start;gap:13px;min-width:0}
 .rw .rw-priority-copy .rw-kicker{font-size:11px;letter-spacing:.13em;font-weight:650;color:#98b5ca}
@@ -269,7 +251,6 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
  .rw .rw-secondary-apps .rw-app-grid{grid-template-columns:minmax(0,1fr)}
 }
 
-/* Exact capacity only; connections are a secondary directory, not quota tiles. */
 .rw-measured-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px}
 .rw-measured{display:flex;flex-direction:column;gap:9px;min-width:0;background:#0c1826;border:1px solid #344e65;border-radius:13px;padding:17px}
 .rw-measured h3{font-size:14px;color:var(--rw-sub);font-weight:650;margin:0}
@@ -284,9 +265,6 @@ body.rw-active #screen .drawer{background:#17222c!important;border-color:#4a626d
 .rw-connection-directory[open]>.rw-card,.rw-connection-directory[open]>.rw-atlas-layout,.rw-connection-directory[open]>.rw-net-summary,.rw-connection-directory[open]>.rw-actions{margin-top:12px}
 .rw-measured-list:empty{display:none}
 
-/* A focused native chat: one model selector, a readable transcript, and
-   one composer. Keep the exact private controller and move secondary controls
-   into discoverable drawers instead of duplicating or hiding capabilities. */
 .rw[data-rw-view=ai] .rw-heading,.rw[data-rw-view=ai] .rw-ask{display:none!important}
 .rw[data-rw-view=ai] .rw-toolbar-status>span{display:none}
 .rw[data-rw-view=ai] .rw-content{max-width:none;padding:12px clamp(12px,2vw,28px) 16px}
@@ -381,7 +359,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 
 .rw-file-preview{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto;padding:14px;border:1px solid var(--rw-line,#283b4c);border-radius:12px;font:13px/1.6 ui-monospace,monospace;color:inherit;background:rgba(0,0,0,.22)}
 
-/* Private project workspace: real owner plan, no simulated progress. */
 .rw-project-rows{display:grid;gap:3px}
 .rw-project-row{display:grid;grid-template-columns:minmax(0,1fr) auto 16px;gap:12px;align-items:center;text-align:left;width:100%;min-height:58px;background:#112131;border:1px solid #2d445c;border-radius:12px;padding:12px;color:inherit;cursor:pointer}
 .rw-project-row:hover,.rw-project-row:focus-visible{border-color:#85c7e9;background:#182e42}
@@ -401,7 +378,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-project-milestone input[type=checkbox]{width:28px;height:28px;justify-self:center;accent-color:#87d5ff}
 @media(max-width:520px){.rw-project-row{grid-template-columns:minmax(0,1fr) auto 10px;gap:7px}.rw-project-stage{font-size:10px;padding:4px 6px}.rw-project-fields{grid-template-columns:1fr}.rw-project-milestone{grid-template-columns:32px minmax(0,1fr) auto;gap:5px}.rw-project-milestone .rw-button{padding:8px}}
 
-/* Creative concept tool: one deliberate send, original shown at real size. */
 .rw-concept-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px;align-items:start}
 .rw-concept-form{display:grid;gap:14px;min-width:0}
 .rw-concept-aspects{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;min-width:0}
@@ -419,7 +395,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-concept-preview .rw-muted{min-height:120px;display:grid;place-items:center;text-align:center}
 @media(max-width:740px){.rw-concept-layout{grid-template-columns:1fr}.rw-concept-preview{padding:12px}.rw-concept-aspect{padding:8px}}
 
-/* Spotlight: one keyboard and one touch entry, real bounded private matches. */
 .rw-find{display:inline-flex;align-items:center;gap:7px;min-height:44px;min-width:44px;white-space:nowrap;background:#142638;border:1px solid #41617a;border-radius:11px;color:#dceefc;padding:8px 12px;font-size:13px!important;font-weight:640!important}
 .rw-find svg,.rw-spot-head>svg{width:20px;height:20px;color:#a6d9f4;flex:none}
 .rw-find-shortcut{font-family:inherit;color:#9db8ca;font-size:11px}
@@ -450,7 +425,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-assignment-row .rw-actions{justify-content:flex-end;flex-wrap:wrap}
 @media(max-width:620px){.rw-assignment-row{grid-template-columns:minmax(0,1fr)}.rw-assignment-row .rw-actions{justify-content:flex-start}}
 
-/* Canonical project plan: action first, acceptance and entire register on demand. */
 .rw-shared-mission-body{display:grid;gap:13px;min-width:0;overflow-wrap:anywhere}
 .rw-shared-goal{font-size:clamp(19px,2.5vw,26px);line-height:1.25;letter-spacing:-.025em;margin:0}
 .rw-shared-next{display:grid;gap:7px;border-inline-start:3px solid var(--rw-accent);padding:13px 15px;background:#0c1826;border-radius:0 12px 12px 0;font-size:14px;line-height:1.55}
@@ -480,11 +454,8 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 
 @media(max-width:620px){.rw .ma-model-details summary,.rw-connection-directory>summary{font-size:14px}}
 
-/* Selectable routes are exact identifiers, not uncontrolled-width cards. */
 .rw .rw-live-route{max-width:100%;min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;text-align:left}
 
-/* Same-login task assignment sheet: readable on phones without duplicating
-   the separate advanced source review or hiding the exact public packet. */
 .rw-assign-dialog[open]{padding:18px;display:flex;flex-direction:column;gap:12px;max-height:min(85svh,760px)}
 .rw-assign-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .rw-assign-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -496,7 +467,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw-assign-dialog .rw-source{padding:0}.rw-assign-dialog .rw-source-excerpt{max-height:230px}
 @media(max-width:600px){.rw-assign-dialog{padding:14px}.rw-assign-list{grid-template-columns:minmax(0,1fr)}}
 
-/* Compact direct owner controls; independent of the review route. */
 .rw .rw-workforce-controls{width:100%;min-width:0;margin:8px 0;display:grid;gap:8px}
 .rw .rw-workforce-controls[hidden],.rw .rw-workforce-controls [hidden]{display:none!important}
 .rw .rw-workforce-action-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -524,7 +494,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-role-name small,.rw .rw-role-evidence{color:#a7b9c8;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
 @media(max-width:1000px){.rw .rw-role-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:390px){.rw .rw-role-button{padding:9px}.rw .rw-role-avatar{width:27px;height:27px}.rw .rw-role-name{gap:6px}}
-/* The owner can author a small private document directly on a phone. */
 .rw .rw-owner-create{border:1px solid #30485c;border-radius:12px;padding:0 12px;margin:10px 0;background:#102131}
 .rw .rw-owner-create>summary{min-height:46px;display:flex;align-items:center;cursor:pointer;color:#caeaff;font-weight:650}
 .rw .rw-owner-create>summary::before{content:"+";margin-right:10px;font-size:18px}
@@ -541,7 +510,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 .rw .rw-connection-admission .rw-tool-row[data-provider-state=selectable] span{color:#a7e5cf}
 .rw .rw-connection-admission .rw-tool-row[data-provider-state=cooldown] span{color:#ffc691}
 
-/* The same full desktop sidebar adapts into five stable, user-selectable phone destinations. */
 .rw-nav-mobile-label{display:none}
 .rw-dock-settings{margin-top:8px;border-top:1px solid var(--rw-line);padding-top:10px}
 .rw-dock-settings summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}
@@ -563,7 +531,6 @@ body.rw-active #rvc[data-workspace=true].rw-chat-focused[data-side-open=true] .r
 
 .rw-assign-batch{border-top:1px solid var(--rw-line);padding:12px 0;display:grid;gap:10px}.rw-assign-batch-rows{display:grid;gap:6px}.rw-assign-batch-rows .rw-tool-row{border:1px solid var(--rw-line);border-radius:10px;padding:8px}.rw-assign-batch-rows .rw-button{min-height:44px}
 
-/* Exact recorded-job inspector, separate from the saved result and queue-control dialog. */
 .rw-job-inspector{width:min(720px,calc(100vw - 24px));max-width:none;max-height:min(85svh,780px);padding:18px;border:1px solid #55748e;border-radius:21px;background:#101e2c;color:#eff6fb;box-shadow:0 24px 100px #000c;overflow:auto;overscroll-behavior:contain}
 .rw-job-inspector[open]{display:flex;flex-direction:column;gap:12px}
 .rw-job-inspector::backdrop{background:#050c17b8;backdrop-filter:blur(7px)}
@@ -604,13 +571,11 @@ body.rw-active .rw{
  --rw-sub:#a8bed4;--rw-accent:#60e0ff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
  background:var(--rw-bg);color:var(--rw-text);letter-spacing:-.012em
 }
-.rw .rw-main{background:radial-gradient(ellipse at 85% 0,#133d605e,transparent 55%),#040c18}
 .rw .rw-sidebar{background:linear-gradient(165deg,#102b47,#06101f 55%);border-color:#ffffff18}
 .rw .rw-brand{border-color:#ffffff16}
 .rw .rw-brand-text{letter-spacing:.015em;font-weight:650}
 .rw .rw-nav-group,.rw .rw-kicker{color:#aaaab3;letter-spacing:.01em;text-transform:none;font-size:12px}
 .rw .rw-nav-button{color:#e1e1e7;border:0;box-shadow:none;border-radius:10px}
-.rw .rw-nav-button svg{color:#60afff}
 .rw .rw-nav-button:hover:not(.selected){background:#ffffff10}
 .rw .rw-nav-button.selected,.rw .rw-nav-button.rw-dock-nested{background:#ffffff1c;box-shadow:none;color:white;border-color:transparent}
 .rw .rw-toolbar{background:#09182b;backdrop-filter:none;-webkit-backdrop-filter:none;border-bottom-color:#ffffff12}
@@ -622,20 +587,16 @@ body.rw-active .rw{
 .rw .rw-fleet{background:#152b44;border-color:var(--rw-line)}
 .rw .rw-connection-admission .rw-tool-row[data-provider-state=selectable]{background:#1e312a;border-color:#48ce8244}
 .rw .rw-attention:before{display:none}
-.rw .rw-card.rw-attention:not(.rw-command){background:radial-gradient(ellipse at 74% 14%,#12426a,transparent 62%),linear-gradient(120deg,#09182a,#061123);padding:clamp(16px,3vw,32px)}
 .rw .rw-priority-copy h2{font-size:clamp(28px,3.6vw,44px);letter-spacing:-.04em}
 .rw .rw-priority .rw-ledger,.rw .rw-metrics,.rw .rw-net-summary{background:#12121555;border-color:#ffffff18}
 .rw .rw-metric,.rw .rw-job-row,.rw .rw-tool-row{border-color:var(--rw-line)}
 .rw .rw-command .rw-quick:hover,.rw .rw-app:hover{background:#173451}
-.rw .rw-command .rw-quick svg{color:#8eeaff;border:1px solid #65dafa42;border-radius:9px;background:linear-gradient(150deg,#1f618e,#0a2945);padding:6px;width:33px;height:33px}
 .rw .rw-button{background:#16334d;border-color:#ffffff14;color:#f6f6fa;border-radius:10px;box-shadow:none}
 .rw .rw-button.rw-primary{background:#086bb9;color:white;border-color:transparent}
 .rw .rw-local-report{width:min(460px,94vw);max-height:85dvh;overflow:auto;border:1px solid #ffffff26;border-radius:20px;padding:22px;background:#0d2035cc;color:white;box-shadow:0 20px 60px #0007}
 .rw .rw-local-report::backdrop{background:#0007}
 .rw .rw-local-data{display:grid;gap:12px;margin:18px 0;line-height:1.45}
-@media(min-width:881px){.rw .rw-nav-button.selected{background:#105080}.rw .rw-nav-button.selected svg{color:white}}
 @media(max-width:880px){
- .rw .rw-nav{background:#0b2239;border-color:#72cfff30;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 4px 18px #0003}
  .rw .rw-nav-button:not(.selected) svg{color:#b5b5bf}
  .rw .rw-nav-button.selected{color:#71b7ff;border-radius:14px}
 }
@@ -663,15 +624,12 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-workspace-options>
 }
 @media(max-width:479px){body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{grid-template-columns:minmax(0,1fr) auto}}
 
-/* The original ROVOR emblem and Earth texture are embedded in the document. */
 .rw .rw-mark{display:block;width:44px;height:36px;flex:none;background:var(--rd-logo) center/contain no-repeat;border:0;border-radius:0;box-shadow:none;filter:drop-shadow(0 1px 8px #41c7ff44)}
 .rw .rw-brand{gap:11px;padding-inline:4px}
 .rw .rw-brand-text{letter-spacing:.075em;font-size:13px;color:#effaff}
 .rw .rw-brand-text small{letter-spacing:0;color:#95b6d0}
-.rw .rw-toolbar{background:linear-gradient(105deg,#0a1d32,#081423);border-bottom:1px solid #5fcaff25}
 .rw .rw-toolbar .rw-home-mark{display:none}
 .rw .rw-breadcrumb strong{font-size:15px;letter-spacing:-.015em}
-.rw .rw-nav-button.selected{background:linear-gradient(120deg,#154e77,#10304e);box-shadow:inset 0 0 0 1px #62dfff44;color:#edfbff}
 .rw .rw-nav-button.selected svg,.rw .rw-nav-button svg{color:#72dfff}
 .rw .rw-nav-button:not(.selected){color:#bed2e8}
 .rw .rw-nav-group,.rw .rw-kicker{color:#81bbdd}
@@ -679,35 +637,20 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-workspace-options>
 .rw .rw-readout .rw-metric strong{color:#89ebff}
 .rw .rw-readout .rw-metric{border-color:#82d7ff24}
 .rw .rw-attention{position:relative;overflow:hidden;isolation:isolate}
-.rw .rw-orbit{position:absolute;width:clamp(235px,38vw,490px);aspect-ratio:1;right:-4%;top:-88px;pointer-events:none;z-index:0;border-radius:50%;border:1px solid #6bdcff33;box-shadow:0 0 0 17px #71deff08,0 0 0 18px #71deff18,0 0 0 60px #71deff05,0 0 0 61px #71deff14}
-.rw .rw-earth{position:absolute;inset:7%;border-radius:50%;overflow:hidden;background:#061126;box-shadow:0 0 24px #50cfff55,0 0 80px #137ad744}
-.rw .rw-earth::before,.rw .rw-earth::after{content:"";position:absolute;inset:0}
-.rw .rw-earth::before{width:400%;background:var(--rd-art-2) left center/50% 100% repeat-x;animation:rw-rotate-map 190s linear infinite}
-.rw .rw-earth::after{background:radial-gradient(circle at 36% 23%,#64deff22,#003a7a44 35%,#02132fc4 58%,#01081b 78%);box-shadow:inset 3px 2px 6px #8cffff,inset 12px 5px 27px #3c9bff9e;border-radius:50%}
-@keyframes rw-rotate-map{to{transform:translate3d(-50%,0,0)}}
-@media(prefers-reduced-motion:reduce){.rw .rw-earth::before{animation:none}}
 .rw .rw-priority{position:relative;z-index:1}
 .rw .rw-priority .rw-ledger{background:#041427e6;border-color:#66d7ff40;box-shadow:inset 0 1px #b7f5ff12}
 .rw .rw-priority-copy .rw-kicker{color:#91eaff}
 .rw .rw-priority-copy .rw-primary,.rw .rw-button.rw-primary{background:linear-gradient(135deg,#97f4ff,#56bbff);color:#03162a;box-shadow:0 4px 20px #3aabff22;border:0}
 .rw .rw-command .rw-quick,.rw .rw-app{background:linear-gradient(145deg,#13324cbd,#0a1b30db);border-color:#6bcaff30}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] #rvc-log{background:radial-gradient(ellipse at 80% 0,#10436e40,transparent 68%),#050d1a!important}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] form{border-color:#57ceff66!important;box-shadow:inset 0 1px #bcf6ff12}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] form:focus-within{border-color:#66e3ff!important}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]:not(:disabled){background:linear-gradient(135deg,#a0f3ff,#49b9ff)!important;color:#04192b!important}
-body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{background:linear-gradient(130deg,#12639d,#084275)!important}
 @media(max-width:880px){
  .rw .rw-toolbar .rw-home-mark{display:grid;place-items:center;width:44px;min-width:44px;height:44px;padding:0;background:transparent;border:0}
  .rw .rw-home-mark .rw-mark{width:34px;height:27px}
- .rw .rw-nav{background:linear-gradient(160deg,#102e49f7,#081a2efc);border-color:#78d8ff4d;box-shadow:0 6px 24px #0006,inset 0 1px #c5f1ff0e}
- .rw .rw-orbit{top:-50px;right:-68px;width:245px;opacity:.74}
- .rw .rw-priority-copy{background:linear-gradient(90deg,#08192bd9,transparent);text-shadow:0 1px 5px #000}
  .rw .rw-priority-copy .rw-primary{text-shadow:none}
 }
 @media(max-width:559px){.rw .rw-toolbar .rw-breadcrumb{display:none}}
 @media(max-width:370px){.rw .rw-toolbar .rw-home-mark{min-width:32px;width:32px}.rw .rw-home-mark .rw-mark{width:28px;height:23px}}
 
-/* Avoid a four-line usage label in the in-app browser and split views. */
 @media(max-width:1050px){
  .rw .rw-toolbar .rw-breadcrumb{white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
  .rw .rw-toolbar .rw-toolbar-status{white-space:nowrap;flex-shrink:0}
@@ -743,8 +686,6 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-
 .rw .rw-assign-dialog[open]{overflow-y:auto}
 .rw .rw-assign-dialog .rw-actions:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
 
-/* Keep model controls in a compact, continuous native toolbar. The status
-   can wrap when it reports a genuine error, and Check stays a 44px target. */
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] header{
  min-height:56px;padding:6px 12px!important;gap:7px;flex-wrap:wrap;
  background:transparent!important;border-bottom:1px solid #73b9e91c!important}
@@ -771,9 +712,6 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
 }
 
 
-/* A real software keyboard shrinks the visual viewport, not the layout
-   viewport on iOS. Don't retain a desktop-sized pane plus a mobile dock
-   above the keyboard; the field and Send remain in one compact row. */
 @media(max-width:880px){
  .rw[data-rw-view=ai]:has(#rvc[data-keyboard-open=true]) :is(.rw-toolbar,.rw-nav){display:none!important}
  .rw[data-rw-view=ai]:has(#rvc[data-keyboard-open=true]) .rw-content{padding:4px!important}
@@ -785,7 +723,6 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
  body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] form button[type=submit]{grid-column:2!important;min-width:48px}
 }
 
-/* Keep the everyday controls above telemetry on the existing home screen. */
 .rw .rw-home-access{align-items:center;justify-content:space-between}
 .rw .rw-home-access .rw-button{flex:0 1 auto}
 .rw .rw-home-controls{margin:0;padding:10px 12px;border:1px solid var(--rw-line);border-radius:13px;background:#112235}
@@ -800,7 +737,6 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-refresh{
  .rw .rw-home-controls .rw-workforce-action-row>.rw-button{flex:1 1 auto}
 }
 
-/* Standard chat actions stay directly reachable, with a full finger-sized target. */
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-quick-new:not([hidden]){
  flex:0 0 44px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:13px;
  background:#152b44;color:#ebebf0;font:500 23px/1 system-ui;touch-action:manipulation}
@@ -809,7 +745,6 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-quick-new:focus-vi
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-prompt-notice[data-error=true]:not([hidden]){
  padding:9px 11px;margin:4px 0;border:1px solid #9a6068;border-radius:10px;background:#261a24;color:#ffd7d5;font-size:13px}
 
-/* Ordinary replies put their content first; technical receipt remains one tap away. */
 #rvc .rvc-receipt-details{margin-top:6px;color:#8ca4bc;font-size:11px}
 #rvc .rvc-receipt-details summary{cursor:pointer;width:max-content;max-width:100%;padding:4px 0}
 
@@ -817,12 +752,10 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-prompt-notice[data
 #rvc .rvc-private-reading summary{cursor:pointer;width:max-content;max-width:100%;padding:6px 0}
 #rvc .rvc-private-reading .rvc-message-body{margin:6px 0 8px;font-size:13px}
 
-/* The optional tools live in the menu drawer, never above the composer. */
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar{overflow-y:auto;overscroll-behavior:contain}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rvc-workspace-options{flex:none;max-height:none;overflow:visible}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rvc-sessions{min-height:84px;flex:1 0 84px}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rw-chat-history-head{position:sticky;top:0;z-index:1;background:#172633;padding-block:4px}
-/* Workspace surfaces share a single, low-contrast edge and keyboard focus. */
 .rw :is(button,a,summary,select,input,textarea):focus-visible {
  outline:2px solid #8edfff;outline-offset:2px
 }
@@ -865,65 +798,129 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{padding:9
  body.rw-active #rvc.rw-chat-focused[data-workspace=true]{height:calc(100dvh - 100px)!important;min-height:0!important}
 }
 
-/* Employee workspace. Put the orbital artwork in the first viewport. */
-.rw[data-rw-view] .rw-main{
- background:radial-gradient(ellipse at 88% 0%,#163e646e,transparent 55%),radial-gradient(ellipse at 0% 64%,#23376747,transparent 55%),#040915}
-.rw[data-rw-view] .rw-sidebar{background:linear-gradient(165deg,#132b46,#091221 45%,#080f1c);border-color:#bae4ff21}
-.rw[data-rw-view] .rw-toolbar{background:#091526d9;border-color:#bcf4ff20;box-shadow:0 8px 28px #0002}
 .rw[data-rw-view] .rw-nav-button.selected{background:linear-gradient(110deg,#14688a88,#2852a855);box-shadow:inset 0 0 0 1px #76e1ff59,inset 0 1px #dcffff40,0 4px 20px #0088ff18;color:#efffff}
 .rw[data-rw-view] .rw-card:not(.rw-command):not(.rw-secondary-apps):not(.rw-attention){
  background:linear-gradient(140deg,#1b354dbc,#0d1d32cd 55%,#101f34b0);border:1px solid #acdafa33;
  box-shadow:inset 0 1px #e8ffff12,0 12px 34px #01051330;border-radius:22px}
-.rw[data-rw-view=overview] .rw-heading{
- position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;
- padding:clamp(18px,3vw,38px);min-height:clamp(144px,17vw,220px);margin:0 0 14px;border:1px solid #94dfff4d;border-radius:26px;
- background:radial-gradient(circle at 77% 48%,#1377a980,transparent 35%),linear-gradient(115deg,#112842,#081222 65%,#0f3256);
- box-shadow:inset 0 1px #c7faff30,0 12px 40px #0003}
-.rw[data-rw-view=overview] .rw-heading .rw-kicker{display:block;margin:0;color:#93e4ff;font:600 11px/1.4 system-ui;letter-spacing:.23em}
-
-.rw[data-rw-view=overview]:not([data-globe=true]) .rw-heading::before,
-.rw[data-rw-view=overview]:not([data-globe=true]) .rw-heading::after{
- content:"";position:absolute;z-index:-1;pointer-events:none;top:50%;right:5%;width:clamp(154px,26vw,352px);aspect-ratio:1;translate:0 -50%;border-radius:50%}
-.rw[data-rw-view=overview] .rw-heading::before{
- background:radial-gradient(circle at 29% 27%,#8dfaff26,#0957a155 34%,#02112bd9 69%,#020917 82%),var(--rd-art-2,linear-gradient(145deg,#2781bf,#041630)) center/200% 100%;
- box-shadow:inset 4px 1px 7px #afffff,inset 12px 2px 27px #00bfff99,0 0 32px #0dbeff80,0 0 0 8px #55eaff15,0 0 0 9px #55eaff42,0 0 0 30px #00aaff08,0 0 0 31px #6beaff40}
-.rw[data-rw-view=overview] .rw-heading::after{
- scale:1.14;background:repeating-conic-gradient(#b8f5ff 0deg .55deg,transparent .55deg 4deg);
- -webkit-mask:radial-gradient(closest-side,transparent 96%,black 96%);mask:radial-gradient(closest-side,transparent 96%,black 96%)}
-@media(prefers-reduced-motion:no-preference){
- .rw[data-rw-view=overview]:not([data-quiet=true]) .rw-heading::after{animation:rw-dial 100s linear infinite}
-}
-@keyframes rw-dial{to{rotate:360deg}}
-.rw[data-rw-view=overview] .rw-readout{background:linear-gradient(115deg,#17334ca8,#09192edf);border:1px solid #87dbff42;border-radius:20px;box-shadow:inset 0 1px #fff1}
 .rw[data-rw-view=overview] .rw-readout strong{font-variant-numeric:tabular-nums;letter-spacing:-.035em}
-.rw[data-rw-view=overview] .rw-command .rw-quick{
- border:1px solid #c1edff30!important;background:linear-gradient(150deg,#223c58bf,#0e1b31eb)!important;
- box-shadow:inset 0 1px #fff2,0 7px 14px #0002;border-radius:19px;gap:8px}
-.rw[data-rw-view=overview] .rw-command .rw-quick:first-child{background:linear-gradient(135deg,#176487,#133861)!important;border-color:#78ddff73!important}
-.rw[data-rw-view=overview] .rw-command .rw-quick svg{width:38px;height:38px;padding:8px;border-radius:12px;background:linear-gradient(145deg,#83f2ff,#2984ff);box-shadow:inset 0 1px #ffffff9c,0 4px 12px #0003;color:#04172f}
-.rw[data-rw-view=overview] .rw-command .rw-quick:nth-child(2n) svg{background:linear-gradient(150deg,#d3c7ff,#9284ff)}
-.rw[data-rw-view=overview] .rw-command .rw-quick:nth-child(3n) svg{background:linear-gradient(145deg,#9bfff4,#26b5ae)}
 .rw[data-rw-view=overview] .rw-command .rw-quick:is(:hover,:focus-visible){border-color:#7ceaff!important;background:#1b4163!important}
 @media(max-width:880px){
  .rw[data-rw-view] .rw-nav{border-radius:26px;background:#0e1e34f7;border:1px solid #d8f8ff40;box-shadow:0 9px 32px #0008,inset 0 1px #fff2}
- .rw[data-rw-view=overview] .rw-heading{min-height:128px;border-radius:22px}
- .rw[data-rw-view=overview] header.rw-heading h1{font-size:clamp(26px,7.6vw,42px);max-width:58%}
- .rw[data-rw-view=overview] .rw-heading .rw-kicker{font-size:10px;letter-spacing:.17em}
- .rw[data-rw-view=overview] .rw-heading:is(header)::before,.rw[data-rw-view=overview] .rw-heading:is(header)::after{right:-18px;width:clamp(130px,38vw,218px)}
- .rw[data-rw-view=overview] .rw-command .rw-quick svg{width:31px;height:31px;padding:6px;border-radius:10px}
 }
 @supports(backdrop-filter:blur(16px)){
  .rw:not([data-quiet=true]) .rw-toolbar,.rw:not([data-quiet=true]) .rw-nav:where(nav){backdrop-filter:blur(16px) saturate(135%)}
 }
-/* Give the conversation the same material and a single floating input. */
-body.rw-active .rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true]{
- border:1px solid #8bdcff33!important;border-radius:24px!important;overflow:hidden;box-shadow:0 12px 44px #0004!important}
-body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log{
- background:radial-gradient(ellipse at 98% 0,#163c5e77,transparent 57%),linear-gradient(145deg,#0a182b,#050c19 80%)!important}
-body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{
- background:linear-gradient(115deg,#1c354b,#101f36)!important;box-shadow:inset 0 1px #d3faff26}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{
  background:linear-gradient(120deg,#144c72,#1c3860)!important;border:1px solid #98deff40!important;box-shadow:inset 0 1px #fff1}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form{
  background:linear-gradient(120deg,#1d354c,#102139)!important;border:1px solid #99e2ff55!important;box-shadow:inset 0 1px #fff2,0 6px 22px #0004}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] form:focus-within{border-color:#86edff!important;box-shadow:0 0 0 3px #5edefb18}
+
+.rd-desktop.rw[data-rw-view] .rw-main{background:radial-gradient(ellipse at 7% 5%,#16263a66,transparent 52%),#060911}
+.rd-desktop.rw[data-rw-view] .rw-toolbar{background:#060911e8;border:none;box-shadow:none}
+.rd-desktop.rw[data-rw-view=overview] .rw-heading{position:absolute;width:1px;height:1px;margin:0;clip-path:inset(100%);overflow:hidden}
+.rd-desktop.rw[data-rw-view=overview] .rw-content{padding-top:0;max-width:1540px}
+.rd-desktop [data-view-section=overview]{grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+.rd-desktop .rd-stage{isolation:isolate;position:relative;overflow:hidden;border-radius:32px;background:#030711;box-shadow:inset 0 0 0 1px #bceaff26,0 22px 52px #0003}
+.rd-stage:before,.rd-stage:after{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none}
+.rd-stage:before{background:var(--rd-art-0) 53% 15% / cover no-repeat;opacity:.95}
+.rd-stage:after{background:linear-gradient(#08162955,transparent 34%,#06122555 57%,#040914ef),radial-gradient(ellipse at 15% 10%,#356ab32b,transparent 55%);border-radius:inherit;border:1px solid #cdeaff24}
+.rd-desktop[data-globe=true] .rd-stage:before{background:radial-gradient(ellipse at 50% 30%,#204c74,transparent 66%)}
+.rd-launch{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:clamp(38px,5vw,80px) 18px 36px;gap:16px}
+.rd-wordmark{display:flex;align-items:center;gap:.55em;letter-spacing:.32em;font-size:11px;font-weight:750;color:#ebf9ff;text-shadow:0 1px 6px #000}
+.rd-wordmark span{font-weight:450;color:#bbddfa}
+.rd-wordmark:before,.rd-wordmark:after{content:'';height:1px;width:34px;background:linear-gradient(90deg,transparent,#91ceff)}
+.rd-wordmark:after{transform:rotate(180deg)}
+.rd-question{font:550 clamp(40px,5.2vw,78px)/1.07 -apple-system,BlinkMacSystemFont,system-ui;letter-spacing:-.065em;text-shadow:0 3px 26px #000,0 1px 4px #031026;color:white}
+.rd-desktop .rd-launch .rd-ask{display:flex;align-items:center;justify-content:flex-start;gap:12px;width:min(100%,500px);min-height:62px;padding:8px 9px 8px 20px;margin-top:10px;border-radius:34px;background:linear-gradient(120deg,#24405ac9,#172033e8)!important;box-shadow:inset 0 1px 1px #ffffff4d,0 10px 25px #0005;border:1px solid #c6eeff55;color:white!important;text-align:left}
+.rd-launch .rd-ask svg{width:23px;height:23px;color:#acebff;flex:none}
+.rd-launch .rd-ask svg:last-child{margin-left:auto;background:#cef5ff;color:#102437;width:44px;height:44px;border-radius:50%;padding:11px}
+.rd-ask strong{font-size:17px;font-weight:520;letter-spacing:-.02em}
+.rd-ask small{display:none}
+.rd-pulse{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:0 12px 18px}
+.rd-pulse .rd-counter{background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:5px;justify-content:center;min-height:54px;padding:0 4px;color:#eef9ff}
+.rd-counter+.rd-counter{border-left:1px solid #d8eeff30}
+.rd-counter strong{font-size:26px;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums;font-weight:550}
+.rd-counter span{font-size:12px;color:#bcd1e6}
+.rd-counter:hover strong{color:#83e4ff}
+.rd-desktop.rw .rw-home-controls{background:none;border:0;padding:0 4px;gap:5px}
+.rd-desktop.rw .rw-home-controls .rw-workforce-action-row{display:flex;gap:7px;flex-wrap:wrap}
+.rd-desktop.rw .rw-home-controls .rw-button{min-height:44px;padding:6px 12px;border-radius:26px;font-size:13px;flex:1 1 auto}
+.rd-desktop .rw-home-controls .rw-control-note{font-size:12px;line-height:1.4}
+.rd-desktop.rw[data-rw-view=overview] .rw-command{background:none;box-shadow:none;min-width:0;gap:8px}
+.rd-desktop.rw .rw-command h2{font-size:17px;margin:0 4px}
+.rd-desktop.rw[data-rw-view=overview] .rw-command .rw-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#bbddff19;border:1px solid #d4edff1a;overflow:hidden;border-radius:21px}
+.rd-desktop.rw[data-rw-view=overview] .rw-command .rw-quick{background:#101925!important;border:none!important;border-radius:0;box-shadow:none;min-height:68px;align-items:center;justify-content:center;padding:10px 3px;gap:7px;text-align:center;flex-direction:column}
+.rd-desktop.rw[data-rw-view=overview] .rw-command .rw-quick svg{width:22px;height:22px;color:#a2d9ff;background:none;border:none;padding:0;box-shadow:none;border-radius:0}
+.rd-desktop.rw .rw-command .rw-quick strong{font-weight:520;font-size:13px;letter-spacing:-.012em}
+.rd-desktop .rw-quick small{display:none}
+.rd-desktop.rw .rw-command .rw-quick:focus-visible{outline-offset:-3px}
+.rd-desktop.rw[data-rw-view=overview] .rw-attention .rw-orbit{display:none}
+.rd-desktop.rw[data-rw-view=overview] .rw-card.rw-attention{background:linear-gradient(145deg,#182738,#0c121d);border:1px solid #acddff2b;border-radius:24px;padding:0}
+.rd-desktop.rw .rw-priority{display:flex;flex-direction:column;align-items:stretch;padding:22px;gap:14px}
+.rd-desktop.rw .rw-priority-copy{background:none;gap:12px;text-shadow:none}
+.rd-desktop.rw .rw-priority-copy .rw-kicker{display:none}
+.rd-desktop.rw .rw-priority-copy h2{font-size:28px;max-width:none}
+.rd-desktop.rw .rw-priority-copy p{font-size:14px}
+.rd-evidence{border-top:1px solid #dcedff21}
+.rd-evidence summary{cursor:pointer;font-size:14px;color:#add6ee;padding:14px 0 6px;min-height:44px}
+.rd-desktop.rw .rw-readout{background:none;border:0;box-shadow:none;padding:8px 0}
+.rd-desktop.rw .rw-readout .rw-metric{padding:0 8px;overflow-wrap:anywhere}
+.rd-desktop.rw .rw-readout strong{font-size:clamp(15px,2vw,22px)}
+.rd-desktop.rw .rd-recent .rw-job-list{overflow:auto;max-height:330px}
+.rd-desktop .rw-home-access{order:8}
+@media(min-width:881px){
+ .rw.rd-desktop{grid-template-columns:116px minmax(0,1fr)}
+ .rw.rd-desktop .rw-sidebar{padding:12px 8px 20px;gap:10px;background:#090e18}
+ .rd-desktop.rw .rw-brand{justify-content:center;padding:7px}
+ .rd-desktop.rw .rw-brand-text,.rd-desktop.rw .rw-nav-group,.rd-desktop.rw .rw-sidebar-foot{display:none}
+ .rd-desktop.rw .rw-nav{display:flex;flex-direction:column;gap:3px}
+ .rd-desktop.rw .rw-nav-button{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:5px;font-size:12px;padding:10px 3px;line-height:1.2;border-radius:16px}
+ .rd-desktop.rw .rw-nav-button svg{width:20px;height:20px}
+ .rd-desktop [data-view-section=overview]{grid-template-columns:minmax(0,1.5fr) minmax(305px,1fr);column-gap:22px}
+ .rd-desktop [data-view-section=overview]>*{grid-column:1}
+ .rd-desktop [data-view-section=overview]>.rw-attention{grid-column:2;grid-row:1 / span 2;align-self:start;margin-top:1px}
+ .rd-desktop [data-view-section=overview]>.rd-recent:not([hidden]){grid-column:2;grid-row:3 / span 3}
+ .rd-desktop [data-view-section=overview]>.rw-secondary-apps{grid-column:1/-1}
+}
+@media(max-width:880px){
+ .rd-desktop.rw[data-rw-view=overview] .rw-content{padding-inline:14px}
+ .rd-desktop.rw .rd-stage{border-radius:0;margin:0 -14px}
+ .rd-stage:after{border:0;background:linear-gradient(#060911,transparent 23%,#050a1533 48%,#060911 98%)}
+ .rd-launch{padding:30px 26px 24px;gap:12px}
+ .rd-desktop [data-view-section=overview]{gap:12px}
+ .rd-desktop.rw .rw-nav{width:min(94%,490px);border-radius:32px;padding:5px 7px;background:#141e2cef}
+ .rd-desktop.rw .rw-nav-button.selected{border-radius:24px;background:#b8e9ff1f;box-shadow:inset 0 0 0 1px #c5edff36}
+ .rd-pulse{padding-bottom:8px}
+}
+@media(max-width:360px){.rd-desktop.rw .rw-command .rw-quick strong{font-size:11px}.rd-launch{padding-inline:16px}.rd-counter span{font-size:11px}}
+@media(prefers-reduced-motion:no-preference){
+ .rd-desktop:not([data-quiet=true]) .rd-ask:hover svg:last-child{transform:translateX(-3px)}
+ .rd-desktop:not([data-quiet=true]) .rd-ask svg:last-child{transition:transform .18s}
+}
+.rd-desktop.rw .rd-launch .rd-ask{align-self:center;margin-inline:auto}
+.rd-desktop .rd-jumps{display:flex;overflow:auto;gap:8px;scrollbar-width:thin;padding:3px 2px 9px;margin:0 0 10px;scroll-snap-type:x proximity}
+.rd-desktop .rd-jump{flex:none;min-height:44px;border:1px solid #c3e5ff2c;background:#182332;color:#e9f4ff;border-radius:24px;padding:8px 16px;font-size:14px;scroll-snap-align:start}
+.rd-desktop .rd-jump:hover{background:#1e425a}
+.rd-desktop .rw-view h2{scroll-margin-top:96px}
+.rd-desktop.rw:not([data-rw-view=overview]) .rw-heading h1{letter-spacing:-.045em;font-size:clamp(32px,4vw,52px);line-height:1.1}
+.rd-desktop.rw .rw-card:not(.rw-command):not(.rw-secondary-apps):not(.rw-attention).rw-card{
+ background:linear-gradient(118deg,#151e2b,#0c121e);border-color:#b3d4ff1f;box-shadow:inset 0 1px #ffffff09}
+.rd-desktop.rw .rw-card>.rw-kicker{color:#90b7d1;font-size:11px;letter-spacing:.1em}
+.rd-desktop.rw .rw-card>.rw-button,.rd-desktop.rw .rw-actions>.rw-button{border-radius:22px}
+body.rw-active .rd-desktop.rw[data-rw-view=ai] #rvc.rw-chat-focused[data-workspace=true]{border:0!important;box-shadow:none!important;background:#060911!important}
+body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] :is(.rvc-main,footer,#rvc-log,header){background:#060911!important;box-shadow:none!important}
+body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log:has(.rvc-welcome){background:radial-gradient(ellipse at 50% 38%,#16355a66,transparent 61%),#060911!important}
+body.rw-active .rd-desktop.rw #rvc .rvc-welcome:before{content:'';display:block;width:64px;height:50px;background:var(--rd-logo) center/contain no-repeat;margin:0 auto 20px}
+body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] form{border-radius:30px!important;background:#162232!important;border-color:#ceeaff42!important;box-shadow:0 10px 35px #0005}
+body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] form button[type=submit]{border-radius:24px!important}
+@media(max-width:880px){
+ .rd-desktop.rw[data-rw-view=ai] .rw-content{padding-inline:0}
+ .rd-desktop.rw .rw-view h2{scroll-margin-top:82px}
+ .rd-desktop.rw .rd-jumps{margin-right:-10px}
+}
+/* Move the existing horizon on the compositor without animating layout. */
+@media(prefers-reduced-motion:no-preference){
+ .rd-desktop[data-quiet=false][data-globe=false] .rd-stage:before{animation:rd-drift 48s ease-in-out infinite alternate}
+}
+@keyframes rd-drift{from{transform:scale(1.04) translateX(-1%)}to{transform:scale(1.1) translateX(2%)}}

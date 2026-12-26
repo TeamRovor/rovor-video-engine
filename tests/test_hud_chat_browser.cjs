@@ -556,7 +556,16 @@ async function main(){
     if(mobile){assert.deepEqual(visibleNav,['overview','ai','work','network','system']);assert(await evaluate('return document.querySelector("[data-nav=ai] .rw-nav-mobile-label").getClientRects().length>0'));}
     else assert.equal(visibleNav.length,11);
 
-    assert(await evaluate('return document.querySelector(".rw-home-controls").getBoundingClientRect().top<document.querySelector(".rw-command").getBoundingClientRect().top&&document.querySelector(".rw-command").getBoundingClientRect().top<document.querySelector(".rw-attention").getBoundingClientRect().top'));
+    const placement=await evaluate(`const rect=s=>document.querySelector(s).getBoundingClientRect();
+      const stage=rect('.rd-stage'),controls=rect('.rw-home-controls'),actions=rect('.rw-command'),priority=rect('.rw-attention'),ask=rect('.rd-ask');
+      return {launch:ask.width>=200&&ask.height>=44&&ask.top>=stage.top&&ask.bottom<=stage.bottom,
+        ordered:stage.bottom<=controls.top&&controls.bottom<=actions.top,
+        stacked:actions.bottom<=priority.top,
+        alongside:priority.left>=stage.right&&priority.left>=actions.right&&priority.top<stage.bottom&&priority.right<=innerWidth};`);
+    assert(placement.launch&&placement.ordered,'chat, STOP and shortcuts are separate usable surfaces');
+    assert(mobile?placement.stacked:placement.alongside,'work panel stacks on phones and occupies its own column on desktop');
+    assert.equal(await evaluate('return document.querySelectorAll(".rd-pulse button").length'),3);
+    assert.equal(await evaluate('return document.querySelector(".rd-counter:last-child strong").textContent'),'3');
 
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").textContent'),"Review 3 results →");
     assert.equal(await evaluate('return document.querySelector(".rw-attention a").getAttribute("href")'),"/workforce-review.html");
