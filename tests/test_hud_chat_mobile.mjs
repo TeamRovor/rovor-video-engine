@@ -1053,6 +1053,8 @@ test('natural source repair and local follow-up recognize complaints but not ord
  const refusal="It just told me again it can't edit it again.";
  assert.equal(c.repair(refusal)[2],'Fix chat editing access: '+refusal);
  assert.equal(c.repair('Fix it then',refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair('Fix it then','Fix chat editing access: '+refusal)[2],'Fix chat editing access: '+refusal);
+ assert.equal(c.repair('Fix it then','Fix HUD chat responsiveness: The HUD typing is slow')[2],'Fix HUD chat responsiveness: The HUD typing is slow');
  assert.equal(c.repair("It said it can't edit PDFs"),null);
  assert.equal(c.repair("Don't fix the HUD. It said it can't edit it."),null);
  assert.equal(c.repair('fix it','Tell me a story'),null);

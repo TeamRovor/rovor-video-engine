@@ -289,10 +289,10 @@
     // Pasted code and general examples are ordinary chat without an exact HUD target.
     if(!/\b(?:hud|ask rovor|rovor dashboard|my (?:repo|workspace)|our (?:repo|workspace)|existing workspace|teamrovor)\b/i.test(q)&&(/\x60\x60\x60/.test(q)||/\b(?:example|hypothetical|fictional|sample|tutorial|in general|my (?:react|vue|angular|python|javascript|typescript|html|css) (?:app|project|website|code))\b/i.test(q)))return null;
     if(/\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b.{0,60}\b(?:slow|laggy|lagging|unresponsive)\b/i.test(q)||
-       /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send','Fix HUD chat responsiveness: '+q];
+       /\b(?:slow|laggy|lagging|unresponsive)\b.{0,60}\b(?:hud|ask rovor|ask ai|chat|composer|keyboard|typing)\b/i.test(q))return ['work-source','Send',/^Fix HUD chat responsiveness: /i.test(q)?q:'Fix HUD chat responsiveness: '+q];
     // An explicit report of blocked editing is a HUD repair request.
     const refusal=/\b(?:said|told me|tells me|keeps saying|responded|says|claims?)\b/i.test(q)&&/\b(?:it|the (?:ai|chatbot|assistant)|ai|chatbot|assistant|chat)\s+(?:(?:still|just|again)\s+)*(?:can['’]t|cannot|won['’]t|is unable to)\s+(?:edit|change|modify)\s+(?:it|anything|(?:the |my )?hud|(?:the |my )?github)(?:\b|$)/i.test(q);
-    if(refusal){const objective='Fix chat editing access: '+q;if(new TextEncoder().encode(objective).length<=500)return ['work-source','Send',objective];}
+    if(refusal){const objective=/^Fix chat editing access: /i.test(q)?q:'Fix chat editing access: '+q;if(new TextEncoder().encode(objective).length<=500)return ['work-source','Send',objective];}
     if(/^(?:what|how|why|when|where|which|who|explain|describe)\b/i.test(q)&&! /\b(?:broken|doesn.t work|not working|missing|won.t (?:work|load)|doesn.t load|keeps freezing|can.t type|cannot type|can.t edit|cannot edit|won.t edit|edit selector|restricted actions|covers?|overlap|jumps?|zooms?|disappears?|cuts off|gets stuck)\b/i.test(q))return null;
     const structural=/^(?:hide|move|reorder|rearrange|resize|collapse|expand|simplify|remove|add|toggle)\b/i.test(asked)&&/\b(?:hud|rovor dashboard|workspace|dashboard|overview|sidebar|navigation|composer|activity panel|employee panel|provider panel)\b/i.test(asked);
     if(structural)return ['work-source','Send',q];
