@@ -1,3 +1,4 @@
+import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
 import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB} from './native-python-tools.mjs';
 import {nativeTerminalAdmissionSql} from './native-terminal-tools.mjs';
@@ -597,7 +598,7 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
 // Public-safe prompt contains no customer data, project text, credentials,
 // guessed prices, outreach or production publication. It cannot recur.
 export const INITIAL_BUSINESS_ID='gc-biz-client-website-package-v1';
-export const initialBusinessProjectSql=id=>`((${id} NOT IN ${clientOperationsIdsSql} OR ${clientOperationsProjectSql(id)}) AND ((${id}<>'gc-biz-client-website-package-v1' AND ${id}<>'gc-biz-client-website-copy-v1' AND ${id}<>'gc-biz-client-website-copy-schema-v1' AND ${id}<>'gc-biz-local-website-seo-kit-v1' AND ${id}<>'gc-biz-inquiry-response-kit-v1' AND ${id}<>'gc-biz-social-content-copy-v1' AND ${id} NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(
+export const initialBusinessProjectSql=id=>`(${websiteQualityScopeSql(id)} AND (${id} NOT IN ${clientOperationsIdsSql} OR ${clientOperationsProjectSql(id)}) AND ((${id}<>'gc-biz-client-website-package-v1' AND ${id}<>'gc-biz-client-website-copy-v1' AND ${id}<>'gc-biz-client-website-copy-schema-v1' AND ${id}<>'gc-biz-local-website-seo-kit-v1' AND ${id}<>'gc-biz-inquiry-response-kit-v1' AND ${id}<>'gc-biz-social-content-copy-v1' AND ${id} NOT GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') OR EXISTS(
  SELECT 1 FROM hud_project_assignment_links l JOIN hud_project_revisions p ON p.id=l.project_id
  WHERE l.job_id=CASE WHEN ${id} IN ('gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1','gc-biz-local-website-seo-kit-v1','gc-biz-inquiry-response-kit-v1','gc-biz-social-content-copy-v1') THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901'
  AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')))`;
@@ -876,6 +877,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b')
+    AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r
       WHERE (r.cooldown_until>? OR r.job_id=j.id)
       AND (r.connection_id=json_extract(candidate_route.value,'$.connection_id')
