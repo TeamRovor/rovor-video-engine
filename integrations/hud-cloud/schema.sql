@@ -870,6 +870,9 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_jobs (
  request_id TEXT,error TEXT,finished_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS hud_hosted_chat_queue ON hud_hosted_chat_jobs(state,created_at);
+-- Every hosted policy heartbeat checks this recent-start range, including
+-- when the browser is closed. Historical receipts must not be scanned.
+CREATE INDEX IF NOT EXISTS hud_hosted_chat_started_at ON hud_hosted_chat_jobs(started_at) WHERE started_at IS NOT NULL;
 -- Browser-specific secret digest; never a reader key, raw cookie, or prompt.
 CREATE TABLE IF NOT EXISTS hud_hosted_chat_access (
  job_id TEXT PRIMARY KEY, session_sha256 TEXT NOT NULL
