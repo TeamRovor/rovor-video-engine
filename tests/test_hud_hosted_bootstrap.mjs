@@ -470,3 +470,33 @@ test('idle discovery deduplication uses the task index instead of rescanning imm
  assert.deepEqual({...await freshDiscovery(capture,NOW)},{discovery_key:'issue-13',priority:4});
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,200,'read only');
 });
+
+test('hosted chat policy heartbeat seeks recent starts without scanning historical receipt rows',async()=>{
+ const f=setup(),db=f.sqlite;
+ await prepareBootstrap(f.env,proof,NOW,price());
+ await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ db.exec('UPDATE hud_cloud_workforce_control SET enabled=1');
+ const seed=db.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at,started_at) VALUES(?,?,?,?,?)");
+ for(let i=0;i<1000;i++)seed.run('historical-'+i,'complete',BOOTSTRAP_ROUTE,NOW-120000-i*1000,NOW-120000-i*1000);
+ seed.run('new-queued','queued',BOOTSTRAP_ROUTE,NOW,null);
+ let sql,binds;
+ const original=f.DB.prepare;
+ f.DB.prepare=q=>{
+  const stmt=original(q);
+  if(!q.includes('hud_hosted_chat_jobs recent'))return stmt;
+  sql=q;
+  return {...stmt,bind(...args){binds=args;return stmt.bind(...args);}};
+ };
+ assert.equal((await policyResponse(f.env,NOW)).body.chat_waiting,true);
+ assert.ok(sql);
+ const plan=db.prepare('EXPLAIN QUERY PLAN '+sql).all(...binds).map(r=>r.detail).join('\n');
+ assert.match(plan,/SEARCH recent USING COVERING INDEX hud_hosted_chat_started_at/);
+ assert.doesNotMatch(plan,/SCAN recent/);
+ const hint=db.prepare(sql);
+ assert.equal(hint.get(...binds).quiet,1,'queued but not started chat is not recent activity');
+ seed.run('boundary','complete',BOOTSTRAP_ROUTE,NOW-60000,NOW-60000);
+ assert.equal(hint.get(...binds).quiet,0,'inclusive recent-start boundary is preserved');
+ db.prepare("UPDATE hud_hosted_chat_jobs SET started_at=? WHERE id='boundary'").run(NOW-60001);
+ assert.equal(hint.get(...binds).quiet,1,'older chat does not block waiting-chat priority');
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1002);
+});
