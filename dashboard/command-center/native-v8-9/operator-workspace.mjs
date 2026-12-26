@@ -903,6 +903,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   sidebar.prepend(historyHeading);restores.push(()=>historyHeading.remove());
   move(clear,sidebar,q('.rvc-export')?.nextSibling||null);
   relabel(summary,'Tools & saved ideas');
+  const composer=form.querySelector('textarea');
+  if(composer)attr(composer,'placeholder','Message ROVOR…');
   const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
   advanced.append(safetyCopy);restores.push(()=>safetyCopy.remove());
   relabel(context,'Send shares chat via the cloud worker. No files attached. Workspace actions stay private.');
@@ -930,6 +932,29 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   };reviewLink.addEventListener('click',inWorkspace);restores.push(()=>reviewLink.removeEventListener('click',inWorkspace));}
   move(q('.rvc-routing-note'),advanced);move(aiResources,advanced);
   advanced.open=false;
+  // Keep the original controls and their listeners. Older browsers retain
+  // the inline disclosure when native modal focus management is absent.
+  const sheet=make(doc,'dialog','rw-tools-sheet'),bar=q('.rvc-connection-bar');
+  if(bar&&typeof sheet.showModal==='function'){
+   const launch=button(doc,'Tools',()=>{
+    advanced.open=true;
+    sheet.showModal();
+    sheet.scrollTop=0;
+   },'rw-tools-launch');
+   launch.setAttribute('aria-haspopup','dialog');
+   launch.setAttribute('aria-label','Tools & saved ideas');
+   sheet.setAttribute('aria-labelledby','rw-tools-title');
+   const top=make(doc,'div','rw-tools-top'),title=make(doc,'strong','','Tools & saved ideas');
+   title.id='rw-tools-title';
+   top.append(title,button(doc,'Done',()=>sheet.close(),'rw-tools-done'));
+   sheet.append(top);panel.append(sheet);bar.append(launch);
+   restores.push(()=>{if(sheet.open)sheet.close();sheet.remove();launch.remove();});
+   move(advanced,sheet);
+   sheet.addEventListener('close',()=>{if(!sheet.open)advanced.open=false;});
+   sheet.addEventListener('click',e=>{
+    if(e.target.closest('.rvc-edit-hud,a[href]'))sheet.close();
+   },true);
+  }
   panel.dataset.sideOpen='false';
   const oldInert=sidebar.inert;
   const syncHistory=()=>{
@@ -2544,6 +2569,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  }
  function navigate(id,preferredRoute=null,rememberLocation=true){
   if(!views.has(id))return;
+  const changingView=current!==id;
   const leavingChat=current==='ai'&&id!=='ai';
   if(rememberLocation&&current!==id)setWorkspaceLocation(id);
 
@@ -2558,6 +2584,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(leavingChat){renderLedger(overviewLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderLedger(workLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage.report,deferredUsage.retained);renderEngineering();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
+  if(changingView&&doc.scrollingElement?.scrollTop>0)doc.scrollingElement.scrollTop=0;
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat,stageSavedIdea)===true;}catch{}
