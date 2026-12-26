@@ -816,3 +816,9 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-prompt-notice[data
 #rvc .rvc-private-reading{margin-top:6px;color:#a4bfd7;font-size:12px}
 #rvc .rvc-private-reading summary{cursor:pointer;width:max-content;max-width:100%;padding:6px 0}
 #rvc .rvc-private-reading .rvc-message-body{margin:6px 0 8px;font-size:13px}
+
+/* The optional tools live in the menu drawer, never above the composer. */
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar{overflow-y:auto;overscroll-behavior:contain}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rvc-workspace-options{flex:none;max-height:none;overflow:visible}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rvc-sessions{min-height:84px;flex:1 0 84px}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rw-chat-history-head{position:sticky;top:0;z-index:1;background:#172633;padding-block:4px}

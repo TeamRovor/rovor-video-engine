@@ -64,9 +64,8 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     const focus=states.find(p=>p.provider===view.provider),available=states.filter(p=>p.selectable).map(p=>p.name);
     const count=live&&!live.stopped?live.counts.size:selected.length,models=live&&!live.stopped?live.models:selected.reduce((n,p)=>n+p.selectable_routes,0);
     const first=live?.stopped?'STOP active. No model submissions.':focus?focus.name+': '+focus.state+'.':view.provider?'Current selectability for '+(PROVIDERS.find(x=>x[0]===view.provider)?.[1]||'that provider')+' is unverified.':count?count+' provider'+(count===1?'':'s')+' selectable ('+models+' free route'+(models===1?'':'s')+').'+(!live&&unknown?' '+unknown+' unverified.':''):'No current selectable route confirmed. Saved connections are separate.';
-    const brief=[first,!view.provider&&!live?.stopped&&available.length?'Selectable: '+available.join(', ')+'.':null,!view.provider&&!view.overview?inventoryBrief:null].filter(Boolean);
-    if(!live?.stopped)brief[0]+=' Quota not checked here.';
-    if(view.overview&&inventoryBrief)brief[0]+=' '+inventoryBrief;
+    const brief=[first,!view.provider&&!view.overview&&!live?.stopped&&available.length?'Available: '+available.join(', ')+'.':null].filter(Boolean);
+    if(!live?.stopped&&!view.overview)brief[0]+=' Remaining quota is not verified.';
     return {text,brief:brief.join('\n')};
   }
   export function groundedWork(data,intent,now,view=false){
@@ -117,11 +116,13 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     const jobs=a.queued_jobs+' queued, '+a.running_or_uncertain+' running or uncertain, '+a.pending_reviews+' awaiting review.';
     const contact=online?'worker connected':'worker contact unverified';
     const header=(data.enabled?'Workforce enabled':'STOP active')+'; '+contact+'. '+jobs;
+    const queueBrief=a.running_or_uncertain===0?(a.queued_jobs?'No employee assignment is running. '+a.queued_jobs+' waiting.':'No employee assignment is running or queued.'):a.running_or_uncertain+' assignment'+(a.running_or_uncertain===1?' is':'s are')+' running or awaiting confirmation'+(a.queued_jobs?'; '+a.queued_jobs+' waiting':'')+'.';
+    const overviewHeader=(!data.enabled?'STOP is active. ':!online?'Worker contact is unverified. ':'')+queueBrief+(a.pending_reviews?' '+a.pending_reviews+' results await review.':'');
     const latest=shown[0],active=shown.find(r=>['running','queued','uncertain'].includes(r.state));
     let brief;
     if(intent.employee){
       brief=[diagnosis||(!latest?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(active||latest)),diagnosis&&latest?rowSummary(active||latest):null,(!online||!data.enabled)?header:null].filter(Boolean);
-    }else brief=[header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':latest?(active?'Current: ':'Latest recorded: ')+rowSummary(active||latest):null)].filter(Boolean);
+    }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':latest?(active?'Current: ':'Latest recorded: ')+rowSummary(active||latest):null)].filter(Boolean);
         const result=[...rows].sort((a,b)=>(Number(b.finished_at)||0)-(Number(a.finished_at)||0)).find(r=>r.state==='needs_review'&&r.human_review!=='failed'&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||''));
     return {text,brief:brief.join('\n'),...(result?{links:[{label:groundedText(result.title),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
   }
@@ -440,7 +441,9 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     }));
     const text=results.map(r=>r.text).join('\n\n');
     // Overview is three factual top-lines, not three concatenated reports.
-    const brief=results.map((r,i)=>intent.kind==='overview'?(r.brief||r.text).split('\n').slice(0,kinds[i]==='workforce'?2:1).join(' '):r.brief||r.text).join('\n');
+    const brief=intent.kind==='overview'?
+      [results[0].brief||results[0].text,results[2].brief||results[2].text].join('\n'):
+      results.map(r=>r.brief||r.text).join('\n');
     return {text,...(brief!==text?{brief}:{}),links:results.flatMap(r=>r.links||[]),
       unavailable:results.every(r=>r.unavailable===true)};
   }

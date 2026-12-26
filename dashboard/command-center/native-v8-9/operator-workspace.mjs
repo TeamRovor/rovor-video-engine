@@ -896,13 +896,15 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    restores.push(()=>old===null?node.removeAttribute(name):node.setAttribute(name,old));};
   panel.classList.add('rw-chat-focused');
   restores.push(()=>panel.classList.remove('rw-chat-focused'));
-  relabel(menu,'Chats');attr(menu,'aria-label','Conversation history');attr(menu,'title','Open conversation history');
+  relabel(menu,'Menu');attr(menu,'aria-label','Chats and tools');attr(menu,'title','Open chats and tools');
   attr(sidebar,'id','rw-chat-history');attr(menu,'aria-controls','rw-chat-history');
   const historyHeading=make(doc,'div','rw-chat-history-head');
   historyHeading.append(make(doc,'strong','','Conversations'),button(doc,'Done',()=>{panel.dataset.sideOpen='false';},'rw-chat-history-done'));
   sidebar.prepend(historyHeading);restores.push(()=>historyHeading.remove());
   move(clear,sidebar,q('.rvc-export')?.nextSibling||null);
   relabel(summary,'Tools & saved ideas');
+  // Tools must never share vertical space with the message log or composer.
+  move(advanced,sidebar,q('.rvc-sessions')||null);
   const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
   advanced.append(safetyCopy);restores.push(()=>safetyCopy.remove());
   relabel(context,'Send shares chat via the cloud worker. No files attached. Workspace actions stay private.');
@@ -936,8 +938,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    const opened=panel.dataset.sideOpen==='true',wasOpen=menu.getAttribute('aria-expanded')==='true',focusedInside=sidebar.contains(doc.activeElement);
    sidebar.inert=!opened;menu.setAttribute('aria-expanded',String(opened));
    if(opened&&!wasOpen)historyHeading.querySelector('button')?.focus({preventScroll:true});
-   if(!opened&&wasOpen&&focusedInside)menu.focus({preventScroll:true});
+   if(!opened){advanced.open=false;if(wasOpen&&focusedInside)menu.focus({preventScroll:true});}
   };
+  const closeForTask=()=>{panel.dataset.sideOpen='false';};
+  aiResources.addEventListener('click',closeForTask);form.addEventListener('focusin',closeForTask);
+  restores.push(()=>{aiResources.removeEventListener('click',closeForTask);form.removeEventListener('focusin',closeForTask);});
   const observer=new win.MutationObserver(syncHistory);observer.observe(panel,{attributes:true,attributeFilter:['data-side-open']});syncHistory();
   aiFocusCleanup=()=>{
    observer.disconnect();sidebar.inert=oldInert;menu.removeAttribute('aria-expanded');
