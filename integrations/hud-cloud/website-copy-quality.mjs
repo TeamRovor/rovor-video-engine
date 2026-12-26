@@ -41,8 +41,14 @@ export async function advanceWebsiteQuality(db,now=Date.now()){
  if(!eligible)return {queued:false};
  // New service page first; original general website preview only if it is
  // the actually renderable version (never both original and correction).
- const candidates=[await projectSocialContentPreviewReference(db,PROJECT,now),await projectWebsitePreviewReference(db,PROJECT,now)].filter(Boolean);
- for(const ref of candidates){
+ const existing=await db.prepare('SELECT id FROM hud_cloud_workforce_jobs WHERE id IN '+websiteQualityReviewIdsSql).all();
+ if(!Array.isArray(existing.results))return {queued:false};
+ const known=new Set(existing.results.map(r=>r.id));
+ if(WEBSITE_QUALITY_REVIEW_IDS.every(id=>known.has(id)))return {queued:false};
+ const candidates=[];
+ if(!known.has('wr-'+SOCIAL_CONTENT_COPY_JOB))candidates.push(await projectSocialContentPreviewReference(db,PROJECT,now));
+ if(!known.has('wr-'+WEBSITE_PREVIEW_JOB)&&!known.has('wr-'+WEBSITE_PREVIEW_REPAIR_JOB))candidates.push(await projectWebsitePreviewReference(db,PROJECT,now));
+ for(const ref of candidates.filter(Boolean)){
   if(!parents.includes(ref.job_id)||!SHA.test(ref.sha256))continue;
   const id='wr-'+ref.job_id;
   if(await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first())continue; // immutable, no replay
