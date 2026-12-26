@@ -857,11 +857,20 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  assert.equal(mike.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
 
  assert.match(result.text,/2 queued, 1 running or uncertain, 3 awaiting review/);
+ assert.match(result.brief,/2 queued, 1 running or uncertain, 3 awaiting review/);assert.equal(result.brief.split('\n').length,3);assert(result.brief.length<result.text.length/2);
+ assert.match(jane.brief,/No recent recorded assignment for Jane/);assert.doesNotMatch(jane.brief,/Mike|7 \/ 24/);
+ const focused=await api.readGroundedWorkspace(groundedIntent('Is Groq available?'),fetcher,now,async()=>privateReadTools);
+ assert.match(focused.brief,/Groq: 2 selectable routes/);assert.doesNotMatch(focused.brief,/Gemini|configured providers/);
+
  assert.match(result.text,/Mike: Improve HUD source/);
  assert.match(result.text,/ROVOR Workspace — active · 2\/5/);
  assert.match(result.text,/Groq: 2 selectable routes/);
  assert.match(result.text,/Gemini: selectability unverified/);
  assert.equal(result.unavailable,false);
+ const savedRow=fixtures['/api/hud/workforce/status'].items[0];savedRow.output_sha256='a'.repeat(64);savedRow.finished_at=now-1000;
+ const linked=await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools);
+ assert.equal(linked.links[0].href,'/api/hud/workforce/artifact/gc-test/'+'a'.repeat(64));
+ savedRow.error_code='native_tool_call_recorded';assert.equal((await api.readGroundedWorkspace({kind:'overview'},fetcher,now,async()=>privateReadTools)).links.length,0);delete savedRow.error_code;delete savedRow.output_sha256;
  Object.assign(fixtures['/api/hud/workforce/status'].admission,{rolling_day_attempts:29,rolling_day_limit:48,background_attempt_limit:24,priority_reserve_active:true,priority_queued_jobs:0,earliest_background_slot_at:now+60000});
  const reserve=await api.readGroundedWorkspace({kind:'workforce'},fetcher,now,async()=>privateReadTools);
  assert.match(reserve.text,/Routine discovery next eligible/);assert.match(reserve.text,/19 attempts remain reserved/);
@@ -880,6 +889,7 @@ test('private workspace reads use only existing same-origin read routes, truthfu
  fixtures['/api/hud/projects'].observed_at=now-600000;
  const stale=await api.readGroundedWorkspace({kind:'projects'},fetcher,now,async()=>privateReadTools);
  assert.equal(stale.unavailable,true);assert.match(stale.text,/could not verify/);assert.doesNotMatch(stale.text,/ROVOR Workspace/);
+ assert.doesNotMatch(stale.brief||stale.text,/ROVOR Workspace|0 recorded projects/);
  const denied=await api.readGroundedWorkspace({kind:'workforce'},async()=>({ok:false}),now);
  assert.equal(denied.unavailable,true);assert.doesNotMatch(denied.text,/0 queued/);
 });
@@ -931,6 +941,7 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
  const f=async(path,opts)=>{calls.push([path,opts]);return {ok:true,json:async()=>fixtures[path]};};
  const result=await api.readGroundedWorkspace({kind:'capacity',providers:null},f,now,async()=>privateReadTools);
  assert.match(result.text,/Groq · Requests \/ day: 35 \/ 50 left; 15 used/);
+ assert.match(result.brief,/Groq · Requests \/ day: 35 \/ 50 left/);assert.match(result.brief,/OpenRouter · Free requests \/ day \(direct account\): 38 \/ 50 left.*not verified hosted access/);assert.match(result.brief,/remaining allowance unknown, not zero/);assert(result.brief.length<result.text.length);
  assert.match(result.text,/OpenRouter · Free requests \/ day \(direct account\): 38 \/ 50 left/);
  assert.match(result.text,/Unknown is not zero/);assert.doesNotMatch(result.text,/9,900/);
  assert.match(result.text,/12 logged calls, 2,300 logged tokens/);
@@ -942,7 +953,7 @@ test('conversational remaining allowance reuses canonical hosted and direct vali
  const only=privateReadTools.groundedCapacity(report,direct,{providers:['cloudflare']},now,quotaAtlas);
  assert.equal(only.unavailable,true);assert.match(only.text,/Remaining allowance unknown: Cloudflare/);assert.doesNotMatch(only.text,/Groq ·/);
  const stale=privateReadTools.groundedCapacity({...report,observed_at:now-900001},null,{providers:['groq']},now,quotaAtlas);
- assert.equal(stale.unavailable,true);assert.doesNotMatch(stale.text,/35 \/ 50 left/);assert.match(stale.text,/Last reported account readings \(historical, not current capacity\)/);assert.match(stale.text,/35 \/ 50 reported left/);
+ assert.equal(stale.unavailable,true);assert.doesNotMatch(stale.text,/35 \/ 50 left/);assert.match(stale.brief,/Groq: remaining allowance unknown, not zero/);assert.doesNotMatch(stale.brief,/35 \/ 50 left/);assert.match(stale.text,/Last reported account readings \(historical, not current capacity\)/);assert.match(stale.text,/35 \/ 50 reported left/);
  const inconsistent=privateReadTools.groundedCapacity({...report,providers:[{...report.providers[0],limits:[{...report.providers[0].limits[0],left:34}]}]},null,{providers:['groq']},now,quotaAtlas);
  assert.equal(inconsistent.unavailable,true);
  const expired=privateReadTools.groundedCapacity(null,{...direct,providers:direct.providers.map(p=>p.provider==='openrouter'?{...p,free_model_daily_requests:{...p.free_model_daily_requests,resets_at:now-1}}:p)},{providers:['openrouter']},now,quotaAtlas);
@@ -1390,4 +1401,15 @@ test('explicit same-thread follow-up keeps the user’s concrete source objectiv
  assert.equal(c.clarify('the provider panel',history)[2],'Fix the HUD layout\nTarget detail: the provider panel');
  assert.equal(c.clarify('what is the provider panel',history),null);
  assert.equal(c.clarify('the provider panel',[history[0],{role:'assistant'}]),null);
+});
+
+
+test('a natural details follow-up keeps the exact prior local read instead of re-running a model or guessing',()=>{
+ const start=src.indexOf('  function savedWorkIntent('),end=src.indexOf('  // Explicit image commands',start);
+ const c={sourceStatusIntent:()=>null,typedStatusIntent:()=>null,terminalStatusIntent:()=>null};
+ const fn=vm.runInNewContext(src.slice(start,end)+'\nsavedWorkIntent',c);
+ const entry={role:'assistant',outcome:'local_read',local_kind:'overview',content:'Full private ledger at 10:24.',local_brief:'Short current answer.',local_links:[]};
+ for(const q of ['Show me the full reading','Give me more details','Open the full report'])assert.equal(fn(q,[entry])[2],entry);
+ assert.equal(fn('Show full details',[{...entry,outcome:'complete'}]),null);
+ assert.equal(fn('Show full details',[{...entry,local_brief:undefined}]),null);
 });
