@@ -1148,6 +1148,16 @@ CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v3_update AFTER UPDATE 
 
 INSERT OR IGNORE INTO hud_public_terminal_archives_v3 SELECT task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64 FROM hud_public_terminal_archives;
 
+-- Explicit reusable terminal artifact associations. Private bytes stay in the
+-- original immutable archive ledger; no cross-project copies or model calls.
+CREATE TABLE IF NOT EXISTS hud_project_terminal_links (
+ project_id TEXT NOT NULL,
+ task_id TEXT NOT NULL REFERENCES hud_public_terminal_tasks_v3(id),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ linked_at INTEGER NOT NULL CHECK(linked_at>0),
+ PRIMARY KEY(project_id,task_id)
+);
 CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_diagnostics_v3 (
  task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v3(id),
  stage TEXT NOT NULL CHECK(stage IN ('app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved')),
