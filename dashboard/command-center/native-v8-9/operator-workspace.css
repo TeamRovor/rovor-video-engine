@@ -822,3 +822,45 @@ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar{overflow-y
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rvc-workspace-options{flex:none;max-height:none;overflow:visible}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rvc-sessions{min-height:84px;flex:1 0 84px}
 body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .rw-chat-history-head{position:sticky;top:0;z-index:1;background:#172633;padding-block:4px}
+/* Workspace surfaces share a single, low-contrast edge and keyboard focus. */
+.rw :is(button,a,summary,select,input,textarea):focus-visible {
+ outline:2px solid #8edfff;outline-offset:2px
+}
+.rw .rw-card {
+ border-color:#a0cbef2b;
+ background:linear-gradient(155deg,#13263aea,#0a1728f5);
+ box-shadow:inset 0 1px #ffffff09,0 8px 22px #01081624
+}
+.rw .rw-card :is(h2,h3){letter-spacing:-.022em;text-wrap:balance}
+.rw .rw-card p{overflow-wrap:anywhere}
+.rw :is(button,a,summary){touch-action:manipulation}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ .rw :is(.rw-button,.rw-nav-button){transition:background-color .14s,border-color .14s,color .14s}
+}
+@media(prefers-reduced-motion:reduce){
+ .rw,.rw *{scroll-behavior:auto!important;transition-duration:0s!important;animation-duration:.01ms!important;animation-iteration-count:1!important}
+}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-msg{font-size:16px;line-height:1.55;overflow-wrap:anywhere}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-message-body{letter-spacing:normal}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-user .rvc-message-body{
+ background:linear-gradient(145deg,#1a3854,#132b45)!important;border:1px solid #99dbff2b!important;border-radius:19px 19px 5px 19px
+}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{font-size:16px!important;line-height:1.4}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-state{max-height:3.9em;overflow:auto;font-size:12px}
+@media(max-width:880px){
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] .rvc-context-note{font-size:12px;line-height:1.35}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] #rvc-log{padding:12px 14px!important;overscroll-behavior-y:contain}
+}
+@media(max-height:500px) and (max-width:880px){
+ .rw[data-rw-view=ai] .rw-toolbar{position:static;min-height:48px;padding-block:2px}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true]:not([data-keyboard-open=true]){height:calc(100dvh - 92px - env(safe-area-inset-bottom))!important;min-height:0!important}
+}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea::placeholder{color:#9eb6cb;opacity:1}
+body.rw-active #rvc.rw-chat-focused[data-workspace=true] form textarea{padding:9px 6px!important;resize:none}
+@media(max-height:500px) and (min-width:600px) and (max-width:1199px){
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header{flex-wrap:nowrap;min-height:52px}
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true] header .rvc-connection-bar{flex:1 1 140px}
+}
+@media(max-height:500px) and (min-width:881px){
+ body.rw-active #rvc.rw-chat-focused[data-workspace=true]{height:calc(100dvh - 100px)!important;min-height:0!important}
+}
