@@ -168,3 +168,16 @@ test('readback verifies only the exact autonomous public-service draft bytes, re
  const bad=async(url,init)=>new URL(url).pathname===preview&&init.headers.Authorization?new Response('wrong'):send(url,init);
  await assert.rejects(()=>observePrivateHud({token,send:bad,clock:()=>now}),/landing_preview_unverified/);
 });
+
+test('public discovery evidence distinguishes the exact new queue and actual receipt without exposing private data',async()=>{
+ const f=fixture(),original=f.work.items[0],id='gc-rec-'+'a'.repeat(48);
+ f.work.items.push({...original,id,task_id:'cloud-discovery-issue-939',title:'Investigate verified GitHub discovery issue-939'});
+ f.work.items.push({...original,id:'gc-rec-'+'b'.repeat(48),task_id:'cloud-discovery-issue-938',title:'Investigate verified GitHub discovery issue-938',state:'queued',started_at:null,finished_at:null,tokens_input:null,tokens_output:null,output_sha256:null});
+ f.work.items.push({...original,id:'gc-rec-'+'c'.repeat(48),task_id:'cloud-discovery-issue-937',title:'Unrelated private task'});
+ const r=await observePrivateHud({token,send:f.send,clock:()=>now});
+ assert.equal(r.public_discoveries.length,2);
+ const done=r.public_discoveries.find(x=>x.key==='issue-939'),queued=r.public_discoveries.find(x=>x.key==='issue-938');
+ assert.equal(done.positive_zero_cost_receipt,true);assert.equal(done.provider,'groq');assert.equal(done.deliverable_kind,'written_investigation_plan');
+ assert.equal(queued.state,'queued');assert.equal(queued.positive_zero_cost_receipt,false);assert.equal(queued.provider,undefined);
+ assert(!JSON.stringify(r.public_discoveries).includes(id));assert(!JSON.stringify(r.public_discoveries).includes(original.output_sha256));
+});
