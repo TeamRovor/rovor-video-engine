@@ -1,3 +1,4 @@
+import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from '../integrations/hud-cloud/client-quote-workbook.mjs';
 import {SOCIAL_CONTENT_COPY_JOB,SOCIAL_CONTENT_COPY_TASK,WEBSITE_COPY_DISCLAIMER,renderWebsitePreview} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {verifyProjectPacket} from '../tools/rovor-private-live-readback.mjs';
 import test from 'node:test';
@@ -152,4 +153,31 @@ test('explicit reusable terminal archive link adds exact bytes to another privat
  f.sqlite.prepare('UPDATE hud_project_terminal_links SET sha256=?').run('f'.repeat(64));
  const wrong=members(Buffer.from(await (await projectDeliveryPacket(f.db,other,1,now)).arrayBuffer()));
  assert(!wrong.has('terminal/'+terminal+'.zip'));
+});
+
+test('blank Excel quote and intake workbook is included only with exact authorized Gus result in the private client project',async()=>{
+ const f=fixture(),id=CLIENT_QUOTE_JOB,model='free-model',commit='a'.repeat(40);
+ const output=Buffer.from('## Client and project details\nActual reusable intake form.\n## Scope and quote\nBlank pricing and quantity fields.\n## Asset intake\nApproved assets and versions.\n## Rights and permissions\nUse scoped invitations.\n## Approval and revisions\nClient review required.'),sha=hash(output);
+ f.sqlite.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,artifact_id,artifact_sha256,updated_at)
+ VALUES(?,3,'client-fixture','Client Delivery Operations','Reusable client handoff','Review files','high','active','[]',?,?,?)`).run(CLIENT_QUOTE_PROJECT,id,sha,now-2000);
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review)
+ VALUES(?,?,'Gus','plan','Client quote and intake','Public task',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')`).run(id,'rovor-'+id,commit,now-3000,now-2000,now-1000,model,output.toString(),sha);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,sha,'groq','groq/'+model,model,20,45,now-1000,'exact-client-receipt');
+ f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(CLIENT_QUOTE_PROJECT,id,now-2000);
+ const read=async()=>Buffer.from(await (await projectDeliveryPacket(f.db,CLIENT_QUOTE_PROJECT,3,now)).arrayBuffer());
+ assert(!members(await read()).has(CLIENT_QUOTE_PATH),'no authorized claim');
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,'e'.repeat(64),now+1000,'groq/'+model,'groq',model,'fixture',now-2000);
+ const packet=await read(),m=members(packet),workbook=m.get(CLIENT_QUOTE_PATH),manifest=JSON.parse(m.get('MANIFEST.json'));
+ assert.deepEqual(workbook,Buffer.from(clientQuoteWorkbookBytes()));
+ assert.equal(workbook.length,CLIENT_QUOTE_BYTES);assert.equal(hash(workbook),CLIENT_QUOTE_SHA256);
+ assert.equal(workbook.readUInt32LE(0),0x04034b50);
+ assert.deepEqual(m.get('employee/'+id+'.txt'),output);
+ assert.equal(manifest.entries.find(e=>e.path===CLIENT_QUOTE_PATH).output_sha256,sha);
+ assert(!members(Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now)).arrayBuffer())).has(CLIENT_QUOTE_PATH));
+ const detail={project:{id:CLIENT_QUOTE_PROJECT,revision:3,artifact:{id,sha256:sha}},assignments:[{id,output_sha256:sha,state:'needs_review'}],terminal_files:[]};
+ assert.equal(verifyProjectPacket(packet,detail).client_quote_workbook_verified,true);
+ const tamper=Buffer.from(packet);tamper[tamper.indexOf(workbook)+20]^=1;
+ assert.throws(()=>verifyProjectPacket(tamper,detail),/private_project_packet_unverified/);
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(now,id);
+ assert(!members(await read()).has(CLIENT_QUOTE_PATH),'rejected source does not expose new workbook');
 });
