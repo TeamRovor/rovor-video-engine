@@ -267,8 +267,13 @@
   }
   function naturalSourceIntent(text,previous=''){
     const q=String(text||'').trim();
+    // Only reuse a user-authored HUD objective. Never turn assistant code into a write.
+    if(/^(?:(?:please|just|can you|could you|would you|go ahead and)\s+)*(?:push|commit|put|apply|send|add|upload)\s+(?:it|this|that|(?:this|that|the|these|those) (?:hud )?(?:changes?|edits?|fix|patch|code))\s+(?:directly\s+)?(?:to|on|in|into)\s+(?:(?:my|our|the)\s+)?github(?: repo(?:sitory)?)?(?: (?:for me|yourself|now|please|directly))*[.!?]?$/i.test(q)){
+      const prior=previous&&!/\b(?:do not|don't|don’t|never|example|hypothetical)\b/i.test(previous)&&naturalSourceIntent('Do it for me',previous);
+      return prior?.[0]==='work-source'?prior:['work-detail','Send','github-target'];
+    }
     if(sourceFollowup(q)&&previous){
-      const prior=naturalSourceIntent(previous);if(prior)return ['work-source','Send',prior[2]];
+      const prior=naturalSourceIntent(previous);if(prior?.[0]==='work-source')return ['work-source','Send',prior[2]];
       // A prior question can identify a concrete change without authorizing it.
       // Only a subsequent explicit "do it" authorizes that same user-written action.
       const proposed=String(previous).trim().replace(/^\s*how (?:can|could|do|would|should) (?:i|we|you)\s+/i,'').replace(/[?]$/,'');
@@ -278,7 +283,7 @@
     }
     // Keep a concrete HUD subject in the same conversation on a follow-up,
     // without feeding unrelated model replies or private receipts into tools.
-    if(sourceRevisionFollowup(q)&&previous&&naturalSourceIntent(previous)){
+    if(sourceRevisionFollowup(q)&&previous&&naturalSourceIntent(previous)?.[0]==='work-source'){
       const combined=previous.trim()+'\nFollow-up: '+q;
       if(new TextEncoder().encode(combined).length<=500)return ['work-source','Send',combined];
     }
@@ -2940,7 +2945,7 @@
     }
     async function submitNaturalWork(text,intent,project=null,projectTask=null){
       if(intent[0]==='work-detail'){
-        recordWorkExchange(text,'What would you like me to change or get done?');
+        recordWorkExchange(text,intent[2]==='github-target'?'Which HUD element should change, and what should it do? I need a specific target before I can queue a reviewed GitHub edit.':'What would you like me to change or get done?');
         updatePlan();return;
       }
       const edit=intent[0]==='work-edit',sourceRepair=intent[0]==='work-source'||edit,trimmed=(projectTask??(intent[0]==='work-source'?intent[2]:text)).trim();
