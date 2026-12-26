@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {nativePythonPrompt,nativePythonReceipt,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
+import {nativePythonPrompt,nativePythonReceipt,nativePythonReceiptProblem,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,PYTHON_SANDBOX_FORMAT,prepareNativePythonRequest,repairRejectedCsvSource,BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
 import {queueNativePython,claimNativePython,finishNativePython,pythonDemand,readNativePython,nativePythonFile,projectPythonFiles,queueBusinessLandingDraft} from '../integrations/hud-cloud/native-python.mjs';
 import {finishHosted} from '../integrations/hud-cloud/hosted-workforce.mjs';
 import {selectPreflightJob,hostedPriorityJob} from '../integrations/hud-cloud/approved-workforce.mjs';
@@ -39,12 +39,17 @@ async function actualModelReceipt(s,q,source=code,kind='csv'){
 }
 test('actual native code call transport, strict argument validation and no alternate route or cost',()=>{
  const q=prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',body.brief)},route);
- assert.equal(q.request.tool_choice,'auto');assert.deepEqual(q.request.tools[0].function.parameters.properties.artifact_type.enum,['csv']);
+ assert.equal(q.request.tool_choice,'required');assert.equal(q.request.tools.length,1);assert.equal(q.request.tools[0].function.name,'run_python_artifact');assert.deepEqual(q.request.tools[0].function.parameters.properties.artifact_type.enum,['csv']);
  assert.equal(nativePythonReceipt(native(),'csv').arguments.code,code);
  assert.equal(prepareNativePythonRequest({id:'gc-native-python-'+'a'.repeat(32),prompt:nativePythonPrompt('csv',body.brief)},{...route,provider:'other'}),null);
  for(const args of ['{"artifact_type":"csv","code":"print(1)","code":"print(2)"}','{"artifact_type":"html","code":"print(2)"}','{"artifact_type":"csv","code":"print(2)","path":"private"}']){
   const d=native();d.choices[0].message.tool_calls[0].function.arguments=args;assert.equal(nativePythonReceipt(d,'csv'),null);
  }
+ const noCall=native();noCall.choices[0].finish_reason='stop';noCall.choices[0].message={role:'assistant',content:'I made a page.'};
+ assert.equal(nativePythonReceiptProblem(noCall,'csv'),'finish_not_tool_calls');assert.equal(nativePythonReceipt(noCall,'csv'),null);
+ const duplicate=native();duplicate.choices[0].message.tool_calls[0].function.arguments='{"artifact_type":"csv","code":"print(1)","code":"print(2)"}';assert.equal(nativePythonReceiptProblem(duplicate,'csv'),'argument_encoding');
+ const oversized=native('x'.repeat(8193));assert.equal(nativePythonReceiptProblem(oversized,'csv'),'code_bounds');
+ assert.equal(nativePythonReceiptProblem(native(),'csv'),null);
  const paid=new Headers(hdr);paid.set('X-OmniRoute-Response-Cost','0.0001');assert.equal(completionReceipt(native(),paid,route,q.mode).state,'failed');
 });
 test('same singleton performs one already authorized native Python execution stage; exact file is linked to project and Files',async()=>{

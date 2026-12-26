@@ -25,26 +25,34 @@ export function parseNativePythonReceipt(text,kind){
  if(!PYTHON_KINDS.includes(kind)||typeof text!=='string'||text.length>11500)return null;
  try{const p=JSON.parse(text);return keys(p,'arguments,format,id,name')&&p.format===NATIVE_PYTHON_FORMAT&&typeof p.id==='string'&&ID.test(p.id)&&p.name===NAME&&keys(p.arguments,'artifact_type,code')&&p.arguments.artifact_type===kind&&codeValid(p.arguments.code)&&JSON.stringify(envelope(p.id,kind,p.arguments.code))===text?p:null;}catch{return null;}
 }
-export function nativePythonReceipt(doc,kind){
- if(!PYTHON_KINDS.includes(kind)||!Array.isArray(doc?.choices)||doc.choices.length!==1)return null;
+// Return fixed failure categories only; never retain raw model text or code in logs.
+function nativePythonValidation(doc,kind){
+ const reject=problem=>({receipt:null,problem});
+ if(!PYTHON_KINDS.includes(kind)||!Array.isArray(doc?.choices)||doc.choices.length!==1)return reject('choice_shape');
  const c=doc.choices[0],m=c?.message,t=m?.tool_calls?.[0],f=t?.function;
- if(c?.finish_reason!=='tool_calls'||!m||m.role!==undefined&&m.role!=='assistant'||m.content!=null&&(typeof m.content!=='string'||m.content.trim())||m.function_call!=null||!Array.isArray(m.tool_calls)||m.tool_calls.length!==1||t?.type!=='function'||typeof t.id!=='string'||!ID.test(t.id)||f?.name!==NAME||typeof f.arguments!=='string'||f.arguments.length>10500)return null;
- let a;try{a=JSON.parse(f.arguments);}catch{return null;}
- if(!keys(a,'artifact_type,code')||a.artifact_type!==kind||!codeValid(a.code))return null;
+ if(c?.finish_reason!=='tool_calls')return reject('finish_not_tool_calls');
+ if(!m||m.role!==undefined&&m.role!=='assistant'||m.content!=null&&(typeof m.content!=='string'||m.content.trim())||m.function_call!=null)return reject('message_shape');
+ if(!Array.isArray(m.tool_calls)||m.tool_calls.length!==1||t?.type!=='function'||typeof t.id!=='string'||!ID.test(t.id)||f?.name!==NAME)return reject('tool_identity');
+ if(typeof f.arguments!=='string'||f.arguments.length>10500)return reject('argument_size_or_type');
+ let a;try{a=JSON.parse(f.arguments);}catch{return reject('argument_json');}
+ if(!keys(a,'artifact_type,code')||a.artifact_type!==kind)return reject('argument_schema');
+ if(!codeValid(a.code))return reject('code_bounds');
  // Preserve the actual string-byte content and reject duplicate keys or
  // alternate object encodings that would disappear under JSON.parse.
  const compact=f.arguments.replace(/"(?:[^"\\]|\\.)*"|\s+/gs,m=>m[0]==='"'?m:'');
  const expected=JSON.stringify({artifact_type:kind,code:a.code}),reverse=JSON.stringify({code:a.code,artifact_type:kind});
- if(compact!==expected&&compact!==reverse)return null;
+ if(compact!==expected&&compact!==reverse)return reject('argument_encoding');
  const e=envelope(t.id,kind,a.code);
- return JSON.stringify(e).length<=11500?e:null;
+ return JSON.stringify(e).length<=11500?{receipt:e,problem:null}:reject('receipt_size');
 }
+export const nativePythonReceipt=(doc,kind)=>nativePythonValidation(doc,kind).receipt;
+export const nativePythonReceiptProblem=(doc,kind)=>nativePythonValidation(doc,kind).problem;
 export function prepareNativePythonRequest(job,route){
  if(!NATIVE_PYTHON_JOB.test(job?.id||'')||route?.route!=='groq/openai/gpt-oss-20b'||route.provider!=='groq'||route.actual_model!=='openai/gpt-oss-20b')return null;
  const p=parseNativePythonPrompt(job.prompt);if(!p)return null;
  return {mode:{kind:'native_python',artifact_type:p.artifact_type},request:{model:route.route,stream:false,max_tokens:4096,messages:[
- {role:'system',content:'Use the real run_python_artifact function once. Generate substantive Python 3 code to satisfy the public task. Print ONLY the final complete UTF-8 CSV, HTML, or SVG to stdout (no explanation, markdown fences, file writes, or network). Standard library safe modules math, statistics, decimal, fractions, itertools, functools, collections, csv, json, io.StringIO, re, datetime, calendar, textwrap, html, string and random only. HTML has strict balanced ordinary document tags, optional safe inline CSS, no scripts, external resources or forms. SVG uses simple local shapes and text, no external references. CSV must have a header and consistent columns without formulas. Use only the correct Python CSV pattern: import csv, io; buffer = io.StringIO(); writer = csv.writer(buffer); writer.writerow(["column1","column2"]); print(buffer.getvalue(), end=""). Never import sys; csv has no StringIO. Do not use sys.stdout. CSV quoting may be omitted or use csv.QUOTE_MINIMAL. No credentials, private data, external actions, requests for a host shell, file access or publication. The trusted broker runs the script in an isolated container; never claim it already ran.'},
- {role:'user',content:job.prompt}],tools:[{type:'function',function:{name:NAME,description:'Execute Python in the restricted networkless artifact sandbox and save its exact stdout as the requested file type.',parameters:{type:'object',properties:{artifact_type:{type:'string',enum:[p.artifact_type]},code:{type:'string',description:'Complete bounded Python script printing only the requested file.'}},required:['artifact_type','code'],additionalProperties:false},strict:true}}],tool_choice:'auto'}};
+ {role:'system',content:'You must call the real run_python_artifact function exactly once, with no accompanying message. Keep the UTF-8 Python source under 6000 bytes; use a compact complete design, rather than a long tutorial. Generate substantive Python 3 code to satisfy the public task. Print ONLY the final complete UTF-8 CSV, HTML, or SVG to stdout (no explanation, markdown fences, file writes, or network). Standard library safe modules math, statistics, decimal, fractions, itertools, functools, collections, csv, json, io.StringIO, re, datetime, calendar, textwrap, html, string and random only. HTML has strict balanced ordinary document tags, optional safe inline CSS, no scripts, external resources or forms. SVG uses simple local shapes and text, no external references. CSV must have a header and consistent columns without formulas. Use only the correct Python CSV pattern: import csv, io; buffer = io.StringIO(); writer = csv.writer(buffer); writer.writerow(["column1","column2"]); print(buffer.getvalue(), end=""). Never import sys; csv has no StringIO. Do not use sys.stdout. CSV quoting may be omitted or use csv.QUOTE_MINIMAL. No credentials, private data, external actions, requests for a host shell, file access or publication. The trusted broker runs the script in an isolated container; never claim it already ran.'},
+ {role:'user',content:job.prompt}],tools:[{type:'function',function:{name:NAME,description:'Execute Python in the restricted networkless artifact sandbox and save its exact stdout as the requested file type.',parameters:{type:'object',properties:{artifact_type:{type:'string',enum:[p.artifact_type]},code:{type:'string',description:'Complete bounded Python script printing only the requested file.'}},required:['artifact_type','code'],additionalProperties:false},strict:true}}],tool_choice:'required'}};
 }
 export const nativePythonAdmissionSql=(job,now)=>`(${job} NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.job_id=${job} AND n.expires_at>${now} AND z.expires_at>${now}
  AND (n.id<>'${BUSINESS_LANDING_ID}' OR (

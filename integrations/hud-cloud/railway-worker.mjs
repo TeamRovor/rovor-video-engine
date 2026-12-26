@@ -1,4 +1,4 @@
-import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem} from './native-python-tools.mjs';
 import {sandboxRPC,sandboxCapabilities} from './python-sandbox-client.mjs';
 import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,nativeTerminalReceipt} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
@@ -544,6 +544,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // No reasoning or response text is exposed or substituted for the answer.
     const reasoning=doc?.usage?.completion_tokens_details?.reasoning_tokens;
     log({event:'receipt_contract_rejected',provider:route.provider,reason,
+      ...(reason==='native_tool_call_invalid'&&mode?.kind==='native_python'?{finish_reason:finish,native_python_problem:nativePythonReceiptProblem(doc,mode.artifact_type)}:{}),
       ...(reason==='response_text_missing'?{finish_reason:finish,reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{})});
    }
    return answer;
