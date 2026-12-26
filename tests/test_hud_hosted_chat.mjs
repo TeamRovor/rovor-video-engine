@@ -400,6 +400,29 @@ test('normal browser login can pause one hosted provider atomically without owne
  assert.equal(console.status,403,'browser provider control never grants credential-management tickets');
  assert.match(await console.text(),/Open provider controls/);
 });
+test('ordinary signed-in provider control independently reads a single durable state even when the full summary fails',async()=>{
+ const f=await enrolled(),viewer=await loginCookie(f),path='/api/hud/owner/omniroute-provider';
+ const DB={...f.DB,prepare(q){if(q.includes('GROUP BY u.provider'))throw Error('fixture_summary_unavailable');return f.DB.prepare(q);}};
+ const env={...f.env,DB};
+ const request=(suffix='',opts={},at=NOW)=>handle(new Request(origin+path+suffix,opts),env,at,()=>{throw Error('no outside requests');});
+ const read=async(at=NOW)=>{const response=await request('?provider=openrouter',{headers:{Cookie:viewer}},at);assert.equal(response.status,200);return response.json();};
+ const full=await handle(new Request(origin+'/api/hud/omniroute/route-admission',{headers:{Cookie:viewer}}),env,NOW,()=>{throw Error('no outside requests');});
+ assert.equal(full.status,503);
+ assert.equal((await request('?provider=openrouter')).status,401);
+ assert.equal((await request('?provider=openrouter',{headers:{Authorization:'Bearer '+reader}})).status,403);
+ assert.equal((await request('?provider=openrouter',{headers:{Cookie:viewer,'Sec-Fetch-Site':'cross-site'}})).status,403);
+ for(const q of ['', '?provider=unknown','?provider=openrouter&provider=groq','?provider=openrouter&extra=1'])assert.equal((await request(q,{headers:{Cookie:viewer}})).status,400);
+ assert.equal((await request('?provider=bazaarlink',{headers:{Cookie:viewer}})).status,404);
+ assert.deepEqual(await read(),{source:'private_hosted_provider_pause_state',provider:'openrouter',paused_at:null,observed_at:NOW});
+ const action=(action,expected_paused_at,at)=>request('',{method:'POST',headers:{Cookie:viewer,Origin:origin},body:JSON.stringify({provider:'openrouter',action,expected_paused_at,confirm:action+'_one_hosted_provider'})},at);
+ assert.equal((await action('pause',null,NOW+1)).status,200);assert.equal((await read(NOW+2)).paused_at,NOW+1);
+ assert.equal((await action('resume',NOW,NOW+3)).status,409);
+ await control(f.DB,false,null,NOW+4);
+ assert.equal((await action('resume',NOW+1,NOW+5)).status,200);assert.equal((await read(NOW+6)).paused_at,null);
+ assert.equal((await policyResponse(f.env,NOW+6)).body.stop_open,false);
+ const unavailable={...f.env,DB:{...f.DB,prepare(q){if(q.includes('hud_hosted_provider_pause_state'))throw Error('fixture_d1_unavailable');return f.DB.prepare(q);}}};
+ assert.equal((await handle(new Request(origin+path+'?provider=openrouter',{headers:{Cookie:viewer}}),unavailable,NOW+6)).status,503);
+});
 test('native provider admission summary is read-only, exact-policy scoped and never reveals connection identities',async()=>{
  const f=await enrolled(),path='/api/hud/omniroute/route-admission',login=await loginCookie(f,reader);
  const req=(token=null,cookie='',at=NOW)=>handle(new Request(origin+path,{headers:{...(token?{Authorization:'Bearer '+token}:{}),...(cookie?{Cookie:cookie}:{})}}),f.env,at,()=>{throw Error('no external request permitted');});

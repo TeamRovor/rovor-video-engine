@@ -143,6 +143,11 @@ async function main(){
       return respond(res,{source:'rovor_website_receipts',receipt:websiteReceipt,in_progress:false,maintenance:{state:'waiting',next_eligible_at:Date.now()+12*3600000},reused:false,comparison:{source:'private_saved_website_comparison',previous_observed_at:websiteReceipt.result.observed_at-3600000,previous_http_status:200,content:'changed_prefix'}});
     }
     if(route==='/api/hud/owner/omniroute-provider'){
+      if(req.method==='GET'){
+        const q=new URL(req.url,'http://127.0.0.1').searchParams;
+        assert.equal(q.size,1);assert.equal(q.get('provider'),'mistral');
+        return respond(res,{source:'private_hosted_provider_pause_state',provider:'mistral',paused_at:providerPauseAt,observed_at:Date.now()});
+      }
       assert.equal(req.method,'POST');let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);
       assert.equal(b.provider,'mistral');assert.equal(b.expected_paused_at,providerPauseAt);
       if(b.action==='pause'){assert.equal(b.confirm,'pause_one_hosted_provider');providerPauseAt=Date.now();}
@@ -2083,11 +2088,13 @@ async function main(){
   await waitFor(async()=>evolveRequests===requestsBeforeEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("No duplicate assignment was created")&&!document.querySelector("#rvc .rvc-edit-dialog").open'),'broad continuation follows actual authorized worker without category or model prompt');
   assert.equal(submits,beforeEvolution);
   const beforeControl=providerPauseWrites,beforeControlChat=submits;
+  privateReadFailure=true; // fine-grained control stays usable while heavy reads fail
   for(const instruction of ['Pause Mistral','Resume Mistral']){
     await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(instruction)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');
     const result=instruction.startsWith('Pause')?'Mistral is paused for future hosted':'Mistral is resumed for free-eligibility';
     await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes('+JSON.stringify(result)+')'),'typed existing-key provider control and readback');
   }
+  privateReadFailure=false;
   assert.equal(providerPauseWrites,beforeControl+2);assert.equal(submits,beforeControlChat);assert.equal(providerPauseAt,null);
   const priorWeb=websiteInspections,priorAudit=discoveryAudits,priorWebChat=submits;
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="Inspect my website";box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form button[type=submit]").click();return true');

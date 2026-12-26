@@ -31,6 +31,19 @@ async function pausedProviders(db){
  if(rows.length>PROVIDERS.size||rows.some(r=>!PROVIDERS.has(r.provider)||!Number.isSafeInteger(r.paused_at)||r.paused_at<1))throw Error('provider_pause_invalid');
  return new Map(rows.map(r=>[r.provider,r.paused_at]));
 }
+// The normal-key control reads exactly one durable pause row; no provider
+// catalog, allowance, usage history, or inference is needed.
+export async function readHostedProviderPause(env,provider,now=Date.now()){
+ if(!PROVIDERS.has(provider)||!Number.isSafeInteger(now)||now<1)return value(400,{error:'invalid_provider_reference'});
+ try{
+  const db=env.DB;
+  if(!await bootstrapMode(db))return value(404,{error:'hosted_admission_unavailable'});
+  const row=await db.prepare('SELECT provider,paused_at FROM hud_hosted_provider_pause_state WHERE provider=?').bind(provider).first();
+  if(row&&(row.provider!==provider||!Number.isSafeInteger(row.paused_at)||row.paused_at<1||row.paused_at>now+5000))return value(503,{error:'provider_state_unconfirmed'});
+  if(provider===BAZAAR_PROVIDER&&!bazaarConfigured(env)&&!row)return value(404,{error:'hosted_admission_unavailable'});
+  return value(200,{source:'private_hosted_provider_pause_state',provider,paused_at:row?.paused_at??null,observed_at:now});
+ }catch{return value(503,{error:'provider_state_unconfirmed'});}
+}
 // This owner action only excludes one provider from future hosted jobs.
 // An existing exact queued chat, running or uncertain claim blocks a pause.
 // The atomic claim/intake predicates ensure a simultaneous dispatch cannot
