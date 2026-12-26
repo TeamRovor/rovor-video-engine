@@ -1110,6 +1110,10 @@ test('file status follow-ups use only the last exact saved terminal receipt',()=
  const item={role:'assistant',outcome:'local_read',local_kind:'terminal',terminal_task:'py-'+'a'.repeat(32)};
  for(const q of ['Did you finish?','Show me the result','Is the spreadsheet ready?','Download the file'])assert.equal(decide(q,[item]),item.terminal_task);
  assert.equal(decide('Create another file',[item]),null);
+ assert.equal(decide('Is the landing page ready?',[item]),null);
+ const html={...item,terminal_artifact_type:'html'};
+ assert.equal(decide('Is the landing page ready?',[html]),item.terminal_task);
+ assert.equal(decide('Show me the website preview',[html]),item.terminal_task);
  assert.equal(decide('Show me the result',[item,{role:'assistant',outcome:'complete'}]),null);
  assert.equal(decide('Show me the result',[{...item,terminal_task:'untrusted'}]),null);
 });
@@ -1412,4 +1416,26 @@ test('a natural details follow-up keeps the exact prior local read instead of re
  for(const q of ['Show me the full reading','Give me more details','Open the full report'])assert.equal(fn(q,[entry])[2],entry);
  assert.equal(fn('Show full details',[{...entry,outcome:'complete'}]),null);
  assert.equal(fn('Show full details',[{...entry,local_brief:undefined}]),null);
+});
+
+
+test('ordinary natural page creation uses the existing private HTML artifact route without HTML/Python jargon',()=>{
+ const start=src.indexOf('    function naturalTerminalIntent('),end=src.indexOf('    function evolutionCommand(',start);
+ const decide=vm.runInNewContext(src.slice(start,end)+'\nnaturalTerminalIntent');
+ for(const q of ['Can you build me a landing page for ROVOR Digital video editing services?','Create a website draft for a public photography business','Design a responsive homepage showcasing ROVOR branding services']){
+  const out=decide(q);assert.equal(out[0],'terminal',q);assert.equal(out[2].python,'html');assert.equal(out[2].employee,'Mike');assert.match(out[2].brief,/Private preview only/);
+ }
+ const named=decide('Have Saul build a website draft for project Client Delivery Operations: public design services');
+ assert.equal(named[2].employee,'Saul');assert.match(named[2].brief,/^project Client Delivery Operations:/);
+ for(const q of ['How do I build a landing page for ROVOR?','Write landing page copy for ROVOR','Build a website for ROVOR and publish it','Make a website for my existing HUD','Edit the live website','What is a landing page?']) assert.equal(decide(q),null,q);
+});
+
+test('HTML worker receipt opens only the exact matching private preview and original; no model reply or re-submission',async()=>{
+ const id='e'.repeat(32),sha='b'.repeat(64),calls=[];
+ const receipt={source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:'html',employee:'Mike',external_publication:false,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:sha,code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+id+'/'+sha,preview_url:'/api/hud/tools/python-preview/'+id+'/'+sha};
+ const fetcher=async(path,options)=>{calls.push({path,method:options.method||'GET'});return Response.json(receipt);};
+ const exact=await privateReadTools.runPublicTerminal({task_id:'py-'+id},fetcher);assert.equal(exact.artifact_type,'html');assert.equal(exact.links[0].href,receipt.preview_url);assert.equal(exact.links[1].href,receipt.artifact_url);assert.match(exact.text,/not published/);
+ assert.deepEqual(calls,[{path:'/api/hud/tools/python/'+id,method:'GET'}]);
+ await assert.rejects(()=>privateReadTools.readPublicTerminal('py-'+id,async()=>Response.json({...receipt,preview_url:'https://example.com'})),/python_preview_invalid/);
+ await assert.rejects(()=>privateReadTools.runPublicTerminal({python:'csv',employee:'Mike',brief:'Make a public table'},async()=>Response.json(receipt)),/python_intake_receipt_mismatch/);
 });

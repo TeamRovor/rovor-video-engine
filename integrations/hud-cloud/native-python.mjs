@@ -37,7 +37,7 @@ async function receipt(r,now){
   if(!call||!code||r.corrected===1&&await hash(call.arguments.code)!==r.prior_code_sha256||r.image!==PYTHON_IMAGE||!HASH.test(r.artifact_sha256||'')||!HASH.test(r.code_sha256||'')||await hash(code)!==r.code_sha256||!Number.isSafeInteger(r.bytes)||r.bytes<1||r.bytes>MAX)throw Error('invalid');
   const bytes=decode(r.content_b64);if(bytes.length!==r.bytes||await digest(bytes)!==r.artifact_sha256)throw Error('invalid');
  }catch{state='uncertain';}
- return {...base,state,...(state==='complete'?{artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:'csv_stdlib_v1'}:{}),artifact_bytes:r.bytes,artifact_url:'/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256}:{})};
+ return {...base,state,...(state==='complete'?{artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:'csv_stdlib_v1'}:{}),artifact_bytes:r.bytes,artifact_url:'/api/hud/tools/python-file/'+r.id+'/'+r.artifact_sha256,...(r.artifact_type==='html'?{preview_url:'/api/hud/tools/python-preview/'+r.id+'/'+r.artifact_sha256}:{})}:{})};
 }
 const validProject=p=>keys(p,'id,revision')&&UUID.test(p.id||'')&&Number.isSafeInteger(p.revision)&&p.revision>0;
 export async function queueNativePython(env,b,now=Date.now()){
@@ -137,14 +137,29 @@ export async function readNativePython(env,id,now=Date.now()){
   const r=await env.DB.prepare(query+' WHERE n.id=?').bind(id).first();return r?ret(200,await receipt(r,now)):fail(404,'python_request_not_found');
  }catch{return fail(503,'python_status_unconfirmed');}
 }
-export async function nativePythonFile(db,id,sha){
+// Same saved bytes, two presentations. An inline preview requires the exact
+// completed zero-cost tool and execution receipt, never just an output row.
+export async function nativePythonFile(db,id,sha,preview=false,now=Date.now()){
  try{
-  if(!ID.test(id||'')||!HASH.test(sha||''))return null;
-  const r=await db.prepare("SELECT a.bytes,a.artifact_sha256,a.content_b64,n.artifact_type FROM hud_native_python_effective_attempts a JOIN hud_native_python_requests n ON n.id=a.id WHERE a.id=? AND a.state='complete' AND a.artifact_sha256=? AND a.image=?").bind(id,sha,PYTHON_IMAGE).first();
+  if(!ID.test(id||'')||!HASH.test(sha||'')||typeof preview!=='boolean')return null;
+  let r;
+  if(preview){
+   r=await db.prepare(query+' WHERE n.id=?').bind(id).first();
+   if(!r||r.artifact_type!=='html')return null;
+   const proof=await receipt(r,now);
+   if(proof.state!=='complete'||proof.inference_used!==true||proof.cost_usd!==0||proof.artifact_sha256!==sha||proof.preview_url!=='/api/hud/tools/python-preview/'+id+'/'+sha)return null;
+  }else r=await db.prepare("SELECT a.bytes,a.artifact_sha256,a.content_b64,n.artifact_type FROM hud_native_python_effective_attempts a JOIN hud_native_python_requests n ON n.id=a.id WHERE a.id=? AND a.state='complete' AND a.artifact_sha256=? AND a.image=?").bind(id,sha,PYTHON_IMAGE).first();
   if(!r||!PYTHON_KINDS.includes(r.artifact_type))return null;
   const data=decode(r.content_b64);if(data.length!==r.bytes||await digest(data)!==sha)return null;
+  // Defense in depth: the pinned runner already validates a strict static
+  // HTML subset. A rendered response may not contain navigation/resources,
+  // executable markup or refresh directives, even if storage is corrupted.
+  if(preview){const text=new TextDecoder('utf-8',{fatal:true}).decode(data);
+   if(!/^\s*(?:<!doctype html>\s*)?<html(?:\s[^>]*)?>/i.test(text)||!/<\/html>\s*$/i.test(text)||
+      /<\s*(?:script|iframe|object|embed|form|base|link|a|img|svg|math|template|audio|video|source|input|button|select|textarea)\b|<[^>]*\b(?:href|src|srcset|action|formaction|http-equiv|ping|target|on[a-z]+)\s*=|javascript:|<!ENTITY/i.test(text))return null;
+  }
   const type={csv:'text/csv',html:'text/html',svg:'image/svg+xml'}[r.artifact_type];
-  return new Response(data,{headers:{'Content-Type':type+'; charset=utf-8','Content-Disposition':'attachment; filename="rovor-python-'+id.slice(0,8)+'.'+r.artifact_type+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
+  return new Response(data,{headers:{'Content-Type':type+'; charset=utf-8','Content-Disposition':(preview?'inline':'attachment')+'; filename="rovor-python-'+id.slice(0,8)+'.'+r.artifact_type+'"','X-ROVOR-Artifact-SHA256':sha,'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':preview?"default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox":"default-src 'none'; sandbox",...(preview?{'X-Frame-Options':'DENY','Cross-Origin-Opener-Policy':'same-origin'}:{}),'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive'}});
  }catch{return null;}
 }
 export async function projectPythonFiles(db,id){

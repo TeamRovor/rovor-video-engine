@@ -299,7 +299,10 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  if(!rows.length)return {text:employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
  if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)))throw Error('files_snapshot_invalid');
- const shown=rows.slice(0,5),links=shown.map(f=>({label:fileText(f.title),href:pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256}));
+ const shown=rows.slice(0,5),links=shown.flatMap(f=>{
+  const href=pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
+  return [{label:fileText(f.title),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
+ });
  const lines=[employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
  for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'owner review passed',failed:'owner review failed',not_recorded:'owner review not recorded'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
@@ -316,7 +319,8 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
    const original=new TextDecoder('utf-8',{fatal:true}).decode(raw),limit=intent.full===true?9000:1200;
    const excerpt=original.slice(0,limit).replace(/[\uD800-\uDBFF]$/,'');
    const complete=intent.full===true&&excerpt.length===original.length;
-   lines.push((complete?'Verified original — ':'Verified original excerpt — ')+fileText(first.title)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
+   if(pythonFile(first)&&first.artifact_type==='html'&&intent.full!==true)lines.push('Verified original — '+fileText(first.title)+'. Open the private preview to see the page; download the editable source if needed.');
+   else lines.push((complete?'Verified original — ':'Verified original excerpt — ')+fileText(first.title)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
   }catch{lines.push('The saved file preview could not be independently verified. No output text was guessed or rerun.');}
  }
  lines.push('Read from the private file index at '+new Date(data.observed_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})+'.');
@@ -625,8 +629,8 @@ function pythonReceipt(r){
  if(r?.source!=='private_python_artifact'||!terminalId.test(id||'')||r.job_id!=='gc-native-python-'+id||!['csv','html','svg'].includes(kind)||!['Mike','Gus','Hank','Saul','Walter'].includes(employee)||r.external_publication!==false||typeof r.inference_used!=='boolean'||!['submitted','running','failed','uncertain','complete'].includes(r.state))throw Error('python_receipt_invalid');
  if(r.inference_used&&(r.provider!=='groq'||r.cost_usd!==0||!Number.isSafeInteger(r.tokens_input)||r.tokens_input<1||!Number.isSafeInteger(r.tokens_output)||r.tokens_output<1||!artHash.test(r.tool_call_sha256||'')))throw Error('python_usage_invalid');
  const complete=r.state==='complete',links=[];
- if(complete){if(!r.inference_used||!artHash.test(r.artifact_sha256||'')||!artHash.test(r.code_sha256||'')||!Number.isSafeInteger(r.artifact_bytes)||r.artifact_bytes<1||r.artifact_bytes>22000||r.artifact_url!=='/api/hud/tools/python-file/'+id+'/'+r.artifact_sha256)throw Error('python_artifact_invalid');links.push({label:'Download editable '+kind.toUpperCase(),href:r.artifact_url});}
- return {task_id:'py-'+id,terminal:complete||r.state==='failed'||r.state==='uncertain',unavailable:r.state==='uncertain'||r.state==='failed',links,text:employee+' · '+kind.toUpperCase()+': '+(complete?'The actual Python sandbox created a verified editable file. Download it or open Files. The Groq tool call cost $0; nothing was published.':r.state==='failed'?'No verified file was created.':r.state==='uncertain'?'The original run is unconfirmed. No blind retry was sent.':r.inference_used?'The $0 native Python tool call is recorded. The isolated VPS is creating the file.':'The public-safe task is queued for the verified free model and sandbox.')};
+ if(complete){if(!r.inference_used||!artHash.test(r.artifact_sha256||'')||!artHash.test(r.code_sha256||'')||!Number.isSafeInteger(r.artifact_bytes)||r.artifact_bytes<1||r.artifact_bytes>22000||r.artifact_url!=='/api/hud/tools/python-file/'+id+'/'+r.artifact_sha256)throw Error('python_artifact_invalid');if(kind==='html'&&r.preview_url!==undefined){if(r.preview_url!=='/api/hud/tools/python-preview/'+id+'/'+r.artifact_sha256)throw Error('python_preview_invalid');links.push({label:'Open private preview',href:r.preview_url});}links.push({label:'Download editable '+kind.toUpperCase(),href:r.artifact_url});}
+ return {task_id:'py-'+id,artifact_type:kind,terminal:complete||r.state==='failed'||r.state==='uncertain',unavailable:r.state==='uncertain'||r.state==='failed',links,text:employee+' · '+(kind==='html'?'Page draft':kind.toUpperCase())+': '+(complete?(kind==='html'?'Private draft saved. Open the preview or download the editable file. $0; not published.':'The actual Python sandbox created a verified editable file. Download it or open Files. The Groq tool call cost $0; nothing was published.'):r.state==='failed'?'No verified file was created.':r.state==='uncertain'?'The original run is unconfirmed. No blind retry was sent.':r.inference_used?(kind==='html'?'Creating the private draft.':'The $0 native Python tool call is recorded. The isolated VPS is creating the file.'):(kind==='html'?'Queued to build your private page.':'The public-safe task is queued for the verified free model and sandbox.'))};
 }
 async function requestPython(op,fetcher){
  let brief=String(op.brief||'').trim(),project;
@@ -637,7 +641,7 @@ async function requestPython(op,fetcher){
  }
  const employee=String(op.employee||'Mike').toLowerCase().replace(/^./,c=>c.toUpperCase());
  const r=await fetcher('/api/hud/tools/python',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify({artifact_type:String(op.python).toLowerCase(),employee,brief,confirm:'public_safe_python_v1',...(project?{project}:{})})});
- const data=await r.json();if(data?.source==='private_python_artifact')return pythonReceipt(data);
+ const data=await r.json();if(data?.source==='private_python_artifact'){if(data.artifact_type!==String(op.python).toLowerCase()||data.employee!==employee)throw Error('python_intake_receipt_mismatch');return pythonReceipt(data);}
  return {text:'The Python assignment was not admitted. Use a public-safe task without credentials or private details; the exact VPS capability, current approval and shared free caps must be open.',unavailable:true,terminal:true};
 }
 

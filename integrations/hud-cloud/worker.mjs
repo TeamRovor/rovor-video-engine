@@ -1631,10 +1631,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method!=='GET')return response(405,{error:'method_not_allowed'});
       const result=await findWorkspace(env.DB,url.searchParams,now,await ownerSession(request,env,now));return response(result.status,result.body);
     }
-    if(url.pathname.startsWith('/api/hud/tools/python-file/')){
+    if(url.pathname.startsWith('/api/hud/tools/python-file/')||url.pathname.startsWith('/api/hud/tools/python-preview/')){
       if(request.method!=='GET'||url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_python_file_only'});
-      const m=/^\/api\/hud\/tools\/python-file\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
-      return m&&await nativePythonFile(env.DB,m[1],m[2])||response(404,{error:'python_file_unavailable'});
+      const m=/^\/api\/hud\/tools\/python-(file|preview)\/([a-f0-9]{32})\/([a-f0-9]{64})$/.exec(url.pathname);
+      return m&&await nativePythonFile(env.DB,m[2],m[3],m[1]==='preview',now)||response(404,{error:'python_file_unavailable'});
     }
     if(url.pathname==='/api/hud/tools/python'||url.pathname.startsWith('/api/hud/tools/python/')){
       if(url.search||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(404,{error:'native_python_only'});

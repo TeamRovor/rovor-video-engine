@@ -343,7 +343,8 @@
   function terminalStatusIntent(text,history){
     const last=history.at(-1);
     if(last?.role!=='assistant'||last.outcome!=='local_read'||last.local_kind!=='terminal'||!terminalTaskId(last.terminal_task))return null;
-    return /^(?:did you (?:finish|complete)(?: (?:it|that|the file))?|(?:is|was) (?:it|that|the (?:file|spreadsheet|result|deliverable)) (?:done|finished|complete|ready)|(?:show(?: me)?|open|read|give me|download|check) (?:it|(?:the|that) (?:file|spreadsheet|result|deliverable|output|status))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim())?last.terminal_task:null;
+    if(/\b(?:website (?:draft|preview)|landing page|web page|homepage)\b/i.test(text)&&last.terminal_artifact_type!=='html')return null;
+    return /^(?:did you (?:finish|complete)(?: (?:it|that|the file))?|(?:is|was) (?:it|that|the (?:file|spreadsheet|website (?:draft|preview)|landing page|web page|homepage|result|deliverable)) (?:done|finished|complete|ready)|(?:show(?: me)?|open|read|give me|download|check) (?:it|(?:the|that) (?:file|spreadsheet|website (?:draft|preview)|landing page|web page|homepage|result|deliverable|output|status))|what(?:'s| is) (?:the|its) (?:status|result))(?: yet| now)?[.!?]?$/i.test(String(text||'').trim())?last.terminal_task:null;
   }
   function savedWorkIntent(text,history){
     const last=history.at(-1);
@@ -1515,7 +1516,8 @@
           }else if(meta.local_kind==='artwork'&&link?.label==='Creative Studio'&&link.href==='/#workspace=creative')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Creative Studio'}));
           else if(link?.label==='Provider usage and limits'&&link.href==='/usage?view=cloud')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open provider usage and limits'}));
           else if(link?.label==='Open website preview'&&/^\/api\/hud\/projects\/website-preview\/a8c81b20-2dd6-4cf6-a839-881339d22901\/gc-biz-client-website-copy-(?:v1|schema-v1)\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
-          else if(meta.local_kind==='terminal'&&/^Download editable (?:CSV|HTML|SVG)$/.test(link?.label||'')&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(['terminal','files'].includes(meta.local_kind)&&link?.label==='Open private preview'&&/^\/api\/hud\/tools\/python-preview\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+          else if(['terminal','files'].includes(meta.local_kind)&&typeof link?.label==='string'&&/^\/api\/hud\/tools\/python-file\/[a-f0-9]{32}\/[a-f0-9]{64}$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:meta.local_kind==='files'?'Download '+link.label:link.label,target:'_blank',rel:'noopener noreferrer'}));
            else if(meta.local_kind==='terminal'&&/^(?:Open terminal run|Download deliverable|Original receipt ZIP|Open preview)$/.test(link?.label||'')&&/^(?:https:\/\/github\.com\/TeamRovor\/rovor-video-engine\/actions\/runs\/[1-9][0-9]*(?:\/artifacts\/[1-9][0-9]*)?|\/api\/hud\/tools\/terminal-(?:file|preview|package)\/[a-f0-9]{32}\/[a-f0-9]{64})$/.test(link.href||''))n.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
           else if(link?.label==='Projects'&&link.href==='/#workspace=projects')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open projects'}));
           else if(link?.label==='Web Studio'&&link.href==='/#workspace=website')n.append(el('a',{className:'rvc-copy',href:link.href,textContent:'Open Web Studio'}));
@@ -2185,6 +2187,12 @@
       return plan;
     }
     function naturalTerminalIntent(text){
+ const website=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|design|produce|draft)\s+(?:(?:me|us)\s+)?(?:an?\s+)?(?:(?:new|editable|responsive|static|private|simple)\s+){0,3}(landing page|website draft|website prototype|website mockup|website|web page|webpage|homepage)(?:\s*:\s*|\s+(?:for|about|with|showcasing)\s+)([\s\S]+)$/i.exec(text.trim());
+ if(website&&!/\b(?:hud|github|repo(?:sitory)?|existing (?:site|website)|live (?:site|website)|publish(?: it)?|deploy|upload|connect (?:the |my |a )?domain|replace (?:the |my |our )?(?:existing|current|live) (?:site|website))\b/i.test(website[3].replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|upload)(?: it)?\b/gi,''))){
+  const direction='Create a complete attractive static website draft with responsive fluid CSS, readable mobile layout, public supplied content and no invented client facts, prices or testimonials. Use only balanced basic HTML, inline styles or style tags, no @ rules, remote assets, links, forms or scripts. Private preview only. Brief: ';
+  const project=/^(?:in |for )?project ([^:\n]+):\s*([\s\S]+)$/i.exec(website[3].trim());
+  return ['terminal','Build',{python:'html',employee:website[1]||'Mike',brief:project?'project '+project[1]+': '+direction+project[2]:direction+website[3].trim()}];
+ }
  const py=/^(?:ask (\w+) to )?(?:make|create) (?:a )?(csv|html|svg) with python:\s*(.+)$/is.exec(text);if(py)return ['terminal','Build',{python:py[2],employee:py[1]||'Mike',brief:py[3]}];
   // An explicit request for an editable file should create a real sandbox
   // artifact through the same existing authorized worker; no special Python
@@ -2891,7 +2899,8 @@
       const thread=currentId,visible=()=>thread===currentId&&history.includes(item)&&panel.dataset.open==='true'&&!document.hidden;
       terminalChecks.add(id);if(button){button.disabled=true;button.textContent='Checking…';}
       const update=value=>{
-        if(!visible()||value.task_id!==id)return;
+        if(!visible()||value.task_id!==id||item.terminal_artifact_type&&value.artifact_type!==item.terminal_artifact_type)return;
+        if(value.artifact_type)item.terminal_artifact_type=value.artifact_type;
         item.terminal_pending=!value.terminal;item.terminal_unconfirmed=!!value.unavailable;
         finishPrivateRead(item,value);
       };
@@ -2905,7 +2914,7 @@
     async function submitTerminal(text,operation){
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking the private terminal lane…';
       try{const tools=await import('/chat-private-read-tools.mjs'),result=await tools.runPublicTerminal(operation);
-        const id=result.task_id;recordPrivateRead(text,result,'terminal',terminalTaskId(id)?{terminal_task:id,terminal_pending:!result.terminal,terminal_unconfirmed:!!result.unavailable}:{});
+        const id=result.task_id;recordPrivateRead(text,result,'terminal',terminalTaskId(id)?{terminal_task:id,terminal_artifact_type:result.artifact_type,terminal_pending:!result.terminal,terminal_unconfirmed:!!result.unavailable}:{});
         const pending=history.at(-1);
         if(terminalTaskId(id)&&!result.terminal)void checkTerminalReceipt(pending);
       }catch{recordPrivateRead(text,{text:'Terminal receipt unavailable. Use Show terminal tasks to recover its original result; no retry was sent.',unavailable:true},'terminal',terminalTaskId(operation?.task_id)?{terminal_task:operation.task_id,terminal_pending:true,terminal_unconfirmed:true}:{});}
