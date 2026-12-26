@@ -404,7 +404,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  if(!host?.ownerDocument||![readHostedUsage,readWorkforce,openAsk,openNative,getEngineering].every(fn=>typeof fn==='function'))
   throw Error('workspace requires authenticated host adapters');
  const doc=host.ownerDocument,win=doc.defaultView;
- const root=make(doc,'div','rw');root.dataset.rwView='overview';
+ const root=make(doc,'div','rw');root.dataset.rwView='overview';root.classList.add('rd-desktop');
  const sidebar=make(doc,'aside','rw-sidebar'),brand=make(doc,'div','rw-brand');
  brand.append(make(doc,'span','rw-mark'),make(doc,'div','rw-brand-text','ROVOR DIGITAL'));brand.lastChild.append(make(doc,'small','','Business operating system'));
  const nav=make(doc,'nav','rw-nav');nav.setAttribute('aria-label','Workspace navigation');
@@ -556,6 +556,27 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   ...(mountChat?[[button(doc,'Edit HUD',()=>openHudEditor()),'M4 17v3h3L20 7l-3-3L4 17zM14 7l3 3','Request a live design change']]:[])
  ];
  for(const [action,path,label] of quickItems){action.classList.add('rw-quick');const name=make(doc,'strong','',action.textContent);action.replaceChildren(icon(doc,path),name,make(doc,'small','',label));commandActions.append(action);}
+ // One homeLaunch surface for the existing chat. Keep the original controller,
+ // draft, history and keyboard handling even when returning from another view.
+ const stage=make(doc,'section','rd-stage');
+ stage.setAttribute('aria-label','Ask ROVOR and live work');
+ const wordmark=make(doc,'div','rd-wordmark','ROVOR');
+ wordmark.append(make(doc,'span','','DIGITAL'));
+ const homeLaunch=make(doc,'div','rd-launch');
+ const homePrompt=make(doc,'span','rd-question','What’s next?');
+ askMain.classList.add('rd-ask');
+ askMain.append(icon(doc,'M4 12h16m-7-7 7 7-7 7'));
+ askMain.addEventListener('click',()=>{if(current==='ai')aiMount.querySelector('#rvc form textarea')?.focus({preventScroll:true});});
+ homeLaunch.append(wordmark,homePrompt,askMain);
+ const pulse=make(doc,'div','rd-pulse');
+ const counters=['Queued','In flight','For review'].map((label,i)=>{
+  const b=button(doc,'',()=>i===2?(openWorkforceInbox()||navigate('work')):navigate('work'),'rd-counter');
+  const value=make(doc,'strong','','—'),caption=make(doc,'span','',label);
+  b.append(value,caption);pulse.append(b);return {value,caption};
+ });
+ stage.append(homeLaunch,pulse);overview.prepend(stage);
+ command.querySelector('h2').textContent='Shortcuts';
+ commandActions.prepend(quickItems[4][0],quickItems[5][0],quickItems[2][0]);
  command.append(commandActions);
  const attention=group(doc,'WORKFORCE / NEXT ACTION','Checking workforce');attention.classList.add('rw-attention');
  const overviewTitle=attention.querySelector('h2'),overviewDetail=make(doc,'p','rw-muted'),overviewLedger=make(doc,'div','rw-ledger');
@@ -564,7 +585,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const actionPanel=make(doc,'div','rw-priority'),head=make(doc,'div','rw-priority-copy');
  const statusPill=make(doc,'span','rw-priority-status','Checking status');statusPill.setAttribute('role','status');
  head.append(attention.querySelector('.rw-kicker'),statusPill,overviewTitle,overviewDetail,overviewReview,linked(doc,'Advanced source tools →','/workforce-review.html#first-pr','rw-button rw-alternative'));
- actionPanel.append(head,overviewLedger);attention.append(actionPanel);
+ const evidence=make(doc,'details','rd-evidence');
+ evidence.append(make(doc,'summary','','Worker details'),overviewLedger,head.querySelector('.rw-alternative'));
+ actionPanel.append(head,evidence);attention.append(actionPanel);
  const homeControls=addWorkforceControls();homeControls.classList.add('rw-home-controls');homeControls.setAttribute('role','group');homeControls.setAttribute('aria-label','Workforce controls');overview.append(homeControls,command,attention);
  const readout=make(doc,'section','rw-readout');readout.setAttribute('aria-label','At a glance');
  const readContact=metric(doc,'Cloud worker'),readAI=metric(doc,'Selectable models'),readSuccess=metric(doc,'Hosted employee outputs');
@@ -573,7 +596,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  let homeRouteLastDemandAt=null;
  const homeModels=mountHomeRouteReadiness({doc,win,now,active:()=>!destroyed&&current==='overview',ledger:()=>latestLedger,
   readRoutes:readChatRoutes,requestRoutes:requestChatRoutes,parseRoutes:hostedRouteEvidence,value:readAI.value,note:readAISub,onDemand:at=>{homeRouteLastDemandAt=at;}});
- readout.append(readContact.root,readAI.root,readSuccess.root);overview.insertBefore(readout,attention);
+ readout.append(readContact.root,readAI.root,readSuccess.root);overview.append(readout);
  const usageCard=group(doc,'HOSTED USAGE','Model activity','Connection checks excluded. Retained calls are not remaining free quota or confirmed job execution.');
  const totals=make(doc,'div','rw-metrics'),calls=metric(doc,'Logged calls'),ok=metric(doc,'Logged successes'),coverage=metric(doc,'Reported providers');
  totals.append(calls.root,ok.root,coverage.root);usageCard.append(totals);
@@ -1439,7 +1462,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const activity=views.get('activity'),activityCard=group(doc,'SOURCE EVIDENCE','Engineering activity','View the existing GitHub-backed revision history and task updates.');
  const recent=group(doc,'ACTIVITY','Latest workforce activity'),recentRows=make(doc,'div','rw-job-list');
  const recentMeta=make(doc,'p','rw-source');recent.append(recentMeta,recentRows,button(doc,'See all workforce activity',()=>navigate('activity')));
+ recent.classList.add('rd-recent');
  overview.append(recent);
+ overview.append(accessRow);
  const jobFeed=group(doc,'PRIVATE D1 LEDGER','Workforce activity','Recent recorded assignments and decisions. GitHub revisions appear separately.');
  const filter=make(doc,'select','rw-job-filter');filter.setAttribute('aria-label','Filter workforce activity');
  for(const [id,label] of [['all','All recorded jobs'],['review','Needs decision'],['active','Queued or in progress'],['result','Saved results'],['problem','Failed or uncertain']]){
@@ -2549,6 +2574,25 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const hash='#workspace='+id;if(win.location.hash===hash)return;
   try{const url=new URL(win.location.href);url.hash=hash;win.history[replace?'replaceState':'pushState'](null,'',url.href);}catch{}
  }
+ // Link to the mounted sections themselves. Never copy controls or fetch
+ // additional records when navigating a long workspace.
+ const jumps=make(doc,'div','rd-jumps');jumps.setAttribute('role','group');
+ jumps.setAttribute('aria-label','Jump to section');hero.after(jumps);
+ function paintJumps(id){
+  jumps.replaceChildren();jumps.hidden=true;
+  if(id==='ai'||id==='overview')return;
+  const sections=Array.from(views.get(id).children).filter(n=>!n.hidden&&n.matches('section,article,div')).map(n=>n.querySelector(':scope > h2')).filter(Boolean);
+  if(sections.length<2)return;
+  for(const heading of sections){
+   const item=button(doc,heading.textContent,()=>{
+    heading.tabIndex=-1;heading.focus({preventScroll:true});
+    heading.scrollIntoView({block:'start',behavior:'instant'});
+   },'rd-jump');
+   jumps.append(item);
+  }
+  jumps.hidden=false;
+ }
+ jumps.hidden=true;
  function navigate(id,preferredRoute=null,rememberLocation=true){
   if(!views.has(id))return;
   const changingView=current!==id;
@@ -2566,6 +2610,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(leavingChat){renderLedger(overviewLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderLedger(workLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage.report,deferredUsage.retained);renderEngineering();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
+  paintJumps(id);
   if(changingView&&doc.scrollingElement?.scrollTop>0)doc.scrollingElement.scrollTop=0;
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});
   if(id==='ai'){
@@ -2614,6 +2659,9 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(controlConfirmed!==null&&ledger?.enabled!==controlConfirmed){controlConfirmed=null;controlNote='';}
   if(ledger){lastVerifiedLedger=ledger;ledgerAuthLost=false;}
   if(current!=='ai'){const model=ledger||lastVerifiedLedger;renderLedger(overviewLedger,model,!ledger&&!!model);renderLedger(workLedger,model,!ledger&&!!model);}
+  const totalsNow=[ledger?.queued,ledger?.running,ledger?.reviews];
+  counters.forEach(({value},i)=>{value.textContent=showCount(totalsNow[i]??null);});
+  counters[1].caption.textContent=ledger?.running&&(!ledger.unknownJobs||ledger.unknownJobs.length)?'Active / unknown':'In flight';
   const next=workforceNext(ledger);overviewTitle.textContent=next.title;overviewDetail.textContent=next.detail;
   autonomousState.textContent=workforceAutonomyText(ledger,next);
   overviewReview.textContent=workReview.textContent=next.action+' →';overviewReview.href=workReview.href=next.href||'/workforce-review.html';
