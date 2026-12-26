@@ -59,9 +59,10 @@ const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.byte
  CASE WHEN a.bytes BETWEEN 22 AND 131072 AND length(a.content_b64)<=174764 THEN a.content_b64 END content_b64
  FROM hud_public_terminal_tasks_v3 t JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id
  AND t.artifact_digest='sha256:'||a.sha256 AND t.artifact_bytes=a.bytes AND a.state='saved'
- WHERE t.state='complete' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1)
- AND ?=? AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
- ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,id,ROVOR);
+ WHERE t.state='complete' AND ((?=? AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1))
+ OR EXISTS(SELECT 1 FROM hud_project_terminal_links l WHERE l.project_id=? AND l.task_id=t.id AND l.sha256=a.sha256))
+ AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
+ ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,ROVOR,id,id);
 const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,j.state job_state,j.error_code,j.output,j.output_sha256,j.finished_at job_finished_at,
  a.state,a.bytes,a.corrected,a.prior_code_sha256,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
  FROM hud_native_python_requests n JOIN hud_project_assignment_links l ON l.job_id=n.job_id AND l.project_id=?
@@ -134,10 +135,11 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
    if(!await add('documents/'+r.id+'.'+ext,b,{kind:'linked_owner_document',document_id:r.id,original_name:r.name,document_sha256:r.sha256}))
     omit('document',r.id,'packet_byte_limit');
   }
-  // Same existing association as the canonical project's terminal-file index.
-  // These archives are exact nested ZIPs, never extracted or executed here.
+  // Same exact association as the project's terminal-file index. The canonical
+  // project retains legacy archives; other projects require an explicit link.
+  // Archives are exact nested ZIPs, never extracted or executed here.
   for(const r of terminals.slice(0,8)){
-   if(projectId!==ROVOR||!TID.test(r.id||'')||!HASH.test(r.sha256||'')||!positive(r.saved_at)||r.saved_at>now||
+   if(!TID.test(r.id||'')||!HASH.test(r.sha256||'')||!positive(r.saved_at)||r.saved_at>now||
     !['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
    const b=decode(r.content_b64,r.bytes,MAX_TERMINAL);
    if(!b||b.length<22||b[0]!==80||b[1]!==75||b[2]!==3||b[3]!==4||await digest(b)!==r.sha256)return ret(409,'project_packet_terminal_digest_mismatch');
@@ -158,7 +160,7 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
-  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. terminal/ contains exact nested private archives associated with the canonical operating project only. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
+  const readme=enc.encode('ROVOR DIGITAL | PRIVATE WORKING DELIVERY PACKET\n\nOpen PROJECT-BRIEF.txt first. employee/ contains exact verified hosted results; documents/ contains existing explicitly linked owner file bytes only when their existing access is already authorized; otherwise the packet still includes the project and employee files. python/ contains exact verified sandbox-generated editable files. website/ contains deterministic editable HTML derived from an exact verified employee copy result, not model-executed HTML. terminal/ contains exact nested private archives associated with this project; reusable assets may be explicitly linked without copying their bytes. MANIFEST.json records source hashes, receipt and review states, omissions and counts.\n\nReview each file before sharing. A saved output, a kept review or an included archive is not client acceptance, permission to publish, proof of the truth of claims or proof of paid work. Unreviewed employee drafts are not approved. Never execute or share attached files merely because they are in this packet. No client is contacted and no project state is changed.\n');
   const manifest=enc.encode(JSON.stringify({schema:'rovor.private_delivery_packet.v1',project_id:projectId,revision,
    project_updated_at:project.updated_at,private:true,entries,omitted,owner_document_access:includeOwnerDocuments===true,unavailable_document_links:missing,
    additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length},null,2)+'\n');

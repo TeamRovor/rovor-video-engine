@@ -1,3 +1,5 @@
+import {terminalArchiveFile} from './terminal-archive.mjs';
+import {verifyTerminalPreview} from './terminal-preview.mjs';
 // Two bounded, useful private deliverables after the genuine client checklist.
 // No owner/customer facts, private outputs, IDs or credentials are sent to a
 // model. The saved project/receipts authorize progression, not prompt content.
@@ -27,6 +29,39 @@ async function receipt(db,id,expected=null){
  return r;
 }
 const usable=(r,step)=>r.output.length>=350&&step.headings.every((h,i)=>new RegExp('(?:^|\\n)[ \\t]*#{1,4}[ \\t]+(?:'+(i+1)+'[.)][ \\t]+)?'+h+'(?:\\s*[:.-]?)\\s*\\n','i').test(r.output))&&!/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,})/i.test(r.output);
+
+// Connect the verified reusable, public-safe website starter to the existing
+// client operations project. This is a private reference, not an actual
+// client's files, approval, outreach or completion of the final milestone.
+const starterFrom=`FROM hud_public_terminal_tasks_v3 t
+ JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id AND a.sha256=substr(t.artifact_digest,8) AND a.bytes=t.artifact_bytes AND a.state='saved'
+ WHERE t.operation='website_starter_kit' AND t.state='complete' AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND revision=1)
+ AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id='a8c81b20-2dd6-4cf6-a839-881339d22901' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage<>'closed')`;
+export async function attachClientWebsiteStarter(db,project,series,now){
+ if(project.id!==PROJECT||project.revision!==3||project.request_id!==requests[2]||project.stage!=='active')return {state:'no_authorized_project'};
+ if(!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control c JOIN hud_cloud_workforce_series z ON z.id=1 WHERE c.id=1 AND c.enabled=1 AND z.active=1 AND z.approved_at=? AND z.approved_at<=? AND z.expires_at>?').bind(series.approved_at,now,now).first())return {state:'stopped'};
+ if(await db.prepare("SELECT 1 FROM hud_project_terminal_links l JOIN hud_public_terminal_tasks_v3 t ON t.id=l.task_id AND t.artifact_digest='sha256:'||l.sha256 WHERE l.project_id=? AND t.operation='website_starter_kit' LIMIT 1").bind(PROJECT).first())return {state:'reusable_starter_linked'};
+ const row=await db.prepare("SELECT t.id,t.commit_sha,a.sha256,a.bytes "+starterFrom+" AND a.saved_at BETWEEN 1 AND ? ORDER BY a.saved_at DESC,t.id LIMIT 1").bind(now).first();
+ if(!row||!HASH.test(row.sha256||'')||!/^[a-f0-9]{32}$/.test(row.id)||!/^[a-f0-9]{40}$/.test(row.commit_sha||''))return {state:'waiting_reusable_starter'};
+ try{
+  const file=await terminalArchiveFile(db,row.id,row.sha256);
+  if(!file)return {state:'starter_archive_unverified'};
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  if(bytes.length!==row.bytes)return {state:'starter_archive_unverified'};
+  await verifyTerminalPreview(bytes,{id:row.id,sha:row.sha256,operation:'website_starter_kit',commit:row.commit_sha});
+ }catch{return {state:'starter_archive_unverified'};}
+ const result=await db.prepare(`INSERT OR IGNORE INTO hud_project_terminal_links(project_id,task_id,sha256,project_revision,linked_at)
+ SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND expires_at>?)
+ AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=? AND p.request_id=? AND p.stage='active' AND p.artifact_id=? AND p.artifact_sha256=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
+ AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+ JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.provider=u.provider AND c.route=u.requested_model AND c.actual_model=u.actual_model AND c.authorized_at BETWEEN 1 AND u.recorded_at
+ JOIN hud_project_assignment_links l ON l.job_id=j.id AND l.project_id=? WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review<>'failed')
+ AND EXISTS(SELECT 1 ${starterFrom} AND t.id=? AND a.sha256=? AND a.bytes=? AND t.commit_sha=? AND a.saved_at BETWEEN 1 AND ?)
+ AND NOT EXISTS(SELECT 1 FROM hud_project_terminal_links l JOIN hud_public_terminal_tasks_v3 t ON t.id=l.task_id WHERE l.project_id=? AND t.operation='website_starter_kit')`)
+ .bind(PROJECT,row.id,row.sha256,project.revision,now,series.approved_at,now,PROJECT,project.revision,project.request_id,project.artifact_id,project.artifact_sha256,PROJECT,project.artifact_id,project.artifact_sha256,row.id,row.sha256,row.bytes,row.commit_sha,now,PROJECT).run();
+ return {state:result.meta?.changes===1?'reusable_starter_linked':'project_changed'};
+}
 export async function advanceClientOperations(env,now=Date.now()){
  const db=env.DB;if(!Number.isSafeInteger(now)||now<=0||!await bootstrapMode(db))return {state:'inactive'};
  const project=await readProject(db);
@@ -36,7 +71,7 @@ export async function advanceClientOperations(env,now=Date.now()){
  const series=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {state:'stopped'};
  const prior=await receipt(db,project.artifact_id,project.artifact_sha256);if(!prior)return {state:'prior_artifact_unverified'};
- if(project.revision===3)return {state:'complete'};
+ if(project.revision===3){const attached=await attachClientWebsiteStarter(db,project,series,now);return {state:'complete',reusable_starter:attached.state};}
  const index=project.revision-1,step=steps[index],id=CLIENT_OPERATIONS_JOB_IDS[index];
  const old=await db.prepare('SELECT state,human_review FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(old){

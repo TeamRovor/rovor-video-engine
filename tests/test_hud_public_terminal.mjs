@@ -345,3 +345,34 @@ test('missing reusable website source is selected after independent copy receipt
  await maintainPublicTerminalTasks(s.env,time+86400000+1,gh.send);assert.equal(gh.dispatches.length,1,'no replay after durable recipe receipt');
  assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM hud_hosted_workforce_usage').get().n,2);
 });
+
+test('verified reusable site archive joins client delivery operations once without completing a client milestone',async()=>{
+ const {attachClientWebsiteStarter}=await import('../integrations/hud-cloud/client-operations-next.mjs');
+ const {spawnSync}=await import('node:child_process'),{mkdtempSync,rmSync,readFileSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path');
+ const s=fixture(),dir=mkdtempSync(join(tmpdir(),'rovor-client-starter-'));
+ try{
+  const task='c'.repeat(32),id='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',request='1cefd927-4346-4b7e-8fe0-0c84b77a51a4',job='gc-biz-client-operations-delivery-v1',out='Verified client delivery draft',digest=createHash('sha256').update(out).digest('hex');
+  const built=spawnSync('python3',['tools/employee_public_terminal.py','--operation','website_starter_kit','--request-id',task,'--revision',head,'--logo','dashboard/command-center/rovor-mark.svg','--output',dir],{encoding:'utf8'});assert.equal(built.status,0,built.stderr);
+  const wrap=spawnSync('python3',['-c','import zipfile,sys,pathlib; p=pathlib.Path(sys.argv[1]); z=zipfile.ZipFile(p/"outer.zip","w",zipfile.ZIP_DEFLATED); z.write(p/"website_starter_kit.zip","website_starter_kit.zip"); z.write(p/"receipt.json","receipt.json"); z.close()',dir],{encoding:'utf8'});assert.equal(wrap.status,0,wrap.stderr);
+  const bytes=readFileSync(join(dir,'outer.zip')),sha=createHash('sha256').update(bytes).digest('hex');
+  s.db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(head,time-1000,time+86400000);
+  const insert=s.db.prepare(`INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,artifact_id,artifact_sha256,updated_at) VALUES(?,?,?,'Project','Private scoped work','','high','active',?,?,?,?)`);
+  insert.run('a8c81b20-2dd6-4cf6-a839-881339d22901',1,'a8c81b20-2dd6-4cf6-a839-881339d22902','[]',null,null,time-4000);
+  s.db.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256) VALUES(?,?,'Jane','plan','Delivery','Draft',?,'v2',?,?,?,'needs_review','free-model',?,?)`).run(job,'rovor-'+job,head,time-900,time-800,time-700,out,digest);
+  insert.run(id,3,request,'[{"title":"Connect real authorized client assets","done":false}]',job,digest,time-600);
+  s.db.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(id,job,time-600);
+  s.db.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(job,digest,'gemini','gemini/free-model','free-model',20,30,time-700,'delivery-receipt',0);
+  s.db.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(job,'a'.repeat(64),time+1000,'gemini/free-model','gemini','free-model','connection',time-800);
+  s.db.prepare("INSERT INTO hud_public_terminal_tasks_v3(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,'website_starter_kit','complete',?,?,123,?,432,?,?,?)").run(task,time-500,time-400,head,bytes.length,'sha256:'+sha,time+86400000);
+  s.db.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,?,?,?,1,?,'saved',?,?)").run(task,432,sha,bytes.length,time-400,time-400,bytes.toString('base64'));
+  const project=s.db.prepare('SELECT * FROM hud_project_revisions WHERE id=?').get(id),series={approved_at:time-1000};
+  s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0').run();assert.equal((await attachClientWebsiteStarter(s.env.DB,project,series,time)).state,'stopped');
+  s.db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1').run();
+  assert.equal((await attachClientWebsiteStarter(s.env.DB,project,series,time)).state,'reusable_starter_linked');
+  assert.equal((await attachClientWebsiteStarter(s.env.DB,project,series,time+1)).state,'reusable_starter_linked');
+  const linked=s.db.prepare('SELECT * FROM hud_project_terminal_links').all();
+  assert.equal(linked.length,1);assert.equal(linked[0].project_id,id);assert.equal(linked[0].task_id,task);assert.equal(linked[0].sha256,sha);
+  assert.equal(JSON.parse(s.db.prepare('SELECT milestones FROM hud_project_revisions WHERE id=?').get(id).milestones)[0].done,false);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_public_terminal_archives_v3').get().n,1);
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

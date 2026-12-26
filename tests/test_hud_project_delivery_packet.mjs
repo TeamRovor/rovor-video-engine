@@ -141,3 +141,15 @@ test('private packet turns exact authorized Social & content copy into separatel
  assert.equal(verifyProjectPacket(packet,detail).social_content_page_verified,true);
  const bad=Buffer.from(packet);bad[bad.indexOf(html)]^=1;assert.throws(()=>verifyProjectPacket(bad,detail),/private_project_packet_unverified/);
 });
+
+test('explicit reusable terminal archive link adds exact bytes to another private project, not every project',async()=>{
+ const f=fixture();
+ f.sqlite.prepare('INSERT INTO hud_project_terminal_links VALUES(?,?,?,?,?)').run(other,terminal,hash(archive),1,now-500);
+ const packet=await projectDeliveryPacket(f.db,other,1,now),m=members(Buffer.from(await packet.arrayBuffer()));
+ assert.deepEqual(m.get('terminal/'+terminal+'.zip'),archive);
+ assert(!m.has('employee/gc-delivery.txt'));assert(!m.has('documents/'+doc+'.md'));
+ assert.equal(JSON.parse(m.get('MANIFEST.json').toString()).entries.find(e=>e.task_id===terminal).archive_sha256,hash(archive));
+ f.sqlite.prepare('UPDATE hud_project_terminal_links SET sha256=?').run('f'.repeat(64));
+ const wrong=members(Buffer.from(await (await projectDeliveryPacket(f.db,other,1,now)).arrayBuffer()));
+ assert(!wrong.has('terminal/'+terminal+'.zip'));
+});
