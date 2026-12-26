@@ -776,6 +776,7 @@ async function inspect(entry,card,inspectButton,generation=refreshGeneration){
     const [,kind,id]=match,r=await privateRequest('/api/hud/tools/'+kind+'/'+id),sha=r.artifact_sha256,href=kind==='python'?r.artifact_url:r.archive_url;
     if(generation!==refreshGeneration||!card.isConnected)return;
     if(r.source===(kind==='python'?'private_python_artifact':'github_employee_terminal')&&r.job_id===entry.id&&r.task_id===id&&r.tool_call_sha256===hash&&r.state==='complete'&&r.inference_used===true&&r.cost_usd===0&&SHA.test(sha||'')&&href==='/api/hud/tools/'+kind+'-file/'+id+'/'+sha){
+     if(kind==='python'&&r.artifact_type==='html'&&r.preview_url==='/api/hud/tools/python-preview/'+id+'/'+sha){const preview=make('a','download-result','Open private preview');preview.href=r.preview_url;preview.target='_blank';preview.rel='noopener noreferrer';box.append(preview);}
      const link=make('a','download-result','Download verified file');link.href=kind==='terminal'?href.replace('/terminal-file/','/terminal-package/'):href;link.download='';link.rel='noreferrer';box.append(link);
      if(kind==='terminal'){const receipt=make('a','download-result','Original receipt ZIP');receipt.href=href;receipt.download='';receipt.rel='noreferrer';box.append(receipt);}
     }else box.append(make('p','metadata','Actual artifact is not yet confirmed. No completed file is assumed.'));

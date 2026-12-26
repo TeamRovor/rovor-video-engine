@@ -398,12 +398,13 @@ async function main(){
     }
     if(route==='/api/hud/tools/python'&&req.method==='POST'){
       let raw='';for await(const part of req)raw+=part.toString();pythonDirectBody=JSON.parse(raw);pythonDirectCalls++;
-      return respond(res,{source:'private_python_artifact',task_id:'d'.repeat(32),job_id:'gc-native-python-'+'d'.repeat(32),artifact_type:'csv',employee:'Mike',external_publication:false,inference_used:false,state:'submitted'});
+      const html=pythonDirectBody.artifact_type==='html',id=(html?'e':'d').repeat(32);
+      return respond(res,{source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:html?'html':'csv',employee:'Mike',external_publication:false,inference_used:false,state:'submitted'});
     }
-    if(route==='/api/hud/tools/python/'+'d'.repeat(32)&&req.method==='GET'){
+    if((route==='/api/hud/tools/python/'+'d'.repeat(32)||route==='/api/hud/tools/python/'+'e'.repeat(32))&&req.method==='GET'){
       pythonDirectReads++;
-      const base={source:'private_python_artifact',task_id:'d'.repeat(32),job_id:'gc-native-python-'+'d'.repeat(32),artifact_type:'csv',employee:'Mike',external_publication:false};
-      return respond(res,pythonDirectReady?{...base,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:'b'.repeat(64),code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+'d'.repeat(32)+'/'+'b'.repeat(64)}:{...base,inference_used:false,state:'submitted'});
+      const id=route.split('/').at(-1),html=id==='e'.repeat(32),base={source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:html?'html':'csv',employee:'Mike',external_publication:false};
+      return respond(res,pythonDirectReady?{...base,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:'b'.repeat(64),code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+id+'/'+'b'.repeat(64),...(html?{preview_url:'/api/hud/tools/python-preview/'+id+'/'+'b'.repeat(64)}:{})}:{...base,inference_used:false,state:'submitted'});
     }
     if(route==='/api/hud/chat/submit'){submits++;
       let raw='';for await(const part of req)raw+=part.toString();
@@ -2192,6 +2193,18 @@ async function main(){
   await waitFor(async()=>pythonDirectReads>beforeFileFollowup&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Download editable CSV")'),'natural file follow-up reads precisely the original verified file');
   assert.deepEqual(pythonDirectBody,{artifact_type:'csv',employee:'Mike',brief:'a public project revision log with columns asset, version, status?',confirm:'public_safe_python_v1'});
   assert.equal(submits,projectModelBefore,'creating the real file uses the existing worker tool, not a generic chat model');
+  const pageRequest='Could you build me a landing page for ROVOR Digital video editing services?';
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'composer is ready for natural page draft');
+  await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(pageRequest)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form").requestSubmit();return true');
+  await waitFor(async()=>pythonDirectCalls===2&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Open private preview"&&a.getAttribute("href")==="/api/hud/tools/python-preview/"+"e".repeat(32)+"/"+"b".repeat(64))'),'ordinary page request uses existing sandbox and returns actual preview link',200);
+  assert.equal(pythonDirectBody.artifact_type,'html');assert.equal(pythonDirectBody.employee,'Mike');assert.match(pythonDirectBody.brief,/ROVOR Digital video editing services/);assert.equal(pythonDirectBody.confirm,'public_safe_python_v1');
+  assert.equal(submits,projectModelBefore,'no ordinary chat inference was substituted for actual page creation');
+  const pageReads=pythonDirectReads;
+  await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'composer ready for exact website draft follow-up');
+  await evaluate('const b=document.querySelector("#rvc textarea");b.value="Show me the landing page";b.dispatchEvent(new Event("input",{bubbles:true}));b.form.requestSubmit();return true');
+  await waitFor(()=>pythonDirectReads>pageReads&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Open private preview")'),'natural draft follow-up opens exact saved file, not a second job');
+  assert.equal(pythonDirectCalls,2);assert.equal(submits,projectModelBefore);
+
 
   // A full conversation history must never evict a draft-only thread or a
   // completed/pending transcript. Returning to the same device restores the
