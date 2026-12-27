@@ -8163,8 +8163,8 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT production work 20261227-0837",
-      "updated_at": "2026-12-27T08:52:53.520Z",
-      "next_update": "After hosted safety tests on exact latest head and release review. No inference or live deploy claimed.",
+      "updated_at": "2026-12-27T09:29:58.066Z",
+      "next_update": "After independent owner-authorized release review; no deploy yet.",
       "branch": "fix/discovery-superseded-failure-20261227",
       "scopes": [
         "integrations/hud-cloud/discovery-preflight.mjs",
@@ -8172,7 +8172,7 @@
         "tests/test_hud_discovery_inbox.mjs"
       ],
       "depends_on": [],
-      "next_action": "Review PR #978, head 6d93708e6ff3ab13131e34cb1797856cc4ca2e8f. 56 discovery/GitHub App/stale-job checks + 8 inbox tests passed locally on Node 24.24.0. Initial full protected HUD PR check 52083814534 failed exactly one obsolete classifier expectation; updated test in fbfd9629222fc654fdcc01e6a55a8fc5d26b624c and incorporated current main without changing patch files. New head CI: ROVOR Cloudflare Gemini workforce - approved pilot and STOP completed/success; GitHub-owned PRIVATE ROVOR HUD (Cloudflare Worker) in_progress; HUD persistent telemetry in_progress. Do not merge before independent full PR safety check passes.",
+      "next_action": "PR #978 exact head 6d93708e6ff3ab13131e34cb1797856cc4ca2e8f passed all three hosted checks: protected private HUD full safety suite 52084116309, workforce and STOP 52084116295, persistent telemetry 52084116312. Local 64/64 passed; initial obsolete classifier assertion was corrected. Ready for independent release review, not merged or deployed.",
       "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes.",
       "evidence": [
         {
@@ -8188,8 +8188,40 @@
           "check": "node --test tests/test_hud_discovery_inbox.mjs",
           "result": "8/8 passed; existing expectation revised to distinguish verified supersession from unknown evidence",
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/978"
+        },
+        {
+          "commit": "6d93708e6ff3ab13131e34cb1797856cc4ca2e8f",
+          "platform": "GitHub Actions / protected PR safety",
+          "check": "Private HUD full safety suite, approved workforce+STOP and persistent telemetry",
+          "result": "All three completed/success; PR deploy skipped by design",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/actions/runs/52084116309"
         }
       ]
+    },
+    {
+      "id": "rovor-client-scope-change-form-20261227",
+      "title": "Create a ready-to-use website scope change request and decision form",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Amar ChatGPT production work 20261227-0929",
+      "branch": "main",
+      "scopes": [
+        "subsystem:rovor-website-scope-change-form"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T09:29:58.066Z",
+      "next_update": "After one exact hosted zero-cost result, or recorded terminal refusal; no manual replay.",
+      "next_action": "Use the existing standing-authorized objective replenisher; save one complete editable private draft for owner review, not publication.",
+      "acceptance": "A complete one-page blank website scope-change form with the original agreed scope/version, requested change, classification, effect on agreed acceptance checks, unresolved impact, named decision owner, approve/hold/decline and next retest/review; no fictitious client, price, date or commitments.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Produce the actual ready-to-fill one-page Markdown website scope change request and decision form for ROVOR Digital, not a checklist or report. Based on the public website-delivery playbook: distinguish fixing a defect against agreed requirements from adding new scope; record requested change, old scope/version, affected pages/features, acceptance/retest criteria, unresolved commercial/schedule impact (not agreed), requester and authorized decision owner, approve/hold/decline and reason, exact next review checkpoint. Include editable blanks and checkboxes plus a concise note that a preview is not a publishing authorization. Keep it to one page, under 600 output tokens. Blank template only, no actual client data, invented price, dates, guarantees, credentials, links, contact, publication, external actions or source edits. Save as private editable draft for owner review."
+      }
     }
   ]
 }

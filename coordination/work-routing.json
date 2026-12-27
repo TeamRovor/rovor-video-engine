@@ -1419,6 +1419,11 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-client-scope-change-form-20261227": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "deliver-promised-work"
     }
   }
 }
