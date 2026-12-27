@@ -47,6 +47,10 @@ export function mountContext({el,input,form,repoOptions,getHost,limit}){
     const company='ROVOR Digital · TeamRovor/rovor-video-engine. Private HUD and D1 on Cloudflare, hosted OmniRoute on VPS. Free-only, global STOP. Walter supervises, Mike engineers, Hank tests, Gus handles operations, Saul marketing, Jane video, Jesse 2D, Gale 3D. A chat reply is not execution. Require evidence for current status, changes or delivery.';
     function attachContext(payload,text){
       if(!reviewHost||!getHost()||!reference.value)return null;
+      // Generic conversations keep their exact text. Relevant follow-ups
+      // inherit the project from prior visible turns in this thread only.
+      const relevant=/\b(rovor|rovordigital|our (company|work|business|site|clients?|projects?)|project|github|repo|workforce|website|hud|omniroute|scheduler|vps|cloudflare|employee dashboard|quote request|launch sheet|provider quota)\b/i;
+      if(reference.value==='auto'&&!payload.messages.some(m=>m.role==='user'&&relevant.test(m.content)))return null;
       const x=snapshot?.path===sourcePath(text)?snapshot:null;
       const items=payload.messages.slice();
       const tail=items.pop();
