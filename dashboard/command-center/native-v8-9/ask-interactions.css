@@ -101,3 +101,11 @@ body.rw-active #rvc[data-workspace=true] footer .ask-image-preview:not([hidden])
 }
 body.rw-active #rvc .ask-image-preview canvas{width:48px;height:48px;object-fit:contain}
 body.rw-active #rvc .ask-image-preview[hidden]{display:none!important}
+
+body.rw-active .rw #rvc[data-workspace=true] footer .ask-tools{box-sizing:border-box;padding-inline:4px;gap:7px}
+body.rw-active .rw #rvc[data-workspace=true] footer .ask-tools .ask-source{width:146px!important;flex:none}
+body.rw-active .rw #rvc[data-workspace=true] footer .ask-tools .ask-evidence{min-width:0;flex:1}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-user .rvc-message-body{background:transparent!important;box-shadow:none!important;padding:0!important;border:0!important}
+body.rw-active .rd-desktop.rw #rvc.rw-chat-focused[data-workspace=true] footer form:focus-within{
+ border-color:#8ad9ffcf!important;box-shadow:0 0 0 3px #55bfff20,0 9px 28px #00162980,inset 0 1px #fff2!important;
+}
