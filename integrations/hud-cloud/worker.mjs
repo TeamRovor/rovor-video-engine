@@ -1263,7 +1263,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     catch{return response(503,{error:'console_unavailable'});}
   }
   // The owner-private ChatGPT connector has a distinct read credential,
-  // scoped to the exact aggregate provider status path and canonical host.
+  // scoped to the exact aggregate status path and canonical host.
   // Never treat it as a normal HUD login, owner, writer, or general reader.
   const siteStatusKey=env.ROVOR_SITE_STATUS_READER_TOKEN;
   if(request.method==='GET'&&url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&
@@ -1273,7 +1273,23 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
      await authorized(request,siteStatusKey)){
     if(!env.DB||env.HUD_WRITER_TOKEN===env.HUD_READER_TOKEN)return response(503,{error:'service_not_configured'});
     const result=await hostedRouteAdmissionSummary(env,now,false,false);
-    return response(result.status,result.body);
+    if(result.status!==200)return response(result.status,result.body);
+    // Keep this credential on the exact same aggregate-only route. Never
+    // return normal HUD job rows, prompts, files, source, or credentials.
+    let workforce={status:'unavailable'};
+    try{
+     const read=await workforceStatus(env.DB,now,true),d=read.body,a=d?.admission,p=d?.hosted_presence,o=d?.objective_replenishment;
+     if(read.status===200&&d?.source==='existing_cloudflare_hud_gemini_workforce'&&d.execution_transport==='hosted_omniroute'&&a?.source==='read_only_private_D1'){
+      workforce={status:'live',observed_at:a.observed_at,dispatch_enabled:d.enabled,
+       worker_contact:p?{fresh:p.contact_fresh,last_contact_at:p.last_contact_at}:null,
+       queued:a.queued_jobs,running_or_uncertain:a.running_or_uncertain,pending_reviews:a.pending_reviews,
+       rolling_attempts:a.rolling_day_attempts,rolling_limit:a.rolling_day_limit,background_attempts:a.background_attempts,background_limit:a.background_attempt_limit,
+       fresh_unattempted_discoveries:a.fresh_unattempted_discoveries,
+       objective_replenishment:o?{last_check:o.last_check?{observed_at:o.last_check.observed_at,result_state:o.last_check.result_state}:null,
+        last_assignment:o.last_assignment?{job_id:o.last_assignment.job_id,task_id:o.last_assignment.task_id,queued_at:o.last_assignment.queued_at,state:o.last_assignment.state,positive_zero_cost_receipt:o.last_assignment.positive_zero_cost_receipt}:null}:null};
+     }
+    }catch{} // Independent provider status remains available on a queue read failure.
+    return response(result.status,{...result.body,workforce});
   }
   const ingest = url.pathname === '/api/hud/ingest';
   const discoveryWriter = url.pathname === '/api/hud/discovery' || url.pathname === '/api/hud/discovery/status';

@@ -29,8 +29,10 @@ test('dedicated Site status key can read only production route admission, never 
  await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
  f.env.ROVOR_SITE_STATUS_READER_TOKEN=site;f.env.ROVOR_SITE_STATUS_READER_ENABLED='1';
  const request=(url,method='GET',token=site)=>handle(new Request(url,{method,headers:{Authorization:'Bearer '+token}}),f.env,NOW,()=>{throw Error('no upstream/model calls');});
+ f.sqlite.prepare("INSERT INTO hud_project_objective_clock(id,observed_at,result_state) VALUES(1,?,'project_link_capacity')").run(NOW);
+ f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state) VALUES('gc-private-job','private-task','Gus','plan','PRIVATE_TITLE','SENSITIVE_PROMPT',?,'v2',?,'queued')").run('a'.repeat(40),NOW);
  const ok=await request(origin+path);assert.equal(ok.status,200);const data=await ok.json();assert.equal(data.source,'private_hosted_route_admission');assert.equal(data.mac_required,false);
- assert.equal(data.providers.length,9);assert(!JSON.stringify(data).includes(connection));assert(!JSON.stringify(data).includes(marker));assert(!Object.hasOwn(data,'model_receipts_30d'));assert(!Object.hasOwn(data,'chat_recorded_usage'));
+ assert.equal(data.providers.length,9);assert(!JSON.stringify(data).includes(connection));assert(!JSON.stringify(data).includes(marker));assert(!Object.hasOwn(data,'model_receipts_30d'));assert(!Object.hasOwn(data,'chat_recorded_usage'));assert.equal(data.workforce.status,'live');assert.equal(data.workforce.queued,1);assert.equal(data.workforce.dispatch_enabled,false);assert.equal(data.workforce.objective_replenishment.last_check.result_state,'project_link_capacity');assert(!JSON.stringify(data).includes('PRIVATE_TITLE'));assert(!JSON.stringify(data).includes('SENSITIVE_PROMPT'));assert(!JSON.stringify(data).includes('gc-private-job'));
  for(const [url,method] of [[origin+'/api/hud/workforce/status','GET'],[origin+'/api/hud/omniroute/hosted-usage','GET'],[origin+'/api/hud/workforce/control','POST'],[origin+path,'POST'],[origin+path+'?anything=1','GET'],['https://employees.rovordigital.com'+path,'GET']]){
   const denied=await request(url,method);assert([401,403,404].includes(denied.status),url+' '+denied.status);
  }
