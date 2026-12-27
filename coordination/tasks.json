@@ -8281,6 +8281,9 @@
         "integrations/hud-cloud/business-research-next.mjs",
         "integrations/hud-cloud/business-quality.mjs",
         "integrations/hud-cloud/website-copy-quality.mjs",
+        "dashboard/command-center/native-v8-9/chat-autonomy.mjs",
+        "integrations/hud-cloud/project-delivery-packet.mjs",
+        "tools/rovor-private-live-readback.mjs",
         "tests/test_project_actions.mjs"
       ],
       "depends_on": [],
