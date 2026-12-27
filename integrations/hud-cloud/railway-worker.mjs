@@ -5,7 +5,7 @@ import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,native
 import {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EVIDENCE,geminiKeyMarkerShape} from './hosted-gemini-free.mjs';
 import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
-import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
+import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
 import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConnectionBinding,kiloPublicJob,kiloCompletionReceipt} from './hosted-kilo-free.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
@@ -550,7 +550,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    }else safeLog('admission_unavailable');}
  }
  async function execute(route,request,timeout=75000,mode=null){
-  let r,phase='request_or_headers';const requestStarted=clock();
+  let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
    const adjusted=providerRequest(route,request);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
@@ -587,7 +587,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     // account/route binding and exact settled upstream receipt are mandatory.
     const receiptId=doc?.id;
     let rejection=r.headers.has('x-bl-free-fallback')?'bazaar_paid_fallback_header_present':'bazaar_actual_zero_cost_receipt_unconfirmed';
-    const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock,diagnostic:reason=>{rejection=reason;}}):null;
+    const receipt=config.bazaar&&!r.headers.has('x-bl-free-fallback')?await bazaarReceiptEvidence({key:config.bazaar.key,receiptId,input:answer.tokens_input,output:answer.tokens_output,startedAt:requestStarted,send,clock,lookupMs:bazaarReceiptBudget(timeout,performance.now()-monotonicStarted),diagnostic:reason=>{rejection=reason;}}):null;
     if(!receipt){
      log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:rejection});
      return failure('invalid_receipt');

@@ -91,14 +91,26 @@ export async function bazaarReadOnlyProof({key,expectedLabel,connections,models,
 // Reserve this bounded read-only window within the existing lease; never
 // retry inference, infer a receipt from aggregate usage, or change cost gates.
 export const BAZAAR_RECEIPT_LOOKUP_MS=24000;
-const BAZAAR_RECEIPT_DELAYS=[500,1200,2400,4000,6000,6000];
-const BAZAAR_RECEIPT_PROVIDERS=new Set([BAZAAR_PROVIDER,'Alibaba Cloud (United States)']);
-export async function bazaarReceiptEvidence({key,receiptId,input,output,startedAt,clock=Date.now,send=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),monotonic=()=>performance.now(),diagnostic=()=>{}}={}){
+const BAZAAR_RECEIPT_MAX_LOOKUP_MS=60000;
+// Reuse otherwise-unused time within the existing execute budget. The initial
+// inference still reserves the original 24s; settlement never extends a lease.
+export function bazaarReceiptBudget(totalMs,elapsedMs){
+ if(!Number.isFinite(totalMs)||!Number.isFinite(elapsedMs)||totalMs<1||elapsedMs<0)return 0;
+ return Math.max(0,Math.min(BAZAAR_RECEIPT_MAX_LOOKUP_MS,Math.floor(totalMs-elapsedMs)));
+}
+const BAZAAR_RECEIPT_DELAYS=[500,1200,2400,4000,6000,6000,...Array(7).fill(5000)];
+// Production account's settled December 27 paid-free logs show the exact
+// same restricted key/model served in both US and Europe. No generic host
+// wildcard. The receipt ID, exact model, tokens, time and cost remain mandatory.
+const BAZAAR_RECEIPT_PROVIDERS=new Set([BAZAAR_PROVIDER,'Alibaba Cloud (United States)','Alibaba Cloud (Europe)']);
+export async function bazaarReceiptEvidence({key,receiptId,input,output,startedAt,clock=Date.now,send=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),monotonic=()=>performance.now(),lookupMs=BAZAAR_RECEIPT_LOOKUP_MS,diagnostic=()=>{}}={}){
  const reject=reason=>{try{diagnostic(reason);}catch{}return null;};
  if(!keyShape(key))return reject('bazaar_receipt_key_invalid');
  if(typeof receiptId!=='string'||! /^[A-Za-z0-9._:-]{6,128}$/.test(receiptId))return reject('bazaar_receipt_id_invalid');
  if(!Number.isSafeInteger(input)||input<1||!Number.isSafeInteger(output)||output<1||!Number.isSafeInteger(startedAt)||startedAt<1)return reject('bazaar_receipt_parameters_invalid');
- const url=ORIGIN+'/generation?id='+encodeURIComponent(receiptId),deadline=monotonic()+BAZAAR_RECEIPT_LOOKUP_MS;
+ const window=bazaarReceiptBudget(lookupMs,0);
+ if(window<1)return reject('bazaar_generation_lookup_timeout');
+ const url=ORIGIN+'/generation?id='+encodeURIComponent(receiptId),deadline=monotonic()+window;
  for(let attempt=0;attempt<=BAZAAR_RECEIPT_DELAYS.length;attempt++)try{
   const remaining=Math.floor(deadline-monotonic());
   if(remaining<1)return reject('bazaar_generation_lookup_timeout');
