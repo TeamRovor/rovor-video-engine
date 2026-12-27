@@ -16,6 +16,8 @@ on:
       - 'tools/ops_worker.py'
       - 'tools/employee_public_terminal.py'
       - 'tools/website_preflight.py'
+      - 'tools/netlify_release_preflight.py'
+      - 'tests/test_netlify_release_preflight.py'
       - 'tools/run_employee_public_terminal.sh'
       - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
@@ -35,6 +37,8 @@ on:
       - 'tools/ops_worker.py'
       - 'tools/employee_public_terminal.py'
       - 'tools/website_preflight.py'
+      - 'tools/netlify_release_preflight.py'
+      - 'tests/test_netlify_release_preflight.py'
       - 'tools/run_employee_public_terminal.sh'
       - 'tests/test_employee_public_terminal.py'
       - 'tools/work_brief.py'
@@ -75,6 +79,7 @@ jobs:
           python -m unittest discover -s tests -p test_work_brief.py -v
           python -m unittest discover -s tests -p test_ops_worker.py -v
           python -m unittest discover -s tests -p test_employee_public_terminal.py -v
+          python -m unittest discover -s tests -p test_netlify_release_preflight.py -v
           python -m unittest discover -s architecture/evaluations -p test_evaluate.py -v
           python architecture/evaluations/evaluate.py --answers architecture/evaluations/good-answers.json
           python architecture/evaluations/evaluate.py --answers architecture/evaluations/bad-answers.json --expect fail
