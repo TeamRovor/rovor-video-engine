@@ -37,5 +37,20 @@ export async function employeeGateway(request,dispatch){
   const directives=csp.split(';').map(s=>s.trim()).filter(s=>s&&!/^frame-ancestors\b/i.test(s));
   directives.push('frame-ancestors '+PARENT);out.set('Content-Security-Policy',directives.join('; '));out.delete('X-Frame-Options');
  }
+ // A browser may accept the POST but withhold the cookie in a frame.
+ // Open a fresh top-level context only on a user gesture. Never carry a
+ // login value, fragment or return URL into the new tab. The direct HUD
+ // disallows framing, so an existing direct link also needs a new context.
+ if(request.method==='GET'&&target.pathname==='/login'&&res.status===200&&
+    out.get('Content-Type')?.startsWith('text/html')){
+  const html=await res.text();
+  const direct='href="'+HUD+'/login"';
+  const external='target="_blank" rel="noopener noreferrer"';
+  const page=html.includes(direct)
+   ?html.replace(direct,direct+' '+external)
+   :html.replace('</form>','</form><p style="margin:12px 0 0"><a style="display:inline-flex;align-items:center;min-height:44px;color:#bcecff" href="'+EMPLOYEE+'/" '+external+'>Open workspace in a new tab</a></p>');
+  for(const header of ['Content-Length','Content-Encoding','ETag','Content-MD5'])out.delete(header);
+  return new Response(page,{status:200,headers:out});
+ }
  return new Response(res.body,{status:res.status,statusText:res.statusText,headers:out});
 }
