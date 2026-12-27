@@ -8100,18 +8100,26 @@
       "id": "rovor-edited-website-preflight-20261227",
       "title": "Create a reusable offline preflight checker for customized ROVOR websites",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "ROVOR / Dot hosted worker integration 20261222",
       "branch": "feat/rovor-edited-website-preflight-20261227",
       "scopes": [
         "subsystem:rovor-edited-website-preflight"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T05:32:28.614Z",
-      "next_update": "After the hosted worker produces an exact $0 saved script or definitive refusal",
-      "next_action": "Produce actual editable Python source for private project review, then verify offline against existing starter and intentionally broken fixtures.",
+      "updated_at": "2026-12-27T05:53:23.620Z",
+      "next_update": "Reopen only for a distinct client-specific preview defect; do not replay the failed hosted assignment.",
+      "next_action": "Use tools/website_preflight.py against a customized extracted offline starter folder before real browser, keyboard and delivery checks. Root-authored deterministic recovery, not an employee result; original failed Kilo/BazaarLink attempt remains immutable.",
       "acceptance": "A complete standalone Python 3 command-line tool using only pathlib, html.parser and standard library, checking a supplied customized offline website folder for required files, valid internal fragment targets, duplicate IDs, labels, viewport, local asset paths and non-transmitting demo form; actionable results and exit code, no network or writes. No claims of full accessibility or live launch.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "68139c3cdfa542e59287141feff44be8990196a2",
+          "platform": "Python 3 local offline execution",
+          "check": "Actual fixed starter archive and edited valid/broken fixtures; two tests plus CLI exits 0 and 1",
+          "result": "Passed; detects broken references, labels, duplicate IDs, viewport, external form and network APIs, rejects out-of-folder path; no writes or inference. Cloud job failed and was not replayed.",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/blob/68139c3cdfa542e59287141feff44be8990196a2/tools/website_preflight.py"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
