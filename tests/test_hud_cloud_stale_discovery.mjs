@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {selectPreflightJob} from '../integrations/hud-cloud/approved-workforce.mjs';
+import {classifyDiscoveryEvidence} from '../integrations/hud-cloud/discovery-preflight.mjs';
 
 const NOW=Date.parse('2026-11-11T02:05:00.000Z');
 function setup(){
@@ -25,6 +26,41 @@ function setup(){
  };
  return {sql,DB,add};
 }
+
+test('newer failed push supersedes only the older exact CI job',()=>{
+ assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_failed',related_id:52037932199},'run-52037626022'),
+  {state:'stale',reason:'newer_check_failed'});
+ assert.deepEqual(classifyDiscoveryEvidence({state:'check_failed'},'run-52037932199'),
+  {state:'actionable',reason:'check_failed'});
+ for(const related_id of [null,0,-1,'52037932199',52037626022,1.5,1000000000000]){
+  assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_failed',related_id},'run-52037626022'),{state:'unavailable'});
+ }
+ assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_failed',related_id:52037932199},'issue-52037626022'),{state:'unavailable'});
+ assert.deepEqual(classifyDiscoveryEvidence({state:'check_in_progress'},'run-52037932199'),{state:'unavailable'});
+ assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_passed',related_id:52037932199},'run-52037626022'),
+  {state:'stale',reason:'newer_check_passed'});
+});
+
+test('superseded push is consumed without inference and the successor remains runnable',async()=>{
+ const s=setup();
+ const add=(id,at)=>s.sql.prepare(`INSERT INTO hud_cloud_workforce_jobs
+  (id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
+  VALUES(?,?,'Mike','code_review','Investigate CI failure','Scoped fixture',?,'v2',?,'queued','not_recorded')`).run(
+   'gc-rec-proof-'+id,'cloud-discovery-run-'+id,'a'.repeat(40),at);
+ add(52037626022,NOW);add(52037932199,NOW+1);
+ const checked=[];
+ const result=await selectPreflightJob(s.DB,null,NOW+1000,async(taskId)=>{
+  const key=taskId.slice('cloud-discovery-'.length);checked.push(key);
+  return classifyDiscoveryEvidence(key==='run-52037626022'?
+   {state:'newer_check_failed',related_id:52037932199}:{state:'check_failed'},key);
+ });
+ assert.equal(result.next?.id,'gc-rec-proof-52037932199');
+ assert.equal(result.staleDiscarded,1);
+ assert.deepEqual(checked,['run-52037626022','run-52037932199']);
+ const old=s.sql.prepare('SELECT state,error_code,started_at FROM hud_cloud_workforce_jobs WHERE id=?').get('gc-rec-proof-52037626022');
+ assert.deepEqual({...old},{state:'failed',error_code:'discovery_no_longer_actionable',started_at:null});
+ assert.equal(s.sql.prepare('SELECT started_at FROM hud_cloud_workforce_jobs WHERE id=?').get(result.next.id).started_at,null);
+});
 
 test('one shift discards stale evidence and continues to an actionable candidate',async()=>{
  const s=setup();s.add(2345,0);s.add(2346,1);
