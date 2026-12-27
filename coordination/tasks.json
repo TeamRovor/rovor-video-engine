@@ -8263,6 +8263,32 @@
         "kind": "plan",
         "prompt": "Return only complete executable Python 3 source (no Markdown fences or explanation), using argparse, zipfile, HTMLParser and stdlib. Real ROVOR Netlify drop ZIP contains index.html, employees/index.html, _headers, _redirects, robots.txt, sitemap.xml. CLI takes ZIP path; no extraction, writes, network, actual submissions or deployment. Detect duplicate entries and corrupt ZIP. Public index.html must have one form name=project-inquiry method=POST data-netlify=true with hidden input name=form-name value=project-inquiry inside it; no employee iframe on public page. Employee HTML must have iframe src=https://employees.rovordigital.com/. Exact required _redirects line: https://employees.rovordigital.com/* https://rovor-hud-telemetry.rovordigital.workers.dev/_rovor-employee-v1/:splat 200! ; both /employees and /employees/* _headers blocks must have Cache-Control: no-store, X-Robots-Tag: noindex, nofollow and CSP containing frame-src https://employees.rovordigital.com and frame-ancestors 'none'. Check text UTF-8; report actionable missing/mismatch errors, exit 1 invalid, exit 0 static checks passed (explicitly not proof Netlify Forms registration). Keep code compact, under 1100 output tokens. This is for actual current production backup and future releases, not the earlier offline client website preflight. Never claim live form processing."
       }
+    },
+    {
+      "id": "project-business-actions-20261227",
+      "title": "Reconcile private website and delivery actions in D1",
+      "priority": 1,
+      "status": "active",
+      "owner": "Codex / Amar project actions 1227",
+      "branch": "feat/project-business-actions-1227",
+      "scopes": [
+        "integrations/hud-cloud/project-actions.mjs",
+        "integrations/hud-cloud/business-autonomy.mjs",
+        "integrations/hud-cloud/project-library.mjs",
+        "integrations/hud-cloud/client-operations-next.mjs",
+        "integrations/hud-cloud/business-next.mjs",
+        "integrations/hud-cloud/website-copy-repair.mjs",
+        "integrations/hud-cloud/business-research-next.mjs",
+        "integrations/hud-cloud/business-quality.mjs",
+        "integrations/hud-cloud/website-copy-quality.mjs",
+        "tests/test_project_actions.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T22:34:52.943886+00:00",
+      "next_update": "After SQLite and Node checks",
+      "next_action": "Reconcile project actions during business maintenance and expose verified results.",
+      "acceptance": "Private artifacts verified, unrelated actions progress, STOP and owner review retained.",
+      "evidence": []
     }
   ]
 }
