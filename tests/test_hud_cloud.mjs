@@ -223,9 +223,9 @@ test('sign-in preserves only allowlisted native workspace deep links with the sa
  assert.match(page.headers.get('Content-Security-Policy'),/connect-src 'self'/);
  assert(!html.includes(READER)&&!html.includes(WRITER));
  const script=/<script>([\s\S]*?)<\/script>/.exec(html)[1],{runInNewContext}=await import('node:vm');
- async function redirect(search,hash,ok=true){
-  let target=null,submitted=0;const nodes={login:{},key:{value:'fixture',focus(){}},submit:{disabled:false},status:{}};
-  runInNewContext(script,{document:{getElementById:id=>nodes[id]},URLSearchParams,location:{search,hash,replace:path=>{target=path;}},fetch:async(url,options)=>{submitted++;assert.equal(url,'/login');assert.equal(options.credentials,'same-origin');assert.equal(JSON.parse(options.body).token,'fixture');return {ok};}});
+ async function redirect(search,hash,status=204){
+  let target=null,submitted=0;const nodes={login:{},key:{value:' fixture ',focus(){}},submit:{disabled:false},status:{}};
+  runInNewContext(script,{document:{getElementById:id=>nodes[id]},URLSearchParams,location:{search,hash,replace:path=>{target=path;}},fetch:async(url,options)=>{submitted++;assert.equal(url,'/login');assert.equal(options.credentials,'same-origin');assert.equal(JSON.parse(options.body).token,'fixture');return {status,ok:status<300};}});
   await nodes.login.onsubmit({preventDefault(){}});
   assert.equal(submitted,1);assert.equal(nodes.key.value,'');return {target,status:nodes.status.textContent};
  }
@@ -234,7 +234,10 @@ test('sign-in preserves only allowlisted native workspace deep links with the sa
  assert.equal((await redirect('?next=https://evil.invalid','#workspace=network&x=private')).target,'/');
  assert.equal((await redirect('?next=%2Fusage%3Fview%3Dcloud','#workspace=network')).target,'/usage?view=cloud');
  assert.equal((await redirect('?next=%2Fworkforce-review.html','#workspace=network')).target,'/workforce-review.html');
- const failed=await redirect('','#workspace=ai',false);assert.equal(failed.target,null);assert.match(failed.status,/Sign-in failed/);
+ for(const [code,message] of [[200,/Unexpected/],[403,/domain/],[429,/Wait/],[503,/unavailable/]]){
+  const result=await redirect('','',code);assert.equal(result.target,null);assert.match(result.status,message);
+ }
+ const failed=await redirect('','#workspace=ai',401);assert.equal(failed.target,null);assert.match(failed.status,/Sign-in failed/);
 });
 test('original HUD is served behind authentication with automatic same-origin telemetry', async () => {
   const env = environment(); env.ASSETS = {fetch: async () => new Response('<html><body>Original HUD</body></html>', {headers: {'Content-Type': 'text/html'}})};

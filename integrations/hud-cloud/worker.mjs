@@ -91,22 +91,26 @@ button{border-radius:16px;background:linear-gradient(115deg,#acfbff,#63c4ff);box
 <div class="brand"><div class="mark" aria-hidden="true">R</div><span>ROVOR DIGITAL<small>Private cloud workspace</small></span></div>
 <h1>Welcome back</h1><p>Use your existing ROVOR access key to open Ask ROVOR, provider controls and the workforce. No second sign-in is needed.</p>
 <form id="login"><label for="key">Access key</label><input id="key" type="password" autocomplete="current-password" required><button id="submit" type="submit">Sign in</button></form>
-<p id="status" role="status" aria-live="polite"></p><p class="footer">Private access · Your key is sent only to this ROVOR workspace.</p></main>
+<p id="status" role="status" aria-live="polite"></p><p class="footer"><a style="color:inherit" href="https://rovor-hud-telemetry.rovordigital.workers.dev/login">Open private HUD directly</a></p><p class="footer">Private access · Your key is sent only to this ROVOR workspace.</p></main>
 <script>
 document.getElementById('login').onsubmit=async e=>{
  e.preventDefault();const key=document.getElementById('key'),submit=document.getElementById('submit'),status=document.getElementById('status');
  if(submit.disabled)return;
  submit.disabled=true;submit.textContent='Signing in…';status.textContent='';
  try{
-  const r=await fetch('/login',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value})});
+  const r=await fetch('/login',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value.trim()})});
   key.value='';
-  if(r.ok){
+  if(r.status===204){
    const next=new URLSearchParams(location.search).get('next');
    const allowed=['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history','/api/hud/owner/omniroute','/workforce-review.html','/owner-activate'];
    const workspace=/^#workspace=(overview|ai|projects|files|creative|website|google|network|work|activity|system)$/.test(location.hash)?location.hash:'';
    location.replace(allowed.includes(next)?next:'/'+workspace);return;
   }
-  status.textContent='Sign-in failed. Check your existing key and try again.';
+  status.textContent=r.status===401?'Sign-in failed. Check your existing key and try again.':
+   r.status===403?'Sign-in blocked on this domain. Open the private HUD directly.':
+   r.status===429?'Too many attempts. Wait before trying again.':
+   r.status>=500?'The HUD service is unavailable. Try again later.':
+   'Unexpected sign-in response. Open the private HUD directly.';
  }catch{key.value='';status.textContent='Connection unavailable. Try again.';}
  submit.disabled=false;submit.textContent='Sign in';key.focus();
 };
