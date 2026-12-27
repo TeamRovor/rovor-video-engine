@@ -68,7 +68,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Check queue and routing
+        shell: bash
         run: |
+          set -euo pipefail
           python tools/project_loop.py check
           python -m unittest discover -s tests -p test_work_brief.py -v
           python -m unittest discover -s tests -p test_ops_worker.py -v

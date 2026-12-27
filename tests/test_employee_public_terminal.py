@@ -59,15 +59,15 @@ class PublicTerminalTest(unittest.TestCase):
             original = files["index.html"].decode()
             path = root / "index.html"
             # Ordinary customized descriptions should not depend on original hashes.
-            path.write_text(original.replace("Primary service", "Window cleaning"))
+            path.write_text(original.replace("Primary service", "Window cleaning"), encoding="utf-8")
             self.assertEqual(preflight.check_directory(root), [])
             path.write_text(original.replace('id="main"', 'id="services"')
                 .replace('for="name"', 'for="missing"')
                 .replace('href="styles.css"', 'href="../outside.css"')
                 .replace('action="#quote"', 'action="https://example.invalid/send"')
                 .replace('type="button"', 'type="submit"')
-                .replace('name="viewport"', 'name="not-a-viewport"'))
-            (root / "preview.js").write_text('fetch("https://example.invalid");')
+                .replace('name="viewport"', 'name="not-a-viewport"'), encoding="utf-8")
+            (root / "preview.js").write_text('fetch("https://example.invalid");', encoding="utf-8")
             before = {p.name: p.read_bytes() for p in root.iterdir()}
             errors = "\n".join(preflight.check_directory(root))
             for expected in ("duplicate id", "missing internal fragment", "label target", "leaves website folder", "non-local reference", "demo button", "missing mobile viewport", "possible network"):
