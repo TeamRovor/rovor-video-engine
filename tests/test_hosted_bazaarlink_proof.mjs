@@ -41,8 +41,20 @@ test('settlement lag polls only the same opaque ID for a few seconds; no inferen
  const id='85e6f35c71a31f19-SJC',data={id,provider:'bazaarlink',model:BAZAAR_MODEL,status:200,created_at:new Date(now).toISOString(),usage:{prompt_tokens:390,completion_tokens:105,cost:0},cost_breakdown:{total:0}};
  let elapsed=0;const calls=[],reasons=[];const args={key,receiptId:id,input:390,output:105,startedAt:now,clock:()=>now+elapsed,monotonic:()=>elapsed,wait:async ms=>{elapsed+=ms;},diagnostic:r=>reasons.push(r),send:async(url,opts)=>{assert.equal(url,'https://api.bazaarlink.ai/v1/generation?id='+id);assert.equal(opts.method,'GET');assert.equal(opts.body,undefined);assert.equal(opts.redirect,'manual');calls.push(url);return calls.length<4?new Response(null,{status:404}):Response.json({data});}};
  const proof=await bazaarReceiptEvidence(args);assert.equal(calls.length,4);assert.equal(elapsed,4100);assert.equal(proof?.cost_usd,0);assert.equal(proof?.tokens_output,105);assert.deepEqual(reasons,[]);assert(!JSON.stringify(proof).includes(id));
- calls.length=0;elapsed=0;const missing=await bazaarReceiptEvidence({...args,send:async()=>{calls.push('GET');return new Response(null,{status:404});}});assert.equal(missing,null);assert.equal(calls.length,4);assert.deepEqual(reasons,['bazaar_generation_http_404']);
- reasons.length=0;elapsed=0;let attempted=0;const late=await bazaarReceiptEvidence({...args,send:async()=>{attempted++;elapsed+=8800;return new Response(null,{status:404});}});assert.equal(late,null);assert.equal(attempted,1);assert.deepEqual(reasons,['bazaar_generation_http_404']);
+ calls.length=0;elapsed=0;const missing=await bazaarReceiptEvidence({...args,send:async()=>{calls.push('GET');return new Response(null,{status:404});}});assert.equal(missing,null);assert.equal(calls.length,7);assert.equal(elapsed,20100);assert.deepEqual(reasons,['bazaar_generation_http_404']);
+ reasons.length=0;elapsed=0;let attempted=0;const late=await bazaarReceiptEvidence({...args,send:async()=>{attempted++;elapsed+=23800;return new Response(null,{status:404});}});assert.equal(late,null);assert.equal(attempted,1);assert.deepEqual(reasons,['bazaar_generation_http_404']);
+});
+
+test('settled actual upstream label and delayed exact free receipt remain account-bound',async()=>{
+ const id='fixture-generation-vps',data={id,provider:'Alibaba Cloud (United States)',model:BAZAAR_MODEL,status:200,created_at:new Date(now).toISOString(),usage:{prompt_tokens:178,completion_tokens:294,cost:0},cost_breakdown:{total:0}};
+ let elapsed=0,calls=0;
+ const args={key,receiptId:id,input:178,output:294,startedAt:now,clock:()=>now+elapsed,monotonic:()=>elapsed,wait:async ms=>{elapsed+=ms;},send:async(url,opts)=>{
+  assert.equal(url,'https://api.bazaarlink.ai/v1/generation?id='+id);assert.equal(opts.method,'GET');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.body,undefined);
+  calls++;return elapsed<9000?new Response(null,{status:404}):Response.json({data});}};
+ const receipt=await bazaarReceiptEvidence(args);assert.equal(receipt?.cost_usd,0);assert.equal(receipt?.tokens_input,178);assert.equal(receipt?.tokens_output,294);assert(elapsed>=9000&&elapsed<24000);assert.equal(calls,6);
+ for(const bad of [{...data,provider:'Alibaba Cloud (other region)'},{...data,usage:{...data.usage,cost:0.00001}},{...data,id:'wrong-generation'},{...data,model:'qwen/qwen3.7-flash-paid'},{...data,usage:{...data.usage,completion_tokens:293}}]){
+  assert.equal(await bazaarReceiptEvidence({...args,send:async()=>Response.json({data:bad})}),null);
+ }
 });
 
 test('receipt rejection reports only one fixed mismatch code; never retries 200 mismatch',async()=>{
