@@ -84,8 +84,15 @@ export async function bazaarReadOnlyProof({key,expectedLabel,connections,models,
 // budget. Official BazaarLink docs say generation stats may lag completion
 // by a few seconds. Poll only the same exact ID on a definitive 404; no
 // alternate identifier, no account aggregate, no second inference request.
-export const BAZAAR_RECEIPT_LOOKUP_MS=9000;
-const BAZAAR_RECEIPT_DELAYS=[500,1200,2400];
+// Dec 27 production account readback: the exact successful free generation
+// returned HTTP 404 during the old 9s lookup, but the same authenticated
+// generation subsequently settled at HTTP 200. The returned provider label
+// was the exact upstream host below, contrary to the documented fixed value.
+// Reserve this bounded read-only window within the existing lease; never
+// retry inference, infer a receipt from aggregate usage, or change cost gates.
+export const BAZAAR_RECEIPT_LOOKUP_MS=24000;
+const BAZAAR_RECEIPT_DELAYS=[500,1200,2400,4000,6000,6000];
+const BAZAAR_RECEIPT_PROVIDERS=new Set([BAZAAR_PROVIDER,'Alibaba Cloud (United States)']);
 export async function bazaarReceiptEvidence({key,receiptId,input,output,startedAt,clock=Date.now,send=fetch,wait=ms=>new Promise(r=>setTimeout(r,ms)),monotonic=()=>performance.now(),diagnostic=()=>{}}={}){
  const reject=reason=>{try{diagnostic(reason);}catch{}return null;};
  if(!keyShape(key))return reject('bazaar_receipt_key_invalid');
@@ -111,7 +118,7 @@ export async function bazaarReceiptEvidence({key,receiptId,input,output,startedA
   let d;try{d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))?.data;}catch{return reject('bazaar_generation_body_invalid');}
   if(!record(d))return reject('bazaar_generation_body_invalid');
   if(d.id!==receiptId)return reject('bazaar_generation_id_mismatch');
-  if(d.provider!==BAZAAR_PROVIDER)return reject('bazaar_generation_provider_mismatch');
+  if(!BAZAAR_RECEIPT_PROVIDERS.has(d.provider))return reject('bazaar_generation_provider_mismatch');
   if(![BAZAAR_MODEL,'qwen/qwen3.7-flash'].includes(d.model))return reject('bazaar_generation_model_mismatch');
   if(d.status!==200)return reject('bazaar_generation_status_invalid');
   const at=Date.parse(d.created_at);
