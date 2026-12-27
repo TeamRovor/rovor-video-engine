@@ -8209,11 +8209,19 @@
         "subsystem:rovor-website-scope-change-form"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T09:29:58.066Z",
-      "next_update": "After one exact hosted zero-cost result, or recorded terminal refusal; no manual replay.",
-      "next_action": "Use the existing standing-authorized objective replenisher; save one complete editable private draft for owner review, not publication.",
+      "updated_at": "2026-12-27T09:37:18.713Z",
+      "next_update": "After owner reviews the actual saved editable draft; no automatic PASS or replay.",
+      "next_action": "Gus completed exact objective job gc-objective-c9fb6d1adc0f057348b10d9552dc7acf9cb02aa6 through the live VPS at 2026-12-27 09:36:03 UTC. Verified Groq openai/gpt-oss-20b, 268 input / 698 output tokens, $0, immutable output SHA-256 1c364a128e3e35e4bbfbc181701b0b8ca9a04024b76b400c5f09147003a02800. Actual editable scope-change form inspected, includes scope, affected pages, acceptance/retest, commercial impact not agreed, decision and next checkpoint; needs owner review, not published. Output token count exceeds requested 600; no guarantee of one rendered page. Do not replay.",
       "acceptance": "A complete one-page blank website scope-change form with the original agreed scope/version, requested change, classification, effect on agreed acceptance checks, unresolved impact, named decision owner, approve/hold/decline and next retest/review; no fictitious client, price, date or commitments.",
-      "evidence": [],
+      "evidence": [
+        {
+          "commit": "824172eea58e95172cec25bb00d96b409c923c56",
+          "platform": "Canonical task routing / hosted Cloudflare and VPS production",
+          "check": "Live release 824172ee, scheduled objective replenishment, exact saved job, immutable receipt and readback",
+          "result": "Completed at 09:36:03 UTC; positive zero-cost receipt; reviewed draft shape, not human-approved; 268/698 tokens; owner review pending",
+          "reference": "https://rovor-hud-telemetry.rovordigital.workers.dev/workforce-review.html#job-gc-objective-c9fb6d1adc0f057348b10d9552dc7acf9cb02aa6"
+        }
+      ],
       "cloud_inference": {
         "revision": "v2",
         "approved_for_cloud": true,
