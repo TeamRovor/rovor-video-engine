@@ -8135,8 +8135,8 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT production work 20261227-0837",
-      "updated_at": "2026-12-27T08:38:20.999Z",
-      "next_update": "After focused local regression tests and a review PR",
+      "updated_at": "2026-12-27T08:41:20.138Z",
+      "next_update": "After independent PR and hosted CI review; do not use preflight as a browser or security certification.",
       "branch": "fix/website-preflight-form-regression-20261227",
       "scopes": [
         "tools/website_preflight.py",
@@ -8145,8 +8145,17 @@
       "depends_on": [
         "rovor-edited-website-preflight-20261227"
       ],
-      "next_action": "Reproduce direct JS form submission and named form-associated controls outside the form, then reject them in the static checker and verify both real kit and adversarial fixtures with focused tests.",
-      "acceptance": "Existing unmodified offline website starter passes; direct submit/requestSubmit calls, externally form-associated named fields or submit controls, and unlabeled interactive input fields are flagged; static check remains read-only and no network or live launch certification."
+      "next_action": "Review PR #976; verified 9/9 focused existing employee-public-terminal tests and Python compilation on Linux. Local implementation complete; no merge or production release claimed. Hosted workflow 52082789926 is completed/success.",
+      "acceptance": "Existing unmodified offline website starter passes; direct submit/requestSubmit calls, externally form-associated named fields or submit controls, and unlabeled interactive input fields are flagged; static check remains read-only and no network or live launch certification.",
+      "evidence": [
+        {
+          "commit": "7349880895ffec8160ca894d5ea3c717e8913b4e",
+          "platform": "Linux / Python 3.12.16",
+          "check": "python -m py_compile tools/website_preflight.py tests/test_employee_public_terminal.py; python -m unittest discover -s tests -p test_employee_public_terminal.py -v",
+          "result": "9 tests passed, including actual starter kit and adversarial form regression; no inference/network",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/976"
+        }
+      ]
     }
   ]
 }
