@@ -1,0 +1,72 @@
+/* Private workspace: feedback is local and never waits for a gateway. */
+body.rw-active .rw #rvc[data-workspace=true] {
+ --ask-ice:#9bdeff; --ask-text:#eef6ff; --ask-muted:#adc0d6;
+}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-main > header {
+ border-bottom:1px solid #a0d4ff1a!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-msg {
+ line-height:1.58!important; letter-spacing:.002em; overflow-wrap:anywhere;
+}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-user {
+ background:linear-gradient(125deg,#1e3954,#182e49)!important;
+ border:1px solid #a9d9ff26!important; border-radius:22px 22px 6px 22px!important;
+ color:var(--ask-text)!important; padding:12px 17px!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-bot .rvc-message-body {color:var(--ask-text)}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-message-body pre {
+ border:1px solid #93c5fd30; border-radius:14px; padding:14px; overflow:auto;
+}
+body.rw-active .rw #rvc[data-workspace=true] .rvc-model-sheet-card {
+ background:linear-gradient(150deg,#172b43,#0c1625 75%)!important;
+ box-shadow:0 22px 64px #0007,inset 0 1px #ffffff18!important;
+ border:1px solid #acd5ff36!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] footer form {
+ position:relative; isolation:isolate;
+ border:1px solid #aec9ec4f!important; border-radius:26px!important;
+ background:linear-gradient(115deg,#1b2a40,#111c2c 85%)!important;
+ box-shadow:inset 0 1px #fff1,0 8px 22px #0003!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] footer form:focus-within {
+ border-color:#8ad9ffcf!important;
+ box-shadow:0 0 0 3px #55bfff20,0 9px 28px #00162980,inset 0 1px #fff2!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] footer textarea {
+ caret-color:#79e0ff!important; font-size:16px!important; color:var(--ask-text)!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] footer textarea::placeholder{color:#afbed1!important}
+body.rw-active .rw #rvc[data-workspace=true] footer form button[type=submit] {
+ background:linear-gradient(135deg,#bcf4ff,#75bfff)!important;
+ border:1px solid #d4f6ff70!important;color:#061b31!important;
+ box-shadow:0 3px 14px #318eee32!important; font-weight:700!important;
+}
+body.rw-active .rw #rvc[data-workspace=true] footer form[data-waiting=true]::before{
+ content:"";position:absolute;top:0;left:25%;width:50%;height:2px;
+ background:linear-gradient(90deg,transparent,#83e7ff,transparent);pointer-events:none;
+}
+body.rw-active .rw :is(button,select,summary){touch-action:manipulation}
+body.rw-active .rw :is(button,select,summary):focus-visible{outline:2px solid #93dfff!important;outline-offset:2px}
+@media(hover:hover){
+ body.rw-active .rw :is(.rw-nav-button,.rw-button,#rvc button):enabled:hover{filter:brightness(1.13)}
+}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes ask-arrive{from{opacity:.5;translate:0 5px}to{opacity:1;translate:0 0}}
+ @keyframes ask-sheet{from{opacity:.4;translate:0 12px;scale:.985}to{opacity:1;translate:0 0;scale:1}}
+ @keyframes ask-scan{from{translate:-38% 0}to{translate:38% 0}}
+ body.rw-active .rw[data-quiet=false] :is(button,summary,select){
+  transition:scale 135ms ease-out,background-color 150ms ease,border-color 150ms ease,color 120ms ease!important;
+ }
+ body.rw-active .rw[data-quiet=false] :is(button:enabled,summary,select:enabled):active{
+  scale:.955!important;transition-duration:55ms!important;
+ }
+ body.rw-active .rw[data-quiet=false] #rvc[data-workspace=true] footer form{
+  transition:border-color 150ms ease,box-shadow 170ms ease,translate 170ms cubic-bezier(.2,.8,.2,1)!important;
+ }
+ body.rw-active .rw[data-quiet=false] #rvc footer form:focus-within{translate:0 -2px}
+ body.rw-active .rw[data-quiet=false] #rvc footer form[data-waiting=true]::before{animation:ask-scan 1s ease-in-out infinite alternate!important}
+ body.rw-active .rw[data-quiet=false] #rvc .rvc-model-sheet:not([hidden]) .rvc-model-sheet-card{animation:ask-sheet 180ms cubic-bezier(.2,.75,.2,1)!important}
+ body.rw-active .rw[data-quiet=false] #rvc .rvc-msg:last-child,
+ body.rw-active .rw[data-quiet=false] .rw-view:not([hidden])>h1,
+ body.rw-active .rw[data-quiet=false] .rw-nav-button.selected svg{animation:ask-arrive 165ms ease-out!important}
+}
