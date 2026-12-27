@@ -1,4 +1,5 @@
 import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';
+import {withHostedPublicBusinessReference} from './hosted-chat-public-reference.mjs';
 import {queueNativePython,readNativePython,claimNativePython,finishNativePython,pythonDemand,nativePythonFile} from './native-python.mjs';
 import {queueNativeTerminal,readNativeTerminal,listNativeTerminal,maintainNativeTerminal} from './native-terminal.mjs';
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';
@@ -1219,7 +1220,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
           return response(200,{job:null});
         const routes=op==='chat-result'?[]:await verifiedHostedChatRoutes(env,op==='chat-authorize'?[body?.proof]:body?.proofs,now);
         const result=op==='chat-bridge'?await publishHostedChat(env.DB,routes,now):
-          op==='chat-claim'?await claimHostedChat(env.DB,routes,now):
+          op==='chat-claim'?await withHostedPublicBusinessReference(env,request,await claimHostedChat(env.DB,routes,now)):
           op==='chat-authorize'?await authorizeHostedChat(env.DB,body,routes,now):await finishHostedChat(env.DB,body,now);
         return response(result.status,result.body);
       }
