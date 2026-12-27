@@ -943,3 +943,39 @@ test('relevant explicit ROVOR business chat receives verified public repo eviden
  const many={...claim,body:{...claim.body,job:{...claim.body.job,request:{...claim.body.job.request,messages:Array.from({length:29},()=>({role:'user',content:'Prior question'})).concat(messages)}}}};
  assert.equal(await withHostedPublicBusinessReference(env,request,many),many);
 });
+
+test('public project memory persists across fresh model sessions, but never treats queue history as live state',async()=>{
+ const {createPublicProjectMemory,readPublicProjectMemory}=await import('../integrations/hud-cloud/public-project-memory.mjs');
+ const {withHostedPublicBusinessReference}=await import('../integrations/hud-cloud/hosted-chat-public-reference.mjs');
+ const {validatedRequest}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const fingerprint=s=>createHash('sha256').update(s).digest('hex'),release='a'.repeat(40);
+ const approved={approved_for_cloud:true,data_class:'public_repository',prompt:'PRIVATE_PROMPT_MUST_NOT_APPEAR'};
+ const task={id:'rovor-website-check',title:'Verify reusable website package',status:'active',updated_at:'2026-12-27T20:08:00.000Z',cloud_inference:approved,owner:'PRIVATE_OWNER_MUST_NOT_APPEAR',next_action:'PRIVATE_NEXT_ACTION_MUST_NOT_APPEAR',evidence:[{commit:'b'.repeat(40),result:'Actual draft saved; human review pending.'}]};
+ const ledger=JSON.stringify({tasks:[task,{...task,id:'private-task',title:'PRIVATE_TASK_MUST_NOT_APPEAR',cloud_inference:{approved_for_cloud:true,data_class:'private'}},{...task,id:'secret-title',title:'api key: FAKE_SECRET_MUST_NOT_APPEAR'},{...task,id:'safe-task',title:'Another public task',evidence:[{commit:'b'.repeat(40),result:'password: PRIVATE_SECRET_MUST_NOT_APPEAR'}]}]});
+ const memory=createPublicProjectMemory(ledger,release,fingerprint);
+ const packed=JSON.stringify(memory);
+ assert(!packed.includes('MUST_NOT_APPEAR'));
+ assert.equal(memory.entries.length,2);
+ assert.equal(memory.entries[0].id,task.id);
+ assert.equal(memory.entries[0].evidence.result,'Actual draft saved; human review pending.');
+ assert.equal(memory.entries[1].evidence,null);
+ assert.equal(memory.source_sha256,fingerprint(ledger));
+ const env={ROVOR_HUD_RELEASE_SHA:release,ASSETS:{fetch:async r=>{assert.equal(new URL(r.url).pathname,'/rovor-public-project-memory.json');return Response.json(memory);}}};
+ const request=new Request(origin+'/api/hud/hosted-worker/chat-claim');
+ const ref=await readPublicProjectMemory(env,request);
+ assert.match(ref,/not live workforce\/provider state/);
+ assert.match(ref,/Actual draft saved; human review pending/);
+ const id='123e4567-e89b-42d3-a456-426614174000',messages=[{role:'user',content:'What is our ROVOR project progress and outstanding work?'}];
+ for(const model of [BOOTSTRAP_ROUTE,'gemini/gemini-3.5-flash-lite']){
+   const original={status:200,body:{job:{id,model,request:{model,context:false,messages}}}};
+   const result=await withHostedPublicBusinessReference(env,request,original);
+   assert.deepEqual(original.body.job.request.messages,messages);
+   const outbound=validatedRequest(result.body.job);
+   assert.match(outbound.messages[0].content,/ROVOR Digital/);
+   assert.equal(outbound.messages.at(-2).content,ref);
+   assert.deepEqual(outbound.messages.at(-1),messages[0]);
+ }
+ assert.equal(await readPublicProjectMemory({...env,ROVOR_HUD_RELEASE_SHA:'c'.repeat(40)},request),null);
+ const changed=structuredClone(memory);changed.entries[0].title='tampered';
+ assert.equal(await readPublicProjectMemory({...env,ASSETS:{fetch:async()=>Response.json(changed)}},request),null);
+});
