@@ -8163,16 +8163,25 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT production work 20261227-0837",
-      "updated_at": "2026-12-27T08:47:19.385Z",
-      "next_update": "After focused regression checks and independent review PR",
+      "updated_at": "2026-12-27T08:50:03.791Z",
+      "next_update": "After independent CI and release review; this does not resolve the latest failing run, nor does it dispose of already recorded outputs.",
       "branch": "fix/discovery-superseded-failure-20261227",
       "scopes": [
         "integrations/hud-cloud/discovery-preflight.mjs",
         "tests/test_hud_cloud_stale_discovery.mjs"
       ],
       "depends_on": [],
-      "next_action": "Confirm source-verification semantics for a newer completed failed push of the same workflow; suppress only the older exact run, preserve newest candidate and manual dispatch behavior. Add direct classifier regression tests.",
-      "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes."
+      "next_action": "Review PR #978; 56/56 discovery, stale-job and GitHub App tests passed under Node 24.24.0, including actual SQLite queue preflight. The change only consumes superseded not-yet-started runs. Hosted checks: ROVOR Cloudflare Gemini workforce - approved pilot and STOP in_progress; GitHub-owned PRIVATE ROVOR HUD (Cloudflare Worker) queued; HUD persistent telemetry in_progress. No production deployment or provider authorization changed.",
+      "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes.",
+      "evidence": [
+        {
+          "commit": "ada34969a2dfda0a2181d67b1f16f54668bb77cd",
+          "platform": "Linux / Node v24.24.0",
+          "check": "node --test tests/test_hud_cloud_stale_discovery.mjs tests/test_rovor_native_discovery.mjs tests/test_rovor_auto_discovery.mjs tests/test_rovor_github_app_verification.mjs",
+          "result": "56 tests passed; superseded job not started, newest candidate remains queued",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/978"
+        }
+      ]
     }
   ]
 }
