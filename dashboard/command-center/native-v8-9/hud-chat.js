@@ -2070,7 +2070,7 @@
       const previousModel=select.value;
       const keepReady=background&&ready&&readySource===requestedSource&&!!previousModel;
       if(!keepReady){
-        ready=false;send.disabled=busy||!!warmSend||!resolvedIntent(input.value)&&!(reviewHost&&requestedSource==='omniroute'&&!!input.value.trim());modelBrowse.disabled=true;closeModelSheet();updatePlan();
+        ready=false;send.disabled=busy||!!warmSend||!localIntent(input.value)&&!(reviewHost&&requestedSource==='omniroute'&&!!input.value.trim());modelBrowse.disabled=true;closeModelSheet();updatePlan();
         stateLabel.textContent='Checking '+requestedSource+' model availability…';
       }
       try{
@@ -3006,7 +3006,7 @@
       stateLabel.textContent='Connecting to free models… your message will send when ready.';
       try{
         await load();
-        if(warmSend!==token||currentId!==token.thread||sourceSelect.value!==token.source||input.value!==text||resolvedIntent(text)||busy||panel.dataset.open!=='true')return;
+        if(warmSend!==token||currentId!==token.thread||sourceSelect.value!==token.source||input.value!==text||localIntent(text)||busy||panel.dataset.open!=='true')return;
         const plan=currentPlan(text);if(!ready||readySource!==token.source||plan.error||!plan.routes.length)return;
         warmSend=null;input.value='';flushDraft();void ask(text,plan);
       }finally{if(warmSend===token){warmSend=null;updatePlan();}}
