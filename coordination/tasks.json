@@ -6820,6 +6820,7 @@
       "scopes": [
         "integrations/hud-cloud/railway-worker.mjs",
         "integrations/hud-cloud/hosted-workforce.mjs",
+        "integrations/hud-cloud/objective-work.mjs",
         "integrations/hud-cloud/worker.mjs",
         "integrations/hud-cloud/approved-workforce.mjs",
         "integrations/hud-cloud/schema.sql",
