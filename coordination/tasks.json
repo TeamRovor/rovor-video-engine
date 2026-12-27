@@ -7989,17 +7989,17 @@
       "title": "Responsive Ask ROVOR controls and quick status readback",
       "priority": 1,
       "status": "active",
-      "owner": "Amar / Codex Ask ROVOR interaction pass",
-      "branch": "fix/ask-context-mobile-20261227",
+      "owner": "ROVOR / Dot Ask ROVOR rescue 20261227",
+      "branch": "fix/ask-rovor-unified-composer-20261227",
       "scopes": [
         "dashboard/command-center/native-v8-9/hud-chat.js",
         "dashboard/command-center/native-v8-9/ask-interactions.css",
         "dashboard/command-center/native-v8-9/ask-context.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T01:26:33Z",
-      "next_update": "After private HUD CI and live readback",
-      "next_action": "Implement motion and focus feedback, tune initial readback cadence.",
+      "updated_at": "2026-12-27T02:15:00Z",
+      "next_update": "After responsive browser regression and protected deployment.",
+      "next_action": "Take over exhausted Astra session at owner request. Integrate one chat composer, model and attachment controls, compact keyboard-focused layout and one message scroll surface; preserve source context and existing actions.",
       "acceptance": "Verify phone and desktop interaction, preserved reduced motion and bounded polling."
     },
     {
