@@ -126,9 +126,13 @@ const WORK_AFFINITY=Object.freeze({
  'groq/openai/gpt-oss-20b':{code:3,review:2,research:2,creative:2,plan:3},
  [GEMINI_ROUTE]:{code:2,review:3,research:3,creative:2,plan:3},
  [CF_ROUTE]:{code:3,review:3,research:2,creative:2,plan:2},
- [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2}
+ [BOOTSTRAP_ROUTE]:{code:1,review:2,research:2,creative:3,plan:2},
+ // The already account-bound, exact zero-cost Bazaar route is a legitimate
+ // ordinary writing/planning candidate; it is not a benchmarked code or
+ // independent-review route. Previously its absent affinity scored zero.
+ [BAZAAR_ROUTE]:{code:0,review:0,research:2,creative:3,plan:3}
 });
-export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null,dispatches=null){
+export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null,dispatches=null,recentInvalidTextRoutes=null){
  if(!Array.isArray(routes)||!routes.length)return null;
  const reviewer=job?.employee==='Walter'&&job?.id?.startsWith('wr-');
  // A real independent reviewer should prefer a different admitted provider
@@ -145,15 +149,22 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
  // (ACCEPT or ESCALATE), not a guessed capability or agreement with Mike.
  // Never remove the last eligible route or sacrifice provider independence.
  const proven=reviewer&&verifiedReviewRoutes instanceof Set?available.filter(r=>verifiedReviewRoutes.has(r.route)):[];
- const candidates=proven.length?proven:available;
- const known=candidates.filter(r=>Object.hasOwn(WORK_AFFINITY,r.route));
- if(known.length<2)return candidates[0];
  const kind=reviewer?'review':job?.kind==='code_review'||job?.employee==='Mike'?'code':
   job?.employee==='Jane'||job?.employee==='Jesse'||job?.employee==='Gale'||job?.employee==='Saul'?'creative':
   job?.kind==='research'?'research':'plan';
- let best=candidates[0],score=WORK_AFFINITY[best.route]?.[kind]??0;
+ const routine=['research','creative','plan'].includes(kind);
+ const first=proven.length?proven:available;
+ const healthy=routine&&recentInvalidTextRoutes instanceof Set?first.filter(r=>!recentInvalidTextRoutes.has(r.route)):[];
+ const candidates=healthy.length?healthy:first;
+ const known=candidates.filter(r=>Object.hasOwn(WORK_AFFINITY,r.route));
+ if(!routine&&known.length<2)return candidates[0];
+ // A newly admitted exact chat model should not need a bespoke code deploy
+ // before it can contribute to routine text. This is a conservative affinity,
+ // NOT admission, a claim about quality, or entitlement to use a paid model.
+ const affinity=r=>WORK_AFFINITY[r.route]?.[kind]??(routine?2:0);
+ let best=candidates[0],score=affinity(best);
  for(const r of candidates.slice(1)){
-  const next=WORK_AFFINITY[r.route]?.[kind]??0;
+  const next=affinity(r);
   const lessLoaded=dispatches instanceof Map&&next>0&&next===score&&
    (dispatches.get(r.provider)??0)<(dispatches.get(best.provider)??0);
   if(next>score||lessLoaded){best=r;score=next;}
@@ -165,9 +176,9 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
  // not quota and do not override account, route or STOP verification.
  if(!reviewer&&['research','creative','plan'].includes(kind)&&dispatches instanceof Map&&score>=2){
   const preferredCount=dispatches.get(best.provider)??0;
-  const comparable=candidates.filter(r=>r!==best&&(WORK_AFFINITY[r.route]?.[kind]??0)>=Math.max(2,score-1)&&preferredCount-(dispatches.get(r.provider)??0)>=4);
+  const comparable=candidates.filter(r=>r!==best&&affinity(r)>=Math.max(2,score-1)&&preferredCount-(dispatches.get(r.provider)??0)>=4);
   for(const r of comparable){const count=dispatches.get(r.provider)??0,bestCount=dispatches.get(best.provider)??0;
-   if(count<bestCount||count===bestCount&&(WORK_AFFINITY[r.route]?.[kind]??0)>(WORK_AFFINITY[best.route]?.[kind]??0))best=r;
+   if(count<bestCount||count===bestCount&&affinity(r)>affinity(best))best=r;
   }
  }
  return best;
@@ -239,6 +250,33 @@ export async function preferPatchRoute(db,routes,now){
   return clean.length&&clean.length<peers.length?clean:routes;
  }catch{return routes;}
 }
+// A selectable route can still reject receipt metering. Do not repeatedly
+// choose it for distinct ordinary jobs while an equivalent admitted route
+// is available. A later positive receipt supersedes the old failure.
+export async function recentInvalidTextReceiptRoutes(db,now){
+ try{
+  const rows=(await db.prepare(`SELECT route,failed,finished_at FROM (
+   SELECT c.route AS route,CASE WHEN j.state='failed' THEN 1 ELSE 0 END AS failed,j.finished_at
+   FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
+   WHERE j.started_at BETWEEN ? AND ? AND j.finished_at BETWEEN ? AND ?
+    AND j.kind IN ('research','plan','checklist') AND j.employee<>'Mike' AND j.id NOT LIKE 'wr-%' AND j.id NOT LIKE 'gc-native-%' AND j.id NOT LIKE 'gc-patch-src-%' AND j.id<>'gc-agent-code-tool-v1'
+    AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
+    AND ((j.state='failed' AND j.error_code='invalid_receipt' AND j.output_sha256 IS NULL)
+      OR (j.state='needs_review' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u
+       WHERE u.job_id=j.id AND u.requested_model=c.route AND u.provider=c.provider AND u.actual_model=c.actual_model AND u.actual_model=j.actual_model
+       AND length(u.request_id)>0 AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0)))
+   UNION ALL SELECT model AS route,CASE WHEN state='failed' THEN 1 ELSE 0 END AS failed,finished_at
+   FROM hud_hosted_chat_jobs WHERE started_at BETWEEN ? AND ? AND finished_at BETWEEN ? AND ?
+    AND authorized_at>0 AND authorized_at<=finished_at AND model=provider||'/'||actual_model
+    AND ((state='failed' AND error='invalid_receipt' AND output_sha256 IS NULL)
+      OR (state='complete' AND cost_usd=0 AND tokens_input>0 AND tokens_output>0 AND length(output_sha256)=64))
+   ) ORDER BY finished_at DESC,failed DESC LIMIT 100`).bind(now-3600000,now,now-3600000,now,now-3600000,now,now-3600000,now).all()).results;
+  if(!Array.isArray(rows))return null;
+  const seen=new Set(),invalid=new Set();
+  for(const r of rows){if(!MODEL.test(r?.route||'')||!PROVIDERS.has(r.route.split('/')[0])||![0,1].includes(r.failed)||seen.has(r.route))continue;seen.add(r.route);if(r.failed===1)invalid.add(r.route);}
+  return invalid;
+ }catch{return null;}
+}
 async function chooseVerifiedJobRoute(db,id,routes,now){
  const job=await db.prepare('SELECT id,employee,kind,task_id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(NATIVE_PYTHON_JOB.test(job?.id||'')||NATIVE_TERMINAL_JOB.test(job?.id||'')||DIRECT_NATIVE_JOB.test(job?.id||'')||job?.id===NATIVE_TOOL_JOB_ID||job?.id?.startsWith('gc-patch-src-')&&job.prompt.includes('\"native_tool_call\":'))return routes.find(r=>r.route==='groq/openai/gpt-oss-20b')??null;
@@ -255,8 +293,9 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   const alternatives=routes.filter(r=>!previous.some(p=>p.provider===r.provider));
   if(alternatives.length)routes=alternatives;
  }
- const dispatches=routes.length>1?await hostedProviderDispatches(db,now):null;
- return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches);
+ const ordinary=job?.kind!=='code_review'&&job?.employee!=='Mike'&&!(job?.employee==='Walter'&&id.startsWith('wr-'));
+ const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
+ return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
