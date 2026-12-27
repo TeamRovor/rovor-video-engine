@@ -79,6 +79,7 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}
     const label=el('span',{}),remove=el('button',{type:'button',textContent:'Remove'});
     card.append(thumb,label,remove);
     contextBar.prepend(choose);
+    form.append(picker);
     form.parentNode.insertBefore(card,form);
     let raster='',thread=null,generation=0;
     function clearImage(){

@@ -67,7 +67,7 @@ async function main(){
       assert(!shell.includes('id="hud"')&&!shell.includes('id="interactiveEarth"'));
       return res.end(shell.replace('<head>','<head>'+mockGitHub).replace('</body>',inject+'</body>'));
     }
-    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-terminal-files.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-autonomy.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/engineering-mission.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
+    if(['/operator-workspace-start.mjs','/operator-workspace.mjs','/mission-atlas.mjs','/studio-audio.mjs','/studio-video.mjs','/studio-image.mjs','/studio-media-loader.mjs','/project-documents.mjs','/project-terminal-files.mjs','/project-milestones.mjs','/project-revisions.mjs','/assignment-readiness.mjs','/studio-web-links.mjs','/chat-web-tool-summary.mjs','/chat-private-read-tools.mjs','/chat-autonomy.mjs','/chat-draft-store.mjs','/chat-read-intents.mjs','/engineering-mission.mjs','/creative-brand-frame.mjs','/workforce-job-detail.mjs','/ask-context.mjs','/ask-interactions.css','/operator-workspace.css','/hud-mobile.css','/hud-quota.js'].includes(route)){
       const file=route==='/hud-quota.js'?'live-quota-board.js':route.slice(1);
       let body=fs.readFileSync(path.join(assets,file),'utf8');
       // The source guard remains exact in production. Only this localhost QA
@@ -690,8 +690,22 @@ async function main(){
     assert(await evaluate('return document.querySelector("#rvc").classList.contains("rw-chat-focused")'));
     assert(await evaluate('const form=document.querySelector("#rvc form"),edit=document.querySelector("#rvc .rvc-edit-hud"),tools=document.querySelector("#rvc .rvc-workspace-options");return !form.contains(edit)&&tools.contains(edit)&&!tools.open&&form.querySelector("textarea").getBoundingClientRect().width>form.querySelector("button[type=submit]").getBoundingClientRect().width'),'conversation keeps one wide input and Send, exact editor is optional inside Tools');
 
-    assert(await evaluate('return document.querySelector("#rvc header").contains(document.querySelector("#rvc .rvc-connection-bar"))'),'native status and refresh share the model toolbar');
-    assert(await evaluate('const h=document.querySelector("#rvc header");const s=document.querySelector("#rvc .rvc-state");const check=document.querySelector("#rvc .rvc-refresh");return h.getBoundingClientRect().height<=(innerWidth>=1200?80:135)&&s.getBoundingClientRect().width>0&&check.getBoundingClientRect().height>=44'),'compact readable toolbar retains the full refresh target');
+    assert(await evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return form.contains(document.querySelector("#rvc-model"))&&form.contains(document.querySelector("#rvc .rvc-stop"))&&tools.contains(document.querySelector("#rvc .rvc-connection-bar"))&&tools.contains(document.querySelector("#rvc .rvc-context-note"))'),'one composer with actual model control; diagnostics and privacy information in Tools');
+    assert(await evaluate('const h=document.querySelector("#rvc header"),form=document.querySelector("#rvc form"),input=form.querySelector("textarea"),tray=form.querySelector(".rw-composer-tray");return h.getBoundingClientRect().height<=80&&tray.getBoundingClientRect().top>=input.getBoundingClientRect().bottom-1&&tray.getBoundingClientRect().right<=form.getBoundingClientRect().right+1'),'single compact header and composer tray below the input');
+    if(width<=880){
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&!!document.querySelector("#rvc .rw-composer-tray .ask-image")'),'composer and attachment ready');
+      await cmd('Page.bringToFront');
+      // An already-active programmatically restored draft does not deliver
+      // another focus event. Reproduce the real user's first tap.
+      await evaluate('document.querySelector("#rvc textarea").blur();return true');
+      const inputPoint=await evaluate('const r=document.querySelector("#rvc textarea").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}');
+      await cmd('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...inputPoint});
+      await cmd('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...inputPoint});
+      try{await waitFor(()=>evaluate('return document.activeElement===document.querySelector("#rvc textarea")&&getComputedStyle(document.querySelector(".rw-nav")).display==="none"'),'mobile composer hides global dock');}
+      catch(error){throw Error(error.message+" "+JSON.stringify(await evaluate('const p=document.querySelector("#rvc"),i=p.querySelector("textarea"),n=document.querySelector(".rw-nav");return {focused:document.activeElement===i,disabled:i.disabled,focusedFlag:p.dataset.composerFocused,view:n.closest(".rw")?.dataset.rwView,rootFocus:n.closest(".rw")?.dataset.chatComposing,body:document.body.className,documentFocus:document.hasFocus(),matchesFocus:i.matches(":focus"),display:getComputedStyle(n).display,width:innerWidth,media:matchMedia("(max-width:880px)").matches,styles:[...document.styleSheets].map(x=>x.href).filter(Boolean)}')));}
+      await evaluate('document.querySelector("#rvc textarea").blur();return true');
+    }
+    await waitFor(()=>evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return !!form.querySelector(".rw-composer-tray .ask-image")&&!!form.querySelector("input[type=file]")&&!!tools.querySelector(".ask-source")&&!!tools.querySelector(".ask-evidence")'),'real attachment action, private context and provenance placement');
     assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
     assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-model-slot").length'),1);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false);
@@ -1881,7 +1895,7 @@ async function main(){
   await waitFor(()=>submits>=4,'server accepted original receipt handle');
   assert.equal(submits,4);
   assert.equal(submittedJobs.get(submittedPayload.client_request_id).readyAtSubmit,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc form button:last-child").hidden'),'original network attempt settled before sleep');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-stop").hidden'),'original network attempt settled before sleep');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="My unsent draft before browser sleep";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   await waitFor(()=>evaluate('return (localStorage.getItem("rovor_chat_unsent_drafts_v1")||"").includes("My unsent draft before browser sleep")'),'unsent native draft saved locally before reload');
 

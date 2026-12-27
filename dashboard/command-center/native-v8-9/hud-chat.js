@@ -1092,8 +1092,9 @@
     mobileMenu.setAttribute('aria-label','Open conversations');
     const close=el('button',{type:'button',textContent:'✕',title:'Close (Esc)'});close.setAttribute('aria-label','Close chat');
     const log=el('div',{id:'rvc-log'});log.setAttribute('role','log');log.setAttribute('aria-live','polite');
-    const jumpLatest=el('button',{type:'button',className:'rvc-jump-latest',textContent:'↓ Jump to latest',hidden:true});
+    const jumpLatest=el('button',{type:'button',className:'rvc-jump-latest',textContent:'↓',title:'Jump to latest message',hidden:true});
     jumpLatest.setAttribute('aria-controls','rvc-log');
+    jumpLatest.setAttribute('aria-label','Jump to latest message');
     const logShell=el('div',{className:'rvc-log-shell'},log,jumpLatest);
     document.head.append(el('style',{textContent:`
 #rvc .rvc-log-shell{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
@@ -1153,7 +1154,7 @@
 @media(max-width:760px){#rvc .rvc-queue-idea{min-width:79px;padding:6px;font-size:11px}#rvc .rvc-idea-inbox{padding:5px 9px}}
 `}));
 
-    const stop=el('button',{type:'button',textContent:'Stop waiting',hidden:true});
+    const stop=el('button',{type:'button',className:'rvc-stop',textContent:'Stop waiting',hidden:true});
     // Owners may explicitly attach one curated source excerpt from their
     // local origin/main Git mirror. Source is read only and never grants PR,
     // push, repository-token or employee dispatch permissions to the model.
@@ -1791,9 +1792,10 @@
     const syncVisualViewport=()=>{
       // On iOS the keyboard resizes the visual rather than the layout viewport.
       // Constrain the fullscreen dialog above the keyboard without browser zoom.
+      const mobile=window.matchMedia('(max-width:880px)').matches;
+      panel.dataset.composerFocused=String(mobile&&document.activeElement===input);
       if(!window.visualViewport)return;
       const vv=window.visualViewport;
-      const mobile=window.matchMedia('(max-width:880px)').matches;
       // Native mobile workspace has its own dock and toolbar. When the
       // software keyboard actually reduces the visual viewport, expand the
       // composer into that available space instead of stacking reserved bars.
@@ -1809,7 +1811,7 @@
       }
     };
     input.addEventListener('focus',syncVisualViewport);
-    input.addEventListener('blur',()=>{delete panel.dataset.keyboardOpen;});
+    input.addEventListener('blur',()=>{delete panel.dataset.keyboardOpen;delete panel.dataset.composerFocused;});
     window.visualViewport?.addEventListener('resize',syncVisualViewport);
     window.visualViewport?.addEventListener('scroll',syncVisualViewport);
     window.addEventListener('orientationchange',syncVisualViewport);
@@ -2269,7 +2271,7 @@
       }
       const storageNotice=historyPersistenceFailed?'Chat history is not saving on this device. Keep this chat open and export it before leaving.':drafts?.notice()||'';
       const visiblePlanError=reviewHost&&!action&&input.value.trim()&&!plan.canWarm&&plan.error;
-      const notice=visiblePlanError||storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':reviewHost&&!action&&plan.smartAlternate?'Smart may switch once to another free model only after a confirmed rate limit.':'');
+      const notice=visiblePlanError||storageNotice||(reviewHost&&!action&&plan.retryPrepared?'Another eligible model is selected. Press Send if you want to retry; nothing has been sent.':reviewHost&&!action&&plan.omittedContext?'Keeping the full current prompt; '+plan.omittedContext+' older message'+(plan.omittedContext===1?' stays':'s stay')+' in history.':'');
       promptNotice.hidden=!notice;put(promptNotice,notice);promptNotice.dataset.error=String(!!(visiblePlanError||storageNotice));
       routingNote.dataset.error=String(!action&&!!plan.error);
       put(routingNote,action?'Workspace action · works independently of chat-model readiness.':plan.error
