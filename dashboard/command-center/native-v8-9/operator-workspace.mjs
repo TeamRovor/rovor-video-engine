@@ -928,9 +928,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   relabel(summary,'Tools & saved ideas');
   const composer=form.querySelector('textarea');
   if(composer)attr(composer,'placeholder','Message ROVOR…');
-  // Tools must never share vertical space with the message log or composer.
   move(advanced,sidebar,q('.rvc-sessions')||null);
-  // One real composer: keep the existing controls and their listeners.
   const tray=make(doc,'div','rw-composer-tray');
   form.append(tray);restores.push(()=>tray.remove());
   move(q('.rvc-model-slot'),tray);
@@ -954,8 +952,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    feedback.textContent='';
    restores.push(()=>{if(!feedback.textContent)feedback.textContent=defaultFeedback;advanced.querySelector('.rw-chat-inbox-note')?.remove();});
   }
- // Show a single fixed source in Tools.
-
   if(source.options.length===1){
    const sourceLabel=make(doc,'label','rw-chat-source-label','Inference source');
    sourceLabel.htmlFor=source.id;advanced.append(sourceLabel);restores.push(()=>sourceLabel.remove());
@@ -963,8 +959,6 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   }
   const provider=q('.rvc-provider-inspect');if(provider){provider.open=false;move(provider,advanced);}
   const reviewLink=q('.rvc-review-link');move(reviewLink,advanced);
- // Keep live route state with the picker.
-
   move(q('.rvc-connection-bar'),advanced);
   if(reviewLink){const inWorkspace=event=>{
    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
