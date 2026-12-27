@@ -45,15 +45,15 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
         lines.push('Last saved connection inventory: '+known.filter(p=>p.connection_count>0).length+' configured providers, '+known.filter(p=>p.enabled_count>0).length+' enabled providers (as of '+new Date(usage.observed_at).toLocaleString()+').');
       }
     }
-    const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[])].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
+    const display=live&&!live.stopped?[...PROVIDERS,...(live.counts.has('bazaarlink')||rows.some(p=>p.provider==='bazaarlink')?[['bazaarlink','BazaarLink']]:[]),...(rows.some(p=>p.provider==='kilo'&&p.workforce_only===true)?[['kilo','Kilo Gateway']]:[])].map(([provider])=>rows.find(p=>p.provider===provider)||{provider,selectable_routes:null}):rows;
     for(const p of display){
-      const name=p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
-      const n=live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
+      const name=p.provider==='kilo'?'Kilo Gateway':p.provider==='bazaarlink'?'BazaarLink':PROVIDERS.find(x=>x[0]===p.provider)?.[1]||groundedText(p.provider);
+      const n=p.workforce_only?p.selectable_routes:live&&!live.stopped?live.counts.get(p.provider)||0:p.selectable_routes;
       const state=live?.stopped?'dispatch stopped':p.state==='owner_paused'?'paused':p.state==='cooldown'?'in cooldown':p.state==='stopped'?'dispatch stopped':
-        n>0?n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':p.state==='awaiting_live_check'&&p.verified_policy_routes>0?'Free route configured; live connection check pending':p.state==='no_current_free_policy'?'No current verified free route':n===null?'selectability unverified':'no verified selectable route';
-      states.push({provider:p.provider,name,state,selectable:n>0&&!live?.stopped&&!['owner_paused','cooldown','stopped'].includes(p.state)});
+        n>0?p.workforce_only?'public workforce only · '+(p.output_count_30d||0)+' verified $0 outputs':n+' selectable route'+(n===1?'':'s'):live?'not in current chat catalog':p.state==='awaiting_live_check'&&p.verified_policy_routes>0?'Free route configured; live connection check pending':p.state==='no_current_free_policy'?'No current verified free route':n===null?'selectability unverified':'no verified selectable route';
+      states.push({provider:p.provider,name,state,selectable:!p.workforce_only&&n>0&&!live?.stopped&&!['owner_paused','cooldown','stopped'].includes(p.state)});
       lines.push('• '+name+': '+state+'.');
-      if(live&&!live.stopped&&n>0){
+      if(live&&!live.stopped&&n>0&&!p.workforce_only){
         const exact=catalog.models.filter(id=>id.startsWith(p.provider+'/'));
         lines.push('  '+exact.slice(0,4).join(' · ')+(exact.length>4?' · '+(exact.length-4)+' more':''));
       }

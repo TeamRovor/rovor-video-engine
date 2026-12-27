@@ -555,3 +555,43 @@ test('unchanged singleton companion restricts its key to both newly bound Gemma 
  const worker=createWorker(conf,{send,clock:()=>NOW,log:()=>{}});
  assert.deepEqual(new Set(await worker.listEligible()),new Set(exactModels));assert(patched);assert.equal(posts,0);
 });
+
+test('same VPS bootstrap admits keyless Kilo through exact native model and excludes it from private chat without inference',async()=>{
+ const {KILO_ROUTE,KILO_MODEL,KILO_ENDPOINT,kiloConnectionBinding,prepareKilo,activateKilo,revokeKilo}=await import('../integrations/hud-cloud/hosted-kilo-free.mjs');
+ const f=setup(),cid='kilo-connection',node='openai-compatible-custom-json-fixture',conn={id:cid,provider:node,isActive:true,providerSpecificData:{baseUrl:KILO_ENDPOINT,customJson:{method:'POST',authType:'none',responsePath:'$',requestTemplate:{model:KILO_MODEL,messages:'{{messages}}',stream:false,max_tokens:1800}}}};
+ const binding=await kiloConnectionBinding([conn]);
+ Object.assign(f.env,{ROVOR_KILO_FREE_ENABLED:'1',ROVOR_KILO_CONNECTION_ID:cid,ROVOR_KILO_BINDING_SHA256:binding.connection_key_marker_sha256});
+ f.sqlite.exec('UPDATE hud_cloud_workforce_control SET enabled=1');await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://omni.rovordigital.com',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',ROVOR_WORKER_INSTANCE_ID:'fixture-vps'});
+ const publicCatalog=async()=>Response.json({data:[{id:KILO_MODEL,isFree:true,expiration_date:null,pricing:{prompt:'0',completion:'0'},inference_provider_ids:['primeintellect']}]});
+ let allowed=[],allowedConnections=[],patched=false,posts=0;
+ const send=async(url,opt)=>{
+  if(url.includes('/api/hud/hosted-worker/')){
+   const op=url.split('/').at(-1),b=JSON.parse(opt.body);let r;
+   if(op==='bootstrap')r=await prepareBootstrap(f.env,b,NOW,price());
+   else if(op==='activate')r=await activateBootstrap(f.env,b,NOW);
+   else if(op==='policy')r=await policyResponse(f.env,NOW);
+   else if(op==='kilo-bootstrap')r=await prepareKilo(f.env,b,NOW,publicCatalog);
+   else if(op==='kilo-activate')r=await activateKilo(f.env,b,NOW);
+   else if(op==='kilo-revoke')r=await revokeKilo(f.env,b);
+   else if(op==='chat-bridge')r=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,b.proofs,NOW),NOW);
+   else throw Error('no inference/claim for catalog check');
+   return Response.json(r.body,{status:r.status});
+  }
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:connection,provider:'openrouter',isActive:true,apiKey:mask},conn]});
+  if(url.endsWith('/api/provider-nodes'))return Response.json({nodes:[{id:node,prefix:'kilo',apiType:'custom-json',baseUrl:KILO_ENDPOINT,customJsonConfig:conn.providerSpecificData.customJson}]});
+  if(url.includes('/api/provider-models?'))return Response.json({models:[{id:KILO_MODEL,isFree:true}]});
+  if(url.includes('/api/settings/proxy?'))return Response.json({level:'direct',proxy:null});
+  if(url.endsWith('/api/models/catalog?configuredOnly=1&prefix=canonical'))return Response.json({catalog:{openrouter:{models:[{id:MODEL,type:'chat'}]},kilo:{models:[{id:KILO_ROUTE,type:'chat'}]}}});
+  if(url.endsWith('/api/keys')&&opt.method==='POST'){const b=JSON.parse(opt.body);allowed=b.allowedModels;allowedConnections=b.allowedConnections;assert.deepEqual(new Set(allowed),new Set([BOOTSTRAP_ROUTE,KILO_ROUTE]));return Response.json({key,id});}
+  if(url.endsWith('/api/keys/'+id)&&opt.method==='PATCH'){const b=JSON.parse(opt.body);assert.equal(b.allowAutoCombos,false);patched=true;return Response.json({});}
+  if(url.endsWith('/api/keys/'+id)&&opt.method==='GET'){assert(patched);return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:allowed,allowedConnections,allowAutoCombos:false,autoResolve:false,allowedCombos:[],scopes:['inference']});}
+  if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter'},{id:KILO_ROUTE,owned_by:node}]});
+  if(url.endsWith('/v1/chat/completions'))posts++;
+  throw Error('unexpected native call');
+ };
+ const worker=createWorker(conf,{send,clock:()=>NOW,log:()=>{}});
+ assert.deepEqual(new Set(await worker.listEligible()),new Set([BOOTSTRAP_ROUTE,KILO_ROUTE]));assert.equal(posts,0);
+ assert(patched);assert.equal((await hostedChatCatalog(f.DB,NOW)).models.includes(KILO_ROUTE),false);
+});
