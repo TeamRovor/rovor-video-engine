@@ -8163,16 +8163,26 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT production work 20261227-0837",
-      "updated_at": "2026-12-27T08:47:19.385Z",
-      "next_update": "After focused regression checks and independent review PR",
+      "updated_at": "2026-12-27T08:50:50.504Z",
+      "next_update": "After CI rerun on updated PR #978.",
       "branch": "fix/discovery-superseded-failure-20261227",
       "scopes": [
         "integrations/hud-cloud/discovery-preflight.mjs",
-        "tests/test_hud_cloud_stale_discovery.mjs"
+        "tests/test_hud_cloud_stale_discovery.mjs",
+        "tests/test_hud_discovery_inbox.mjs"
       ],
       "depends_on": [],
-      "next_action": "Confirm source-verification semantics for a newer completed failed push of the same workflow; suppress only the older exact run, preserve newest candidate and manual dispatch behavior. Add direct classifier regression tests.",
-      "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes."
+      "next_action": "Hosted HUD safety workflow 52083814534 found an existing expectation of actionable for newer_check_failed without successor ID. Update that exact test to reflect the new fail-closed/superseded behavior, rerun focused tests and hosted CI.",
+      "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes.",
+      "evidence": [
+        {
+          "commit": "ada34969a2dfda0a2181d67b1f16f54668bb77cd",
+          "platform": "Linux / Node v24.24.0",
+          "check": "node --test tests/test_hud_cloud_stale_discovery.mjs tests/test_rovor_native_discovery.mjs tests/test_rovor_auto_discovery.mjs tests/test_rovor_github_app_verification.mjs",
+          "result": "56 tests passed; superseded job not started, newest candidate remains queued",
+          "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/978"
+        }
+      ]
     }
   ]
 }
