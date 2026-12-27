@@ -1201,6 +1201,7 @@
 @media(max-width:760px){#rvc .rvc-routing-note{font-size:11px;max-height:70px;overflow:auto}}
 `}));
     const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Advanced exact HUD editor',title:'Optional manual scoped source preview and edit',hidden:!reviewHost});
+    if(reviewHost)document.head.append(el('link',{rel:'stylesheet',href:'/ask-interactions.css'}));
     const form=el('form',{},input,reviewHost?editHud:queueIdea,send,stop);
     const promptNotice=el('small',{className:'rvc-prompt-notice',hidden:true});
     promptNotice.setAttribute('role','status');promptNotice.setAttribute('aria-live','polite');
@@ -1772,7 +1773,7 @@
       }
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
-    const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
+    const setBusy=(b,draft=false)=>{form.dataset.waiting=String(b);if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
@@ -2498,7 +2499,7 @@
           stop.textContent='Cancel queued request';
           renderText(bubble,'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
-            await new Promise(done=>setTimeout(done,1300));
+            await new Promise(done=>setTimeout(done,i===0?450:i===1?850:i===2?1100:i<10?1500:1300));
             if(signal.aborted)throw Error('stopped_waiting');
             const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(pendingJob.id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
