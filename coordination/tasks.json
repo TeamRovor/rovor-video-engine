@@ -8268,7 +8268,7 @@
       "id": "project-business-actions-20261227",
       "title": "Reconcile private website and delivery actions in D1",
       "priority": 1,
-      "status": "done",
+      "status": "active",
       "owner": "Codex / Amar project actions 1227",
       "branch": "feat/project-business-actions-1227",
       "scopes": [
@@ -8287,9 +8287,9 @@
         "tests/test_project_actions.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T22:41:31.618343+00:00",
-      "next_update": "After protected review and release.",
-      "next_action": "Verify scheduled project actions and packet hashes in production following approval. Hosted inference serialization and provider entitlement work remain separate.",
+      "updated_at": "2026-12-27T23:16:55.800905+00:00",
+      "next_update": "After client artifact and advancement checks",
+      "next_action": "Require real usable files before advancing client operations and provide a deterministic handoff form.",
       "acceptance": "Private artifacts verified, unrelated actions progress, STOP and owner review retained.",
       "evidence": [
         {
