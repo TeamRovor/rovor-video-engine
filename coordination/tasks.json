@@ -7874,6 +7874,7 @@
         "acceptance": "No classic flash, useful local work and status actions, no silent submission",
         "next_update": "After private browser CI and deployment"
       },
+      "attempt_budget_claim": {"participant":"Amar / Codex budget handoff","branch":"fix/hosted-background-accounting-20261227","scope":"Owner-authorized attempt accounting only across hosted demand, admission, retry, objective queue, status and tests. Preserve other Dot edits.","updated_at":"2026-12-27T01:23:39Z","acceptance":"24 background and 48 total including reroutes. Requested assignments do not reduce background headroom before total limit.","next_update":"After SQLite regression, protected CI and live readback"},
       "single_shell_claim": {
         "participant": "Amar / Codex",
         "branch": "fix/one-private-hud-20261223",
