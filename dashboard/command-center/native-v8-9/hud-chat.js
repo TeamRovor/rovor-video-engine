@@ -1227,6 +1227,11 @@
         el('header',{},mobileMenu,el('strong',{textContent:'ASK ROVOR'}),sourceSelect,modelSlot,quickNewChat,clear,close),
         connectionBar,providerDetails,logShell,
         el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares your typed conversation with the selected model. An undelivered reply can be recovered on this browser for up to 24 hours. No files or HUD data are attached.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
+    let projectContext=null;
+    if(reviewHost)void import('/ask-context.mjs').then(({mountContext})=>{
+      projectContext=mountContext({el,input,form,repoOptions,getHost:()=>workspaceHost,limit:HOSTED_BODY_TARGET});
+      if(workspaceHost)void projectContext.loadReference();
+    }).catch(()=>{});
     panel.setAttribute('aria-label','ROVOR chat');
     panel.dataset.open='false';
     const sideBackdrop=el('button',{type:'button',className:'rvc-side-backdrop'});
@@ -1774,7 +1779,7 @@
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
     const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
-      form.dataset.waiting=String(b);
+      form.dataset.waiting=String(b);if(projectContext)projectContext.reference.disabled=b;
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
@@ -2248,7 +2253,7 @@
       const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)put(note,action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.');
+      if(reviewHost&&note)put(note,action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation and enabled project context with the selected model.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2429,6 +2434,8 @@
       const signal=controller.signal;
       try{
         const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
+        const contextSource=reviewHost&&platform==='omniroute'?projectContext?.attachContext(payload,text):null;
+        if(contextSource)sourceCommit=contextSource.commit;
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
         if(attachedSource && platform!=='omniroute'){
           // Explicit opt-in: the browser alone attaches a deployment-pinned
@@ -2554,7 +2561,7 @@
           if(!completed)throw Error('incomplete_stream');
         }
         painter.finish(reply);
-        const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
+        const completed={role:'assistant',content:reply,platform,model:resolvedModel,repo_file:contextSource?.path||attachedSource||null,repo_snapshot_commit:sourceCommit,receipt:pendingJob?.id||null,...(hostedReceipt?{hosted_receipt:hostedReceipt}:{}),outcome:'complete',recordedAt:Date.now()};
         if(savedPending)Object.assign(savedPending,completed);else history.push(completed);save();
         if(savedPending&&hostedOutputHash)void acknowledgeSavedReply(savedPending,hostedOutputHash);
         const finalMessage=savedPending||completed;
@@ -3116,6 +3123,14 @@
       if(workspaceHost===slot){if(!busy)redraw(true);return true;}
       if(panel.dataset.open==='true')toggle(false);
       workspaceHost=slot;panel.dataset.workspace='true';slot.append(panel);
+      if(reviewHost){
+        // The launcher has a second focus listener in the same click.
+        // Inert only during that dispatch, so a real tap still opens the keyboard.
+        if(window.matchMedia('(max-width:880px), (any-pointer:coarse)').matches){
+          input.inert=true;requestAnimationFrame(()=>{input.inert=false;});
+        }
+        void projectContext?.loadReference();
+      }
       close.hidden=true;advanced.hidden=false;
       advanced.append(editHud,teamRow,repoRow,workforceDetails,ideaInbox);
       toggle(true);if(!busy){redraw();requestAnimationFrame(()=>{if(workspaceHost===slot)log.scrollTop=log.scrollHeight;});}return true;
