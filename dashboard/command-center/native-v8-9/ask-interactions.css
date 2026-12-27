@@ -70,3 +70,22 @@ body.rw-active .rw :is(button,select,summary):focus-visible{outline:2px solid #9
  body.rw-active .rw[data-quiet=false] .rw-view:not([hidden])>h1,
  body.rw-active .rw[data-quiet=false] .rw-nav-button.selected svg{animation:ask-arrive 165ms ease-out!important}
 }
+
+body.rw-active #rvc[data-workspace=true] footer .ask-tools{
+ display:flex!important;align-items:center;gap:10px;min-width:0;width:min(100%,760px);
+ margin:0 auto 6px;order:-1;
+}
+body.rw-active #rvc[data-workspace=true] footer .ask-tools .ask-source{
+ width:auto!important;min-width:0;max-width:48%;height:36px!important;min-height:36px!important;
+ padding:0 8px!important;font:500 13px system-ui!important;color:#bfe6ff!important;
+ background:#14263c!important;border:1px solid #96c7f23d!important;border-radius:18px!important;
+}
+body.rw-active #rvc[data-workspace=true] footer .ask-evidence{font:12px system-ui!important;color:#a9bfd8!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:880px){
+ body.rw-active #rvc[data-workspace=true][data-keyboard-open=true] footer .ask-tools{display:none!important}
+ body.rw-active #rvc[data-workspace=true] footer .ask-tools .ask-source{font-size:16px!important;height:44px!important}
+}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes ask-enter{from{opacity:.4;translate:0 12px}to{opacity:1;translate:0 0}}
+ body.rw-active .rw[data-quiet=false] #rvc[data-workspace=true][data-open=true] .rvc-main{animation:ask-enter 220ms cubic-bezier(.18,.76,.22,1)!important}
+}
