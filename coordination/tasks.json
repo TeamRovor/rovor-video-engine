@@ -8268,7 +8268,7 @@
       "id": "project-business-actions-20261227",
       "title": "Reconcile private website and delivery actions in D1",
       "priority": 1,
-      "status": "active",
+      "status": "done",
       "owner": "Codex / Amar project actions 1227",
       "branch": "feat/project-business-actions-1227",
       "scopes": [
@@ -8287,9 +8287,9 @@
         "tests/test_project_actions.mjs"
       ],
       "depends_on": [],
-      "updated_at": "2026-12-27T23:16:55.800905+00:00",
-      "next_update": "After client artifact and advancement checks",
-      "next_action": "Require real usable files before advancing client operations and provide a deterministic handoff form.",
+      "updated_at": "2026-12-27T23:20:20.875257+00:00",
+      "next_update": "After review and release.",
+      "next_action": "Check private project packet and milestones after approved deployment.",
       "acceptance": "Private artifacts verified, unrelated actions progress, STOP and owner review retained.",
       "evidence": [
         {
@@ -8297,6 +8297,13 @@
           "platform": "Linux Node 24 SQLite",
           "check": "node --test tests/test_hud_cloud_workforce.mjs tests/test_project_actions.mjs and broad Work mobile test plus test_vps_python_sandbox.py",
           "result": "223 Node tests and targeted mobile test passed. 3 Python tests passed. No production run.",
+          "reference": "tests/test_project_actions.mjs"
+        },
+        {
+          "commit": "8974c0ef027821922f3c775f521e63f529dd88c2",
+          "platform": "Linux Node 24 SQLite",
+          "check": "node --test tests/test_hud_cloud_workforce.mjs tests/test_project_actions.mjs",
+          "result": "Passed locally including client delivery recovery and rejection tests.",
           "reference": "tests/test_project_actions.mjs"
         }
       ]
