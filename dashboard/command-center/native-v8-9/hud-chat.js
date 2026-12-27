@@ -1102,7 +1102,7 @@
     let drafts=null;
     const rememberDraft=()=>drafts?.stage(currentId,input.value,sessions.map(s=>s.id));
     const flushDraft=()=>{rememberDraft();drafts?.flush();};
-    const restoreDraft=()=>{if(drafts)input.value=drafts.get(currentId);};
+    const restoreDraft=()=>{projectContext?.clearImage();if(drafts)input.value=drafts.get(currentId);};
     window.ROVOR_HUD_CHAT.attachDraftStore=s=>{drafts=s;if(!busy&&!input.value)restoreDraft();updatePlan();};
     window.addEventListener('pagehide',flushDraft);
     const send=el('button',{type:'submit',textContent:'Send'});
@@ -1229,7 +1229,7 @@
         el('footer',{},teamRow,repoRow,routingNote,workforceDetails,ideaInbox,advanced,ideaFeedback,el('div',{className:'rvc-context-note',textContent:reviewHost?'Send shares your typed conversation with the selected model. An undelivered reply can be recovered on this browser for up to 24 hours. No files or HUD data are attached.':'Send asks a model; Save idea stores a draft for owner review only. No automatic GitHub writes or AI execution.'}),promptNotice,form)));
     let projectContext=null;
     if(reviewHost)void import('/ask-context.mjs').then(({mountContext})=>{
-      projectContext=mountContext({el,input,form,repoOptions,getHost:()=>workspaceHost,limit:HOSTED_BODY_TARGET});
+      projectContext=mountContext({el,input,form,repoOptions,getHost:()=>workspaceHost,getThread:()=>currentId,limit:HOSTED_BODY_TARGET});
       if(workspaceHost)void projectContext.loadReference();
     }).catch(()=>{});
     panel.setAttribute('aria-label','ROVOR chat');
@@ -2436,6 +2436,7 @@
         const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
         const contextSource=reviewHost&&platform==='omniroute'?projectContext?.attachContext(payload,text):null;
         if(contextSource)sourceCommit=contextSource.commit;
+        if(reviewHost&&platform==='omniroute')projectContext?.attachImage(payload);
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
         if(attachedSource && platform!=='omniroute'){
           // Explicit opt-in: the browser alone attaches a deployment-pinned
@@ -2999,6 +3000,7 @@
     }
     form.onsubmit=e=>{e.preventDefault();const text=reviewHost?input.value:input.value.trim();if(!text.trim()||busy||choosingModel||warmSend)return;
       const intent=localIntent(text);
+      if(projectContext&&!projectContext.prepareImage(intent))return;
       if(intent){
         if(intent[0]==='terminal'){void submitTerminal(text,intent[2]);return;}
         if(intent[0]==='hud-control'){void submitHudControl(text,intent[2]);return;}
