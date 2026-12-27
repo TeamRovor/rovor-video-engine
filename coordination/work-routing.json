@@ -1398,6 +1398,11 @@
       "lane": "sales",
       "requires": [],
       "objective": "win-qualified-clients"
+    },
+    "rovor-edited-website-preflight-20261227": {
+      "lane": "efficiency",
+      "requires": [],
+      "objective": "reduce-repeat-work"
     }
   }
 }

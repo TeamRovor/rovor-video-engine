@@ -8095,6 +8095,31 @@
         "kind": "plan",
         "prompt": "Build actual complete standalone HTML/CSS/JS for a reusable responsive service-business quote-request feedback component. Include accessible status messages and four local demo state controls: validation error, confirmed delivery, confirmed failure, and unknown delivery; do not encourage duplicate submission after timeout. Use semantic HTML, clear mobile-first styling, focus-visible and aria-live. All controls are demonstrations only, with no fetch/network, real submission, data storage, client information, or invented prices or guarantees. Return complete HTML source under 1000 output tokens, not a plan, explanation or markdown. This is a private editable draft for owner review, not publication."
       }
+    },
+    {
+      "id": "rovor-edited-website-preflight-20261227",
+      "title": "Create a reusable offline preflight checker for customized ROVOR websites",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot hosted worker integration 20261222",
+      "branch": "feat/rovor-edited-website-preflight-20261227",
+      "scopes": [
+        "subsystem:rovor-edited-website-preflight"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T05:32:28.614Z",
+      "next_update": "After the hosted worker produces an exact $0 saved script or definitive refusal",
+      "next_action": "Produce actual editable Python source for private project review, then verify offline against existing starter and intentionally broken fixtures.",
+      "acceptance": "A complete standalone Python 3 command-line tool using only pathlib, html.parser and standard library, checking a supplied customized offline website folder for required files, valid internal fragment targets, duplicate IDs, labels, viewport, local asset paths and non-transmitting demo form; actionable results and exit code, no network or writes. No claims of full accessibility or live launch.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "plan",
+        "prompt": "Produce actual complete Python 3 standard-library script (not a plan, prose, markdown or simulated result) for a reusable offline preflight of a customized ROVOR service-business website starter before handing it to a client. The existing public recipe tools/employee_public_terminal.py generates index.html, styles.css, preview.js, README.md, manifest.json; an edited client copy may change content, so verify structure not original hashes. CLI takes one local directory; read files only, never network, write, execute webpage JS or follow paths outside the directory. Check required files, duplicate HTML IDs, missing fragment targets, labels with missing control IDs, meta viewport, local href/src asset existence and no external URLs/scripts/network form action in the offline demo. Report useful errors with exit status nonzero; use HTMLParser and pathlib, no dependencies, no invented actual checks or claims of WCAG compliance. Complete script under 1200 output tokens for owner review. This checks customized copies, unlike existing regression tests for the fixed recipe. No publication or real submission."
+      }
     }
   ]
 }
