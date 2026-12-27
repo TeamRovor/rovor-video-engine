@@ -176,6 +176,11 @@ jobs:
       - name: Verify decision-first owner review on phone, tablet and desktop Chromium
         run: node tests/test_hud_review_browser.cjs
 
+      - name: Diagnose actual employee-domain login (nonsecret invalid credential)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: node integrations/hud-cloud/verify-employee-domain-login.mjs --anonymous
+
       - name: Diagnose live unauthenticated response codes (no credentials)
         if: github.event_name == 'pull_request'
         shell: bash
@@ -318,6 +323,9 @@ jobs:
         run: node verify-cloudflare-free-account.mjs
       - name: Check deployed private owner review gate without owner login or changes
         run: node verify-github-app.mjs --owner-session
+      - name: Verify existing key login on the actual embedded employee domain (no inference)
+        continue-on-error: true
+        run: node verify-employee-domain-login.mjs
       - name: Verify anonymous denial, authenticated original HUD, quota script, and D1 status
         run: node verify-github-deploy.mjs
       - name: Report authenticated Google Gemini key-listed models from deployed Cloudflare HUD (no inference)
