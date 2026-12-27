@@ -24,6 +24,21 @@ test('exact public price and single permitted endpoint bind one private account;
  assert.equal((await bootstrapPolicy(f.DB,NOW+301000)).length,0);
  assert.equal((await prepareBootstrap(f.env,{...proof,connection_id:'new-key'},NOW,price())).status,409);
 });
+test('dedicated Site status key can read only production route admission, never normal HUD or controls',async()=>{
+ const f=setup(),origin='https://rovor-hud-telemetry.rovordigital.workers.dev',path='/api/hud/omniroute/route-admission',site='a'.repeat(96);
+ await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ f.env.ROVOR_SITE_STATUS_READER_TOKEN=site;f.env.ROVOR_SITE_STATUS_READER_ENABLED='1';
+ const request=(url,method='GET',token=site)=>handle(new Request(url,{method,headers:{Authorization:'Bearer '+token}}),f.env,NOW,()=>{throw Error('no upstream/model calls');});
+ const ok=await request(origin+path);assert.equal(ok.status,200);const data=await ok.json();assert.equal(data.source,'private_hosted_route_admission');assert.equal(data.mac_required,false);
+ assert.equal(data.providers.length,9);assert(!JSON.stringify(data).includes(connection));assert(!JSON.stringify(data).includes(marker));assert(!Object.hasOwn(data,'model_receipts_30d'));assert(!Object.hasOwn(data,'chat_recorded_usage'));
+ for(const [url,method] of [[origin+'/api/hud/workforce/status','GET'],[origin+'/api/hud/omniroute/hosted-usage','GET'],[origin+'/api/hud/workforce/control','POST'],[origin+path,'POST'],[origin+path+'?anything=1','GET'],['https://employees.rovordigital.com'+path,'GET']]){
+  const denied=await request(url,method);assert([401,403,404].includes(denied.status),url+' '+denied.status);
+ }
+ assert.equal((await request(origin+path,'GET','b'.repeat(96))).status,401);
+ f.env.ROVOR_SITE_STATUS_READER_ENABLED='0';assert.equal((await request(origin+path)).status,401);
+ f.env.ROVOR_SITE_STATUS_READER_ENABLED='1';delete f.env.ROVOR_SITE_STATUS_READER_TOKEN;assert.equal((await request(origin+path)).status,401);
+ assert.equal(f.sqlite.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').get().enabled,0);
+});
 test('reject paid, different provider, fake route or unverified key',async()=>{
  const f=setup();
  for(const p of [price({pricing:{prompt:'0.00001',completion:'0'}}),price({tag:'nvidia'}),price({status:1})])
