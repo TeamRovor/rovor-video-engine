@@ -340,3 +340,99 @@
 @media (prefers-reduced-motion: reduce) {
   #hud .reactor *, #hud .hud-chrome *, #hud .earth-horizon { animation: none !important; transition: none !important; }
 }
+
+/* Private workspace shell. Keep dock visibility and order under paintDock. */
+@media (min-width: 1120px) {
+  .rw.rd-desktop[data-rw-view] { grid-template-columns: 222px minmax(0,1fr); }
+  .rw.rd-desktop[data-rw-view] .rw-sidebar {
+    background: linear-gradient(155deg,#13263d,#0a111e 42%,#080e18);
+    padding: 18px 12px;
+    gap: 4px;
+    overflow-y: auto;
+  }
+  .rw.rd-desktop[data-rw-view] .rw-brand { justify-content: start; padding: 6px 8px 16px; }
+  .rw.rd-desktop[data-rw-view] .rw-brand-text { display: block; font-size: 13px; }
+  .rw.rd-desktop[data-rw-view] .rw-brand-text small { display: none; }
+  .rw.rd-desktop[data-rw-view] .rw-nav-group {
+    display: block;
+    color: #99adc6;
+    padding: 14px 12px 4px;
+  }
+  .rw.rd-desktop[data-rw-view] .rw-nav-button {
+    flex-direction: row;
+    justify-content: flex-start;
+    text-align: left;
+    gap: 11px;
+    padding: 8px 11px;
+    border-radius: 12px;
+    min-height: 44px;
+  }
+  .rw.rd-desktop[data-rw-view] .rw-nav-button.selected {
+    box-shadow: inset 3px 0 #81e3ff, inset 0 0 0 1px #90dfff35;
+  }
+}
+@media (max-width: 880px) {
+  .rw.rd-desktop[data-rw-view] .rw-nav {
+    width: min(480px,calc(100% - 16px));
+    padding: 4px;
+    gap: 1px;
+    background: linear-gradient(#1a2c42f5,#0a1526f7);
+    box-shadow: inset 0 1px #e5fcff24, 0 8px 24px #0007;
+  }
+  .rw.rd-desktop[data-rw-view] .rw-nav-button {
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 0;
+  }
+  .rw.rd-desktop[data-rw-view] .rw-nav-button:is(.selected,.rw-dock-nested) {
+    background: #b7efff;
+    color: #082138 !important;
+    box-shadow: inset 0 1px #fff, 0 2px 10px #39baff29;
+  }
+  .rw.rd-desktop[data-rw-view] .rw-nav-button:is(.selected,.rw-dock-nested) svg { color: inherit; }
+}
+/* With the editor available, lead with chat and balance the six shortcuts. */
+.rw.rd-desktop[data-rw-view=overview] .rw-command .rw-actions:has(> .rw-quick:nth-child(7)) {
+  background: none;
+  border: 0;
+  gap: 7px;
+  reading-flow: grid-rows;
+  overflow: visible;
+  border-radius: 0;
+}
+.rw.rd-desktop[data-rw-view=overview] .rw-command .rw-actions .rw-quick {
+  background: linear-gradient(145deg,#18273b,#101928) !important;
+  box-shadow: inset 0 0 0 1px #b8dcff20;
+  border-radius: 15px;
+  min-width: 0;
+  white-space: normal;
+}
+.rw.rd-desktop[data-rw-view=overview] .rw-command .rw-actions:has(> .rw-quick:nth-child(7)) .rw-quick.rw-primary {
+  order: -1;
+  grid-column: 1 / -1;
+  flex-direction: row;
+  gap: 12px;
+  min-height: 56px;
+  background: linear-gradient(110deg,#bdf5ff,#8ec5ff) !important;
+  color: #071c34 !important;
+}
+.rw.rd-desktop[data-rw-view=overview] .rw-command .rw-quick.rw-primary :is(svg,strong) {
+  color: inherit;
+  font-size: 16px;
+  font-weight: 650;
+}
+.rw.rd-desktop[data-rw-view] :is(.rw-nav-button,.rw-quick):focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rw.rd-desktop[data-rw-view] :is(.rw-nav-button,.rw-quick) {
+    transition: scale 120ms ease-out, background-color 150ms, color 150ms;
+  }
+  .rw.rd-desktop[data-rw-view] :is(.rw-nav-button,.rw-quick):active { scale: .96; }
+}
+@media (hover: hover) {
+  .rw.rd-desktop[data-rw-view=overview] .rw-command .rw-actions .rw-quick:hover {
+    box-shadow: inset 0 0 0 1px #84deff, 0 3px 16px #38abff22;
+  }
+}
