@@ -1424,6 +1424,11 @@
       "lane": "delivery",
       "requires": [],
       "objective": "deliver-promised-work"
+    },
+    "rovor-netlify-release-bundle-check-20261227": {
+      "lane": "efficiency",
+      "requires": [],
+      "objective": "reduce-repeat-work"
     }
   }
 }

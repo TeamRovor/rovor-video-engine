@@ -8230,6 +8230,31 @@
         "kind": "plan",
         "prompt": "Produce the actual ready-to-fill one-page Markdown website scope change request and decision form for ROVOR Digital, not a checklist or report. Based on the public website-delivery playbook: distinguish fixing a defect against agreed requirements from adding new scope; record requested change, old scope/version, affected pages/features, acceptance/retest criteria, unresolved commercial/schedule impact (not agreed), requester and authorized decision owner, approve/hold/decline and reason, exact next review checkpoint. Include editable blanks and checkboxes plus a concise note that a preview is not a publishing authorization. Keep it to one page, under 600 output tokens. Blank template only, no actual client data, invented price, dates, guarantees, credentials, links, contact, publication, external actions or source edits. Save as private editable draft for owner review."
       }
+    },
+    {
+      "id": "rovor-netlify-release-bundle-check-20261227",
+      "title": "Build a release gate for the actual ROVOR Netlify deployment ZIP",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot hosted workforce integration 20261227",
+      "branch": "main",
+      "scopes": [
+        "subsystem:rovor-netlify-release-bundle-check"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T19:59:41.007Z",
+      "next_update": "After actual hosted output and independent execution on the current deployment backup; no publication or replay.",
+      "next_action": "Use the existing approved free workforce to produce one executable Python checker for the actual ROVOR release bundle; then run it on an exact backup and deliberately altered copies. No public deployment or submission.",
+      "acceptance": "Read-only executable Python CLI verifies ZIP integrity and essential site files, customer project-inquiry form declaration and hidden name, exact employee-only proxy mapping, embedded employee iframe and both private route header blocks. Fails closed with actionable messages; no network, extraction, live registration claim or publication.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "plan",
+        "prompt": "Return only complete executable Python 3 source (no Markdown fences or explanation), using argparse, zipfile, HTMLParser and stdlib. Real ROVOR Netlify drop ZIP contains index.html, employees/index.html, _headers, _redirects, robots.txt, sitemap.xml. CLI takes ZIP path; no extraction, writes, network, actual submissions or deployment. Detect duplicate entries and corrupt ZIP. Public index.html must have one form name=project-inquiry method=POST data-netlify=true with hidden input name=form-name value=project-inquiry inside it; no employee iframe on public page. Employee HTML must have iframe src=https://employees.rovordigital.com/. Exact required _redirects line: https://employees.rovordigital.com/* https://rovor-hud-telemetry.rovordigital.workers.dev/_rovor-employee-v1/:splat 200! ; both /employees and /employees/* _headers blocks must have Cache-Control: no-store, X-Robots-Tag: noindex, nofollow and CSP containing frame-src https://employees.rovordigital.com and frame-ancestors 'none'. Check text UTF-8; report actionable missing/mismatch errors, exit 1 invalid, exit 0 static checks passed (explicitly not proof Netlify Forms registration). Keep code compact, under 1100 output tokens. This is for actual current production backup and future releases, not the earlier offline client website preflight. Never claim live form processing."
+      }
     }
   ]
 }
