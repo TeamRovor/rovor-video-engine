@@ -355,7 +355,7 @@ export async function verifiedHostedChatRoutes(env,proofs,now){
 async function hostedAttemptBudget(db,now,priority){
  return db.prepare(`SELECT ${attemptCount(priority?'1':'0')} AS n`).bind(now-DAY,now-DAY).first();
 }
-export async function hostedDemand(db,now){
+export async function hostedDemand(db,now,release=null){
  try{
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   if(plan?.active===1&&plan.expires_at<=now)return 'reconcile';
@@ -367,7 +367,7 @@ export async function hostedDemand(db,now){
   let pending=!!await db.prepare("SELECT 1 AS found FROM hud_cloud_workforce_jobs WHERE state='queued' LIMIT 1").first();
   let priority=!!await db.prepare(`SELECT j.id FROM hud_cloud_workforce_jobs j WHERE j.state='queued' AND ${hostedPriorityJobSql('j.id')} LIMIT 1`).first();
   if(!pending&&plan?.active===1&&plan.expires_at>now){
-   const retry=await findDueScopedRejection(db,now,plan.approved_at);
+   const retry=await findDueScopedRejection(db,now,plan.approved_at,release);
    pending=!!retry||activeDiscoverySeries(plan,now)&&!!await freshDiscovery(db,now);
    if(retry)priority=await hostedPriorityJob(db,retry.id);
   }
@@ -385,7 +385,7 @@ export async function policyResponse(env,now=Date.now()){
  // and the atomic claim/authorization gates, not by changing key inventory.
  const [paused,routes,active,open]=await Promise.all([pausedProviders(env.DB),effectivePolicies(env,now),bootstrapMode(env.DB),gate(env.DB)]);
  const enabled=env.ROVOR_HOSTED_WORKFORCE==='1'||active;
- const [holds,textWork]=await Promise.all([routes.length?env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all():null,active&&enabled&&open?hostedDemand(env.DB,now):null]);
+ const [holds,textWork]=await Promise.all([routes.length?env.DB.prepare('SELECT DISTINCT connection_id FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION SELECT connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?').bind(now,now).all():null,active&&enabled&&open?hostedDemand(env.DB,now,env.ROVOR_HUD_RELEASE_SHA||null):null]);
  const blocked=holds?.results||[];
  // The VPS exists to keep exact free-route readiness available without an
  // open browser. The old browser heartbeat expired after 100 seconds and
@@ -537,7 +537,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
   await db.prepare(`UPDATE hud_cloud_workforce_jobs AS w SET state='failed',finished_at=?,error_code='owner_review_recorded'
     WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
     WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
-  if(plan?.active===1&&await bootstrapMode(db))await retryScopedRejection(db,now,plan.approved_at,eligible);
+  if(plan?.active===1&&await bootstrapMode(db))await retryScopedRejection(db,now,plan.approved_at,eligible,env.ROVOR_HUD_RELEASE_SHA||null);
   const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'');
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
   const id=picked.next.id,jobDaily=await hostedPriorityJob(db,id)?PRIORITY_DAILY:MAX_DAILY;
@@ -757,12 +757,13 @@ export async function closeHostedUncertain(db,id,now=Date.now()){
  }catch{return value(503,{error:'uncertain_closure_unconfirmed'});}
 }
 
-export async function findDueScopedRejection(db,now,approvedAt){
+export async function findDueScopedRejection(db,now,approvedAt,release=null){
  if(!Number.isSafeInteger(approvedAt))return null;
  return db.prepare(`SELECT j.id,j.prompt,c.lease_digest,c.route,c.provider,c.connection_id FROM hud_cloud_workforce_jobs j
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
  JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=c.route
- WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR (j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND ${initialBusinessProjectSql('j.id')} AND ${clientOperationsDispatchSql('j.id',now)})) AND j.created_at>=? AND j.state='failed'
+ WHERE (j.id LIKE 'gc-patch-src-%' OR j.id LIKE 'wr-gc-patch-src-%' OR (j.id LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' WHERE n.stage_job_id=j.id AND n.continuation_job_id IS NULL AND a.expires_at>?)) OR (j.id IN ('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1') AND ${initialBusinessProjectSql('j.id')} AND ${clientOperationsDispatchSql('j.id',now)}) OR (j.id LIKE 'gc-objective-%' AND ${objectiveAdmissionSql('j.id',now,release||'')} AND ${objectiveDispatchSql('j.id',now)}
+ AND EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id AND e.lease_digest=c.lease_digest AND e.rejected_at=r.rejected_at))) AND j.created_at>=? AND j.state='failed'
  AND j.error_code='chat_rate_limited' AND j.output IS NULL AND j.human_review='not_recorded'
  AND c.authorized_at IS NOT NULL AND r.rerouted=0 AND r.cooldown_until<=?
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
@@ -781,12 +782,12 @@ export async function findDueScopedRejection(db,now,approvedAt){
  THEN 900000 ELSE 300000 END<=?
  ORDER BY r.rejected_at LIMIT 1`).bind(now,approvedAt,now,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,now).first();
 }
-export async function retryScopedRejection(db,now,approvedAt,eligible){
+export async function retryScopedRejection(db,now,approvedAt,eligible,release=null){
  // Requeue only if an independently admitted, ready route would be usable
  // after removing this specific expired terminal rejection. Keep all earlier
  // rotated rejections and other active account holds. No new provider proof.
  if(!Array.isArray(eligible)||!eligible.length)return;
- const prior=await findDueScopedRejection(db,now,approvedAt);
+ const prior=await findDueScopedRejection(db,now,approvedAt,release);
  if(!prior)return;
  const {id,lease_digest:key}=prior;
  const rows=(await db.prepare(`SELECT job_id,route,provider,connection_id FROM hud_hosted_workforce_rejections
@@ -804,6 +805,10 @@ export async function retryScopedRejection(db,now,approvedAt,eligible){
    JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id
    WHERE c.job_id=? AND c.lease_digest=? AND j.state='failed' AND j.error_code='chat_rate_limited'
     AND ${initialBusinessProjectSql('j.id')} AND ${clientOperationsDispatchSql('j.id',now)}
+    AND ${objectiveAdmissionSql('j.id',now,release||'')} AND ${objectiveDispatchSql('j.id',now)}
+    AND (j.id NOT LIKE 'gc-objective-%' OR (
+      EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=j.id AND e.lease_digest=c.lease_digest AND e.rejected_at=r.rejected_at)
+      AND ${attemptCount()}<${MAX_DAILY}))
     AND instr(j.prompt,?)=0 AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs parent
       WHERE parent.id=j.task_id AND parent.id<>j.id AND instr(parent.prompt,?)>0)
     AND (SELECT COUNT(*) FROM (
@@ -822,7 +827,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible){
       WHERE (other.cooldown_until>? OR other.job_id=?)
       AND NOT (other.job_id=? AND other.route=? AND other.rerouted=0 AND other.cooldown_until<=?)
       AND (other.connection_id=? OR other.route=? OR (other.job_id=? AND other.provider=?)))`)
-    .bind(now,id,key,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,approvedAt,now,now,
+    .bind(now,id,key,now-DAY,now-DAY,RETIRED_MOBILE_MATRIX_OBJECTIVE,RETIRED_MOBILE_MATRIX_OBJECTIVE,approvedAt,now,now,
       now,id,id,prior.route,now,ready.connection_id,ready.route,id,ready.provider),
   db.prepare(`DELETE FROM hud_hosted_workforce_rejections WHERE job_id=? AND rerouted=0 AND changes()=1
    AND route=(SELECT route FROM hud_hosted_workforce_claims WHERE job_id=?)`).bind(id,id),

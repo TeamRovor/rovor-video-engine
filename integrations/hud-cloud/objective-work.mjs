@@ -103,7 +103,22 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
  for(const c of candidates){
   const j=c.job;
   const prior=await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?) LIMIT 1').bind(j.id,c.canonical_job_id,j.task_id,c.revision).first();
-  if(prior)continue;
+  if(prior){
+   // An unchanged, still-approved objective may recover from a proven 429.
+   // Revalidate the exact packet on this release; keep the original job and
+   // project link. The hosted retry path owns cooldown, attempt and lease checks.
+   await db.prepare(`UPDATE hud_project_objective_assignments SET validated_release_sha=?
+    WHERE job_id=? AND canonical_job_id=? AND task_id=? AND task_revision=? AND objective=?
+    AND project_id=? AND project_revision=? AND series_approved_at=? AND validated_release_sha<>?
+    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims cl ON cl.job_id=j.id
+     JOIN hud_hosted_workforce_rejections r ON r.job_id=j.id AND r.route=cl.route AND r.rerouted=0
+     JOIN hud_hosted_rate_limit_evidence e ON e.job_id=j.id AND e.lease_digest=cl.lease_digest AND e.rejected_at=r.rejected_at
+     WHERE j.id=hud_project_objective_assignments.job_id AND j.state='failed' AND j.error_code='chat_rate_limited'
+     AND j.output IS NULL AND j.human_review='not_recorded' AND cl.authorized_at IS NOT NULL
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id))`)
+    .bind(commit,j.id,c.canonical_job_id,j.task_id,c.revision,c.objective,PROJECT,p.revision,z.approved_at,commit).run();
+   continue;
+  }
   const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
    SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
