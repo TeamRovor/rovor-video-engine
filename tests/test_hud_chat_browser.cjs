@@ -690,8 +690,13 @@ async function main(){
     assert(await evaluate('return document.querySelector("#rvc").classList.contains("rw-chat-focused")'));
     assert(await evaluate('const form=document.querySelector("#rvc form"),edit=document.querySelector("#rvc .rvc-edit-hud"),tools=document.querySelector("#rvc .rvc-workspace-options");return !form.contains(edit)&&tools.contains(edit)&&!tools.open&&form.querySelector("textarea").getBoundingClientRect().width>form.querySelector("button[type=submit]").getBoundingClientRect().width'),'conversation keeps one wide input and Send, exact editor is optional inside Tools');
 
-    assert(await evaluate('return document.querySelector("#rvc header").contains(document.querySelector("#rvc .rvc-connection-bar"))'),'native status and refresh share the model toolbar');
-    assert(await evaluate('const h=document.querySelector("#rvc header");const s=document.querySelector("#rvc .rvc-state");const check=document.querySelector("#rvc .rvc-refresh");return h.getBoundingClientRect().height<=(innerWidth>=1200?80:135)&&s.getBoundingClientRect().width>0&&check.getBoundingClientRect().height>=44'),'compact readable toolbar retains the full refresh target');
+    assert(await evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return form.contains(document.querySelector("#rvc-model"))&&form.contains(document.querySelector("#rvc .rvc-stop"))&&tools.contains(document.querySelector("#rvc .rvc-connection-bar"))&&tools.contains(document.querySelector("#rvc .rvc-context-note"))'),'one composer with actual model control; diagnostics and privacy information in Tools');
+    assert(await evaluate('const h=document.querySelector("#rvc header"),form=document.querySelector("#rvc form"),input=form.querySelector("textarea"),tray=form.querySelector(".rw-composer-tray");return h.getBoundingClientRect().height<=80&&tray.getBoundingClientRect().top>=input.getBoundingClientRect().bottom-1&&tray.getBoundingClientRect().right<=form.getBoundingClientRect().right+1'),'single compact header and composer tray below the input');
+    if(width<=880){
+      await evaluate('document.querySelector("#rvc textarea").focus();return true');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc").dataset.composerFocused==="true"&&getComputedStyle(document.querySelector(".rw-nav")).display==="none"'),'mobile composer hides global dock');
+      await evaluate('document.querySelector("#rvc textarea").blur();return true');
+    }
     assert.equal(await evaluate('return document.querySelectorAll("#rvc form").length'),1);
     assert.equal(await evaluate('return document.querySelectorAll("#rvc .rvc-model-slot").length'),1);
     assert.equal(await evaluate('return document.querySelector("#rvc .rvc-workspace-options").open'),false);
