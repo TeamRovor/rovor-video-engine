@@ -151,7 +151,8 @@ export async function publishHostedChat(db,routes,now){
 }
 export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.randomUUID()){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
- if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model,resume_reply','client_request_id,confirm_send,context,messages,model,resume_reply,smart_alternate'].includes(Object.keys(b).sort().join(','))||
+ if(!b||Array.isArray(b)||!['confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model','client_request_id,confirm_send,context,messages,model,resume_reply','client_request_id,confirm_send,context,messages,model,resume_reply,smart_alternate'].includes(Object.keys(b).filter(k=>k!=='context_mode').sort().join(','))||
+    (Object.hasOwn(b,'context_mode')&&b.context_mode!=='off')||
     (Object.hasOwn(b,'client_request_id')&&!ID.test(b.client_request_id||''))||
     (Object.hasOwn(b,'resume_reply')&&b.resume_reply!==true)||
     (Object.hasOwn(b,'smart_alternate')&&(!ROUTE.test(b.smart_alternate||'')||b.resume_reply!==true))||b.confirm_send!==HOSTED_CHAT_CONSENT||b.context!==false)return ret(400,{error:'hosted_chat_consent_required'});
@@ -160,6 +161,7 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
  if(!cat.online)return ret(503,{error:cat.stopped?'workforce_stopped':'omniroute_offline'});
  let request;try{request=parseHostedChatRequest(JSON.stringify({model:b.model,messages:b.messages,context:false}),cat.models);}
  catch(e){return ret(400,{error:e.message==='model_not_available'?'model_not_available':'invalid_chat'});}
+ if(b.context_mode==='off')request.context_mode='off';
  if(request.messages.some(m=>containsCredential(m.content)))return ret(400,{error:'credential_in_prompt'});
  // An optional alternate is a separate, explicit Smart routing choice.
  // Never accept a combo/auto direction, a duplicate provider or an
@@ -288,7 +290,7 @@ export async function finishHostedChat(db,b,now){
     JOIN hud_hosted_chat_access s ON s.job_id=a.parent_job_id WHERE a.parent_job_id=? AND m.delivered_at IS NULL`,j.id).first();
    if(a&&ID.test(a.child_job_id||'')&&ROUTE.test(a.alternate_model||'')&&a.alternate_model.split('/')[0]!==j.provider){
     const cat=await hostedChatCatalog(db,now);
-    let request=null;try{const raw=JSON.parse(j.request_body);if(cat.online&&cat.models.includes(a.alternate_model))request=parseHostedChatRequest(JSON.stringify({model:a.alternate_model,messages:raw.messages,context:false}),cat.models);}catch{}
+    let request=null;try{const raw=JSON.parse(j.request_body);if(cat.online&&cat.models.includes(a.alternate_model)){request=parseHostedChatRequest(JSON.stringify({model:a.alternate_model,messages:raw.messages,context:false}),cat.models);if(raw.context_mode==='off')request.context_mode='off';}}catch{}
     if(request){
      // The parent has now received a verified terminal refusal and its body
      // is cleared by the first statement. The one preauthorized alternate
