@@ -1411,6 +1411,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-discovery-superseded-failure-20261227": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
