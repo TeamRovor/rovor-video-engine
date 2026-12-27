@@ -928,7 +928,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   relabel(summary,'Tools & saved ideas');
   const composer=form.querySelector('textarea');
   if(composer)attr(composer,'placeholder','Message ROVOR…');
-  const syncFocus=()=>{root.dataset.chatComposing=String(win.matchMedia('(max-width:880px)').matches&&doc.activeElement===composer);};
+  const syncFocus=e=>{root.dataset.chatComposing=String(win.matchMedia('(max-width:880px)').matches&&(e?.type==='focus'||e?.type!=='blur'&&doc.activeElement===composer));};
   composer?.addEventListener('focus',syncFocus);composer?.addEventListener('blur',syncFocus);
   win.addEventListener('resize',syncFocus);syncFocus();
   restores.push(()=>{composer?.removeEventListener('focus',syncFocus);composer?.removeEventListener('blur',syncFocus);win.removeEventListener('resize',syncFocus);delete root.dataset.chatComposing;});
