@@ -43,6 +43,9 @@ export function buildHudSecretPayload(env) {
   // deployment. Revoke the binding on missing key or explicit disable.
   if(env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_REPOSITORY==='TeamRovor/rovor-video-engine'){
     if(/^[a-f0-9]{40}$/.test(env.GITHUB_SHA||''))payload.ROVOR_HUD_RELEASE_SHA=env.GITHUB_SHA;
+    // Explicit owner-approved exact free model extension. Original Gemini
+    // binding and unbilled project still required at runtime.
+    payload.ROVOR_HOSTED_GEMMA_FREE_MODELS='1';
     // The owner requested autonomous brand artwork. The AI binding's
     // deployment account must match the independent free-account proof.
     // Only a trusted main deploy can configure this hash; no new credential.

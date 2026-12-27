@@ -500,3 +500,43 @@ test('hosted chat policy heartbeat seeks recent starts without scanning historic
  assert.equal(hint.get(...binds).quiet,1,'older chat does not block waiting-chat priority');
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1002);
 });
+
+test('unchanged singleton companion restricts its key to both newly bound Gemma models and lists them without inference',async()=>{
+ const {GEMINI_MODEL,GEMINI_ROUTE,GEMINI_EXTRA_MODELS,GEMINI_EXTRA_ROUTES,prepareGeminiBinding}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
+ const f=setup(),project='example-free-project',gkey='AIza'+'x'.repeat(35),number='123456789012',token='oauth-fixture-read-only',gconnection='fixture-gemini',gmask=gkey.slice(0,8)+'****'+gkey.slice(-4),gmarker=createHash('sha256').update(gmask).digest('hex');
+ Object.assign(f.env,{GEMINI_MONITOR_PROJECT:project,GEMINI_MONITOR_SERVICE_ACCOUNT_EMAIL:'monitor@'+project+'.iam.gserviceaccount.com',GEMINI_MONITOR_SERVICE_ACCOUNT_KEY:'-----BEGIN PRIVATE KEY-----fixture',GEMINI_API_KEY:gkey,ROVOR_HOSTED_GEMINI_MODEL:GEMINI_MODEL,ROVOR_HOSTED_GEMMA_FREE_MODELS:'1'});
+ f.sqlite.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
+ await prepareBootstrap(f.env,proof,NOW,price());await activateBootstrap(f.env,{...proof,key_id:id,restricted_key_verified:true},NOW);
+ const sendGoogle=async(url,opt)=>{assert.equal(opt.method,'GET');const u=new URL(url);
+  if(u.origin==='https://apikeys.googleapis.com')return Response.json({parent:'projects/'+number+'/locations/global',name:'projects/'+number+'/locations/global/keys/fixture'});
+  if(u.origin==='https://cloudresourcemanager.googleapis.com')return Response.json({name:'projects/'+number,projectId:project,state:'ACTIVE'});
+  if(u.origin==='https://cloudbilling.googleapis.com')return Response.json({name:'projects/'+project+'/billingInfo',projectId:project,billingEnabled:false});
+  if(u.origin==='https://generativelanguage.googleapis.com')return Response.json({name:'models/'+u.pathname.split('/').at(-1),supportedGenerationMethods:['generateContent']});throw Error('unexpected Google read');
+ };
+ assert.equal((await prepareGeminiBinding(f.env,{route:GEMINI_ROUTE,connection_id:gconnection,connection_key_marker_sha256:gmarker,catalog_listed:true},NOW,sendGoogle,async()=>token)).status,200);
+ const conf=readConfig({ROVOR_AUTO_BOOTSTRAP:'1',WORKER_CONSOLE_SECRET:'c'.repeat(64),WORKER_CONSOLE_ORIGIN:'https://fixture.up.railway.app',OMNIROUTE_MANAGEMENT_PASSWORD:'p'.repeat(64),ALLOWED_ROUTES:'policy',RAILWAY_SERVICE_ID:'fixture-service-123'});
+ const exactModels=[BOOTSTRAP_ROUTE,GEMINI_ROUTE,...GEMINI_EXTRA_ROUTES], native=[{id:BOOTSTRAP_ROUTE,owned_by:'openrouter'},...[GEMINI_ROUTE,...GEMINI_EXTRA_ROUTES].map(id=>({id,owned_by:'gemini'}))];
+ let allowed=[],patched=false,posts=0;
+ const send=async(url,opt)=>{
+  if(url.includes('/api/hud/hosted-worker/')){
+   const op=url.split('/').at(-1),b=JSON.parse(opt.body);let r;
+   if(op==='bootstrap')r=await prepareBootstrap(f.env,b,NOW,price());
+   else if(op==='activate')r=await activateBootstrap(f.env,b,NOW);
+   else if(op==='policy')r=await policyResponse(f.env,NOW);
+   else if(op==='chat-bridge')r=await publishHostedChat(f.DB,await verifiedHostedChatRoutes(f.env,b.proofs,NOW),NOW);
+   else throw Error('no inference/claim for catalog check');
+   return Response.json(r.body,{status:r.status});
+  }
+  if(url.endsWith('/api/auth/login'))return new Response('{}',{status:200,headers:{'Set-Cookie':'auth_token=fixture; Path=/'}});
+  if(url.endsWith('/api/providers'))return Response.json({connections:[{id:connection,provider:'openrouter',isActive:true,apiKey:mask},{id:gconnection,provider:'gemini',isActive:true,apiKey:gmask}]});
+  if(url.endsWith('/api/models/catalog?configuredOnly=1&prefix=canonical'))return Response.json({catalog:{openrouter:{models:[{id:MODEL,type:'chat'}]},gemini:{models:[{id:GEMINI_MODEL,type:'chat'},...GEMINI_EXTRA_MODELS.map(id=>({id,type:'chat'})),{id:'not-approved-paid-model',type:'chat'}]}}});
+  if(url.endsWith('/api/keys')&&opt.method==='POST'){const b=JSON.parse(opt.body);allowed=b.allowedModels;assert.deepEqual(new Set(allowed),new Set(exactModels));assert.deepEqual(new Set(b.allowedConnections),new Set([connection,gconnection]));return Response.json({key,id},{status:201});}
+  if(url.endsWith('/api/keys/'+id)&&opt.method==='PATCH'){const b=JSON.parse(opt.body);assert.equal(b.allowAutoCombos,false);assert.equal(b.autoResolve,false);patched=true;return Response.json({});}
+  if(url.endsWith('/api/keys/'+id)&&opt.method==='GET'){assert(patched);return Response.json({key:key.slice(0,8)+'****'+key.slice(-4),isActive:true,isBanned:false,modelAccessMode:'restricted',allowedModels:allowed,allowedConnections:[connection,gconnection],allowAutoCombos:false,autoResolve:false,allowedCombos:[],forcedModel:null,scopes:['inference']});}
+  if(url.endsWith('/v1/models?prefix=canonical'))return Response.json({data:native});
+  if(url.endsWith('/v1/chat/completions'))posts++;
+  throw Error('unexpected call; inference forbidden for catalog check');
+ };
+ const worker=createWorker(conf,{send,clock:()=>NOW,log:()=>{}});
+ assert.deepEqual(new Set(await worker.listEligible()),new Set(exactModels));assert(patched);assert.equal(posts,0);
+});

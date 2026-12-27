@@ -181,3 +181,16 @@ test('blank Excel quote and intake workbook is included only with exact authoriz
  f.sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET human_review='failed',reviewed_at=? WHERE id=?").run(now,id);
  assert(!members(await read()).has(CLIENT_QUOTE_PATH),'rejected source does not expose new workbook');
 });
+
+test('older website preview reference can be independently verified by exact linked packet bytes even outside the bounded workforce summary',async()=>{
+ const f=fixture(),id='gc-biz-client-website-copy-schema-v1',model='free-model',commit='a'.repeat(40),text='Exact independently saved website copy.',sha=hash(Buffer.from(text));
+ f.sqlite.prepare(`INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256,human_review)
+  VALUES(?,?,'Jane','plan','Website copy','Public task',?,'v2',?,?,?,'needs_review',?,?,?,'not_recorded')`).run(id,id,commit,now-3000,now-2000,now-1000,model,text,sha);
+ f.sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,0)').run(id,sha,'groq','groq/'+model,model,20,45,now-1000,'exact-copy-fixture');
+ f.sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
+ const bytes=Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now)).arrayBuffer());
+ const detail={project:{id:project,revision:1,artifact:{id:'gc-delivery',sha256:hash(output)}},assignments:[{id:'gc-delivery',output_sha256:hash(output),state:'needs_review'},{id:'gc-draft',output_sha256:hash(Buffer.from('Draft result')),state:'needs_review'},{id,output_sha256:sha,state:'needs_review'}],terminal_files:[{id:terminal,sha256:hash(archive),bytes:archive.length}],website_preview:{job_id:id,sha256:sha}};
+ assert.equal(verifyProjectPacket(bytes,detail).website_copy_reference_verified,true);
+ assert.equal(verifyProjectPacket(bytes,{...detail,website_preview:{job_id:id,sha256:'0'.repeat(64)}}).website_copy_reference_verified,undefined);
+ assert.equal(verifyProjectPacket(bytes,{...detail,website_preview:{job_id:'gc-other',sha256:sha}}).website_copy_reference_verified,undefined);
+});

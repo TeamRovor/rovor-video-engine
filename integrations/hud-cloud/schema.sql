@@ -637,6 +637,15 @@ CREATE TABLE IF NOT EXISTS hud_hosted_gemini_binding (
  project_sha256 TEXT NOT NULL CHECK(length(project_sha256)=64),
  verified_at INTEGER NOT NULL
 );
+-- Optional exact free Gemma model proofs share the original no-billing
+-- Gemini project binding and its same verification timestamp.
+CREATE TABLE IF NOT EXISTS hud_hosted_gemma_bindings (
+ model TEXT PRIMARY KEY CHECK(model IN ('gemma-4-26b-a4b-it','gemma-4-31b-it')),
+ connection_id TEXT NOT NULL,
+ marker TEXT NOT NULL CHECK(length(marker)=64),
+ project_sha256 TEXT NOT NULL CHECK(length(project_sha256)=64),
+ verified_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hud_hosted_groq_binding (
  id INTEGER PRIMARY KEY CHECK(id=1),
  connection_id TEXT NOT NULL,
