@@ -154,9 +154,9 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-jump-latest:no
  margin:0!important;padding:0!important;font-size:21px;
 }
 @media(max-width:880px){
- body.rw-active .rw[data-rw-view=ai]:has(#rvc[data-composer-focused=true]) :is(.rw-toolbar,.rw-nav){display:none!important}
- body.rw-active .rw[data-rw-view=ai]:has(#rvc[data-composer-focused=true]) .rw-content{padding:4px!important}
- body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true][data-composer-focused=true]{
+ body.rw-active .rw[data-rw-view=ai]:has(#rvc form textarea:focus,#rvc[data-composer-focused=true]) :is(.rw-toolbar,.rw-nav){display:none!important}
+ body.rw-active .rw[data-rw-view=ai]:has(#rvc form textarea:focus,#rvc[data-composer-focused=true]) .rw-content{padding:4px!important}
+ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true]:is([data-composer-focused=true],:has(form textarea:focus)){
  height:max(120px,calc(var(--rvc-vv-height,100dvh) - 8px))!important;min-height:0!important;
  }
  body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{padding:4px 8px!important;min-height:48px}
