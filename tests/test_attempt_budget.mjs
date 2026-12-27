@@ -1,0 +1,32 @@
+import {DatabaseSync} from 'node:sqlite';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {attemptCount,backgroundEvents} from '../integrations/hud-cloud/attempt-budget.mjs';
+test('independent background and total guards, including retries and rolling boundary',()=>{
+ const db=new DatabaseSync(':memory:');
+ db.exec(`CREATE TABLE hud_cloud_workforce_jobs(id TEXT,started_at INTEGER);
+ CREATE TABLE hud_chat_work_assignments(job_id TEXT);
+ CREATE TABLE hud_owner_canonical_assignments(job_id TEXT);
+ CREATE TABLE hud_github_patch_task_sources(job_id TEXT);
+ CREATE TABLE hud_native_direct_source_stages(stage_job_id TEXT);
+ CREATE TABLE hud_hosted_workforce_rejections(job_id TEXT,rejected_at INTEGER,rerouted INTEGER);
+ CREATE TABLE hud_hosted_retry_history(job_id TEXT,rejected_at INTEGER);`);
+ const add=(id,n=1)=>{for(let i=0;i<n;i++)db.prepare('INSERT INTO hud_cloud_workforce_jobs VALUES (?,10)').run(id+i)};
+ const check=(bg,total)=>{
+  const eligible=db.prepare('SELECT '+attemptCount("j.id='p'")+' n FROM (SELECT ? id) j');
+  assert.equal(eligible.get(10,10,'p').n,total);
+  assert.equal(eligible.get(10,10,'b').n<24,bg<24&&total<48);
+  assert.equal(db.prepare(backgroundEvents).all(10,10).length,bg);
+ };
+ check(0,0);add('chat',24);
+ db.exec('INSERT INTO hud_chat_work_assignments SELECT id FROM hud_cloud_workforce_jobs');
+ check(0,24);add('auto',22);check(22,46);
+ db.exec("INSERT INTO hud_hosted_retry_history VALUES ('auto0',10); INSERT INTO hud_hosted_workforce_rejections VALUES ('auto0',10,0)");
+ check(23,47);
+ db.exec("INSERT INTO hud_hosted_workforce_rejections VALUES ('chat0',10,1)");
+ check(23,48);
+ db.exec("DELETE FROM hud_hosted_workforce_rejections; DELETE FROM hud_cloud_workforce_jobs WHERE id LIKE 'chat%'");
+ add('last');check(24,24);
+ assert.equal(db.prepare('SELECT '+attemptCount()+' n').get(11,11).n,0);
+ db.close();
+});
