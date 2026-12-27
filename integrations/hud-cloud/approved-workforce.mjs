@@ -1,3 +1,4 @@
+import {attemptCount,backgroundEvents} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
@@ -589,7 +590,7 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
-   AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?`)
+   AND ${daily===HOSTED_BACKGROUND_DAILY?attemptCount():`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
    series.approved_at,series.source_commit,now,job.task_id,now,now,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
@@ -714,7 +715,18 @@ export async function status(db,now=Date.now(),hosted=false){
    }
    return Number.isSafeInteger(at)&&at<=now?at+DAY+1:null;
   }
-  const nextSlot=await nextAttemptSlot(daily),backgroundSlot=hosted?await nextAttemptSlot(HOSTED_BACKGROUND_DAILY):null;
+  const nextSlot=await nextAttemptSlot(daily);
+  let backgroundSlot=nextSlot,backgroundAttempts=0;
+  if(hosted){
+   const bg=await db.prepare('SELECT COUNT(*) n FROM ('+backgroundEvents+')').bind(now-DAY,now-DAY).first();
+   if(!Number.isSafeInteger(bg?.n)||bg.n<0||bg.n>counts.rolling_attempts)throw Error('background_count_invalid');
+   backgroundAttempts=bg.n;
+   if(bg.n>=HOSTED_BACKGROUND_DAILY){
+    const event=await db.prepare(backgroundEvents+' ORDER BY at LIMIT 1 OFFSET ?').bind(now-DAY,now-DAY,bg.n-HOSTED_BACKGROUND_DAILY).first();
+    if(!Number.isSafeInteger(event?.at))throw Error('background_slot_invalid');
+    backgroundSlot=Math.max(nextSlot||0,event.at+DAY+1);
+   }
+  }
   const rows=await db.prepare(`SELECT j.id,j.task_id,j.employee,j.kind,j.title,j.source_commit,j.created_at,
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
     CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,
@@ -778,7 +790,7 @@ export async function status(db,now=Date.now(),hosted=false){
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
-      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,priority_reserve_active:counts.rolling_attempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
+      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,background_attempts:backgroundAttempts,priority_reserve_active:backgroundAttempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
       observed_constraints:observed,provider_admission_verified_by_this_read:false},
@@ -880,7 +892,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${objectiveDispatchSql('j.id',now)}
     AND ${clientOperationsDispatchSql('j.id',now)}
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${budgetLimit}`;
+    AND ${routeJSON!==null&&daily===HOSTED_BACKGROUND_DAILY&&priorityDaily===HOSTED_PRIORITY_DAILY?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b')
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
