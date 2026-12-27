@@ -694,9 +694,15 @@ async function main(){
     assert(await evaluate('const h=document.querySelector("#rvc header"),form=document.querySelector("#rvc form"),input=form.querySelector("textarea"),tray=form.querySelector(".rw-composer-tray");return h.getBoundingClientRect().height<=80&&tray.getBoundingClientRect().top>=input.getBoundingClientRect().bottom-1&&tray.getBoundingClientRect().right<=form.getBoundingClientRect().right+1'),'single compact header and composer tray below the input');
     if(width<=880){
       await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled&&!!document.querySelector("#rvc .rw-composer-tray .ask-image")'),'composer and attachment ready');
-      await evaluate('document.querySelector("#rvc textarea").focus();return true');
+      await cmd('Page.bringToFront');
+      // An already-active programmatically restored draft does not deliver
+      // another focus event. Reproduce the real user's first tap.
+      await evaluate('document.querySelector("#rvc textarea").blur();return true');
+      const inputPoint=await evaluate('const r=document.querySelector("#rvc textarea").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}');
+      await cmd('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...inputPoint});
+      await cmd('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...inputPoint});
       try{await waitFor(()=>evaluate('return document.activeElement===document.querySelector("#rvc textarea")&&getComputedStyle(document.querySelector(".rw-nav")).display==="none"'),'mobile composer hides global dock');}
-      catch(error){throw Error(error.message+" "+JSON.stringify(await evaluate('const p=document.querySelector("#rvc"),i=p.querySelector("textarea"),n=document.querySelector(".rw-nav");return {focused:document.activeElement===i,disabled:i.disabled,focusedFlag:p.dataset.composerFocused,view:n.closest(".rw")?.dataset.rwView,rootFocus:n.closest(".rw")?.dataset.chatComposing,body:document.body.className,display:getComputedStyle(n).display,width:innerWidth,media:matchMedia("(max-width:880px)").matches,styles:[...document.styleSheets].map(x=>x.href).filter(Boolean)}')));}
+      catch(error){throw Error(error.message+" "+JSON.stringify(await evaluate('const p=document.querySelector("#rvc"),i=p.querySelector("textarea"),n=document.querySelector(".rw-nav");return {focused:document.activeElement===i,disabled:i.disabled,focusedFlag:p.dataset.composerFocused,view:n.closest(".rw")?.dataset.rwView,rootFocus:n.closest(".rw")?.dataset.chatComposing,body:document.body.className,documentFocus:document.hasFocus(),matchesFocus:i.matches(":focus"),display:getComputedStyle(n).display,width:innerWidth,media:matchMedia("(max-width:880px)").matches,styles:[...document.styleSheets].map(x=>x.href).filter(Boolean)}')));}
       await evaluate('document.querySelector("#rvc textarea").blur();return true');
     }
     await waitFor(()=>evaluate('const form=document.querySelector("#rvc form"),tools=document.querySelector("#rvc .rvc-workspace-options");return !!form.querySelector(".rw-composer-tray .ask-image")&&!!form.querySelector("input[type=file]")&&!!tools.querySelector(".ask-source")&&!!tools.querySelector(".ask-evidence")'),'real attachment action, private context and provenance placement');
