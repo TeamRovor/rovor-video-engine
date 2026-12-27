@@ -17,10 +17,10 @@ export {engineeringEvidence,engineeringMission,engineeringHandoff,publicMissionP
 const providerLink=id=>'/usage?view=cloud#provider-'+(id==='cloudflare'?'cloudflare-ai':id);
 const numeric=n=>Number.isSafeInteger(n)&&n>=0&&n<=1e9;
 export {workforceEvidence,runtimeEvidence,workforceNext,workforceAutonomyText,confirmedWorkforceControl};
-// The same signed-in browser route catalog as Ask ROVOR. A model can be
-// selected, not presumed to have remaining quota or a successful inference.
+
+
 export {hostedAdmissionEvidence,hostedRouteEvidence};
-// Only known public tracked files, never arbitrary URL or private workspace data.
+
 export const SOURCE_REVIEW_FILES=Object.freeze([
  ['dashboard/command-center/native-v8-9/hud-mobile.css','Mobile HUD styling'],
  ['dashboard/command-center/native-v8-9/operator-workspace.mjs','Native HUD workspace'],
@@ -47,7 +47,7 @@ export function sourceComparison(deployed,current,path,sha){
  if(same&&(deployed.bytes!==current.bytes||deployed.text!==current.text||deployed.truncated!==current.truncated))return null;
  return {same,path,deployed,current,source:'https://github.com/TeamRovor/rovor-video-engine/blob/'};
 }
-// Validated, bounded saved public discovery evidence, not indexing advice or a crawl.
+
 export function searchDiscoveryEvidence(data,now=Date.now()){
  if(data?.source!=='rovor_search_discovery_receipts'||typeof data.in_progress!=='boolean')return null;
  if(data.receipt===null)return {receipt:null,inProgress:data.in_progress};
@@ -102,14 +102,14 @@ export function workspaceCapabilities({workforce=null,usage=null,engineering=nul
  ];
 }
 const capabilityLabels={tool_installed:'Open tool',usage_reported:'Report available',usage_dated:'Dated report',owner_gate:'Owner approval required',ledger_observed:'Ledger available',source_verified:'Source verified',contact_observed:'Hosted contact',unverified:'Not verified'};
-// Same authenticated D1 snapshot as the workforce count. A bounded ledger
-// slice is not an exhaustive job history, and a saved artifact is not a PASS.
+
+
 const activityId=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const activityHash=/^[a-f0-9]{64}$/;
 const observedTime=(v,now)=>Number.isSafeInteger(v)&&v>0&&v<=now+5000;
 const activityStates=new Set(['queued','running','uncertain','failed','needs_review']);
 const exactHostedProviders=new Set(['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface','bazaarlink']);
-// The hosted usage view joins on the persisted job output digest and actual
+
 // model. Its underlying hosted receipt table enforces cost_usd = 0; a provider
 // catalog or mere worker heartbeat cannot qualify.
 export function verifiedHostedWorkforceReceipt(row,now=Date.now()){
@@ -928,6 +928,10 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   relabel(summary,'Tools & saved ideas');
   const composer=form.querySelector('textarea');
   if(composer)attr(composer,'placeholder','Message ROVOR…');
+  const syncFocus=()=>{root.dataset.chatComposing=String(win.matchMedia('(max-width:880px)').matches&&doc.activeElement===composer);};
+  composer?.addEventListener('focus',syncFocus);composer?.addEventListener('blur',syncFocus);
+  win.addEventListener('resize',syncFocus);syncFocus();
+  restores.push(()=>{composer?.removeEventListener('focus',syncFocus);composer?.removeEventListener('blur',syncFocus);win.removeEventListener('resize',syncFocus);delete root.dataset.chatComposing;});
   move(advanced,sidebar,q('.rvc-sessions')||null);
   const tray=make(doc,'div','rw-composer-tray');
   form.append(tray);restores.push(()=>tray.remove());
