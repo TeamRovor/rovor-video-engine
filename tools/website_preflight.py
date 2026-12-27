@@ -13,7 +13,13 @@ from urllib.parse import unquote, urlsplit
 
 REQUIRED = ("index.html", "styles.css", "preview.js", "README.md", "manifest.json")
 MAX_BYTES = 1024 * 1024
-NETWORK_JS = re.compile(r"\b(?:fetch\s*\(|XMLHttpRequest\b|WebSocket\b|EventSource\b|sendBeacon\s*\(|\.submit\s*\()")
+# A word boundary before a literal dot misses the usual ").submit(" call.
+# Catch common direct and bracket member calls; this is still a static heuristic.
+NETWORK_JS = re.compile(
+    r"\b(?:fetch\s*\(|XMLHttpRequest\b|WebSocket\b|EventSource\b|sendBeacon\s*\()"
+    r"|\.\s*(?:submit|requestSubmit)\s*\("
+    r"""|\[\s*['"](?:submit|requestSubmit)['"]\s*\]\s*\("""
+)
 CSS_URL = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.I)
 
 
@@ -46,6 +52,8 @@ class Page(HTMLParser):
         self.ids = Counter()
         self.controls = set()
         self.labels = []
+        self.label_stack = []
+        self.fields = []
         self.references = []
         self.errors = []
         self.viewport = False
@@ -59,10 +67,17 @@ class Page(HTMLParser):
         identifier = a.get("id")
         if identifier:
             self.ids[identifier] += 1
-        if tag in {"input", "select", "textarea", "button", "meter", "output", "progress"} and identifier:
+        input_type = (a.get("type") or "text").lower() if tag == "input" else ""
+        if tag in {"input", "select", "textarea", "button", "meter", "output", "progress"} and identifier and input_type != "hidden":
             self.controls.add(identifier)
-        if tag == "label" and a.get("for"):
-            self.labels.append((line, a["for"]))
+        if tag == "label":
+            self.label_stack.append(a.get("for"))
+            if a.get("for"):
+                self.labels.append((line, a["for"]))
+        if tag in {"select", "textarea"} or (tag == "input" and input_type not in {"hidden", "button", "submit", "reset", "image"}):
+            implicit = bool(self.label_stack and self.label_stack[-1] is None)
+            self.fields.append((line, identifier, implicit, (a.get("aria-label") or "").strip(),
+                                (a.get("aria-labelledby") or "").split()))
         if tag == "meta":
             name = (a.get("name") or "").lower()
             content = a.get("content") or ""
@@ -72,7 +87,7 @@ class Page(HTMLParser):
                 self.errors.append(f"line {line}: automatic meta refresh is not an offline preview")
         for key in ("href", "src", "poster", "action", "formaction", "data"):
             if key in a and a[key] is not None and (key != "data" or tag == "object"):
-                self.references.append((line, key, a[key]))
+                self.references.append((line, tag, key, a[key]))
         if any(key.startswith("on") for key in a):
             self.errors.append(f"line {line}: inline event handler requires review")
         if tag in {"iframe", "object", "embed", "base", "style"} or "srcset" in a or "style" in a:
@@ -84,13 +99,17 @@ class Page(HTMLParser):
             action = a.get("action") or ""
             if not action.startswith("#") or (a.get("method") or "get").lower() != "get":
                 self.errors.append(f"line {line}: demo form must use a fragment-only action")
-        if self.form_depth and tag in {"input", "select", "textarea", "button"}:
+        # HTML form= associates controls even when they are outside the form.
+        # Conservatively check explicit associations regardless of source order.
+        if (self.form_depth or "form" in a) and tag in {"input", "select", "textarea", "button"}:
             if a.get("name"):
                 self.errors.append(f"line {line}: demo form fields must not have a submitted name")
             if (tag == "button" and (a.get("type") or "submit").lower() != "button") or (tag == "input" and (a.get("type") or "").lower() in {"submit", "image"}):
                 self.errors.append(f"line {line}: demo button must not submit data")
 
     def handle_endtag(self, tag):
+        if tag == "label" and self.label_stack:
+            self.label_stack.pop()
         if tag == "form" and self.form_depth:
             self.form_depth -= 1
 
@@ -124,9 +143,14 @@ def check_directory(directory):
     for line, target in page.labels:
         if target not in page.controls:
             errors.append(f"line {line}: label target '{target}' is not a control")
+    explicit_labels = {target for _, target in page.labels if target in page.controls}
+    for line, identifier, implicit, aria_label, labelled_by in page.fields:
+        referenced_label = bool(labelled_by) and all(target in page.ids for target in labelled_by)
+        if not (implicit or identifier in explicit_labels or aria_label or referenced_label):
+            errors.append(f"line {line}: interactive input field has no label")
     scripts = {root / "preview.js"}
     styles = {root / "styles.css"}
-    for line, key, reference in page.references:
+    for line, tag, key, reference in page.references:
         try:
             path, fragment = local_path(root, reference)
             if key in {"action", "formaction"} and not reference.startswith("#"):
@@ -138,7 +162,7 @@ def check_directory(directory):
                 raise ValueError("missing local asset")
             elif path == root / "index.html" and fragment and fragment not in page.ids:
                 raise ValueError("missing internal fragment target")
-            if path.suffix.lower() == ".js":
+            if (tag == "script" and key == "src") or path.suffix.lower() in {".js", ".mjs"}:
                 scripts.add(path)
             elif path.suffix.lower() == ".css":
                 styles.add(path)
@@ -147,9 +171,9 @@ def check_directory(directory):
     for path in sorted(scripts | styles):
         try:
             content = read_text(root, path)
-            if path.suffix.lower() == ".js" and NETWORK_JS.search(content):
+            if path in scripts and NETWORK_JS.search(content):
                 errors.append(f"{path.name}: possible network or direct form submission API")
-            if path.suffix.lower() == ".css":
+            if path in styles:
                 if re.search(r"@import\s", content, re.I):
                     errors.append(f"{path.name}: stylesheet import requires review")
                 for match in CSS_URL.finditer(content):
