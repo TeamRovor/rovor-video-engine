@@ -38,6 +38,13 @@ export async function probeEmployeeLogin({send=fetch,reader,owner}={}){
  return out;
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ // Keep the browser fixture on the unprivileged PR runner only.
+ if(process.argv.includes('--anonymous')&&process.env.GITHUB_EVENT_NAME==='pull_request'){
+  const {execFileSync}=await import('node:child_process');
+  const {fileURLToPath}=await import('node:url');
+  execFileSync(process.execPath,['--test',fileURLToPath(new URL('../../tests/test_employee_frame_recovery.mjs',import.meta.url))],
+   {stdio:'inherit',env:{PATH:process.env.PATH,HOME:process.env.HOME,ROVOR_FRAME_BROWSER:'1'}});
+ }
  try{
   const out=await probeEmployeeLogin(process.argv.includes('--anonymous')?{}:{reader:process.env.ROVOR_HUD_READER_TOKEN,owner:process.env.ROVOR_HUD_OWNER_TOKEN});
   console.log('ROVOR_EMPLOYEE_DOMAIN_LOGIN '+JSON.stringify(out));

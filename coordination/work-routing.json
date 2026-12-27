@@ -1429,6 +1429,14 @@
       "lane": "efficiency",
       "requires": [],
       "objective": "reduce-repeat-work"
+    },
+    "employee-frame-session-recovery-20261227": {
+      "lane": "efficiency",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
