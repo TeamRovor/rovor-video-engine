@@ -54,6 +54,17 @@ test('release context and distinct credentials fail closed, no bypass with PR br
     ROVOR_HUD_D1_ID: 'REPLACE_WITH_PROVISIONED_D1_ID'}), /provisioned_d1/);
 });
 
+test('protected main installs distinct read-only connector token and revokes when absent',()=>{
+ const main={...secrets,GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'TeamRovor/rovor-video-engine'},token='a'.repeat(96);
+ assert.equal(buildHudSecretPayload(main).ROVOR_SITE_STATUS_READER_ENABLED,'0');
+ const payload=buildHudSecretPayload({...main,ROVOR_SITE_STATUS_READER_TOKEN:token});
+ assert.equal(payload.ROVOR_SITE_STATUS_READER_ENABLED,'1');assert.equal(payload.ROVOR_SITE_STATUS_READER_TOKEN,token);
+ assert.equal(payload.HUD_READER_TOKEN,main.ROVOR_HUD_READER_TOKEN);assert.equal(payload.HUD_WRITER_TOKEN,main.ROVOR_HUD_WRITER_TOKEN);
+ assert.equal(buildHudSecretPayload({...main,GITHUB_REF:'refs/pull/1/merge',ROVOR_SITE_STATUS_READER_TOKEN:token}).ROVOR_SITE_STATUS_READER_TOKEN,undefined);
+ for(const env of [{...main,ROVOR_SITE_STATUS_READER_TOKEN:'short'},{...main,ROVOR_SITE_STATUS_READER_TOKEN:token,ROVOR_HUD_OWNER_TOKEN:token},{...main,ROVOR_SITE_STATUS_READER_TOKEN:token,ROVOR_HUD_WRITER_TOKEN:token}])
+  assert.throws(()=>buildHudSecretPayload(env),e=>privateSecretFailureField(e)==='ROVOR_SITE_STATUS_READER_TOKEN'&&!e.message.includes(token));
+});
+
 test('release quarantines invalid optional OpenRouter catalog keys without installing them', async () => {
   const field='ROVOR_CLOUD_OPENROUTER_API_KEY';
   const good='synthetic-openrouter-'+'a'.repeat(40);
