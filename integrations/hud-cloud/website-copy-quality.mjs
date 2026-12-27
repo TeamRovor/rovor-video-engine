@@ -1,3 +1,4 @@
+import {stagingAvailable} from './business-quality.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 // Independent quality check of actual, already verified public-safe website
 // drafts. No owner/customer data, new project, auto-acceptance, or publication.
@@ -35,7 +36,7 @@ export async function advanceWebsiteQuality(db,now=Date.now()){
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {queued:false};
  // Check idle/background capacity before loading any private result.
  const eligible=await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
- AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND ${stagingAvailable('site')}
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
  AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<24`).bind(now-120000,now,now-DAY,now-DAY).first();
@@ -62,7 +63,7 @@ export async function advanceWebsiteQuality(db,now=Date.now()){
    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at=? AND source_commit=? AND expires_at>?)
    AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
-   AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+   AND ${stagingAvailable('site')}
    AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting')
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting')
    AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs p JOIN hud_project_assignment_links l ON l.job_id=p.id AND l.project_id=?

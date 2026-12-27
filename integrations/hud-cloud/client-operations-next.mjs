@@ -1,3 +1,4 @@
+import {stagingAvailable} from './business-quality.mjs';
 import {terminalArchiveFile} from './terminal-archive.mjs';
 import {verifyTerminalPreview} from './terminal-preview.mjs';
 // Two bounded, useful private deliverables after the genuine client checklist.
@@ -20,7 +21,7 @@ async function waitingCapacity(db,now){
 }
 const readProject=db=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(PROJECT).first();
 async function receipt(db,id,expected=null){
- const r=await db.prepare(`SELECT j.id,j.output,j.output_sha256,j.finished_at,u.provider,u.requested_model FROM hud_cloud_workforce_jobs j
+ const r=await db.prepare(`SELECT j.id,j.employee,j.kind,j.output,j.output_sha256,j.finished_at,u.provider,u.requested_model FROM hud_cloud_workforce_jobs j
  JOIN hud_project_assignment_links l ON l.job_id=j.id AND l.project_id=?
  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at
@@ -103,7 +104,7 @@ export async function advanceClientOperations(env,now=Date.now()){
  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=? AND p.request_id=? AND p.stage='active' AND p.artifact_id=? AND p.artifact_sha256=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review<>'failed')
  AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
- AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND ${stagingAvailable('client')}
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND expires_at>?)
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?)`)
  .bind(id,'rovor-'+id,step.employee,step.title,prompt,series.source_commit,now,series.approved_at,series.source_commit,now,now-120000,now,PROJECT,project.revision,project.request_id,prior.id,prior.output_sha256,prior.id,prior.output_sha256,PROJECT,now,now);
@@ -112,4 +113,13 @@ export async function advanceClientOperations(env,now=Date.now()){
  // A saved assignment is not a provider attempt. The existing atomic
  // hosted claim gate still enforces the unchanged rolling 48 limit.
  return {state:await waitingCapacity(db,now)?'waiting_capacity':'queued',queued:true};
+}
+
+export async function validateClientFile(db,index,sha256,now){
+ const row=await receipt(db,CLIENT_OPERATIONS_JOB_IDS[index],sha256);
+ if(!row||row.finished_at>now||row.employee!==steps[index].employee||row.kind!=='plan'||!usable(row,steps[index]))return false;
+ // Heading-only outlines and plans do not provide an editable form.
+ const fields=row.output.match(/_{3,}|\[[^\]\n]{1,64}\]|\{[^{}\n]{1,64}\}|\|[ \t]*\||☐/g);
+ const required=index===0?[/qty|quantity/i,/rate/i,/subtotal/i,/tax/i,/total/i]:[/version|format/i,/acceptance/i,/revision/i,/sign.off/i];
+ return (fields?.length??0)>=3&&required.every(pattern=>pattern.test(row.output));
 }

@@ -1,6 +1,6 @@
 import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from './client-quote-workbook.mjs';
-import {parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
+import {projectWebsitePreview,WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
 import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedCsvSource} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
 // an offline working packet, not client publication/acceptance. No writes,
@@ -82,7 +82,11 @@ function brief(p){
   '\n\nMILESTONES\n'+(m.map(x=>'- ['+(x.done?'x':' ')+'] '+x.title+(x.due_date?' (due '+x.due_date+')':'')).join('\n')||'None recorded')+
   '\n\nThis is the exact current owner-entered plan, not a client agreement or acceptance receipt.\n');
 }
-export async function projectDeliveryPacket(db,projectId,revision,now=Date.now(),includeOwnerDocuments=false){
+export const projectDeliveryPacket=(db,id,revision,now=Date.now(),owner=false)=>buildPacket(db,id,revision,now,owner,false);
+// Exercise the same byte limit, archive builder and source checks as a private download.
+// Background work never includes owner documents or returns file contents.
+export const inspectProjectPacket=(db,id,revision,now)=>buildPacket(db,id,revision,now,false,true);
+async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspect){
  if(!UUID.test(projectId||'')||!positive(revision)||revision>10000||!positive(now))return ret(400,'invalid_project_packet_reference');
  try{
   const [p,j,t,py,...owner]=await db.batch([projectQuery(db,projectId),jobsQuery(db,projectId,revision),terminalQuery(db,projectId),pythonQuery(db,projectId),...(includeOwnerDocuments===true?[docsQuery(db,projectId),docLinkCount(db,projectId)]:[])]);
@@ -124,6 +128,16 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
     if(workbook.length!==CLIENT_QUOTE_BYTES||await digest(workbook)!==CLIENT_QUOTE_SHA256)return ret(409,'project_quote_workbook_integrity_mismatch');
     if(!await add(CLIENT_QUOTE_PATH,workbook,{kind:'derived_client_quote_workbook',job_id:r.id,source_commit:r.source_commit,output_sha256:r.output_sha256,rendering:'blank_quote_workbook_v1'}))
      omit('client_workbook',r.id,'packet_byte_limit');
+   }
+   if(projectId===ROVOR&&[WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB].includes(r.id)&&r.source_authorized===1&&files.some(([name])=>name==='employee/'+r.id+'.txt')){
+    const preview=await projectWebsitePreview(db,projectId,r.id,r.output_sha256,now);
+    if(preview instanceof Response){
+     const path=r.id===WEBSITE_PREVIEW_JOB?'website/services.html':'website/services-repaired.html';
+     const html=new Uint8Array(await preview.arrayBuffer());
+     const copy=parseWebsiteCopy(r.output);
+     if(!copy||await digest(html)!==await digest(enc.encode(renderWebsitePreview(copy,{job_id:r.id,output_sha256:r.output_sha256,source_commit:r.source_commit}))))return ret(409,'website_preview_changed');
+     if(!await add(path,html,{kind:'rendered_employee_website',job_id:r.id,output_sha256:r.output_sha256,source_commit:r.source_commit,rendering:'deterministic_website_copy_v1'}))omit('website',r.id,'packet_byte_limit');
+    }else omit('website',r.id,'verified_preview_unavailable');
    }
    // One private editable HTML derivation from this exact verified source.
    // The failed Python attempt stays failed; never represent this as execution
@@ -177,6 +191,7 @@ export async function projectDeliveryPacket(db,projectId,revision,now=Date.now()
    additional_terminal_archives_not_included:terminals.length>8,verified_employee_results:entries.filter(e=>e.kind==='verified_employee_result').length,verified_python_files:entries.filter(e=>e.kind==='project_python_artifact').length},null,2)+'\n');
   files.unshift(['README.txt',readme],['MANIFEST.json',manifest]);
   const bytes=zip(files);if(bytes.length>LIMIT)return ret(409,'project_packet_byte_limit');
+  if(inspect)return {sha256:await digest(bytes),entries:entries.map(({kind,path,job_id,output_sha256,sha256})=>({kind,path,job_id,output_sha256,sha256}))};
   return new Response(bytes,{headers:{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="rovor-project-'+projectId+'-r'+revision+'.zip"',
    'X-ROVOR-Packet-SHA256':await digest(bytes),'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff',
    'Content-Security-Policy':"default-src 'none'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer',
