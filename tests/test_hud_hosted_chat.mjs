@@ -905,3 +905,41 @@ test('fresh and switched models share the public ROVOR operating knowledge, not 
  assert.match(mike.messages[0].content,/smallest working, maintainable source change/);
  assert.deepEqual(validatedRequest({id,model:models[1],request:{model:models[1],context:true,messages}}),{error:'repo_context_unavailable'});
 });
+
+test('relevant explicit ROVOR business chat receives verified public repo evidence, without persisting or reauthorizing it',async()=>{
+ const {withHostedPublicBusinessReference}=await import('../integrations/hud-cloud/hosted-chat-public-reference.mjs');
+ const {createRepoSnapshot}=await import('../integrations/hud-cloud/repo-source.mjs');
+ const {validatedRequest}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const release='c'.repeat(40),fingerprint=s=>createHash('sha256').update(s).digest('hex');
+ const snapshot=createRepoSnapshot(release,path=>path==='business/templates/client-intake.md'?'# Client intake\nPublic editable field: project objective.\n':'# Reference\nPublic editable business direction.\n',fingerprint);
+ const env={ROVOR_HUD_RELEASE_SHA:release,ASSETS:{fetch:async()=>Response.json(snapshot)}};
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await readyHostedChat(f.DB,NOW);await publishHostedChat(f.DB,routes,NOW);
+ const messages=[{role:'user',content:'Create our ROVOR client intake form using our onboarding template.'}];
+ const accepted=await enqueueHostedChat(f.DB,{...prompt,messages},NOW,session);assert.equal(accepted.status,202);
+ const claim=await claimHostedChat(f.DB,routes,NOW);
+ const request=new Request(origin+'/api/hud/hosted-worker/chat-claim');
+ const enriched=await withHostedPublicBusinessReference(env,request,claim);
+ assert.notEqual(enriched,claim);
+ assert.equal(enriched.body.job.id,claim.body.job.id);
+ assert.equal(enriched.body.job.lease_token,claim.body.job.lease_token);
+ assert.equal(enriched.body.job.request.context,false);
+ const ref=enriched.body.job.request.messages.at(-2);
+ assert.match(ref.content,/PUBLIC BUSINESS REFERENCE DATA/);
+ assert.match(ref.content,/business\/templates\/client-intake\.md/);
+ assert.match(ref.content,/Public editable field: project objective/);
+ assert.match(ref.content,new RegExp(release));
+ assert.deepEqual(enriched.body.job.request.messages.at(-1),messages.at(-1));
+ const outbound=validatedRequest(enriched.body.job);assert.match(outbound.messages.at(-2).content,/project objective/);
+ assert.deepEqual(outbound.messages.at(-1),messages.at(-1));
+ assert.deepEqual(JSON.parse(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(accepted.body.job_id).request_body).messages,messages);
+ const withQuery=content=>({...claim,body:{...claim.body,job:{...claim.body.job,request:{...claim.body.job.request,messages:[{role:'user',content}]}}}});
+ for(const content of ['Write a proposal for my friend.','Tell me a joke.','Create our ROVOR client intake without repository context.','Create our ROVOR client intake; api key: fake-secret-1234']){
+   const changed=withQuery(content);assert.equal(await withHostedPublicBusinessReference(env,request,changed),changed);
+ }
+ assert.equal(await withHostedPublicBusinessReference({...env,ROVOR_HUD_RELEASE_SHA:'d'.repeat(40)},request,claim),claim);
+ const corrupt=structuredClone(snapshot);corrupt.files['business/templates/client-intake.md'].text='tampered';
+ assert.equal(await withHostedPublicBusinessReference({...env,ASSETS:{fetch:async()=>Response.json(corrupt)}},request,claim),claim);
+ const many={...claim,body:{...claim.body,job:{...claim.body.job,request:{...claim.body.job.request,messages:Array.from({length:29},()=>({role:'user',content:'Prior question'})).concat(messages)}}}};
+ assert.equal(await withHostedPublicBusinessReference(env,request,many),many);
+});
