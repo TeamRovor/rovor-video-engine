@@ -167,3 +167,9 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-jump-latest:no
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button{width:auto!important;flex-shrink:0}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray:has(.rvc-stop:not([hidden])) button[type=submit]:disabled{display:none!important}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header strong{display:block!important;flex:1 1 auto;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.03em;color:#dbe9f6}
+
+@media(max-width:880px){
+ .rw[data-rw-view=ai][data-chat-composing=true] :is(.rw-toolbar,.rw-nav){display:none!important}
+ .rw[data-rw-view=ai][data-chat-composing=true] .rw-content{padding:4px!important}
+ .rw[data-rw-view=ai][data-chat-composing=true] #rvc[data-workspace=true]{height:max(120px,calc(var(--rvc-vv-height,100dvh) - 8px))!important;min-height:0!important}
+}
