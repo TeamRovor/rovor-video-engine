@@ -236,6 +236,8 @@ function start(){
   const release=document.querySelector('script[src="/operator-workspace-start.mjs"]')?.dataset.rovorRelease;
   watchHudRelease(document,window,release,controller);
   if(controller.getView()==='ai')winLatest();
+  import('./launch-sheet.mjs').then(({installLaunchSheet}) => installLaunchSheet(host))
+    .catch(() => console.warn('Launch sheet unavailable'));
   function winLatest(){requestAnimationFrame(()=>{const log=panel?.querySelector('#rvc-log');if(log)log.scrollTop=log.scrollHeight;});}
  }catch{
   restoreFocus?.disconnect();controller?.destroy();

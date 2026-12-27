@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {installLaunchSheet} from '../dashboard/command-center/native-v8-9/launch-sheet.mjs';
+test('private printable form starts blank, is isolated and closes cleanly',()=>{
+ let opener,modal;
+ const element=()=>({dataset:{},style:{},append(...children){this.children=children},setAttribute(k,v){this[k]=v},removeAttribute(){},cloneNode:element,addEventListener(k,f){this[k]=f},showModal(){this.shown=true},remove(){this.removed=true}});
+ const panel={querySelector:s=>s==='h2'?{after:x=>opener=x}:opener};
+ const host={querySelector:()=>panel,ownerDocument:{createElement:element,body:{append:x=>modal=x}}};
+ installLaunchSheet(host);
+ const initial=opener;
+ installLaunchSheet(host);
+ assert.equal(opener,initial);
+ opener.click();
+ assert.ok(modal.shown);
+ const [bar,frame]=modal.children;
+ assert.equal(frame.sandbox,'allow-same-origin allow-modals');
+ assert.doesNotMatch(frame.srcdoc,/<script|<form|\bchecked\b|https?:/i);
+ assert.equal(frame.srcdoc.match(/name=decision/g).length,2);
+ assert.equal(frame.srcdoc.match(/<input type=checkbox/g).length,6);
+ assert.match(frame.srcdoc,/@media print/);
+ assert.match(frame.srcdoc,/@media\(max-width/);
+ let printed=false;
+ frame.contentWindow={print(){printed=true}};
+ frame.load();bar.children[0].onclick();assert.ok(printed);
+ bar.children[1].onclick();assert.ok(modal.removed);
+});
+test('workspace installs the tool after mounting',()=>{
+ const code=readFileSync(new URL('../dashboard/command-center/native-v8-9/operator-workspace-start.mjs',import.meta.url),'utf8');
+ assert.ok(code.indexOf('installLaunchSheet(host)')>code.indexOf('controller=mountOperatorWorkspace'));
+});
