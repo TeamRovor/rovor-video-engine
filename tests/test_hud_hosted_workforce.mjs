@@ -741,7 +741,25 @@ test('workforce balancing reads each authorized attempt once, never unclaimed or
  for(const [id,at] of [['old',NOW-86400001],['future',NOW+1],['pending',null]])lease.run(id,'d'.repeat(64),NOW,rule.route,rule.provider,rule.actual_model,rule.connection_id,at);
  const counts=await hostedProviderDispatches(f.DB,NOW);
  assert.deepEqual([...counts].sort(),[['cloudflare-ai',1],['groq',3]]);
+ const exact=await hostedProviderDispatches(f.DB,NOW,true);
+ assert.equal(exact.get('groq'),3);assert.equal(exact.get(rule.route),3);
+ assert.equal(exact.get('cloudflare-ai'),1);assert.equal(exact.get(rule2.route),1);
  assert.equal(await hostedProviderDispatches({prepare(){throw Error('unavailable');}},NOW),null);
+});
+
+test('routine equal-fit siblings share exact-model work without multiplying provider capacity',()=>{
+ const flash={provider:'gemini',route:'gemini/gemini-3.5-flash-lite'};
+ const gemma26={provider:'gemini',route:'gemini/gemma-4-26b-a4b-it'};
+ const gemma31={provider:'gemini',route:'gemini/gemma-4-31b-it'};
+ const competing={provider:'openrouter',route:'openrouter/google/gemma-4-31b-it:free'};
+ const ordinary={employee:'Gus',kind:'plan'};
+ const counts=new Map([['gemini',8],[flash.route,7],[gemma26.route,1],['openrouter',8]]);
+ assert.equal(chooseHostedTaskRoute(ordinary,[flash,gemma26,gemma31,competing],null,null,null,counts),gemma31);
+ assert.equal(chooseHostedTaskRoute(ordinary,[flash,gemma26],null,null,null,counts),gemma26);
+ assert.equal(chooseHostedTaskRoute(ordinary,[flash,gemma26,gemma31],null,null,null,counts,new Set([gemma31.route])),gemma26);
+ assert.equal(chooseHostedTaskRoute(ordinary,[flash,gemma26,gemma31,competing],null,null,null,new Map([...counts,['openrouter',0]])),competing);
+ assert.equal(chooseHostedTaskRoute({employee:'Hank',kind:'research'},[flash,gemma26,gemma31],null,null,null,counts),flash,'higher affinity still wins');
+ assert.equal(chooseHostedTaskRoute({employee:'Mike',kind:'code_review'},[flash,gemma26,gemma31],null,null,null,counts),flash,'code path remains unchanged');
 });
 
 test('patch receipt failure only breaks equal code ties for a bounded time on that connection',async()=>{

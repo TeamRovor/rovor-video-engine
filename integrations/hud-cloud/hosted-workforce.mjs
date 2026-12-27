@@ -187,6 +187,17 @@ export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedRevi
    if(count<bestCount||count===bestCount&&affinity(r)>affinity(best))best=r;
   }
  }
+ // Keep provider-level balancing and task fit intact. Within the selected
+ // provider, equal-fit routine models use their own exact attempt counts.
+ // An otherwise eligible model must not starve behind its sibling's
+ // position in the policy/catalog. This is not independent quota capacity.
+ if(routine&&dispatches instanceof Map){
+  const fit=affinity(best);
+  for(const r of candidates){
+   if(r.provider===best.provider&&affinity(r)===fit&&
+      (dispatches.get(r.route)??0)<(dispatches.get(best.route)??0))best=r;
+  }
+ }
  return best;
 }
 // Private read-only history of exact review receipts. Both canonical
@@ -225,15 +236,25 @@ export async function verifiedReviewRouteEvidence(db,now){
 // delayed requeues occupy disjoint ledger rows. A current terminal 429 is
 // counted by its lease only. An immediate rotation retains its rejection
 // time (the original authorization time is no longer available).
-export async function hostedProviderDispatches(db,now){
+export async function hostedProviderDispatches(db,now,includeRoutes=false){
  try{
-  const rows=(await db.prepare(`SELECT provider,COUNT(*) AS count FROM (
-    SELECT provider FROM hud_hosted_workforce_claims WHERE authorized_at BETWEEN ? AND ?
-    UNION ALL SELECT provider FROM hud_hosted_workforce_rejections WHERE rerouted=1 AND rejected_at BETWEEN ? AND ?
-    UNION ALL SELECT provider FROM hud_hosted_retry_history WHERE authorized_at BETWEEN ? AND ?
-   ) GROUP BY provider`).bind(now-DAY,now,now-DAY,now,now-DAY,now).all()).results;
-  if(!Array.isArray(rows)||rows.length>PROVIDERS.size||rows.some(r=>!PROVIDERS.has(r.provider)||!n(r.count)||r.count<1||r.count>1000))return null;
-  return new Map(rows.map(r=>[r.provider,r.count]));
+  // One bounded query supplies both provider totals and (when needed)
+  // exact-model activity. The status projection retains provider-only keys.
+  const rows=(await db.prepare(`SELECT provider${includeRoutes?',route':''},COUNT(*) AS count FROM (
+    SELECT provider,route FROM hud_hosted_workforce_claims WHERE authorized_at BETWEEN ? AND ?
+    UNION ALL SELECT provider,route FROM hud_hosted_workforce_rejections WHERE rerouted=1 AND rejected_at BETWEEN ? AND ?
+    UNION ALL SELECT provider,route FROM hud_hosted_retry_history WHERE authorized_at BETWEEN ? AND ?
+   ) GROUP BY provider${includeRoutes?',route':''}`).bind(now-DAY,now,now-DAY,now,now-DAY,now).all()).results;
+  if(!Array.isArray(rows)||rows.length>(includeRoutes?100:PROVIDERS.size)||rows.some(r=>!PROVIDERS.has(r.provider)||!n(r.count)||r.count<1||r.count>1000||
+   includeRoutes&&(!MODEL.test(r.route||'')||!r.route.startsWith(r.provider+'/'))))return null;
+  const counts=new Map();
+  for(const r of rows){
+   const total=(counts.get(r.provider)??0)+r.count;
+   if(total>1000)return null;
+   counts.set(r.provider,total);
+   if(includeRoutes)counts.set(r.route,r.count);
+  }
+  return counts;
  }catch{return null;}
 }
 // A rejected patch is evidence about that exact account and model only.
@@ -300,7 +321,7 @@ async function chooseVerifiedJobRoute(db,id,routes,now){
   if(alternatives.length)routes=alternatives;
  }
  const ordinary=job?.kind!=='code_review'&&job?.employee!=='Mike'&&!(job?.employee==='Walter'&&id.startsWith('wr-'));
- const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
+ const [dispatches,invalidText]=routes.length>1?await Promise.all([hostedProviderDispatches(db,now,ordinary),ordinary?recentInvalidTextReceiptRoutes(db,now):null]):[null,null];
  return chooseHostedTaskRoute(job,routes,priorProvider,evidence?.proven,evidence?.recentInvalid,dispatches,invalidText);
 }
 async function availableRoutes(db,env,proofs,now,jobId=null){
