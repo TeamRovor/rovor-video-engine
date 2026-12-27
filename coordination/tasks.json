@@ -8163,15 +8163,16 @@
       "priority": 1,
       "status": "active",
       "owner": "Amar / ChatGPT production work 20261227-0837",
-      "updated_at": "2026-12-27T08:50:03.791Z",
-      "next_update": "After independent CI and release review; this does not resolve the latest failing run, nor does it dispose of already recorded outputs.",
+      "updated_at": "2026-12-27T08:50:50.504Z",
+      "next_update": "After CI rerun on updated PR #978.",
       "branch": "fix/discovery-superseded-failure-20261227",
       "scopes": [
         "integrations/hud-cloud/discovery-preflight.mjs",
-        "tests/test_hud_cloud_stale_discovery.mjs"
+        "tests/test_hud_cloud_stale_discovery.mjs",
+        "tests/test_hud_discovery_inbox.mjs"
       ],
       "depends_on": [],
-      "next_action": "Review PR #978; 56/56 discovery, stale-job and GitHub App tests passed under Node 24.24.0, including actual SQLite queue preflight. The change only consumes superseded not-yet-started runs. Hosted checks: ROVOR Cloudflare Gemini workforce - approved pilot and STOP in_progress; GitHub-owned PRIVATE ROVOR HUD (Cloudflare Worker) queued; HUD persistent telemetry in_progress. No production deployment or provider authorization changed.",
+      "next_action": "Hosted HUD safety workflow 52083814534 found an existing expectation of actionable for newer_check_failed without successor ID. Update that exact test to reflect the new fail-closed/superseded behavior, rerun focused tests and hosted CI.",
       "acceptance": "The latest failed push remains actionable; a verified newer failed push makes only the old record stale; missing/invalid successor evidence is unavailable, same-run and manual dispatch evidence remains unchanged; no inference, retries or STOP changes.",
       "evidence": [
         {
