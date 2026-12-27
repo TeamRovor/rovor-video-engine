@@ -283,7 +283,8 @@ export async function preferPatchRoute(db,routes,now){
 }
 // A selectable route can still reject receipt metering. Do not repeatedly
 // choose it for distinct ordinary jobs while an equivalent admitted route
-// is available. A later positive receipt supersedes the old failure.
+// is available. Repeated definitive failures across a rolling day are also
+// lower priority until a newer exact positive receipt; never remove a route.
 export async function recentInvalidTextReceiptRoutes(db,now){
  try{
   const rows=(await db.prepare(`SELECT route,failed,finished_at FROM (
@@ -301,10 +302,20 @@ export async function recentInvalidTextReceiptRoutes(db,now){
     AND authorized_at>0 AND authorized_at<=finished_at AND model=provider||'/'||actual_model
     AND ((state='failed' AND error='invalid_receipt' AND output_sha256 IS NULL)
       OR (state='complete' AND cost_usd=0 AND tokens_input>0 AND tokens_output>0 AND length(output_sha256)=64))
-   ) ORDER BY finished_at DESC,failed DESC LIMIT 100`).bind(now-3600000,now,now-3600000,now,now-3600000,now,now-3600000,now).all()).results;
+   UNION ALL SELECT r.route,2 AS failed,r.rejected_at AS finished_at
+   FROM hud_hosted_workforce_rejections r JOIN hud_cloud_workforce_jobs j ON j.id=r.job_id
+   WHERE r.rejected_at BETWEEN ? AND ? AND j.kind IN ('research','plan','checklist') AND j.employee<>'Mike'
+    AND j.id NOT LIKE 'wr-%' AND j.id NOT LIKE 'gc-native-%' AND j.id NOT LIKE 'gc-patch-src-%' AND j.id<>'gc-agent-code-tool-v1'
+    AND EXISTS(SELECT 1 FROM hud_hosted_rate_limit_evidence e WHERE e.job_id=r.job_id AND e.rejected_at=r.rejected_at)
+   ) ORDER BY finished_at DESC,failed DESC LIMIT 512`).bind(now-DAY,now,now-DAY,now,now-DAY,now,now-DAY,now,now-DAY,now).all()).results;
   if(!Array.isArray(rows))return null;
-  const seen=new Set(),invalid=new Set();
-  for(const r of rows){if(!MODEL.test(r?.route||'')||!PROVIDERS.has(r.route.split('/')[0])||![0,1].includes(r.failed)||seen.has(r.route))continue;seen.add(r.route);if(r.failed===1)invalid.add(r.route);}
+  const laterSuccess=new Set(),failures=new Map(),invalid=new Set();
+  for(const r of rows){
+   if(!MODEL.test(r?.route||'')||!PROVIDERS.has(r.route.split('/')[0])||![0,1,2].includes(r.failed)||laterSuccess.has(r.route)||!n(r.finished_at))continue;
+   if(r.failed===0){laterSuccess.add(r.route);continue;}
+   const count=(failures.get(r.route)||0)+1;failures.set(r.route,count);
+   if(count>=2||r.failed===1&&r.finished_at>=now-3600000)invalid.add(r.route);
+  }
   return invalid;
  }catch{return null;}
 }
