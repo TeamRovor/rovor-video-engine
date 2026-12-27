@@ -1393,6 +1393,11 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-quote-feedback-component-20261227": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
     }
   }
 }
