@@ -8272,10 +8272,11 @@
       "owner": "Amar / Codex production recovery 20261227-2017",
       "branch": "fix/employee-frame-session-recovery-20261227",
       "updated_at": "2026-12-27T20:19:53.161Z",
-      "next_update": "After mobile and desktop sign-in recovery tests",
+      "next_update": "After hosted Chromium frame and session fixture in the existing anonymous PR diagnostic",
       "scopes": [
         "integrations/hud-cloud/employee-portal-gateway.mjs",
-        "tests/test_employee_frame_recovery.mjs"
+        "tests/test_employee_frame_recovery.mjs",
+        "integrations/hud-cloud/verify-employee-domain-login.mjs"
       ],
       "depends_on": [],
       "next_action": "Provide a standalone entry through the existing gateway. Keep worker.mjs and the pending #980 form changes independent.",
