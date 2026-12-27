@@ -119,9 +119,14 @@ test('discovery preflight preserves unattempted jobs on temporary or unknown evi
   assert.deepEqual(classifyDiscoveryEvidence({state}),{state:'unavailable'});
  }
  assert.deepEqual(classifyDiscoveryEvidence(null),{state:'unavailable'});
- for(const reason of ['check_failed','newer_check_failed','issue_open','pull_open']){
+ for(const reason of ['check_failed','issue_open','pull_open']){
   assert.deepEqual(classifyDiscoveryEvidence({state:reason}),{state:'actionable',reason});
  }
+ // A later failed push supersedes the old exact job only when the related
+ // run identity was independently verified. Unknown identity stays queued.
+ assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_failed'}),{state:'unavailable'});
+ assert.deepEqual(classifyDiscoveryEvidence({state:'newer_check_failed',related_id:99},'run-98'),
+  {state:'stale',reason:'newer_check_failed'});
  for(const reason of ['check_passed_now','check_other_outcome','newer_check_passed',
   'issue_closed','issue_assigned','issue_no_longer_labeled','pull_merged','pull_closed',
   'pull_now_draft','pull_assigned','pull_recently_active']){
