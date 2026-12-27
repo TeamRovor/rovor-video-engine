@@ -46,6 +46,39 @@ class PublicTerminalTest(unittest.TestCase):
         self.assertIn(b'aria-live="polite"', files["index.html"])
         self.assertIn(b'@media(max-width:720px)', files["styles.css"])
 
+    def test_edited_website_preflight_checks_actual_kit_and_modified_copy(self):
+        preflight_spec = importlib.util.spec_from_file_location("website_preflight", ROOT / "tools/website_preflight.py")
+        preflight = importlib.util.module_from_spec(preflight_spec)
+        preflight_spec.loader.exec_module(preflight)
+        _, files = self.build("website_starter_kit")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, data in files.items():
+                (root / name).write_bytes(data)
+            self.assertEqual(preflight.check_directory(root), [])
+            original = files["index.html"].decode()
+            path = root / "index.html"
+            # Ordinary customized descriptions should not depend on original hashes.
+            path.write_text(original.replace("Primary service", "Window cleaning"), encoding="utf-8")
+            self.assertEqual(preflight.check_directory(root), [])
+            path.write_text(original.replace('id="main"', 'id="services"')
+                .replace('for="name"', 'for="missing"')
+                .replace('href="styles.css"', 'href="../outside.css"')
+                .replace('action="#quote"', 'action="https://example.invalid/send"')
+                .replace('type="button"', 'type="submit"')
+                .replace('name="viewport"', 'name="not-a-viewport"'), encoding="utf-8")
+            (root / "preview.js").write_text('fetch("https://example.invalid");', encoding="utf-8")
+            before = {p.name: p.read_bytes() for p in root.iterdir()}
+            errors = "\n".join(preflight.check_directory(root))
+            for expected in ("duplicate id", "missing internal fragment", "label target", "leaves website folder", "non-local reference", "demo button", "missing mobile viewport", "possible network"):
+                self.assertIn(expected, errors)
+            self.assertEqual(before, {p.name: p.read_bytes() for p in root.iterdir()})
+            # A symlink to a path outside the selected folder must not be read.
+            if os.name == "posix":
+                (root / "preview.js").unlink()
+                (root / "preview.js").symlink_to(root.parent / "not-a-local-script")
+                self.assertIn("out-of-folder", "\n".join(preflight.check_directory(root)))
+
     def test_actual_brand_kit_preserves_existing_logo(self):
         receipt, files = self.build("brand_asset_kit")
         self.assertEqual(files["rovor-mark.svg"], LOGO.read_bytes())
