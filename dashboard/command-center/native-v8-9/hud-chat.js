@@ -1201,6 +1201,7 @@
 @media(max-width:760px){#rvc .rvc-routing-note{font-size:11px;max-height:70px;overflow:auto}}
 `}));
     const editHud=el('button',{type:'button',className:'rvc-edit-hud',textContent:'Advanced exact HUD editor',title:'Optional manual scoped source preview and edit',hidden:!reviewHost});
+    if(reviewHost)document.head.append(el('link',{rel:'stylesheet',href:'/ask-interactions.css'}));
     const form=el('form',{},input,reviewHost?editHud:queueIdea,send,stop);
     const promptNotice=el('small',{className:'rvc-prompt-notice',hidden:true});
     promptNotice.setAttribute('role','status');promptNotice.setAttribute('aria-live','polite');
@@ -1773,6 +1774,7 @@
     }
     let pendingJob=null,cancelConfirmed=false,multiPending=[];
     const setBusy=(b,draft=false)=>{if(b)loadEpoch++;busy=b;send.disabled=b||!ready;quickNewChat.disabled=b;editHud.disabled=b;stop.hidden=!b;input.disabled=b&&!draft;select.disabled=b;sourceSelect.disabled=b;modelBrowse.disabled=b;refreshButton.disabled=b;repoSelect.disabled=b||reviewHost;teamInput.disabled=b||reviewHost||sourceSelect.value!=='omniroute';
+      form.dataset.waiting=String(b);
       // Don't re-open the software keyboard after a delayed response on iOS.
       if(!b&&panel.dataset.open==='true'&&!window.matchMedia('(pointer:coarse)').matches)input.focus({preventScroll:true});
       if(!b&&reviewHost&&panel.dataset.open==='true'&&!document.hidden){if(!ready||!currentHostedProof(lastHostedProof))void load({background:true});resumePendingReplies();}
@@ -2246,7 +2248,7 @@
       const action=localIntent(input.value),put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
       put(send,reviewHost?'Send':action?.[1]||'Send');
       const note=panel.querySelector('.rvc-context-note');
-      if(reviewHost&&note)note.textContent=action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.';
+      if(reviewHost&&note)put(note,action?.[0]==='hud-control'?(action[2]?.kind==='model-choice'?'Select an eligible model for this conversation. No inference.':'This instruction uses your signed-in HUD control, not a model. Current state will be independently checked.'):action?.[0]==='usage-refresh'?'Refresh the existing hosted usage reading and verify the saved result. No model call.':action?.[0]==='web-tool'?'Run the existing bounded public website check; no model call.':action?.[0]==='work-artwork'?'Generate uses the existing Cloudflare Free artwork account and approved ROVOR mark. Public-safe prompts only.':action?.[0]==='project-create'?'Save a private project directly, without inference.':action?.[0]==='work-project'?'Assign only the public-safe task text and link its result to the private project.':action?.[0]==='work-evolve'?'Continue authorized business work or explicit HUD source improvements. No duplicate assignment.':action?.[0]==='source-status'?'Read the current saved source request. No model or new work.':action?.[0]==='typed-status'?'Read the original employee assignment. No model or new work.':action?.[0]==='grounded-read'?'Read workspace uses existing private HUD records. No model or external data transfer.':action?.[0]==='work-source'?'Repair queues a reviewed change to bounded public HUD source. It does not send a regular model chat.':action?.[0]==='work-edit'?'Send saves your requested visual change in the persistent source queue. The current exact HUD rule is pinned when ready.':action?.[0]==='work-text'?'Assign sends only your public-safe task text to the free workforce. No files or private data.':'Send shares the typed conversation through the cloud worker. No files attached.');
       const plan=action?{routes:[]}:currentPlan();
       if(reviewHost){
         const auto=Array.from(select.options).find(o=>o.value===AUTO_ROUTE);
@@ -2498,7 +2500,7 @@
           stop.textContent='Cancel queued request';
           renderText(bubble,'HUD received request · queued, not yet executed');
           for(let i=0;i<(reviewHost?170:100);i++){
-            await new Promise(done=>setTimeout(done,1300));
+            await new Promise(done=>setTimeout(done,i===0?450:i===1?850:i===2?1100:i<10?1500:1300));
             if(signal.aborted)throw Error('stopped_waiting');
             const r=await fetch('/api/hud/chat/status/'+encodeURIComponent(pendingJob.id),{credentials:'same-origin',cache:'no-store',signal});
             if(!r.ok)throw Error('receipt_unavailable');
