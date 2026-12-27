@@ -930,9 +930,24 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(composer)attr(composer,'placeholder','Message ROVOR…');
   // Tools must never share vertical space with the message log or composer.
   move(advanced,sidebar,q('.rvc-sessions')||null);
-  const safetyCopy=make(doc,'p','rw-chat-safety',context.textContent);
-  advanced.append(safetyCopy);restores.push(()=>safetyCopy.remove());
-  relabel(context,'Send shares chat via the cloud worker. No files attached. Workspace actions stay private.');
+  // One real composer: keep the existing controls and their listeners.
+  const tray=make(doc,'div','rw-composer-tray');
+  form.append(tray);restores.push(()=>tray.remove());
+  move(q('.rvc-model-slot'),tray);
+  move(q('.rvc-model-browse'),advanced);
+  move(form.querySelector('button[type=submit]'),tray);
+  move(form.querySelector('.rvc-stop'),tray);
+  move(q('.rvc-edit-hud'),advanced);
+  move(context,advanced);
+  const integrateContext=()=>{
+   const tools=q('.ask-tools'),attach=q('.ask-image'),preview=q('.ask-image-preview');
+   if(attach&&attach.parentNode!==tray)move(attach,tray,tray.firstChild);
+   if(tools&&tools.parentNode!==advanced)move(tools,advanced);
+   if(preview&&preview.parentNode!==form)move(preview,form,composer);
+  };
+  const contextObserver=new win.MutationObserver(integrateContext);
+  contextObserver.observe(panel,{childList:true,subtree:true});
+  integrateContext();restores.push(()=>contextObserver.disconnect());
   const defaultFeedback=feedback.textContent;
   if(defaultFeedback.startsWith('Ideas are private and need owner approval')){
    advanced.append(make(doc,'p','rw-chat-safety rw-chat-inbox-note',defaultFeedback));
@@ -950,7 +965,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   const reviewLink=q('.rvc-review-link');move(reviewLink,advanced);
  // Keep live route state with the picker.
 
-  move(q('.rvc-connection-bar'),header);
+  move(q('.rvc-connection-bar'),advanced);
   if(reviewLink){const inWorkspace=event=>{
    if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
    if(openWorkforceInbox())event.preventDefault();
