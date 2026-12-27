@@ -1,3 +1,4 @@
+import {maintainObjectiveWork} from './objective-work.mjs';
 import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-quality.mjs';
 // Broad normal-key "keep working" advances real private projects. Independent
 // bounded lanes share the same existing queue, standing scope, STOP and budget.
@@ -24,7 +25,8 @@ export async function maintainBusinessLanes(env,now=Date.now()){
   ['next_business',()=>queueNextBusinessProject(env,now)],
   ['website_repair',()=>queueWebsiteCopyRepair(env,now)],
   ['research_next',()=>queueBusinessResearchNext(env,now)],
-  ['website_quality',()=>advanceWebsiteQuality(db,now)]
+  ['website_quality',()=>advanceWebsiteQuality(db,now)],
+  ['objective_replenishment',()=>maintainObjectiveWork(env,now)]
  ];
  for(const [stage,execute] of stages){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
  return {results,errors};
@@ -54,8 +56,8 @@ export async function requestBusinessWork(env,body,now=Date.now()){
  try{const v=await db.prepare(`SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs WHERE (id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' OR id IN ${websiteQualityReviewIdsSql}) AND state IN ('queued','running','uncertain')`).first();if(!integer(v?.n))throw Error();reviews=v.n;}catch{errors.push('review_status_unconfirmed');}
  try{const v=await db.prepare("SELECT COUNT(*) AS n FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain')").first();if(!integer(v?.n))throw Error();terminals=v.n;}catch{errors.push('terminal_status_unconfirmed');}
  const active=counts&&reviews!==null?counts.active+reviews:null;
- const queued=results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued;
+ const queued=results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued||results.objective_replenishment?.queued;
  const created=results.system_project?.state==='created'||results.client_operations?.state==='created';
  return ret(200,{source:'authorized_business_autonomy',state:results.client_operations_next?.state==='waiting_capacity'?'waiting_capacity':queued?'queued':active>0||terminals>0?'already_working':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
-  client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
+  objective_replenishment_state:results.objective_replenishment?.state??null,client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
 }

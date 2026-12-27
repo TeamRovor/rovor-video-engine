@@ -1354,6 +1354,11 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "rovor-pre-inquiry-website-faq-20261227": {
+      "lane": "sales",
+      "requires": [],
+      "objective": "win-qualified-clients"
     }
   }
 }

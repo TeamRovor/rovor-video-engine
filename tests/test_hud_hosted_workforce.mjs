@@ -764,3 +764,89 @@ test('patch receipt failure only breaks equal code ties for a bounded time on th
  assert.equal(await preferPatchRoute(f.DB,routes,NOW),routes);
  assert.equal(f.posts.length,0);
 });
+
+import {maintainObjectiveWork,objectiveCandidates,objectiveWorkStatus} from '../integrations/hud-cloud/objective-work.mjs';
+import {claimHosted as claimObjective,authorizeHosted as authorizeObjective,finishHosted as finishObjective} from '../integrations/hud-cloud/hosted-workforce.mjs';
+const objectiveProject='a8c81b20-2dd6-4cf6-a839-881339d22901';
+const objectiveCommit='d'.repeat(40);
+function objectiveFixture(){
+ const f=setup(),d=f.sqlite;
+ d.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('bootstrap-connection','b'.repeat(64),NOW,NOW,'key-id');
+ d.prepare("UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1").run('a'.repeat(40),NOW-1000,NOW+86400000);
+ d.prepare("UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1").run();
+ d.prepare('INSERT INTO hud_hosted_worker_contact VALUES(1,?)').run(NOW);
+ d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,2,?,'Operating system','DO NOT SEND PRIVATE PROJECT CONTENT','Keep working','high','active','[]',?)").run(objectiveProject,'a8c81b20-2dd6-4cf6-a839-881339d22903',NOW);
+ f.env.ROVOR_HUD_RELEASE_SHA=objectiveCommit;
+ const packet={id:'fresh-public-delivery',title:'Complete a public business deliverable',priority:1,status:'active',owner:'ROVOR',scopes:['subsystem:public-copy'],depends_on:[],updated_at:new Date(NOW-10).toISOString(),cloud_inference:{revision:'v2',approved_for_cloud:true,data_class:'public_repository',employee:'Saul',kind:'plan',prompt:'Write the actual concise public FAQ; do not publish.'}};
+ const tasks={tasks:[packet]}, routing={tasks:{[packet.id]:{lane:'sales',requires:[],objective:'win-qualified-clients'}}};
+ let reads=0;
+ const send=async(url,opts)=>{reads++;assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert(url.startsWith('https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+objectiveCommit+'/'));return Response.json(url.endsWith('/tasks.json')?tasks:routing);};
+ return {...f,packet,tasks,routing,send,reads:()=>reads};
+}
+test('fresh approved objective traverses existing hosted claim, authorization, zero-cost saved result and project link',async()=>{
+ const f=objectiveFixture();
+ assert.deepEqual(await maintainObjectiveWork(f.env,NOW,24,f.send),{state:'objective_queued',queued:true});
+ const a=f.sqlite.prepare('SELECT * FROM hud_project_objective_assignments').get(),j=f.sqlite.prepare('SELECT * FROM hud_cloud_workforce_jobs').get();
+ assert.equal(j.id,a.job_id);assert.equal(j.task_id,f.packet.id);assert.equal(j.revision,'v2');assert.equal(j.prompt,f.packet.cloud_inference.prompt);assert.equal(j.source_commit,objectiveCommit);
+ assert.equal(f.sqlite.prepare('SELECT project_id FROM hud_project_assignment_links WHERE job_id=?').get(j.id).project_id,objectiveProject);
+ assert(!j.prompt.includes('DO NOT SEND PRIVATE'));
+ assert.equal((await claimObjective(f.env,{proofs:[]},NOW)).body.state,'no_verified_free_route');
+ const c=(await claimObjective(f.env,{proofs:[proof()]},NOW)).body.job;
+ assert.equal(c.id,j.id);
+ const auth=await authorizeObjective(f.env,{job_id:c.id,lease_token:c.lease_token,proof:proof()},NOW+5);
+ assert.equal(auth.body.authorized,true);
+ const result=await finishObjective(f.env,{job_id:c.id,lease_token:c.lease_token,state:'complete',provider:rule.provider,actual_model:rule.actual_model,requested_model:rule.route,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'objective-fixture-receipt',output:'Actual FAQ draft.'},NOW+10);
+ assert.equal(result.body.accepted,true);
+ assert.equal((await objectiveWorkStatus(f.DB)).last_assignment.positive_zero_cost_receipt,true);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+2000,24,f.send)).state,'already_attempted');
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,1);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+3000,24,f.send)).state,'already_attempted');assert.equal(f.reads(),4,'immutable exhausted release cached');
+});
+test('objective selection fails closed for stale, unapproved, occupied, unsafe and unsupported packets',async()=>{
+ const f=objectiveFixture(),p=f.packet;
+ assert.equal((await objectiveCandidates(f.tasks,f.routing,objectiveCommit,NOW-1000,NOW)).length,1);
+ for(const alteration of [
+  {updated_at:new Date(NOW-86400000*8).toISOString()},{status:'done'},
+  {cloud_inference:{...p.cloud_inference,approved_for_cloud:false}},{cloud_inference:{...p.cloud_inference,revision:'v1'}},
+  {cloud_inference:{...p.cloud_inference,prompt:'password = abcdefghijk'}},{depends_on:['missing']},
+ ]){
+  assert.equal((await objectiveCandidates({tasks:[{...p,...alteration}]},f.routing,objectiveCommit,NOW-1000,NOW)).length,0);
+ }
+ const r={tasks:{[p.id]:{lane:'sales',requires:['local-exec'],objective:'win-qualified-clients'}}};assert.equal((await objectiveCandidates(f.tasks,r,objectiveCommit,NOW-1000,NOW)).length,0);
+ await control(f.DB,false,null,NOW);assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'stopped');assert.equal(f.reads(),0);
+});
+test('objective never spends the owner reserve or replays a cancelled revision',async()=>{
+ const f=objectiveFixture();
+ for(let i=0;i<24;i++)f.sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state) VALUES(?,?, 'Hank','plan','past','past',?,'v2',?,?,?,'failed')").run('gc-past-'+i,'past-'+i,'a'.repeat(40),NOW-100,NOW-90,NOW-80);
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'background_capacity_exhausted');assert.equal(f.reads(),0);
+ f.sqlite.prepare('UPDATE hud_cloud_workforce_jobs SET started_at=?').run(NOW-86400001);
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
+ await control(f.DB,false,null,NOW+10);
+ assert.equal(f.sqlite.prepare("SELECT error_code FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-objective-%'").get().error_code,'stopped_before_claim');
+});
+test('project revision change between claim and authorize cannot call provider',async()=>{
+ const f=objectiveFixture();await maintainObjectiveWork(f.env,NOW,24,f.send);
+ const c=(await claimObjective(f.env,{proofs:[proof()]},NOW)).body.job;assert(c);
+ f.sqlite.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,3,?,'Operating system','Changed','', 'high','closed','[]',?)").run(objectiveProject,'a8c81b20-2dd6-4cf6-a839-881339d22904',NOW+1);
+ const auth=await authorizeObjective(f.env,{job_id:c.id,lease_token:c.lease_token,proof:proof()},NOW+2);assert.equal(auth.body.authorized,false);
+ assert.equal(f.sqlite.prepare('SELECT authorized_at FROM hud_hosted_workforce_claims WHERE job_id=?').get(c.id).authorized_at,null);
+});
+test('a new release cannot claim stale objective approval until identical public packet is revalidated',async()=>{
+ const f=objectiveFixture();await maintainObjectiveWork(f.env,NOW,24,f.send);
+ f.env.ROVOR_HUD_RELEASE_SHA='e'.repeat(40);
+ assert.equal((await claimObjective(f.env,{proofs:[proof()]},NOW+100)).body.job,null);
+ const send=async(url,opts)=>{assert.equal(opts.method,'GET');assert(url.startsWith('https://raw.githubusercontent.com/TeamRovor/rovor-video-engine/'+'e'.repeat(40)+'/'));return Response.json(url.endsWith('/tasks.json')?f.tasks:f.routing);};
+ assert.equal((await maintainObjectiveWork(f.env,NOW+500,24,send)).state,'queue_busy');
+ const claim=(await claimObjective(f.env,{proofs:[proof()]},NOW+600)).body.job;assert(claim);
+ assert.equal((await authorizeObjective(f.env,{job_id:claim.id,lease_token:claim.lease_token,proof:proof()},NOW+650)).body.authorized,true);
+});
+test('revoked objective is retired without inference or a retry under the same revision',async()=>{
+ const f=objectiveFixture();await maintainObjectiveWork(f.env,NOW,24,f.send);
+ f.env.ROVOR_HUD_RELEASE_SHA='e'.repeat(40);f.packet.cloud_inference.approved_for_cloud=false;
+ const send=async(url)=>Response.json(url.endsWith('/tasks.json')?f.tasks:f.routing);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+1000,24,send)).state,'admission_changed');
+ assert.equal(f.sqlite.prepare('SELECT error_code FROM hud_cloud_workforce_jobs').get().error_code,'objective_source_revoked');
+ assert.equal((await claimObjective(f.env,{proofs:[proof()]},NOW+2000)).body.job,null);
+ f.packet.cloud_inference.approved_for_cloud=true;
+ assert.equal((await maintainObjectiveWork(f.env,NOW+3000,24,send)).state,'already_attempted');
+});

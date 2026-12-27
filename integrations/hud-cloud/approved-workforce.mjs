@@ -1,3 +1,4 @@
+import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
 import {nativePythonAdmissionSql,pythonExecutionIdleSql,BUSINESS_LANDING_JOB} from './native-python-tools.mjs';
@@ -120,6 +121,7 @@ const queuedOwnerCancellationSql=`j.state='queued' AND j.started_at IS NULL AND 
    OR (j.id LIKE 'gc-patch-src-%' AND EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
    OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=j.id)
    OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=j.id)
+   OR (j.id LIKE 'gc-objective-%' AND EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id))
    OR j.id='gc-biz-client-website-package-v1' OR j.id='gc-biz-client-website-copy-v1' OR j.id='gc-biz-client-website-copy-schema-v1' OR j.id='gc-biz-local-website-seo-kit-v1' OR j.id='gc-biz-inquiry-response-kit-v1' OR j.id='gc-biz-social-content-copy-v1' OR j.id='${BUSINESS_LANDING_JOB}' OR j.id IN ${clientOperationsIdsSql} OR j.id='gc-agent-code-tool-v1')
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims c WHERE c.job_id=j.id)
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u WHERE u.job_id=j.id)
@@ -464,7 +466,7 @@ export async function control(db,enabled,seriesCommit=null,now=Date.now()){
     db.prepare("UPDATE hud_artwork_manual_requests SET state='cancelled' WHERE state='waiting'").bind(),
     db.prepare("UPDATE hud_pending_typed_work SET state='blocked',request_text=NULL,error_code='workforce_stopped' WHERE state='waiting'").bind(),
     db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,
-     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id='gc-biz-client-website-copy-schema-v1' OR id='gc-biz-local-website-seo-kit-v1' OR id='gc-biz-inquiry-response-kit-v1' OR id='gc-biz-social-content-copy-v1' OR id IN ${clientOperationsIdsSql} OR id='gc-agent-code-tool-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
+     error_code='stopped_before_claim' WHERE state='queued' AND (id LIKE 'gc-rec-%' OR id LIKE 'gc-patch-src-%' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%' OR id LIKE 'wr-%' OR id LIKE 'gc-chat-task-%' OR id LIKE 'gc-objective-%' OR id='gc-biz-client-website-package-v1' OR id='gc-biz-client-website-copy-v1' OR id='gc-biz-client-website-copy-schema-v1' OR id='gc-biz-local-website-seo-kit-v1' OR id='gc-biz-inquiry-response-kit-v1' OR id='gc-biz-social-content-copy-v1' OR id IN ${clientOperationsIdsSql} OR id='gc-agent-code-tool-v1' OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))`).bind(now),
     // Explicit owner chats queued before STOP must not revive on a later START.
     db.prepare(`UPDATE hud_hosted_chat_jobs SET state='failed',error='workforce_stopped',request_body=NULL,finished_at=?
       WHERE state='queued' OR (state='running' AND authorized_at IS NULL)`).bind(now),
@@ -765,6 +767,7 @@ export async function status(db,now=Date.now(),hosted=false){
     hosted_presence:hosted?await hostedPresence(db,now).catch(()=>null):null,
     hosted_runtime:hosted?await readHostedRuntime(db,now).catch(()=>null):null,
     native_writer_budget:hosted?await nativeWriterBudget(db,now).catch(()=>null):null,
+    objective_replenishment:hosted?await objectiveWorkStatus(db).catch(()=>null):null,
     recurring_execution_authorized:recurring,
     start_readiness:{source:'read_only_private_D1',observed_at:now,
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
@@ -850,7 +853,7 @@ export async function review(db,body,now=Date.now()){
 
 // Independently testable bounded D1 discovery selection. Freshness checks are
 // supplied by the server, never by a model or browser. No inference runs here.
-export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily,nativeToolWorker=false,nativeDirectWorker=false,nativeTerminalWorker=false,nativePythonWorker=false){
+export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DAILY,hostedRoutes=null,priorityDaily=daily,nativeToolWorker=false,nativeDirectWorker=false,nativeTerminalWorker=false,nativePythonWorker=false,objectiveRelease=null){
  const deadline=Number.isSafeInteger(now)&&now>0;
  if(!deadline||!Number.isSafeInteger(priorityDaily)||priorityDaily<daily||typeof checkFreshness!=='function'||(hostedRoutes!==null&&(!Array.isArray(hostedRoutes)||hostedRoutes.length<1||hostedRoutes.length>100)))throw Error('invalid_preflight_context');
  // Only the hosted caller supplies already verified server-side route identities.
@@ -862,6 +865,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  const requiresNative="(j.id LIKE 'gc-native-python-%' OR j.id LIKE 'gc-native-terminal-%' OR j.id LIKE 'gc-native-src-%' OR j.id='gc-agent-code-tool-v1' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_tool_call\":')>0))";
  const baseQuery=`SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j
     WHERE j.state='queued'
+    ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%'":''}
     ${nativeToolWorker&&routeJSON!==null?'':`AND NOT ${requiresNative}`}
     ${nativeDirectWorker&&routeJSON!==null?'':`AND NOT ${requiresDirect}`}
     ${nativeTerminalWorker&&routeJSON!==null?'':"AND j.id NOT LIKE 'gc-native-terminal-%'"}
@@ -872,6 +876,8 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND (NOT ${requiresDirect} OR EXISTS(SELECT 1 FROM hud_native_direct_source_stages n JOIN hud_direct_source_requests a ON a.id=n.request_id AND a.job_id=j.id AND a.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE (n.stage_job_id=j.id OR n.continuation_job_id=j.id) AND a.expires_at>${now} AND z.expires_at>${now}))
     AND (j.id NOT LIKE 'gc-patch-src-%' OR EXISTS(SELECT 1 FROM hud_github_patch_task_sources s WHERE s.job_id=j.id))
     AND ${initialBusinessProjectSql('j.id')}
+    AND ${objectiveAdmissionSql('j.id',now,objectiveRelease)}
+    AND ${objectiveDispatchSql('j.id',now)}
     AND ${clientOperationsDispatchSql('j.id',now)}
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<${budgetLimit}`;
