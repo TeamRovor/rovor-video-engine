@@ -1,3 +1,4 @@
+import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from './client-quote-workbook.mjs';
 import {parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
 import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedCsvSource} from './native-python-tools.mjs';
@@ -36,7 +37,7 @@ function zip(files){
 }
 const projectQuery=(db,id)=>db.prepare('SELECT id,revision,title,objective,next_action,priority,stage,milestones,updated_at FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(id);
 const jobsQuery=(db,id,revision)=>db.prepare(`WITH candidates AS (
- SELECT job_id AS id,NULL AS expected_sha,0 AS chosen FROM hud_project_assignment_links WHERE project_id=?
+ SELECT l.job_id AS id,NULL AS expected_sha,0 AS chosen FROM hud_project_assignment_links l WHERE l.project_id=? AND NOT ${archivedObjectiveLinkSql()}
  UNION ALL SELECT artifact_id,artifact_sha256,1 FROM hud_project_revisions WHERE id=? AND revision=? AND artifact_id IS NOT NULL
  ), refs AS (SELECT id,MAX(expected_sha) expected_sha,MAX(chosen) chosen FROM candidates WHERE id NOT LIKE 'gc-native-python-%' GROUP BY id)
  SELECT refs.id,refs.expected_sha,refs.chosen,j.id AS job_id,j.title,j.employee,j.state,j.human_review,j.source_commit,j.finished_at,j.output_sha256,

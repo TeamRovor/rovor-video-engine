@@ -1,4 +1,5 @@
 import {attemptCount} from './attempt-budget.mjs';
+import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 // The canonical GitHub queue already owns work. Promote a newly approved,
 // public-safe objective packet into the existing D1 queue once, never invent
 // private project prompts, replay old tasks, or create a second executor.
@@ -88,7 +89,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
  if(!Number.isSafeInteger(budget?.n)||budget.n>=backgroundLimit)return done('background_capacity_exhausted');
  const p=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(PROJECT).first();
  if(p?.stage!=='active'||!Number.isSafeInteger(p.revision))return done('project_inactive');
- const links=await db.prepare('SELECT COUNT(*) AS n FROM hud_project_assignment_links WHERE project_id=?').bind(PROJECT).first();
+ const links=await db.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(PROJECT).first();
  if(!Number.isSafeInteger(links?.n)||links.n>=12)return done('project_link_capacity');
  if(!SHA.test(commit||''))return done('source_unavailable');
  const last=await db.prepare('SELECT result_state FROM hud_project_objective_clock WHERE id=1 AND source_commit=? AND series_approved_at=?').bind(commit,z.approved_at).first();
@@ -125,7 +126,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND source_commit=? AND approved_at=? AND expires_at=? AND expires_at>?)
     AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
     AND EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage='active' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
-    AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
+    AND (${projectCapacityLinksSql})<12
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?))
     AND NOT ${ownerWaiting(at)}
