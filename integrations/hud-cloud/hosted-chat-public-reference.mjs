@@ -11,7 +11,7 @@ const decline=/\b(?:do not|don't|never|without|no)\b[^.\n]{0,60}\b(?:repo(?:sito
 const secret=/-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{16,}|(?:api[ _-]?key|access[ _-]?token|password|secret)\s*[:=]\s*[^\s]{8,}/i;
 export async function withHostedPublicBusinessReference(env,request,result){
  const job=result?.body?.job,q=job?.request,m=q?.messages;
- if(result?.status!==200||q?.context!==false||q.repo_file!==undefined||!Array.isArray(m)||!m.length||m.length>=30||m.at(-1)?.role!=='user')return result;
+ if(result?.status!==200||q?.context!==false||q.context_mode==='off'||q.repo_file!==undefined||!Array.isArray(m)||!m.length||m.length>=30||m.at(-1)?.role!=='user')return result;
  const prompt=m.at(-1).content;
  if(typeof prompt!=='string'||prompt.length>2000||!publicScope.test(prompt)||decline.test(prompt)||secret.test(prompt))return result;
  const task={kind:'plan',title:'Explicit ROVOR business reference request',prompt,task_id:'rovor-chat-public-reference'};

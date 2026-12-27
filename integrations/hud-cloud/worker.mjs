@@ -1,4 +1,5 @@
 import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';
+import {readProjectModelMemory,changeProjectModelMemory} from './project-model-memory.mjs';
 import {withHostedPublicBusinessReference} from './hosted-chat-public-reference.mjs';
 import {queueNativePython,readNativePython,claimNativePython,finishNativePython,pythonDemand,nativePythonFile} from './native-python.mjs';
 import {queueNativeTerminal,readNativeTerminal,listNativeTerminal,maintainNativeTerminal} from './native-terminal.mjs';
@@ -1800,11 +1801,14 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       return await changeProjectReport(env.DB,body,now);
     }
     if(url.pathname==='/api/hud/projects/knowledge'){
+      if(!await chatBrowser(request,env))return response(403,{error:'browser_access_required'});
+      if(request.method==='GET'&&[...url.searchParams.keys()].length===1&&['all','shared'].includes(url.searchParams.get('memory'))){
+        const result=await readProjectModelMemory(env.DB,url.searchParams.get('memory')==='shared');return response(result.status,result.body);
+      }
       if(request.method!=='POST'||url.search)return response(405,{error:'method_not_allowed'});
-      if(request.headers.get('Origin')!==url.origin||!await chatBrowser(request,env))
-        return response(403,{error:'browser_access_required'});
+      if(request.headers.get('Origin')!==url.origin)return response(403,{error:'browser_access_required'});
       let body;try{body=await boundedJSON(request);}catch{return response(400,{error:'invalid_project_knowledge'});}
-      const result=await changeProjectKnowledge(env.DB,body,now);return response(result.status,result.body);
+      const result=['remember_memory','forget_memory'].includes(body?.action)?await changeProjectModelMemory(env.DB,body,now):await changeProjectKnowledge(env.DB,body,now);return response(result.status,result.body);
     }
     if(url.pathname==='/api/hud/projects/delivery-packet'){
       if(request.method!=='GET'||url.hostname!=='rovor-hud-telemetry.rovordigital.workers.dev')return response(405,{error:'native_project_packet_only'});

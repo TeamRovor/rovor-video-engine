@@ -818,6 +818,17 @@ CREATE TABLE IF NOT EXISTS hud_project_knowledge (
 
 CREATE INDEX IF NOT EXISTS hud_project_knowledge_live ON hud_project_knowledge(updated_at DESC,id,project_id) WHERE deleted_at IS NULL;
 
+-- Explicit model-sharing grant for an existing private project note revision.
+-- Editing or deleting the note invalidates the old grant; no transcript stored.
+CREATE TABLE IF NOT EXISTS hud_project_model_memory (
+ project_id TEXT NOT NULL,
+ note_id TEXT NOT NULL,
+ note_revision INTEGER NOT NULL CHECK(note_revision>0),
+ model_allowed INTEGER NOT NULL CHECK(model_allowed IN (0,1)),
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(project_id,note_id)
+);
+
 -- Owner-approved, public-prompt-only concept images. No workforce dispatch
 -- or paid account. Bounded binary originals remain private under exact SHA.
 CREATE TABLE IF NOT EXISTS hud_concept_images (

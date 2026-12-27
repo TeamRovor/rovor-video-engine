@@ -19,7 +19,7 @@ let server,chrome,ws,tmp,serial=0,submits=0,readinessRequests=0,polls=0,submitte
 const editFixtureId='gc-patch-src-'+'f'.repeat(40),editFixtureSource='  #screen .drawer header{\n    font-size:12px!important;\n  }',editFixtureHash=createHash('sha256').update(editFixtureSource).digest('hex');
 let terminalRateLimit=false,sourceDraftOpened=false;
 let terminalFixtureCalls=0;
-const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[];
+const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=new Map(),fixtureKnowledge=new Map(),fixtureReportLinks=new Map(),fixtureDocLinks=new Map(),fixtureOwnerDocs=new Map(),fixtureConcepts=[],fixtureMemories=[];
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
@@ -237,8 +237,17 @@ async function main(){
        else if(b.action==='unlink'){const i=links.findIndex(x=>x.report_id===b.report_id);assert(i>=0);links.splice(i,1);}else throw Error('unexpected report action');fixtureReportLinks.set(id,links);}
       return respond(res,{source:'private_d1_project_reports',project_id:id,project_revision:revision,links});
     }
+    if(route==='/api/hud/projects/knowledge'&&req.method==='GET'){
+      const mode=new URL(req.url,'http://127.0.0.1').searchParams.get('memory');
+      return respond(res,{source:'private_rovor_model_memory_v1',notes:mode==='shared'?fixtureMemories.filter(n=>n.shared):fixtureMemories});
+    }
     if(route==='/api/hud/projects/knowledge'&&req.method==='POST'){
-      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw),project=fixtureProjects.get(b.project_id)?.[0];
+      let raw='';for await(const part of req)raw+=part.toString();const b=JSON.parse(raw);
+      if(b.confirm==='rovor_project_memory_v1'){
+        if(b.action==='remember_memory'){fixtureMemories.push({id:b.id,text:b.text,shared:b.share_with_models,updated_at:Date.now()});return respond(res,{source:'private_rovor_model_memory_v1',saved:true,shared:b.share_with_models});}
+        if(b.action==='forget_memory'){const i=fixtureMemories.findIndex(n=>n.text===b.text);if(i>=0)fixtureMemories.splice(i,1);return respond(res,{source:'private_rovor_model_memory_v1',forgotten:true});}
+      }
+      const project=fixtureProjects.get(b.project_id)?.[0];
       if(!project||project.revision!==b.project_revision)return respond(res,{error:'project_revision_conflict'},409);
       const old=fixtureKnowledge.get(b.project_id)||[],note=old.find(x=>x.id===b.id);
       if((note?.revision||0)!==b.base_revision)return respond(res,{error:'knowledge_revision_conflict'},409);
@@ -2275,6 +2284,26 @@ async function main(){
   assert.equal(submits,beforeRejected+2);assert.equal(submittedJobs.size,jobsBefore+1);
   assert.deepEqual(submittedPayload.messages,[{role:'user',content:exactUnsent}],'explicit retry does not replay rejected prompt as duplicate context');
 
+
+  // Explicit memory commands use the private project store, never a provider.
+  const memoryCommand=message=>evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(message)+';box.dispatchEvent(new Event("input",{bubbles:true}));box.form.requestSubmit();return true');
+  const beforeMemory=submits;
+  await memoryCommand('Remember for ROVOR: Private browser fixture note.');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("will not be shared")&&!document.querySelector("#rvc textarea").disabled'),'private memory saved through chat');
+  await memoryCommand('Remember for ROVOR AI: Use concise, precise language.');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("approved for future relevant AI chats")&&!document.querySelector("#rvc textarea").disabled'),'explicit shared memory saved');
+  assert.equal(submits,beforeMemory);assert.equal(fixtureMemories.length,2);
+  await memoryCommand('Show ROVOR memory');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Private browser fixture note.")&&!document.querySelector("#rvc textarea").disabled'),'memory visible in the conversation');
+  assert.equal(submits,beforeMemory);
+  await evaluate('const s=document.querySelector(".ask-source");s.value="auto";s.dispatchEvent(new Event("change"));return true');
+  await memoryCommand('Explain our ROVOR preferred writing tone in one sentence.');
+  await waitFor(()=>submits===beforeMemory+1&&evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("REPLY RECEIVED")'),'one actual mocked chat dispatch with approved memory');
+  assert(submittedPayload.messages.some(m=>m.content.includes('ROVOR project memory')&&m.content.includes('Use concise, precise language.')));
+  assert(!submittedPayload.messages.some(m=>m.content.includes('Private browser fixture note.')));
+  await memoryCommand('Forget ROVOR memory: Use concise, precise language.');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("memory was removed")&&!document.querySelector("#rvc textarea").disabled'),'memory forgotten without inference');
+  assert.equal(submits,beforeMemory+1);assert(fixtureMemories.every(n=>!n.shared));
 
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
