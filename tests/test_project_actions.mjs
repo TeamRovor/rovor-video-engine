@@ -101,3 +101,68 @@ test('verified quote opens handoff work and edited intake bytes invalidate the d
  sqlite.prepare("UPDATE hud_cloud_workforce_jobs SET output='I will write a plan.' WHERE id=?").run(id);
  assert.deepEqual((await reconcileProjectActions(db,now+1,validateClientFile)).slice(2).map(a=>a.state),['blocked','blocked']);
 });
+
+import {advanceClientOperations,CLIENT_OPERATIONS_JOB_IDS} from '../integrations/hud-cloud/client-operations-next.mjs';
+import {handoffForm} from '../integrations/hud-cloud/project-delivery-packet.mjs';
+function clientFixture(usable=true){
+ const {db,sqlite}=fixture();
+ sqlite.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','d'.repeat(64),now,now,'fixture-key');
+ const assignments=[];
+ for(const [index,id] of CLIENT_OPERATIONS_JOB_IDS.entries()){
+  const headings=index?['Delivery checklist','File handoff','Acceptance and revisions','Rights and retention','Client sign-off']:['Client and project details','Scope and quote','Asset intake','Rights and permissions','Approval and revisions'];
+  const body=headings.map(h=>'## '+h+'\n'+(usable||!index?'Project [name] ____  Version ____  Notes ____  Signature ____':'I will create the requested details for this section at a later date.')).join('\n\n');
+  const digest=createHash('sha256').update(body).digest('hex');
+  sqlite.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,output,output_sha256) SELECT ?,?,?,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,actual_model,?,? FROM hud_cloud_workforce_jobs WHERE id=?").run(id,'rovor-'+id,index?'Jane':'Gus',body,digest,job);
+  sqlite.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(client,id,now-3000);
+  sqlite.prepare('INSERT INTO hud_hosted_workforce_usage VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,digest,'groq','groq/free-model','free-model',20,45,now-1000,'client-'+index,0);
+  sqlite.prepare('INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)').run(id,String(index).repeat(64),now+1000,'groq/free-model','groq','free-model','fixture-connection',now-2000);
+  assignments.push({id,output_sha256:digest,state:'needs_review'});
+ }
+ const milestones=['Scope','Intake','Handoff','Approval'].map((title,i)=>({title,done:i<2}));
+ sqlite.prepare("INSERT INTO hud_project_revisions SELECT ?,2,?,title,objective,next_action,priority,stage,?,?,?,updated_at FROM hud_project_revisions WHERE id=?").run(client,'1cefd927-4346-4b7e-8fe0-0c84b77a51a3',JSON.stringify(milestones),assignments[0].id,assignments[0].output_sha256,project);
+ return {db,sqlite,assignments};
+}
+test('complete headings and a valid receipt cannot advance a prose-only handoff or trigger a replay',async()=>{
+ const {db,sqlite}=clientFixture(false);
+ for(const at of [now,now+1])assert.equal((await advanceClientOperations({DB:db},at)).state,'result_needs_completion');
+ assert.equal(sqlite.prepare('SELECT MAX(revision) AS n FROM hud_project_revisions WHERE id=?').get(client).n,2);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs').get().n,3);
+});
+test('editable handoff is byte-verified, waits for review and is invalidated by losing intake evidence',async()=>{
+ const {db,sqlite,assignments}=clientFixture();
+ assert.equal((await advanceClientOperations({DB:db},now)).state,'milestone_completed');
+ const actions=await reconcileProjectActions(db,now,validateClientFile);
+ assert.equal(actions.at(-1).state,'waiting_for_review');
+ const bytes=Buffer.from(await (await projectDeliveryPacket(db,client,3,now)).arrayBuffer());
+ const detail={project:{id:client,revision:3},assignments};
+ assert.equal(verifyProjectPacket(bytes,detail).client_handoff_verified,true);
+ const offset=bytes.indexOf(Buffer.from(handoffForm));
+ assert.ok(offset>0);
+ bytes[offset]^=1;
+ assert.throws(()=>verifyProjectPacket(bytes,detail),/private_project_packet_unverified/);
+ sqlite.prepare('DELETE FROM hud_hosted_workforce_usage WHERE job_id=?').run(assignments[0].id);
+ assert.equal((await advanceClientOperations({DB:db},now+1)).state,'result_needs_completion');
+});
+
+import {businessThroughput} from '../integrations/hud-cloud/business-autonomy.mjs';
+test('Ask reports real rolling attempts, retries and unresolved calls separately from saved outputs',async()=>{
+ const {db,sqlite}=fixture(),day=86400000;
+ const retry=sqlite.prepare('INSERT INTO hud_hosted_retry_history VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+ for(let n=0;n<48;n++){
+  const at=now-day+n;
+  retry.run(job,String(n),'groq/free-model','groq','fixture','free-model',at-1,at+10,at,at+1,at+2);
+ }
+ const stats=await businessThroughput(db,now);
+ assert.equal(stats.attempts,49);
+ assert.equal(stats.overall_slot,now+2);
+ assert.equal(stats.background_slot,now+26);
+ assert.equal(stats.saved_outputs,1);
+ sqlite.exec("UPDATE hud_cloud_workforce_jobs SET state='uncertain'");
+ const current=await businessThroughput(db,now+2);
+ assert.equal(current.overall_slot,null);
+ assert.equal(current.saved_outputs,0);
+ const ask=await runAutonomyCommand('continue work',async()=>Response.json({inference_started:false,mac_required:false,source:'authorized_business_autonomy',project_present:true,state:'already_working',active_jobs:1,active_terminal:0,saved_project_results:0,throughput:current}));
+ assert.match(ask.brief,/0 running, 0 queued, 1 unresolved/);
+ assert.match(ask.text,/47\/48 overall/);
+ assert.doesNotMatch(ask.text,/already working|provider quota|fixture-connection/);
+});

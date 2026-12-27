@@ -1,3 +1,4 @@
+import {HANDOFF_JOB,HANDOFF_PATH,handoffForm} from '../integrations/hud-cloud/project-delivery-packet.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from '../integrations/hud-cloud/client-quote-workbook.mjs';
 import {WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from '../integrations/hud-cloud/project-website-preview.mjs';
 import {BUSINESS_LANDING_ID,BUSINESS_LANDING_JOB} from '../integrations/hud-cloud/native-python-tools.mjs';
@@ -39,13 +40,13 @@ export function verifyProjectPacket(bytes,detail){
   const size=bytes.readUInt32LE(off+18),n=bytes.readUInt16LE(off+26),extra=bytes.readUInt16LE(off+28),start=off+30+n+extra;
   if(size!==bytes.readUInt32LE(off+22)||n<1||n>200||extra!==0||start+size>bytes.length)return fail();
   const name=bytes.subarray(off+30,off+30+n).toString('utf8');
-  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/quote-and-asset-intake\.xlsx|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg))$/.test(name)||members.has(name))return fail();
+  if(!/^(?:README\.txt|MANIFEST\.json|PROJECT-BRIEF\.txt|website\/(?:social-content|services|services-repaired)\.html|client\/(?:quote-and-asset-intake\.xlsx|delivery-and-acceptance\.md)|employee\/[a-z0-9-]{1,150}\.txt|terminal\/[a-f0-9]{32}\.zip|python\/[a-f0-9]{32}\.(?:csv|html|svg))$/.test(name)||members.has(name))return fail();
   members.set(name,bytes.subarray(start,start+size));off=start+size;
  }
  if(off+4>bytes.length||bytes.readUInt32LE(off)!==0x02014b50||!members.has('README.txt')||!members.has('PROJECT-BRIEF.txt')||!members.has('MANIFEST.json'))return fail();
  let manifest;try{manifest=JSON.parse(members.get('MANIFEST.json').toString('utf8'));}catch{return fail();}
  if(manifest?.schema!=='rovor.private_delivery_packet.v1'||manifest.private!==true||manifest.owner_document_access!==false||manifest.project_id!==detail.project.id||manifest.revision!==detail.project.revision||!Array.isArray(manifest.entries)||manifest.entries.length!==members.size-2)return fail();
- const seen=new Set();let employees=0,terminals=0,python=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,quoteWorkbook=false,websiteCopyReference=false;const objectiveDeliverables=[];
+ const seen=new Set();let employees=0,terminals=0,python=0,inquiryKit=null,landingPage=false,servicesPage=false,socialPage=false,handoff=false,quoteWorkbook=false,websiteCopyReference=false;const objectiveDeliverables=[];
  for(const entry of manifest.entries){
   const b=members.get(entry.path);if(!b||seen.has(entry.path)||entry.bytes!==b.length||createHash('sha256').update(b).digest('hex')!==entry.sha256)return fail();seen.add(entry.path);
   if(entry.kind==='owner_project_brief'){if(entry.path!=='PROJECT-BRIEF.txt'||entry.revision!==detail.project.revision)return fail();}
@@ -69,6 +70,13 @@ export function verifyProjectPacket(bytes,detail){
    if(!b.equals(rendered))return fail();
    if(entry.job_id===SOCIAL_CONTENT_COPY_JOB)socialPage=true;
    else if(detail.website_preview?.job_id===entry.job_id&&detail.website_preview.sha256===entry.output_sha256)servicesPage=true;
+  }else if(entry.kind==='derived_client_handoff'){
+   const sourcePath='employee/'+HANDOFF_JOB+'.txt',source=members.get(sourcePath);
+   if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==HANDOFF_PATH||entry.job_id!==HANDOFF_JOB||
+    entry.rendering!=='blank_handoff_v1'||!b.equals(Buffer.from(handoffForm))||
+    !source||createHash('sha256').update(source).digest('hex')!==entry.output_sha256||
+    !manifest.entries.some(v=>v.kind==='verified_employee_result'&&v.path===sourcePath&&v.job_id===HANDOFF_JOB&&v.employee==='Jane'&&v.output_sha256===entry.output_sha256&&v.source_commit===entry.source_commit))return fail();
+   handoff=true;
   }else if(entry.kind==='derived_client_quote_workbook'){
    const sourcePath='employee/'+CLIENT_QUOTE_JOB+'.txt',source=members.get(sourcePath);
    if(detail.project.id!==CLIENT_QUOTE_PROJECT||entry.path!==CLIENT_QUOTE_PATH||entry.job_id!==CLIENT_QUOTE_JOB||
@@ -80,7 +88,7 @@ export function verifyProjectPacket(bytes,detail){
   }else return fail();
  }
  if(manifest.verified_employee_results!==employees||(manifest.verified_python_files??0)!==python||employees+python<1)return fail();
- return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(quoteWorkbook?{client_quote_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
+ return {verified:true,employee_files:employees,terminal_files:terminals,...(python?{python_files:python}:{}),...(inquiryKit?{inquiry_kit:inquiryKit}:{}),...(landingPage?{landing_page_verified:true}:{}),...(servicesPage?{services_page_verified:true}:{}),...(socialPage?{social_content_page_verified:true}:{}),...(handoff?{client_handoff_verified:true}:{}),...(quoteWorkbook?{client_quote_workbook_verified:true}:{}),...(objectiveDeliverables.length?{objective_deliverables:objectiveDeliverables}:{}),...(websiteCopyReference?{website_copy_reference_verified:true}:{}),bytes:bytes.length};
 }
 
 class PrivateReadFailure extends Error {

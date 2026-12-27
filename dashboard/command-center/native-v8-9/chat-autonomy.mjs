@@ -30,6 +30,34 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  const knownStates=['ready','queued','executing','verified','waiting_for_review','blocked'];
  const summary=actions.filter(a=>a&&Object.hasOwn(names,a.action)&&knownStates.includes(a.state)&&typeof a.next_action==='string'&&a.next_action.length<=140)
   .map(a=>names[a.action]+' is '+a.state.replaceAll('_',' ')+'. '+a.next_action).join('\n');
+ const stats=d.throughput;
+ let pressure='',activity='';
+ if(stats&&[stats.attempts,stats.background_attempts,stats.saved_outputs,stats.executing,stats.queued,stats.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)&&stats.overall_limit===48&&stats.background_limit===24&&stats.background_attempts<=stats.attempts){
+  activity='Workforce • '+stats.executing+' running, '+stats.queued+' queued, '+stats.uncertain+' unresolved.';
+  pressure='Last 24 hours • '+stats.saved_outputs+' saved free outputs. Application attempts '+stats.attempts+'/48 overall, '+stats.background_attempts+'/24 background.';
+  const at=stats.overall_slot||stats.background_slot;
+  if(Number.isSafeInteger(at)&&at>stats.observed_at&&at<=stats.observed_at+86400001&&at<8640000000000000)
+   pressure+=' Next '+(stats.overall_slot?'overall':'background')+' slot at '+new Date(at).toISOString().slice(0,19).replace('T',' ')+' UTC if no further attempts are made.';
+ }
  const progress=summary?'\n'+summary:'';
- return {source:false,brief:brief+progress+(d.client_operations_state==='complete'&&!actions.length?' The client intake and delivery packet are saved.':d.client_operations_state==='milestone_completed'?' A project milestone was saved.':''),text:labels[d.state]+progress+' '+amount(d.saved_project_results,'verified project result saved','verified project results saved')+'; '+(d.state==='waiting_capacity'&&known(d.queued_project_jobs)&&known(d.in_flight_project_jobs)?amount(d.queued_project_jobs,'queued project job','queued project jobs')+' and '+amount(d.in_flight_project_jobs,'running or uncertain project job','running or uncertain project jobs'):amount(d.active_jobs,'active job','active jobs'))+', '+amount(d.active_terminal,'active terminal task','active terminal tasks')+'.'+(d.operations_project_present===true?' Client Delivery Operations is available in Projects.':'')+(d.client_operations_adoption==='artifact_unverified'?' The saved client result could not be verified against its digest.':'')+(d.client_operations_adoption==='not_created'?' The client project admission did not produce a saved record.':'')+(d.client_operations_state==='milestone_completed'?' A verified client delivery milestone was saved.':d.client_operations_state==='complete'&&!actions.length?' The intake and delivery packet are saved.':d.client_operations_state==='result_needs_completion'?' A client delivery draft needs completeness work before the next step.':'')+(errors.length?' Unconfirmed: '+errors.map(e=>diagnosticNames[e]).join(', ')+'.':''),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
+ const lead=activity&&['already_working','waiting_capacity','waiting','queued'].includes(d.state)
+  ?activity+(d.state==='waiting_capacity'?' The application attempt limit is full.':''):brief;
+ const milestone=d.client_operations_state==='complete'&&!actions.length?' The client intake and delivery packet are saved.'
+  :d.client_operations_state==='milestone_completed'?' A project milestone was saved.':'';
+ const details=[activity?lead+'\n'+pressure:labels[d.state]];
+ if(summary)details.push(summary);
+ const counts=[amount(d.saved_project_results,'project result with a saved receipt','project results with saved receipts')];
+ if(!activity){
+  counts.push(d.state==='waiting_capacity'&&known(d.queued_project_jobs)&&known(d.in_flight_project_jobs)
+   ?amount(d.queued_project_jobs,'queued project job','queued project jobs')+' and '+amount(d.in_flight_project_jobs,'running or uncertain project job','running or uncertain project jobs')
+   :amount(d.active_jobs,'active job','active jobs'));
+ }
+ counts.push(amount(d.active_terminal,'active terminal task','active terminal tasks'));
+ details.push(counts.join(', ')+'.'+milestone);
+ if(d.operations_project_present===true)details.push('Client Delivery Operations is available in Projects.');
+ if(d.client_operations_adoption==='artifact_unverified')details.push('The saved client result could not be verified against its digest.');
+ if(d.client_operations_adoption==='not_created')details.push('The client project admission did not produce a saved record.');
+ if(d.client_operations_state==='result_needs_completion')details.push('The client file failed verification. Check the draft fields and packet before advancing.');
+ if(errors.length)details.push('Could not verify '+errors.map(e=>diagnosticNames[e]).join(', ')+'.');
+ return {source:false,brief:lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }

@@ -71,9 +71,9 @@ async function evaluate(db,p,now,validateClient){
  if(!workbook||!await validateClient(db,0,workbook.output_sha256,now))return [outcome('blocked','Restore the verified intake and workbook link.'),wait];
  const first=outcome('verified','Open the intake workbook.',workbook.sha256);
  if(p.revision<3)return [first,pending(job(b))];
- const file=packet.entries?.find(e=>e.kind==='verified_employee_result'&&e.job_id===b&&e.output_sha256===p.artifact_sha256&&p.artifact_id===b);
+ const file=packet.entries?.find(e=>e.kind==='derived_client_handoff'&&e.job_id===b&&e.output_sha256===p.artifact_sha256&&p.artifact_id===b);
  return [first,file&&await validateClient(db,1,file.output_sha256,now)
-  ?outcome('waiting_for_review','Review the editable handoff before sharing.',file.sha256)
+  ?outcome('waiting_for_review','Review client/delivery-and-acceptance.md in the project ZIP before sharing.',file.sha256)
   :outcome('blocked','Verify delivery fields and the authorized file digest.')];
 }
 
