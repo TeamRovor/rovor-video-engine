@@ -7874,7 +7874,14 @@
         "acceptance": "No classic flash, useful local work and status actions, no silent submission",
         "next_update": "After private browser CI and deployment"
       },
-      "attempt_budget_claim": {"participant":"Amar / Codex budget handoff","branch":"fix/hosted-background-accounting-20261227","scope":"Owner-authorized attempt accounting only across hosted demand, admission, retry, objective queue, status and tests. Preserve other Dot edits.","updated_at":"2026-12-27T01:23:39Z","acceptance":"24 background and 48 total including reroutes. Requested assignments do not reduce background headroom before total limit.","next_update":"After SQLite regression, protected CI and live readback"},
+      "attempt_budget_claim": {
+        "participant": "Amar / Codex budget handoff",
+        "branch": "fix/hosted-background-accounting-20261227",
+        "scope": "Owner-authorized attempt accounting only across hosted demand, admission, retry, objective queue, status and tests. Preserve other Dot edits.",
+        "updated_at": "2026-12-27T01:23:39Z",
+        "acceptance": "24 background and 48 total including reroutes. Requested assignments do not reduce background headroom before total limit.",
+        "next_update": "After SQLite regression, protected CI and live readback"
+      },
       "single_shell_claim": {
         "participant": "Amar / Codex",
         "branch": "fix/one-private-hud-20261223",
@@ -8041,6 +8048,22 @@
         "kind": "plan",
         "prompt": "Produce final interface copy for a local home-service quote form. For each state write a heading, one short sentence, and button label. Cover missing service area, invalid contact, confirmed delivery, confirmed failure, unknown delivery after timeout and duplicate request. Do not encourage a duplicate submission after timeout. Use [business phone] where appropriate. Include a plain-text acknowledgement for a confirmed submission. Distinguish a request from an accepted order. Draft only. No outreach, publishing, external actions, real client data, invented deadlines, prices or guarantees."
       }
+    },
+    {
+      "id": "hud-navigation-dec26",
+      "title": "Responsive workspace navigation and content layout",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex navigation",
+      "branch": "feat/hud-navigation-dec26",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/hud-mobile.css"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T01:34:00Z",
+      "next_update": "After phone and desktop checks",
+      "next_action": "Verify responsive shell in existing private stylesheet",
+      "acceptance": "Reachable navigation, visible current view and no mobile overflow"
     }
   ]
 }
