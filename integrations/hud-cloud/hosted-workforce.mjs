@@ -1,3 +1,4 @@
+import {attemptCount} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql} from './objective-work.mjs';
 import {WEBSITE_QUALITY_REVIEW_IDS,websiteQualityReviewIdsSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {NATIVE_PYTHON_JOB,NATIVE_PYTHON_FORMAT,PYTHON_IMAGE,parseNativePythonPrompt,parseNativePythonReceipt,nativePythonAdmissionSql,pythonExecutionIdleSql} from './native-python-tools.mjs';
@@ -330,8 +331,8 @@ export async function verifiedHostedChatRoutes(env,proofs,now){
 // canonical queue and the exact scoped retry/discovery selectors on each poll.
 // A lease cleanup must run even when every route is unavailable. The idle
 // decision never depends on provider pricing, key freshness or the catalog.
-async function hostedAttemptBudget(db,now){
- return db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?) AS n`).bind(now-DAY,now-DAY).first();
+async function hostedAttemptBudget(db,now,priority){
+ return db.prepare(`SELECT ${attemptCount(priority?'1':'0')} AS n`).bind(now-DAY,now-DAY).first();
 }
 export async function hostedDemand(db,now){
  try{
@@ -352,7 +353,7 @@ export async function hostedDemand(db,now){
   if(!pending)return 'idle';
   // The existing background budget remains unchanged; genuine reviewed
   // source work and user requests may use the higher bounded reserve only.
-  const budget=await hostedAttemptBudget(db,now);
+  const budget=await hostedAttemptBudget(db,now,priority);
   return Number.isSafeInteger(budget?.n)&&budget.n>=0?budget.n<(priority?PRIORITY_DAILY:MAX_DAILY)?'pending':'idle':null;
  }catch{return null;}
 }
@@ -540,7 +541,7 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND (id NOT LIKE 'gc-chat-task-%' OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=hud_cloud_workforce_jobs.id))
      AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
      AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-     AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
+     AND ${attemptCount(jobDaily===PRIORITY_DAILY?'1':'0')}<?
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=? OR c.connection_id=?))
@@ -628,7 +629,7 @@ export async function retryHosted(env,body,now=Date.now()){
    return value(409,{error:'definitive_rate_limit_receipt_required'});
   const eligible=(await availableRoutes(db,env,body.proofs,now,c.job_id)).filter(p=>p.provider!==c.provider&&p.connection_id!==c.connection_id);
   const plan=await db.prepare('SELECT active,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
-  const budget=await hostedAttemptBudget(db,now),jobDaily=await hostedPriorityJob(db,c.job_id)?PRIORITY_DAILY:MAX_DAILY;
+  const jobDaily=await hostedPriorityJob(db,c.job_id)?PRIORITY_DAILY:MAX_DAILY,budget=await hostedAttemptBudget(db,now,jobDaily===PRIORITY_DAILY);
   const next=(env.ROVOR_HOSTED_WORKFORCE==='1'||await bootstrapMode(db))&&await gate(db)&&!(plan?.active===1&&plan.expires_at<=now)&&budget?.n<jobDaily?await chooseVerifiedJobRoute(db,c.job_id,eligible,now):null;
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
@@ -641,7 +642,7 @@ export async function retryHosted(env,body,now=Date.now()){
   const change=next?db.prepare(`UPDATE hud_hosted_workforce_claims SET lease_digest=?,expires_at=?,route=?,provider=?,actual_model=?,connection_id=?,authorized_at=NULL
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND changes()=1
     AND (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
-    AND ((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))<?
+    AND ${attemptCount(jobDaily===PRIORITY_DAILY?'1':'0')}<?
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=? OR c.connection_id=?))
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
