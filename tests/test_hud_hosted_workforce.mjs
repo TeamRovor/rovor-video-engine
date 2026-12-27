@@ -861,6 +861,17 @@ test('terminal objective failures retain their history without consuming every p
  assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='failed'").get().n,12);
  assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_project_objective_assignments").get().n,13);
 });
+test('objective freshness uses current authenticated clock instead of a captured pre-maintenance timestamp',async()=>{
+ const f=objectiveFixture();
+ // A healthy worker reports after the surrounding cron starts.
+ f.sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(NOW+500);
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'worker_contact_stale');
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send,()=>NOW+1000)).queued,true);
+ // A genuinely future contact is still not accepted.
+ const g=objectiveFixture();
+ g.sqlite.prepare('UPDATE hud_hosted_worker_contact SET observed_at=?').run(NOW+5000);
+ assert.equal((await maintainObjectiveWork(g.env,NOW,24,g.send,()=>NOW+1000)).state,'worker_contact_stale');
+});
 test('project revision change between claim and authorize cannot call provider',async()=>{
  const f=objectiveFixture();await maintainObjectiveWork(f.env,NOW,24,f.send);
  const c=(await claimObjective(f.env,{proofs:[proof()]},NOW)).body.job;assert(c);

@@ -2106,7 +2106,7 @@ export default {
         const now=Date.now();try{await expireChat(env.DB,now);}catch{console.warn('scheduled_chat_expiry_unconfirmed');}
         if(await bootstrapMode(env.DB)){
           for(const [stage,run] of [['hosted_chat_expiry',expireHostedChat],['hosted_chat_transitions',pruneHostedChatTransitions],['hosted_chat_usage',pruneHostedChatUsage]])try{await run(env.DB,now);}catch{console.warn('scheduled_maintenance_unconfirmed:'+stage);}
-          await maintainBusinessLanes(env,now);
+          await maintainBusinessLanes(env,Date.now(),Date.now);
         }
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}
       },

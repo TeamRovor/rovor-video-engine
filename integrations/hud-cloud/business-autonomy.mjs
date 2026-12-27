@@ -14,7 +14,7 @@ const P='a8c81b20-2dd6-4cf6-a839-881339d22901';
 const ret=(status,body)=>({status,body});
 // Fixed stage labels only: never emit D1 SQL, output, request/session IDs,
 // credentials or arbitrary exception text. Keep separate successful work.
-export async function maintainBusinessLanes(env,now=Date.now()){
+export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
  const db=env.DB,errors=[],results={};
  const stages=[
   ['system_project',()=>ensureRovorProjectFromVerifiedWork(db,now)],
@@ -26,7 +26,7 @@ export async function maintainBusinessLanes(env,now=Date.now()){
   ['website_repair',()=>queueWebsiteCopyRepair(env,now)],
   ['research_next',()=>queueBusinessResearchNext(env,now)],
   ['website_quality',()=>advanceWebsiteQuality(db,now)],
-  ['objective_replenishment',()=>maintainObjectiveWork(env,now)]
+  ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,24,fetch,clock)]
  ];
  for(const [stage,execute] of stages){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
  return {results,errors};

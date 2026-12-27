@@ -56,7 +56,7 @@ async function record(db,now,state,queued=false,sourceCommit=null,seriesApproved
  return {state,queued};
 }
 const attemptsSql=attemptCount();
-export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=24,send=fetch){
+export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=24,send=fetch,clock=null){
  const db=env.DB;if(!safeTime(now)||backgroundLimit!==24)return {state:'invalid_context',queued:false};
  // Never revive a queued task after the project/series changed. No started,
  // authorized, uncertain or saved result is touched.
@@ -66,6 +66,10 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
  if(!await bootstrapMode(db)||(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return done('stopped');
  const z=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!z||!SHA.test(z.source_commit||''))return done('standing_inactive');
+ // Earlier serial maintenance may overlap a newer authenticated VPS heartbeat.
+ // Re-read time, never loosen the 120-second freshness or accept future data.
+ if(typeof clock==='function')now=Math.max(now,clock());
+ if(!safeTime(now)||now>=z.expires_at)return done('standing_inactive');
  if(!await db.prepare('SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?').bind(now-120000,now).first())return done('worker_contact_stale');
  const commit=env.ROVOR_HUD_RELEASE_SHA;
  const pending=await db.prepare(`SELECT a.job_id,a.canonical_job_id,a.task_id,a.task_revision,a.validated_release_sha FROM hud_project_objective_assignments a
@@ -100,7 +104,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
  if(!candidates.length)return record(db,now,'no_fresh_approved_objective',false,commit,z.approved_at);
  // Recheck live time and all mutable prerequisites in the *same atomic batch*
  // that inserts the existing job, project link and authorization receipt.
- const at=now+Math.max(0,Date.now()-started);
+ const at=Math.max(now+Math.max(0,Date.now()-started),typeof clock==='function'?clock():now);
  for(const c of candidates){
   const j=c.job;
   const prior=await db.prepare('SELECT 1 FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?) LIMIT 1').bind(j.id,c.canonical_job_id,j.task_id,c.revision).first();
