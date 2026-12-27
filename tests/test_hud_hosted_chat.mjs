@@ -883,3 +883,25 @@ test('normal chat claim carries concise owner preference without modifying origi
  assert.match(exact.messages[0].content,/No boilerplate, jargon/);assert.deepEqual(exact.messages.slice(1),long);
 
 });
+
+test('fresh and switched models share the public ROVOR operating knowledge, not unauthorized repository context',async()=>{
+ const {validatedRequest}=await import('../integrations/hud-cloud/railway-worker.mjs');
+ const {ROVOR_OPERATING_PROFILE}=await import('../integrations/hud-cloud/model-operating-profile.mjs');
+ const id='123e4567-e89b-42d3-a456-426614174000';
+ const messages=[{role:'user',content:'What is our business and what should we work on?'}];
+ const models=[BOOTSTRAP_ROUTE,'groq/openai/gpt-oss-20b','gemini/gemini-3.5-flash-lite'];
+ const results=models.map(model=>validatedRequest({id,model,request:{model,context:false,messages}}));
+ for(const result of results){
+  assert.equal(result.messages[0].role,'system');
+  assert(result.messages[0].content.includes(ROVOR_OPERATING_PROFILE));
+  assert.match(result.messages[0].content,/TeamRovor\/rovor-video-engine/);
+  assert.match(result.messages[0].content,/current receipt is required/);
+  assert.deepEqual(result.messages.slice(1),messages);
+  assert.equal(result.tools,undefined);
+  assert.equal(result.max_tokens,1024);
+ }
+ assert.equal(results[0].messages[0].content,results[2].messages[0].content);
+ const mike=validatedRequest({id,model:models[1],request:{model:models[1],context:false,messages:[{role:'user',content:'Mike, help improve our website.'}]}});
+ assert.match(mike.messages[0].content,/smallest working, maintainable source change/);
+ assert.deepEqual(validatedRequest({id,model:models[1],request:{model:models[1],context:true,messages}}),{error:'repo_context_unavailable'});
+});

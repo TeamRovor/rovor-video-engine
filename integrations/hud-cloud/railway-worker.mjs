@@ -21,6 +21,7 @@ import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConn
  * an account and rotates employee work through a new durable lease.
  */
 import {pathToFileURL} from 'node:url';
+import {ROVOR_OPERATING_PROFILE,ROVOR_EMPLOYEE_ROLES,rovorEmployeeRole} from './model-operating-profile.mjs';
 import {readHostedRateLimit} from './hosted-rate-limit.mjs';
 import {employeeNativeRequest,nativeCodeReceiptEnvelope,NATIVE_CODE_FORMAT} from './native-code-tools.mjs';
 const HUD='https://rovor-hud-telemetry.rovordigital.workers.dev';
@@ -48,6 +49,7 @@ export function employeeInferenceBudget(start,now){
 // Public product behavior only. No account data, secrets, private files,
 // telemetry or new model tools are attached to this instruction.
 const SYSTEM=[
+ ROVOR_OPERATING_PROFILE,
  'You are Ask ROVOR, the conversational intelligence inside the owner’s ROVOR workspace. Be practical, direct and specific. Answer the requested task with a usable deliverable, not a generic promise or a request to restate what is already in the conversation.',
  'The workspace has real local navigation and reviewed workflows for projects, files, website and creative tools, provider management, workforce reports, task assignments and scoped HUD editing. Only the interface executes those actions. You have no direct system, repository, network, credential or background authority in this model request. Never claim an action was executed, a live status is known, or a file was read unless provided in the conversation.',
  // System-level style survives a full 30-message / 40k-character conversation.
@@ -90,7 +92,7 @@ async function json(r,max=1024*1024){
 // The native owner composer will admit longer individual prompts after the
 // worker is deployed. Existing aggregate and transport bounds remain intact.
 const HOSTED_CHAT_MESSAGE_CHARS=20000;
-const EMPLOYEE_CHAT_ROLES=Object.freeze({Walter:'supervisor and independent reviewer',Mike:'systems engineering',Jane:'video editing and creative delivery',Jesse:'Moho 2D animation',Gale:'Blender 3D production',Gus:'business operations',Saul:'marketing',Hank:'quality assurance'});
+const EMPLOYEE_CHAT_ROLES=ROVOR_EMPLOYEE_ROLES;
 function addressedEmployee(messages){
  // Use the most recent explicit conversational recipient, never a provider
  // instruction, assistant reply, arbitrary role name or hidden employee data.
@@ -110,7 +112,7 @@ export function validatedRequest(job){
  const last=messages.at(-1).content;
  const detailed=last.length>=1600||/\b(?:step[- ]by[- ]step|comprehensive|thorough|detailed|complete code|full implementation|audit|in depth)\b/i.test(last);
  const employee=addressedEmployee(messages);
- const system=employee?SYSTEM+'\nThe owner is addressing '+employee+', the ROVOR '+EMPLOYEE_CHAT_ROLES[employee]+' role. Answer directly in that conversational role using the actual selected model. Continue that role on follow-ups until addressed otherwise. The role is not an independent process and does not grant any additional permissions. Do not claim tools were used or work was completed unless an actual receipt is supplied.':SYSTEM;
+ const system=employee?SYSTEM+'\nThe owner is addressing '+employee+', the ROVOR '+EMPLOYEE_CHAT_ROLES[employee]+' role. Answer directly in that conversational role using the actual selected model. Continue that role on follow-ups until addressed otherwise. The role is not an independent process and does not grant any additional permissions. Do not claim tools were used or work was completed unless an actual receipt is supplied. '+rovorEmployeeRole(employee).guidance:SYSTEM;
  return {model:job.model,messages:[{role:'system',content:system},...messages],stream:false,max_tokens:detailed?2048:1024};
 }
 // Pinned OmniRoute v3.8.55 documents that this exact Workers AI model
