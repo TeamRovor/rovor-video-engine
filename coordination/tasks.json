@@ -7955,6 +7955,24 @@
         "kind": "plan",
         "prompt": "Create actual copy-ready FAQ text for the ROVOR Digital customer website, before a potential buyer submits the inquiry form. This fills a separate pre-inquiry gap, not an inbound reply, an intake questionnaire, or a strategy report. Use only this approved public-repository offer context from business/offers/first-offer-draft.md: ROVOR offers a focused responsive service-business page with clear services, one click-to-call or quote-request action, approved brand content, agreed form validation and handoff checks; optional future scope may include additional pages, booking, ecommerce, business email, SEO, analytics or maintenance only after separate agreement. No accepted quote or client order exists. Produce exactly six short customer questions and answers about what is included, content/assets needed, contact/quote flow, mobile checks, what is optional, and what happens before a quote is agreed. End with a concise inquiry CTA. Write the complete presentable copy, not a checklist for someone else to write. Do not invent pricing, deadlines, testimonials, guarantees, contact details, client records or actual completed checks. No publication, outreach or source edits. Owner review required."
       }
+    },
+    {
+      "id": "hud-private-launch-sheet-20261227",
+      "title": "Add usable private website launch sign-off in Files",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex launch sheet 20261227",
+      "branch": "feat/private-launch-sheet-20261227",
+      "scopes": [
+        "dashboard/command-center/native-v8-9/operator-workspace-start.mjs",
+        "dashboard/command-center/native-v8-9/launch-sheet.mjs",
+        "tests/test_private_launch_sheet.mjs"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T01:19:29Z",
+      "next_update": "After private HUD CI and live readback",
+      "next_action": "Implement private printable form without executing employee HTML.",
+      "acceptance": "Files opens editable mobile launch checks with empty decision, print and close. Verify protected release."
     }
   ]
 }
