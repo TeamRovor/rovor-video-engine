@@ -1895,7 +1895,7 @@ async function main(){
   await waitFor(()=>submits>=4,'server accepted original receipt handle');
   assert.equal(submits,4);
   assert.equal(submittedJobs.get(submittedPayload.client_request_id).readyAtSubmit,hotReadyRequests,'fresh native route sends directly to guarded intake without a duplicate readiness request');
-  await waitFor(()=>evaluate('return document.querySelector("#rvc form button:last-child").hidden'),'original network attempt settled before sleep');
+  await waitFor(()=>evaluate('return document.querySelector("#rvc .rvc-stop").hidden'),'original network attempt settled before sleep');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value="My unsent draft before browser sleep";box.dispatchEvent(new Event("input",{bubbles:true}));return true');
   await waitFor(()=>evaluate('return (localStorage.getItem("rovor_chat_unsent_drafts_v1")||"").includes("My unsent draft before browser sleep")'),'unsent native draft saved locally before reload');
 
