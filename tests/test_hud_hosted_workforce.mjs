@@ -850,3 +850,27 @@ test('revoked objective is retired without inference or a retry under the same r
  f.packet.cloud_inference.approved_for_cloud=true;
  assert.equal((await maintainObjectiveWork(f.env,NOW+3000,24,send)).state,'already_attempted');
 });
+
+import {BAZAAR_ROUTE as BAZAAR_ROUTING_FIXTURE} from '../integrations/hud-cloud/hosted-bazaarlink-proof.mjs';
+import {recentInvalidTextReceiptRoutes} from '../integrations/hud-cloud/hosted-workforce.mjs';
+test('an independently admitted BazaarLink or future exact text route can carry real routine work',()=>{
+ const groq={route:'groq/openai/gpt-oss-20b',provider:'groq'},gemini={route:'gemini/gemini-3.5-flash-lite',provider:'gemini'},or={route:'openrouter/google/gemma-4-31b-it:free',provider:'openrouter'},bazaar={route:BAZAAR_ROUTING_FIXTURE,provider:'bazaarlink'},future={route:'cohere/fixture-exact-approved-model',provider:'cohere'};
+ const sales={employee:'Saul',kind:'plan'},operations={employee:'Gus',kind:'plan'},code={employee:'Mike',kind:'code_review'},review={id:'wr-fixture',employee:'Walter',kind:'checklist'};
+ const used=new Map([['groq',9],['gemini',8],['openrouter',7]]);
+ assert.equal(chooseHostedTaskRoute(sales,[groq,gemini,or,bazaar],null,null,null,used),bazaar);
+ assert.equal(chooseHostedTaskRoute(operations,[groq,gemini,or,bazaar],null,null,null,used),bazaar);
+ assert.equal(chooseHostedTaskRoute(operations,[groq,gemini,or],null,null,null,used),gemini,'do not invent an absent provider');
+ assert.equal(chooseHostedTaskRoute(operations,[groq,gemini,future],null,null,null,used),future,'no special-case provider name required for comparable ordinary text');
+ assert.equal(chooseHostedTaskRoute(code,[bazaar,groq,gemini],null,null,null,used),groq,'native code or higher capability remains first');
+ assert.equal(chooseHostedTaskRoute(review,[bazaar,groq,gemini],'groq',new Set([gemini.route]),null,used),gemini,'independent proven reviewer is unchanged');
+ assert.equal(chooseHostedTaskRoute(sales,[groq,gemini,or,bazaar],null,null,null,used,new Set([bazaar.route])),or,'do not favor recently invalid ordinary receipt if another route is eligible');
+});
+test('recent invalid text receipt evidence uses only exact authorized jobs and is superseded by a newer zero-cost receipt',async()=>{
+ const f=setup(),d=f.sqlite;
+ const insert=d.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at,started_at,authorized_at,provider,actual_model,connection_id,output_sha256,tokens_input,tokens_output,cost_usd,error,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+ insert.run('bad-baz','failed',BAZAAR_ROUTING_FIXTURE,NOW-1000,NOW-900,NOW-850,'bazaarlink',BAZAAR_ROUTING_FIXTURE.split('/').slice(1).join('/'),'b',null,null,null,null,'invalid_receipt',NOW-800);
+ insert.run('bad-never-authorized','failed',rule.route,NOW-1000,NOW-800,null,'groq',rule.actual_model,rule.connection_id,null,null,null,null,'invalid_receipt',NOW-700);
+ assert.deepEqual(await recentInvalidTextReceiptRoutes(f.DB,NOW),new Set([BAZAAR_ROUTING_FIXTURE]));
+ insert.run('good-baz','complete',BAZAAR_ROUTING_FIXTURE,NOW-600,NOW-500,NOW-450,'bazaarlink',BAZAAR_ROUTING_FIXTURE.split('/').slice(1).join('/'),'b','a'.repeat(64),6,7,0,null,NOW-100);
+ assert.deepEqual(await recentInvalidTextReceiptRoutes(f.DB,NOW),new Set());
+});
