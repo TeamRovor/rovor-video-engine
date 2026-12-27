@@ -75,6 +75,18 @@ test('actual current project snapshot packages exact linked files and hosted res
  assert.deepEqual(b,Buffer.from(await (await projectDeliveryPacket(f.db,project,1,now,true)).arrayBuffer()));
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,5);
 });
+test('archived failed objective links do not crowd out existing verified project files',async()=>{
+ const f=fixture(),d=f.sqlite;
+ for(let i=0;i<15;i++){
+  const id='gc-objective-'+String(i).padStart(40,'0');
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Saul','plan','past','past',?,'v2',?,?,?,'failed','invalid_receipt')").run(id,'past-'+i,'a'.repeat(40),now-3000,now-2000,now-1000);
+  d.prepare("INSERT INTO hud_project_objective_assignments(job_id,project_id,project_revision,series_approved_at,objective,task_id,task_revision,source_commit,canonical_job_id,validated_release_sha,queued_at) VALUES(?,?,1,?,'win-qualified-clients',?,'v2',?,?,?,?)").run(id,project,now-4000,'past-'+i,'a'.repeat(40),'gc-old-'+i,'a'.repeat(40),now-3000);
+  d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(project,id,now-3000);
+ }
+ const r=await projectDeliveryPacket(f.db,project,1,now,true);assert.equal(r.status,200);
+ const m=members(Buffer.from(await r.arrayBuffer()));assert.deepEqual(m.get('employee/gc-delivery.txt'),output);
+ assert(m.has('employee/gc-draft.txt'));assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,19);
+});
 test('unrelated project cannot collect ROVOR outputs, archives or owner documents and stale revision is rejected',async()=>{
  const f=fixture(),r=await projectDeliveryPacket(f.db,other,1,now),m=members(Buffer.from(await r.arrayBuffer()));
  assert.deepEqual([...m.keys()],['README.txt','MANIFEST.json','PROJECT-BRIEF.txt']);

@@ -1,3 +1,4 @@
+import {archivedObjectiveLinkSql,projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {websiteQualityReference} from './website-copy-quality.mjs';
 import {projectPythonFiles} from './native-python.mjs';
 import {projectWebsitePreviewReference,projectSocialContentPreviewReference} from './project-website-preview.mjs';
@@ -29,7 +30,7 @@ const ASSIGNMENT_LIMIT=12;
 const assignmentQuery=(db,id)=>db.prepare(`SELECT j.id,j.title,j.employee,j.state,j.human_review,j.error_code,
   j.output_sha256,l.linked_at FROM hud_project_assignment_links l
   JOIN hud_cloud_workforce_jobs j ON j.id=l.job_id WHERE l.project_id=?
-  ORDER BY l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id);
+  ORDER BY ${archivedObjectiveLinkSql()} ASC,l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id);
 async function linkedAssignments(db,id){return (await assignmentQuery(db,id).all()).results;}
 const KNOWLEDGE_LIMIT=24,KNOWLEDGE_KINDS=['decision','requirement','context','risk'];
 const knowledgeSource='private_d1_project_knowledge';
@@ -95,7 +96,7 @@ export async function changeProjectAssignment(db,b,now=Date.now()){
   await db.prepare(`INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at)
    SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=?)
    AND (SELECT MAX(revision) FROM hud_project_revisions WHERE id=?)=?
-   AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<?
+   AND (${projectCapacityLinksSql})<?
    ON CONFLICT DO NOTHING`).bind(b.project_id,b.job_id,now,b.job_id,b.project_id,b.base_revision,b.project_id,ASSIGNMENT_LIMIT).run();
  }else{
   await db.prepare(`DELETE FROM hud_project_assignment_links WHERE project_id=? AND job_id=?
@@ -104,7 +105,8 @@ export async function changeProjectAssignment(db,b,now=Date.now()){
  const check=await latest(db,b.project_id);
  if(!check||check.revision!==b.base_revision)return ret(409,{error:'project_revision_conflict'});
  const assignments=await linkedAssignments(db,b.project_id);
- if(assignments.some(x=>x.id===b.job_id)!==(b.action==='link'))return ret(409,{error:'assignment_unavailable_or_capacity'});
+ const linked=await db.prepare('SELECT 1 FROM hud_project_assignment_links WHERE project_id=? AND job_id=?').bind(b.project_id,b.job_id).first();
+ if(Boolean(linked)!==(b.action==='link'))return ret(409,{error:'assignment_unavailable_or_capacity'});
  return ret(200,{source,project_id:b.project_id,assignments,observed_at:now});
 }
 // The system-created ROVOR operating project owns its generated public

@@ -842,6 +842,25 @@ test('objective never spends the owner reserve or replays a cancelled revision',
  await control(f.DB,false,null,NOW+10);
  assert.equal(f.sqlite.prepare("SELECT error_code FROM hud_cloud_workforce_jobs WHERE id LIKE 'gc-objective-%'").get().error_code,'stopped_before_claim');
 });
+test('terminal objective failures retain their history without consuming every project delivery slot',async()=>{
+ const f=objectiveFixture(),d=f.sqlite;
+ for(let i=0;i<12;i++){
+  const id='gc-objective-'+String(i).padStart(40,'0');
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Saul','plan','past','past',?,'v2',?,?,?,'failed','invalid_receipt')").run(id,'past-'+i,objectiveCommit,NOW-400,NOW-300,NOW-200);
+  d.prepare("INSERT INTO hud_project_objective_assignments(job_id,project_id,project_revision,series_approved_at,objective,task_id,task_revision,source_commit,canonical_job_id,validated_release_sha,queued_at) VALUES(?,?,2,?,'win-qualified-clients',?,'v2',?,?,?,?)").run(id,objectiveProject,NOW-1000,'past-'+i,objectiveCommit,'gc-old-'+i,objectiveCommit,NOW-400);
+  d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(objectiveProject,id,NOW-400);
+ }
+ // A retryable 429 and jobs containing output still reserve the original slot.
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='chat_rate_limited' WHERE id LIKE 'gc-objective-%'").run();
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'project_link_capacity');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET error_code='invalid_receipt',output='retained output' WHERE id LIKE 'gc-objective-%'").run();
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).state,'project_link_capacity');
+ d.prepare("UPDATE hud_cloud_workforce_jobs SET output=NULL WHERE id LIKE 'gc-objective-%'").run();
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,f.send)).queued,true);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_project_assignment_links').get().n,13);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE state='failed'").get().n,12);
+ assert.equal(d.prepare("SELECT COUNT(*) n FROM hud_project_objective_assignments").get().n,13);
+});
 test('project revision change between claim and authorize cannot call provider',async()=>{
  const f=objectiveFixture();await maintainObjectiveWork(f.env,NOW,24,f.send);
  const c=(await claimObjective(f.env,{proofs:[proof()]},NOW)).body.job;assert(c);
