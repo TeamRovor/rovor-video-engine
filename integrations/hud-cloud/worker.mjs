@@ -1256,6 +1256,19 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     try{return await consoleChannel(request,env.DB,now,boundedJSON);}
     catch{return response(503,{error:'console_unavailable'});}
   }
+  // The owner-private ChatGPT connector has a distinct read credential,
+  // scoped to the exact aggregate provider status path and canonical host.
+  // Never treat it as a normal HUD login, owner, writer, or general reader.
+  const siteStatusKey=env.ROVOR_SITE_STATUS_READER_TOKEN;
+  if(request.method==='GET'&&url.hostname==='rovor-hud-telemetry.rovordigital.workers.dev'&&
+     url.pathname==='/api/hud/omniroute/route-admission'&&!url.search&&
+     env.ROVOR_SITE_STATUS_READER_ENABLED==='1'&&/^[a-f0-9]{96}$/.test(siteStatusKey||'')&&
+     ![env.HUD_READER_TOKEN,env.HUD_WRITER_TOKEN,env.HUD_OWNER_TOKEN,env.GHOST_SITE_SERVICE_TOKEN].includes(siteStatusKey)&&
+     await authorized(request,siteStatusKey)){
+    if(!env.DB||env.HUD_WRITER_TOKEN===env.HUD_READER_TOKEN)return response(503,{error:'service_not_configured'});
+    const result=await hostedRouteAdmissionSummary(env,now,false,false);
+    return response(result.status,result.body);
+  }
   const ingest = url.pathname === '/api/hud/ingest';
   const discoveryWriter = url.pathname === '/api/hud/discovery' || url.pathname === '/api/hud/discovery/status';
   // Only the existing distinct server-held writer token can enqueue/dispatch
