@@ -548,7 +548,11 @@
   }
   let groundedParser=()=>null,usageParser=()=>null;
   function naturalUsageRefresh(text){return usageParser(text);}
-  function groundedIntent(text,previous=null){return groundedParser(text,previous);}
+  function groundedIntent(text,previous=null){
+    if(/\b(operating system|decision order|project priorities|repository excerpt|github reference|website offer)\b/i.test(text)
+      && /^(?:what|which|why|how|where|give|tell|quote|repeat|explain|summarize|according)\b/i.test(text.trim()))return null;
+    return groundedParser(text,previous);
+  }
   // The normal-key chat catalog is the actual selectable-model surface.
   // It is already filtered against STOP, owner pauses and durable 429 holds.
   // Do not report "zero providers" from an idle admission snapshot when the
@@ -2243,9 +2247,6 @@
       const repair=sourceClarificationIntent(text,history)||naturalSourceIntent(text,prev);
       if(repair)return repair;
       if(explicit)return explicit;
-      // Reference questions can mention a file without asking for the Files list.
-      if(/\b(operating system|decision order|project priorities|repository excerpt|github reference|website offer)\b/i.test(text)
-        && /^(?:what|which|why|how|where|give|tell|quote|repeat|explain|summarize|according)\b/i.test(text.trim()))return null;
       const local=groundedIntent(text,prior);
       return local?['grounded-read','Read workspace',local]:workspaceIntent(text);
     }
