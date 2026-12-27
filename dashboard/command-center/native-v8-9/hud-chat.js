@@ -2243,6 +2243,9 @@
       const repair=sourceClarificationIntent(text,history)||naturalSourceIntent(text,prev);
       if(repair)return repair;
       if(explicit)return explicit;
+      // Reference questions can mention a file without asking for the Files list.
+      if(/\b(operating system|decision order|project priorities|repository excerpt|github reference|website offer)\b/i.test(text)
+        && /^(?:what|which|why|how|where|give|tell|quote|repeat|explain|summarize|according)\b/i.test(text.trim()))return null;
       const local=groundedIntent(text,prior);
       return local?['grounded-read','Read workspace',local]:workspaceIntent(text);
     }
@@ -2434,7 +2437,7 @@
       const signal=controller.signal;
       try{
         const payload={model:target,context:false,messages:reviewHost?plan.hostedMessages:history.filter(conversationContext).slice(-5).map(m=>({role:m.role,content:m.content.slice(0,5500)}))};
-        const contextSource=reviewHost&&platform==='omniroute'?projectContext?.attachContext(payload,text):null;
+        const contextSource=reviewHost&&platform==='omniroute'?await projectContext?.attachContext(payload,text):null;
         if(contextSource)sourceCommit=contextSource.commit;
         if(reviewHost&&platform==='omniroute')projectContext?.attachImage(payload);
         if(attachedSource && platform==='omniroute')payload.repo_file=attachedSource;
