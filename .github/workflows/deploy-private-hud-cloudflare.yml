@@ -211,6 +211,8 @@ jobs:
       ROVOR_HUD_WRITER_TOKEN: ${{ secrets.ROVOR_HUD_WRITER_TOKEN }}
       ROVOR_HUD_READER_TOKEN: ${{ secrets.ROVOR_HUD_READER_TOKEN }}
       ROVOR_HUD_OWNER_TOKEN: ${{ secrets.ROVOR_HUD_OWNER_TOKEN }}
+      # Dedicated owner-private Site aggregate status reader only.
+      ROVOR_SITE_STATUS_READER_TOKEN: ${{ secrets.ROVOR_SITE_STATUS_READER_TOKEN }}
       # Existing Site service key, optionally bridged to Worker; never echoed.
       ROVOR_GHOST_SERVICE_TOKEN: ${{ secrets.ROVOR_GHOST_SERVICE_TOKEN }}
       # Optional direct GET-only catalogs. Preserve legacy names, then accept the exact
