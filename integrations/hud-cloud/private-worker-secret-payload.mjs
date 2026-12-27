@@ -43,6 +43,17 @@ export function buildHudSecretPayload(env) {
   // deployment. Revoke the binding on missing key or explicit disable.
   if(env.GITHUB_REF==='refs/heads/main'&&env.GITHUB_REPOSITORY==='TeamRovor/rovor-video-engine'){
     if(/^[a-f0-9]{40}$/.test(env.GITHUB_SHA||''))payload.ROVOR_HUD_RELEASE_SHA=env.GITHUB_SHA;
+    // Owner-private ChatGPT Site reads only the aggregate admission endpoint.
+    // This dedicated credential never becomes a normal reader, owner or writer.
+    // Absent input revokes the narrow channel without changing other credentials.
+    const siteStatus=env.ROVOR_SITE_STATUS_READER_TOKEN;
+    payload.ROVOR_SITE_STATUS_READER_ENABLED='0';
+    if(siteStatus){
+      if(!/^[a-f0-9]{96}$/.test(siteStatus)||[env.ROVOR_HUD_READER_TOKEN,env.ROVOR_HUD_WRITER_TOKEN,env.ROVOR_HUD_OWNER_TOKEN,env.ROVOR_GHOST_SERVICE_TOKEN].includes(siteStatus))
+        throw new PrivateSecretConfigurationError('ROVOR_SITE_STATUS_READER_TOKEN');
+      payload.ROVOR_SITE_STATUS_READER_TOKEN=siteStatus;
+      payload.ROVOR_SITE_STATUS_READER_ENABLED='1';
+    }
     // Explicit owner-approved exact free model extension. Original Gemini
     // binding and unbilled project still required at runtime.
     payload.ROVOR_HOSTED_GEMMA_FREE_MODELS='1';
