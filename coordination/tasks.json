@@ -8263,6 +8263,23 @@
         "kind": "plan",
         "prompt": "Return only complete executable Python 3 source (no Markdown fences or explanation), using argparse, zipfile, HTMLParser and stdlib. Real ROVOR Netlify drop ZIP contains index.html, employees/index.html, _headers, _redirects, robots.txt, sitemap.xml. CLI takes ZIP path; no extraction, writes, network, actual submissions or deployment. Detect duplicate entries and corrupt ZIP. Public index.html must have one form name=project-inquiry method=POST data-netlify=true with hidden input name=form-name value=project-inquiry inside it; no employee iframe on public page. Employee HTML must have iframe src=https://employees.rovordigital.com/. Exact required _redirects line: https://employees.rovordigital.com/* https://rovor-hud-telemetry.rovordigital.workers.dev/_rovor-employee-v1/:splat 200! ; both /employees and /employees/* _headers blocks must have Cache-Control: no-store, X-Robots-Tag: noindex, nofollow and CSP containing frame-src https://employees.rovordigital.com and frame-ancestors 'none'. Check text UTF-8; report actionable missing/mismatch errors, exit 1 invalid, exit 0 static checks passed (explicitly not proof Netlify Forms registration). Keep code compact, under 1100 output tokens. This is for actual current production backup and future releases, not the earlier offline client website preflight. Never claim live form processing."
       }
+    },
+    {
+      "id": "employee-frame-session-recovery-20261227",
+      "title": "Recover employee sign-in outside the sandboxed customer frame",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / Codex production recovery 20261227-2017",
+      "branch": "fix/employee-frame-session-recovery-20261227",
+      "updated_at": "2026-12-27T20:19:53.161Z",
+      "next_update": "After mobile and desktop sign-in recovery tests",
+      "scopes": [
+        "integrations/hud-cloud/employee-portal-gateway.mjs",
+        "tests/test_employee_frame_recovery.mjs"
+      ],
+      "depends_on": [],
+      "next_action": "Provide a standalone entry through the existing gateway. Keep worker.mjs and the pending #980 form changes independent.",
+      "acceptance": "A framed login can open the existing workspace outside the sandbox with no key, query, hash or opener transfer. Preserve all origin and cookie controls."
     }
   ]
 }
