@@ -72,6 +72,12 @@ export function buildHudSecretPayload(env) {
   // The raw BazaarLink credential never leaves the private VPS. Exact
   // connection and masked-key marker must be explicitly configured before
   // the Cloudflare admission gate can open. Missing input stays disabled.
+  payload.ROVOR_KILO_FREE_ENABLED='0';
+  if(env.ROVOR_KILO_FREE_ENABLED==='1'&&/^[A-Za-z0-9_-]{1,128}$/.test(env.ROVOR_KILO_CONNECTION_ID||'')&&/^[a-f0-9]{64}$/.test(env.ROVOR_KILO_BINDING_SHA256||'')){
+    payload.ROVOR_KILO_FREE_ENABLED='1';
+    payload.ROVOR_KILO_CONNECTION_ID=env.ROVOR_KILO_CONNECTION_ID;
+    payload.ROVOR_KILO_BINDING_SHA256=env.ROVOR_KILO_BINDING_SHA256;
+  }
   payload.ROVOR_BAZAARLINK_FREE_ENABLED='0';
   if(env.ROVOR_BAZAARLINK_FREE_ENABLED==='1'&&/^[A-Za-z0-9_-]{1,128}$/.test(env.ROVOR_BAZAARLINK_CONNECTION_ID||'')&&/^[a-f0-9]{64}$/.test(env.ROVOR_BAZAARLINK_KEY_MARKER_SHA256||'')){
     payload.ROVOR_BAZAARLINK_FREE_ENABLED='1';
