@@ -7991,6 +7991,56 @@
       "next_update": "After private HUD CI and live readback",
       "next_action": "Implement motion and focus feedback, tune initial readback cadence.",
       "acceptance": "Verify phone and desktop interaction, preserved reduced motion and bounded polling."
+    },
+    {
+      "id": "rovor-launch-handoff-20261227",
+      "title": "Write the client email pair for a website launch decision",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Codex business delivery 20261227",
+      "branch": "feat/rovor-delivery-copy-20261227",
+      "scopes": [
+        "subsystem:rovor-launch-handoff-copy"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T01:30:08Z",
+      "next_update": "On verified hosted receipt or definitive refusal",
+      "next_action": "Save private copy for review under the existing standing authorization.",
+      "acceptance": "Complete editable copy grounded in the approved website offer. No sending, publishing or invented commitments.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Write two ready-to-edit plain-text emails for a service-business website project. First ask the client to review a preview and choose approve this version or hold for changes. Second acknowledge a hold, list the open items with owners and explain the retest step. Use placeholders for client, business, preview URL, version, fixes and contact. Match our launch sheet checks for phone layout, desktop navigation, contact action, test quote delivery and content rights. Give each a subject and a concise body under 130 words. Never imply a launch occurred. Draft only. No outreach, publishing, external actions, real client data, invented deadlines, prices or guarantees."
+      }
+    },
+    {
+      "id": "rovor-quote-confirmation-20261227",
+      "title": "Write the quote request success and recovery messages for service businesses",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Codex business delivery 20261227",
+      "branch": "feat/rovor-delivery-copy-20261227",
+      "scopes": [
+        "subsystem:rovor-quote-confirmation-copy"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T01:30:08Z",
+      "next_update": "On verified hosted receipt or definitive refusal",
+      "next_action": "Save private copy for review under the existing standing authorization.",
+      "acceptance": "Complete editable copy grounded in the approved website offer. No sending, publishing or invented commitments.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Produce final interface copy for a local home-service quote form. For each state write a heading, one short sentence, and button label. Cover missing service area, invalid contact, confirmed delivery, confirmed failure, unknown delivery after timeout and duplicate request. Do not encourage a duplicate submission after timeout. Use [business phone] where appropriate. Include a plain-text acknowledgement for a confirmed submission. Distinguish a request from an accepted order. Draft only. No outreach, publishing, external actions, real client data, invented deadlines, prices or guarantees."
+      }
     }
   ]
 }
