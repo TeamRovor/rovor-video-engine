@@ -1,3 +1,4 @@
+import {attemptCount} from './attempt-budget.mjs';
 // The canonical GitHub queue already owns work. Promote a newly approved,
 // public-safe objective packet into the existing D1 queue once, never invent
 // private project prompts, replay old tasks, or create a second executor.
@@ -53,7 +54,7 @@ async function record(db,now,state,queued=false,sourceCommit=null,seriesApproved
  ON CONFLICT(id) DO UPDATE SET observed_at=excluded.observed_at,result_state=excluded.result_state,source_commit=excluded.source_commit,series_approved_at=excluded.series_approved_at WHERE hud_project_objective_clock.observed_at<=excluded.observed_at`).bind(now,state,sourceCommit,seriesApprovedAt).run();
  return {state,queued};
 }
-const attemptsSql=`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`;
+const attemptsSql=attemptCount();
 export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=24,send=fetch){
  const db=env.DB;if(!safeTime(now)||backgroundLimit!==24)return {state:'invalid_context',queued:false};
  // Never revive a queued task after the project/series changed. No started,
