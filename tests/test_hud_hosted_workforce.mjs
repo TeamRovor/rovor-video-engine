@@ -923,6 +923,26 @@ test('recent invalid text receipt evidence uses only exact authorized jobs and i
  assert.deepEqual(await recentInvalidTextReceiptRoutes(f.DB,NOW),new Set());
 });
 
+test('repeated old rate refusals and invalid receipts stop wasting routine work while healthy routes remain',async()=>{
+ const f=setup(),d=f.sqlite,kilo={provider:'kilo',route:'kilo/prime-intellect/intellect-4:free'},bazaar={provider:'bazaarlink',route:BAZAAR_ROUTING_FIXTURE};
+ for(let i=0;i<2;i++){
+  const id='gc-objective-'+String(i).padStart(40,'0'),at=NOW-(2+i)*3600000,digest=String(i+1).repeat(64);
+  d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,started_at,finished_at,state,error_code) VALUES(?,?,'Gus','plan','past','past',?,'v2',?,?,?,'failed','invalid_receipt')").run(id,'past-'+i,'a'.repeat(40),at-500,at-400,at);
+  d.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(id,digest,at+1000,bazaar.route,bazaar.provider,bazaar.route.split('/').slice(1).join('/'),'bazaar',at-100);
+  d.prepare("INSERT INTO hud_hosted_workforce_rejections VALUES(?,?,?,?,?,?,1)").run(id,kilo.route,kilo.provider,'keyless',at-200,at+1000);
+  d.prepare("INSERT INTO hud_hosted_rate_limit_evidence VALUES(?,?,?,'unknown',NULL,NULL)").run(id,'f'.repeat(64),at-200);
+  if(i===0)assert.deepEqual(await recentInvalidTextReceiptRoutes(f.DB,NOW),new Set(),'one old refusal is not a ban');
+ }
+ const low=await recentInvalidTextReceiptRoutes(f.DB,NOW);
+ assert.deepEqual(low,new Set([bazaar.route,kilo.route]));
+ const job={employee:'Gus',kind:'plan'},groq={provider:'groq',route:rule.route};
+ assert.equal(chooseHostedTaskRoute(job,[kilo,bazaar,groq],null,null,null,new Map([['groq',10]]),low),groq);
+ assert.equal(chooseHostedTaskRoute(job,[kilo],null,null,null,new Map(),low),kilo,'never remove the only admitted route');
+ const model=bazaar.route.split('/').slice(1).join('/');
+ d.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at,started_at,authorized_at,provider,actual_model,connection_id,output_sha256,tokens_input,tokens_output,cost_usd,finished_at) VALUES('new-valid','complete',?,?,?,?,?,?,?, ?,6,7,0,?)").run(bazaar.route,NOW-600,NOW-500,NOW-450,bazaar.provider,model,'bazaar','a'.repeat(64),NOW-100);
+ assert.deepEqual(await recentInvalidTextReceiptRoutes(f.DB,NOW),new Set([kilo.route]));
+});
+
 test('Gemma routes reuse exact unbilled Gemini project and restricted native key proof, with no paid or stale fallback',async()=>{
  const {GEMINI_ROUTE,GEMINI_MODEL,GEMINI_EXTRA_MODELS,GEMINI_EXTRA_ROUTES,geminiExtraBindings,geminiBinding,prepareGeminiBinding}=await import('../integrations/hud-cloud/hosted-gemini-free.mjs');
  const {policyResponse,claimHosted,authorizeHosted,finishHosted,verifiedHostedChatRoutes}=await import('../integrations/hud-cloud/hosted-workforce.mjs');
