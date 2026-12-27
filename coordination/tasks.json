@@ -8128,6 +8128,25 @@
         "kind": "plan",
         "prompt": "Produce actual complete Python 3 standard-library script (not a plan, prose, markdown or simulated result) for a reusable offline preflight of a customized ROVOR service-business website starter before handing it to a client. The existing public recipe tools/employee_public_terminal.py generates index.html, styles.css, preview.js, README.md, manifest.json; an edited client copy may change content, so verify structure not original hashes. CLI takes one local directory; read files only, never network, write, execute webpage JS or follow paths outside the directory. Check required files, duplicate HTML IDs, missing fragment targets, labels with missing control IDs, meta viewport, local href/src asset existence and no external URLs/scripts/network form action in the offline demo. Report useful errors with exit status nonzero; use HTMLParser and pathlib, no dependencies, no invented actual checks or claims of WCAG compliance. Complete script under 1200 output tokens for owner review. This checks customized copies, unlike existing regression tests for the fixed recipe. No publication or real submission."
       }
+    },
+    {
+      "id": "rovor-website-preflight-form-regression-20261227",
+      "title": "Reject direct submission and externally associated data fields in offline website previews",
+      "priority": 1,
+      "status": "active",
+      "owner": "Amar / ChatGPT production work 20261227-0837",
+      "updated_at": "2026-12-27T08:38:20.999Z",
+      "next_update": "After focused local regression tests and a review PR",
+      "branch": "fix/website-preflight-form-regression-20261227",
+      "scopes": [
+        "tools/website_preflight.py",
+        "tests/test_employee_public_terminal.py"
+      ],
+      "depends_on": [
+        "rovor-edited-website-preflight-20261227"
+      ],
+      "next_action": "Reproduce direct JS form submission and named form-associated controls outside the form, then reject them in the static checker and verify both real kit and adversarial fixtures with focused tests.",
+      "acceptance": "Existing unmodified offline website starter passes; direct submit/requestSubmit calls, externally form-associated named fields or submit controls, and unlabeled interactive input fields are flagged; static check remains read-only and no network or live launch certification."
     }
   ]
 }

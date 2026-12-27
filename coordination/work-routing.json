@@ -1403,6 +1403,14 @@
       "lane": "efficiency",
       "requires": [],
       "objective": "reduce-repeat-work"
+    },
+    "rovor-website-preflight-form-regression-20261227": {
+      "lane": "delivery",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
