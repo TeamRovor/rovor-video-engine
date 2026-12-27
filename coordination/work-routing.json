@@ -1385,6 +1385,14 @@
         "github-write",
         "local-exec"
       ]
+    },
+    "hud-navigation-dec26": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "local-exec"
+      ]
     }
   }
 }
