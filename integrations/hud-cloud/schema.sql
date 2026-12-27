@@ -1247,3 +1247,27 @@ CREATE VIEW IF NOT EXISTS hud_native_python_effective_attempts AS
 
 -- Repair capability is independently attested by the live restricted broker.
 CREATE TABLE IF NOT EXISTS hud_native_python_correction_contact(id INTEGER PRIMARY KEY CHECK(id=1),observed_at INTEGER NOT NULL CHECK(observed_at>0));
+
+-- Existing queue authorization receipt, not a second queue or scheduler.
+CREATE TABLE IF NOT EXISTS hud_project_objective_assignments (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ series_approved_at INTEGER NOT NULL,
+ objective TEXT NOT NULL CHECK(objective IN ('deliver-promised-work','win-qualified-clients','reduce-repeat-work','develop-content-engine')),
+ task_id TEXT NOT NULL,
+ task_revision TEXT NOT NULL,
+ source_commit TEXT NOT NULL CHECK(length(source_commit)=40),
+ canonical_job_id TEXT NOT NULL,
+ validated_release_sha TEXT NOT NULL CHECK(length(validated_release_sha)=40),
+ queued_at INTEGER NOT NULL,
+ UNIQUE(task_id,task_revision),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TABLE IF NOT EXISTS hud_project_objective_clock (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ observed_at INTEGER NOT NULL,
+ result_state TEXT NOT NULL,
+ source_commit TEXT,
+ series_approved_at INTEGER
+);

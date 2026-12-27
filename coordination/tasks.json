@@ -7930,6 +7930,31 @@
           "reference": "https://github.com/TeamRovor/rovor-video-engine/pull/747"
         }
       ]
+    },
+    {
+      "id": "rovor-pre-inquiry-website-faq-20261227",
+      "title": "Write copy-ready website-service FAQ for ROVOR's public inquiry journey",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Dot hosted worker integration 20261222",
+      "branch": "fix/objective-driven-workforce-replenishment",
+      "scopes": [
+        "subsystem:rovor-public-website-faq-copy"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-27T00:45:00Z",
+      "next_update": "After the existing VPS returns an immutable positive-token zero-cost deliverable",
+      "next_action": "Produce the actual copy in private project files; do not publish or contact anyone.",
+      "acceptance": "Six concise customer-facing FAQ answers grounded in the existing ROVOR website-service offer; no price, deadline, client claim, guarantee or unsupported capability. Ready to edit and review, not a plan to write later.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Create actual copy-ready FAQ text for the ROVOR Digital customer website, before a potential buyer submits the inquiry form. This fills a separate pre-inquiry gap, not an inbound reply, an intake questionnaire, or a strategy report. Use only this approved public-repository offer context from business/offers/first-offer-draft.md: ROVOR offers a focused responsive service-business page with clear services, one click-to-call or quote-request action, approved brand content, agreed form validation and handoff checks; optional future scope may include additional pages, booking, ecommerce, business email, SEO, analytics or maintenance only after separate agreement. No accepted quote or client order exists. Produce exactly six short customer questions and answers about what is included, content/assets needed, contact/quote flow, mobile checks, what is optional, and what happens before a quote is agreed. End with a concise inquiry CTA. Write the complete presentable copy, not a checklist for someone else to write. Do not invent pricing, deadlines, testimonials, guarantees, contact details, client records or actual completed checks. No publication, outreach or source edits. Owner review required."
+      }
     }
   ]
 }
