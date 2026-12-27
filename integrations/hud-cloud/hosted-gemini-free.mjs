@@ -2,6 +2,14 @@
 // No paid tier, new inference key, default provider, or broad Google scopes.
 import {googleServiceToken} from './gemini-cloud-monitoring.mjs';
 export const GEMINI_MODEL='gemini-3.5-flash-lite',GEMINI_ROUTE='gemini/'+GEMINI_MODEL;
+// Official Gemini API pricing lists Gemma 4 input/output as free, with no
+// paid tier. The owner verified both model ceilings in the private AI Studio
+// project. Use only these exact provider model IDs; never a generic alias.
+// https://aistudio.google.com/docs/pricing#gemma-4
+// https://gemma.ai/deployment/gemini-api/
+export const GEMINI_EXTRA_MODELS=Object.freeze(['gemma-4-26b-a4b-it','gemma-4-31b-it']);
+export const GEMINI_EXTRA_ROUTES=Object.freeze(GEMINI_EXTRA_MODELS.map(m=>'gemini/'+m));
+export const geminiExtrasEnabled=env=>env?.ROVOR_HOSTED_GEMMA_FREE_MODELS==='1'&&geminiConfigured(env);
 export const GEMINI_EVIDENCE='google_project_no_billing_v1',GEMINI_FRESH_MS=90000;
 const SHA=/^[a-f0-9]{64}$/,ID=/^[A-Za-z0-9_-]{1,128}$/,PROJECT=/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/,KEY=/^(?:AIza[A-Za-z0-9_-]{35}|AQ\.[A-Za-z0-9._-]{21,509})$/;
 // Google AI Studio now issues service-account-bound authorization keys in
@@ -49,7 +57,7 @@ async function readJson(send,url,headers){
  if(body.length>100000)throw Error('gemini_verification_unavailable');
  return JSON.parse(body);
 }
-async function inspectGeminiFreeProject(env,now,send,tokenProvider=googleServiceToken){
+async function inspectGeminiFreeProject(env,now,send,tokenProvider=googleServiceToken,includeExtras=false){
  const configuration=geminiConfigurationState(env);
  if(configuration!=='configured')return {state:configuration,evidence:null};
  const project=env.GEMINI_MONITOR_PROJECT,fail=state=>({state,evidence:null});
@@ -77,9 +85,16 @@ async function inspectGeminiFreeProject(env,now,send,tokenProvider=googleService
   if(identity?.name!=='projects/'+number||identity.projectId!==project||identity.state!=='ACTIVE')return fail('project_identity_mismatch');
   if(account?.name!=='projects/'+project+'/billingInfo'||account.projectId!==project||account.billingEnabled!==false||
      (Object.hasOwn(account,'billingAccountName')&&account.billingAccountName!==''))return fail('project_not_unbilled');
-  let catalog;try{catalog=await readJson(send,'https://generativelanguage.googleapis.com/v1beta/models/'+GEMINI_MODEL,{'x-goog-api-key':env.GEMINI_API_KEY});}catch{return fail('catalog_unavailable');}
-  if(catalog?.name!=='models/'+GEMINI_MODEL||!Array.isArray(catalog.supportedGenerationMethods)||!catalog.supportedGenerationMethods.includes('generateContent'))return fail('model_not_listed');
-  return {state:'verified',evidence:{project_sha256:await hash(project+'\n'+number),marker:await marker(env),verified_at:now,evidence:GEMINI_EVIDENCE}};
+  // Exact authenticated metadata reads, never generateContent. Run optional
+  // Gemma model reads in parallel with the primary; a missing additional
+  // model must not invalidate a working Flash Lite binding.
+  const models=[GEMINI_MODEL,...(includeExtras&&geminiExtrasEnabled(env)?GEMINI_EXTRA_MODELS:[])];
+  const listed=await Promise.allSettled(models.map(model=>readJson(send,'https://generativelanguage.googleapis.com/v1beta/models/'+model,{'x-goog-api-key':env.GEMINI_API_KEY})));
+  const exact=(model,entry)=>entry?.status==='fulfilled'&&entry.value?.name==='models/'+model&&Array.isArray(entry.value.supportedGenerationMethods)&&entry.value.supportedGenerationMethods.includes('generateContent');
+  if(listed[0]?.status!=='fulfilled')return fail('catalog_unavailable');
+  if(!exact(GEMINI_MODEL,listed[0]))return fail('model_not_listed');
+  const extraModels=models.slice(1).filter((model,i)=>exact(model,listed[i+1]));
+  return {state:'verified',evidence:{project_sha256:await hash(project+'\n'+number),marker:await marker(env),verified_at:now,evidence:GEMINI_EVIDENCE},extraModels};
  }catch{return fail('proof_unconfirmed');}
 }
 export async function verifyGeminiFreeProject(env,now,send,tokenProvider=googleServiceToken){
@@ -93,6 +108,18 @@ export async function geminiBinding(env,now=Date.now()){
   return {route:GEMINI_ROUTE,provider:'gemini',actual_model:GEMINI_MODEL,connection_id:row.connection_id,connection_key_marker_sha256:row.marker,project_sha256:row.project_sha256,verified_at:row.verified_at,evidence:GEMINI_EVIDENCE};
  }catch{return null;}
 }
+// Additional models are *not* independent account policy assertions. The
+// exact model row must match the current primary key, project and proof time.
+// The unchanged native companion applies its existing exact restricted key,
+// catalog membership and fresh native connection-marker gate to each route.
+export async function geminiExtraBindings(env,now=Date.now()){
+ if(!geminiExtrasEnabled(env))return [];
+ try{
+  const primary=await geminiBinding(env,now);if(!primary)return [];
+  const {results}=await env.DB.prepare('SELECT model,connection_id,marker,project_sha256,verified_at FROM hud_hosted_gemma_bindings WHERE connection_id=? AND marker=? AND project_sha256=? AND verified_at=?').bind(primary.connection_id,primary.connection_key_marker_sha256,primary.project_sha256,primary.verified_at).all();
+  return GEMINI_EXTRA_MODELS.filter(model=>Array.isArray(results)&&results.some(r=>r.model===model)).map(model=>({...primary,route:'gemini/'+model,actual_model:model}));
+ }catch{return [];}
+}
 export async function prepareGeminiBinding(env,body,now,send=fetch,tokenProvider=googleServiceToken){
  if(!geminiConfigured(env))return ret(409,{error:'gemini_binding_mismatch'});
  if(body?.route!==GEMINI_ROUTE||body.catalog_listed!==true||!ID.test(body.connection_id||'')||
@@ -101,7 +128,7 @@ export async function prepareGeminiBinding(env,body,now,send=fetch,tokenProvider
   return ret(409,{error:'gemini_binding_mismatch'});
  }
  if(!await active(env.DB))return ret(409,{error:'stopped'});
- const inspected=await inspectGeminiFreeProject(env,now,send,tokenProvider),evidence=inspected.evidence;
+ const inspected=await inspectGeminiFreeProject(env,now,send,tokenProvider,true),evidence=inspected.evidence;
  if(!evidence){
   await rememberGeminiCheck(env,now,inspected.state);
   // Invalidate a previous matching proof immediately, including on a
@@ -113,9 +140,18 @@ export async function prepareGeminiBinding(env,body,now,send=fetch,tokenProvider
  const result=await env.DB.prepare(`INSERT INTO hud_hosted_gemini_binding(id,connection_id,marker,project_sha256,verified_at)
  SELECT 1,?,?,?,? WHERE (SELECT enabled FROM hud_cloud_workforce_control WHERE id=1)=1
  ON CONFLICT(id) DO UPDATE SET verified_at=excluded.verified_at
- WHERE connection_id=excluded.connection_id AND marker=excluded.marker AND project_sha256=excluded.project_sha256`)
+ WHERE connection_id=excluded.connection_id AND marker=excluded.marker AND project_sha256=excluded.project_sha256 AND verified_at<=excluded.verified_at`)
  .bind(body.connection_id,evidence.marker,evidence.project_sha256,now).run();
  if(result.meta?.changes!==1){await rememberGeminiCheck(env,now,'proof_unconfirmed');return ret(409,{error:'gemini_binding_changed_or_stopped'});}
+ if(geminiExtrasEnabled(env)&&inspected.extraModels?.length){
+  // Immutable proof joins to the primary row at the *same* timestamp.
+  // A revoked or superseded billing proof instantly removes these policies.
+  // Optional model storage never interrupts the existing route.
+  try{await env.DB.batch(inspected.extraModels.map(model=>env.DB.prepare(`INSERT INTO hud_hosted_gemma_bindings(model,connection_id,marker,project_sha256,verified_at)
+   SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hud_hosted_gemini_binding WHERE id=1 AND connection_id=? AND marker=? AND project_sha256=? AND verified_at=?)
+   ON CONFLICT(model) DO UPDATE SET connection_id=excluded.connection_id,marker=excluded.marker,project_sha256=excluded.project_sha256,verified_at=excluded.verified_at
+   WHERE verified_at<=excluded.verified_at`).bind(model,body.connection_id,evidence.marker,evidence.project_sha256,now,body.connection_id,evidence.marker,evidence.project_sha256,now)));}catch{}
+ }
  const route=await geminiBinding(env,now);
  const verified=route&&route.connection_id===body.connection_id;
  await rememberGeminiCheck(env,now,verified?'verified':'proof_unconfirmed');
@@ -125,7 +161,9 @@ export async function prepareGeminiBinding(env,body,now,send=fetch,tokenProvider
 // Recheck the immutable proof row in the authorization UPDATE itself. A
 // concurrent failed billing read must not authorize an older selected proof.
 export const geminiAuthorizeSql=`AND (?=0 OR EXISTS(SELECT 1 FROM hud_hosted_gemini_binding g
- WHERE g.id=1 AND g.connection_id=? AND g.marker=? AND g.project_sha256=? AND g.verified_at=? AND g.verified_at>=? AND g.verified_at<=?))`;
+ WHERE g.id=1 AND g.connection_id=? AND g.marker=? AND g.project_sha256=? AND g.verified_at=? AND g.verified_at>=? AND g.verified_at<=?
+ AND (?='' OR EXISTS(SELECT 1 FROM hud_hosted_gemma_bindings m WHERE m.model=? AND m.connection_id=g.connection_id AND m.marker=g.marker AND m.project_sha256=g.project_sha256 AND m.verified_at=g.verified_at))))`;
 export function geminiAuthorizeArgs(route,now){
- return [route.route===GEMINI_ROUTE&&route.project_sha256?1:0,route.connection_id,route.connection_key_marker_sha256||'',route.project_sha256||'',route.verified_at||0,now-GEMINI_FRESH_MS,now];
+ const extra=GEMINI_EXTRA_ROUTES.includes(route.route)?route.actual_model:'';
+ return [(route.route===GEMINI_ROUTE&&route.project_sha256)||extra?1:0,route.connection_id,route.connection_key_marker_sha256||'',route.project_sha256||'',route.verified_at||0,now-GEMINI_FRESH_MS,now,extra,extra];
 }

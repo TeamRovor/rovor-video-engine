@@ -6,7 +6,7 @@ import {DIRECT_NATIVE_JOB,parseNativeDirectInitial,parseNativeDirectReceipt} fro
 import {NATIVE_TOOL_JOB_ID,parseNativeToolCall} from './native-code-tools.mjs';
 import {artworkProofDemand} from './artwork-lane.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
-import {GEMINI_ROUTE,GEMINI_EVIDENCE,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
+import {GEMINI_ROUTE,GEMINI_EVIDENCE,GEMINI_EXTRA_ROUTES,geminiExtrasEnabled,geminiExtraBindings,geminiConfigured,geminiBinding,geminiSetupSummary,geminiAuthorizeSql,geminiAuthorizeArgs} from './hosted-gemini-free.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
 // Same private D1 workforce ledger; a separate transport, not a second queue.
 import {control,selectPreflightJob,activeDiscoverySeries,freshDiscovery,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,hostedPriorityJobSql,hostedPriorityJob,initialBusinessProjectSql,clientOperationsDispatchSql} from './approved-workforce.mjs';
@@ -90,6 +90,8 @@ export function routePolicies(env){
  if(!Array.isArray(rows)||rows.length>100)return [];
  const out=[],seen=new Set();
  for(const r of rows){
+  // Exact Gemma models can only be admitted by the live project proof.
+  if(GEMINI_EXTRA_ROUTES.includes(r?.route))continue;
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
     !PROVIDERS.has(r.provider)||r.provider===BAZAAR_PROVIDER||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
@@ -103,6 +105,7 @@ function proofRoute(p,proof,now){
  return p&&proof&&proof.route===p.route&&proof.connection_id===p.connection_id&&proof.connection_key_marker_sha256===p.connection_key_marker_sha256&&
   n(proof.observed_at)&&proof.observed_at<=now+5000&&now-proof.observed_at<=90000&&
   (p.route!==GEMINI_ROUTE||!p.project_sha256||(proof.evidence===GEMINI_EVIDENCE&&proof.project_sha256===p.project_sha256&&proof.observed_at===p.verified_at))&&
+  (!GEMINI_EXTRA_ROUTES.includes(p.route)||(p.evidence===GEMINI_EVIDENCE&&TOKEN.test(p.project_sha256||'')&&n(p.verified_at)&&p.verified_at<=now&&now-p.verified_at<=90000))&&
   (p.route!==CF_ROUTE||!p.account_sha256||(proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at))&&
   (p.route!==BAZAAR_ROUTE||(p.evidence===BAZAAR_EVIDENCE&&proof.evidence===BAZAAR_EVIDENCE&&proof.observed_at===p.verified_at));
 }
@@ -115,8 +118,8 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 async function effectivePolicies(env,now){
  const [dynamic,active]=await Promise.all([bootstrapPolicy(env.DB,now),bootstrapMode(env.DB)]);
  const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
- const [groq,gemini,bazaar]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[]]);
- return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...dynamic,...bazaar,...other];
+ const [groq,gemini,bazaar,gemma]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[],active?geminiExtraBindings(env,now):[]]);
+ return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...other];
 }
 // Exact, already verified route capabilities match the native Smart selector.
 // Prefer the least recently authorized provider among equally capable routes.
@@ -130,7 +133,9 @@ const WORK_AFFINITY=Object.freeze({
  // The already account-bound, exact zero-cost Bazaar route is a legitimate
  // ordinary writing/planning candidate; it is not a benchmarked code or
  // independent-review route. Previously its absent affinity scored zero.
- [BAZAAR_ROUTE]:{code:0,review:0,research:2,creative:3,plan:3}
+ [BAZAAR_ROUTE]:{code:0,review:0,research:2,creative:3,plan:3},
+ 'gemini/gemma-4-26b-a4b-it':{code:0,review:0,research:2,creative:3,plan:3},
+ 'gemini/gemma-4-31b-it':{code:0,review:0,research:2,creative:3,plan:3}
 });
 export function chooseHostedTaskRoute(job,routes,priorProvider=null,verifiedReviewRoutes=null,recentInvalidReviewRoutes=null,dispatches=null,recentInvalidTextRoutes=null){
  if(!Array.isArray(routes)||!routes.length)return null;
@@ -475,6 +480,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    Number.isSafeInteger(presence?.demand_until)&&presence.demand_until<catalogAt;
   return value(200,{source:'private_hosted_route_admission',observed_at:now,stop_open:open,catalog_observed_at:catalogAt,providers,mac_required:false,
    catalog_readiness:{service_maintained:true,independent_current:independent},
+   ...(geminiExtrasEnabled(env)?{gemini_extra_models:GEMINI_EXTRA_ROUTES.map(route=>({route,policy_verified:routes.some(r=>r.route===route),selectable:catalogAt===null?null:open&&!paused.has('gemini')&&advertised.has(route)&&routes.some(p=>p.route===route&&!rows.some(h=>h.connection_id===p.connection_id||h.route===route))}))}:{}),
    ...(chatUsage?{chat_recorded_usage:chatUsage}:{}),
    ...(modelReceipts!==null?{model_receipts_30d:modelReceipts}:{})});
  }catch{return value(503,{error:'hosted_admission_unavailable'});}

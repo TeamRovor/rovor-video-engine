@@ -544,7 +544,7 @@ export function recordedChatUsage(data,now=Date.now()){
  return rows;
 }
 export function hostedAdmissionEvidence(doc,now=Date.now()){
- if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','chat_recorded_usage','catalog_readiness'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
+ if(doc?.source!=='private_hosted_route_admission'||Object.keys(doc).filter(k=>!['model_receipts_30d','chat_recorded_usage','catalog_readiness','gemini_extra_models'].includes(k)).sort().join(',')!=='catalog_observed_at,mac_required,observed_at,providers,source,stop_open'||doc.mac_required!==false||typeof doc.stop_open!=='boolean'||
   !Number.isSafeInteger(doc.observed_at)||doc.observed_at>now+5000||now-doc.observed_at>120000||
   !Array.isArray(doc.providers)||![ADMISSION_PROVIDERS.length,ADMISSION_PROVIDERS.length+1].includes(doc.providers.length))return null;
  const at=doc.catalog_observed_at;
@@ -571,6 +571,9 @@ export function hostedAdmissionEvidence(doc,now=Date.now()){
   seen.add(r.provider);rows.push({provider:r.provider,policy:n,held:h,selectable:q,state:expected,retry,outputCount:r.output_count_30d,lastOutputAt:r.last_output_at,pausedAt,...(dispatchCount!==undefined?{dispatchCount24h:dispatchCount}:{}),...(priorCheck!==null?{lastFreeCheckAt:priorCheck}:{}),...(receiptTokens&&r.tokens_input_30d!==null?{receiptInput:r.tokens_input_30d,receiptOutput:r.tokens_output_30d}:{})});
  }
  if(!ADMISSION_PROVIDERS.every(p=>seen.has(p)))return null;
+ const extras=doc.gemini_extra_models;
+ if(extras!==undefined&&(!Array.isArray(extras)||extras.length!==2||new Set(extras.map(r=>r?.route)).size!==2||
+  extras.some(r=>!['gemini/gemma-4-26b-a4b-it','gemini/gemma-4-31b-it'].includes(r?.route)||Object.keys(r).sort().join(',')!=='policy_verified,route,selectable'||typeof r.policy_verified!=='boolean'||(at===null?r.selectable!==null:typeof r.selectable!=='boolean')||(r.selectable===true&&(!r.policy_verified||!doc.stop_open)))))return null;
  const readiness=doc.catalog_readiness;
  if(readiness!==undefined&&(Object.keys(readiness||{}).sort().join(',')!=='independent_current,service_maintained'||readiness.service_maintained!==true||
    typeof readiness.independent_current!=='boolean'||readiness.independent_current&&(!doc.stop_open||at===null||!rows.some(r=>r.selectable>0))))return null;
