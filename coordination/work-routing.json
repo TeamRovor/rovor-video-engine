@@ -1561,6 +1561,23 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "rovor-composite-registration-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "svg"
+    },
+    "rovor-composite-roundtrip-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": [
+        "rovor-composite-registration-20261228"
+      ]
     }
   }
 }

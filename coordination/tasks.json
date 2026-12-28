@@ -8741,6 +8741,56 @@
           "reference": "tests/test_hud_chat_browser.cjs"
         }
       ]
+    },
+    {
+      "id": "rovor-composite-registration-20261228",
+      "title": "Build a 2D and 3D registration chart for animation imports",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Mike",
+      "branch": "feat/rovor-composite-registration-20261228",
+      "scopes": [
+        "subsystem:rovor-composite-registration-20261228"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T17:59:52Z",
+      "next_update": "After the protected scheduler records an artifact receipt or blocker.",
+      "next_action": "Prepare the private SVG file for Jesse and Gail using the existing sandbox.",
+      "acceptance": "Produce a real single SVG registration target for future Blender and Moho compositing tests. Use xmlns http namespace for SVG, viewBox 0 0 1920 1080. Dark background, thin 120 unit grid, clear center cross at 960 540, concentric circles, visible nested 5 and 10 percent inset rectangles, four different colored geometric corner markers and a 100 unit square. Use simple SVG shapes with explicit attributes. Keep all marks within the frame. No external references, no brand, no claims of running animation software. This is a reusable calibration asset, not a report.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Produce a real single SVG registration target for future Blender and Moho compositing tests. Use xmlns http namespace for SVG, viewBox 0 0 1920 1080. Dark background, thin 120 unit grid, clear center cross at 960 540, concentric circles, visible nested 5 and 10 percent inset rectangles, four different colored geometric corner markers and a 100 unit square. Use simple SVG shapes with explicit attributes. Keep all marks within the frame. No external references, no brand, no claims of running animation software. This is a reusable calibration asset, not a report."
+      }
+    },
+    {
+      "id": "rovor-composite-roundtrip-20261228",
+      "title": "Prepare the registration chart round-trip inspection sheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "feat/rovor-composite-roundtrip-20261228",
+      "scopes": [
+        "subsystem:rovor-composite-roundtrip-20261228"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T17:59:52Z",
+      "next_update": "After the protected scheduler records an artifact receipt or blocker.",
+      "next_action": "Prepare the private CSV file for Jesse and Gail using the existing sandbox.",
+      "acceptance": "Make the editable CSV for future Blender and Moho registration chart import and export tests. Columns application,check,expected_reference,measurement_method,observed,result,evidence. For each application give distinct rows for canvas aspect 1920 by 1080, center cross at 960 by 540, 100 unit square proportions, corner orientation, concentric circle distortion and 5 and 10 percent insets. Describe how to measure each at native resolution. The reference is the planned test design. Require comparing the source chart first. Leave observed, result and evidence blank. Do not assert that any application ran.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Make the editable CSV for future Blender and Moho registration chart import and export tests. Columns application,check,expected_reference,measurement_method,observed,result,evidence. For each application give distinct rows for canvas aspect 1920 by 1080, center cross at 960 by 540, 100 unit square proportions, corner orientation, concentric circle distortion and 5 and 10 percent insets. Describe how to measure each at native resolution. The reference is the planned test design. Require comparing the source chart first. Leave observed, result and evidence blank. Do not assert that any application ran."
+      }
     }
   ]
 }
