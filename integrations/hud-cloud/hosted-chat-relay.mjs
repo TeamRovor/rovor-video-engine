@@ -7,6 +7,7 @@ import {bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUn
 // lease, never the general writer token or arbitrary conversation history.
 import {parseHostedChatRequest} from '../../tools/hud_chat.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
+import {actionTicket,actionGuidance,parseHostedAction,actionReceipt} from './hosted-chat-actions.mjs';
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,HASH=/^[a-f0-9]{64}$/;
 const ROUTE=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const RECEIPT=/^[A-Za-z0-9._:-]{1,160}$/;
@@ -196,12 +197,18 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
 // Apply it at dispatch (even with an older open browser), preserving every
 // original message and the immutable request body. No extra inference.
 export const OWNER_CHAT_PREFERENCE='Owner chat preference: Answer naturally. Start with the answer or result; default to 1–3 short sentences or up to 3 useful bullets. No boilerplate, jargon, effort estimates, tutorials or tasks for me unless requested. Use prior context. Provide a real result or one short question if blocked; never claim an action without a receipt. Give detail or full deliverables when requested.';
-export function withOwnerChatPreference(request){
- const messages=request?.messages;
- if(!Array.isArray(messages)||!messages.length||messages.at(-1)?.role!=='user'||messages.length>=30||
-    messages.some(m=>typeof m?.content!=='string')||
-    messages.reduce((n,m)=>n+m.content.length,OWNER_CHAT_PREFERENCE.length)>40000)return request;
- return {...request,messages:[...messages.slice(0,-1),{role:'user',content:OWNER_CHAT_PREFERENCE},messages.at(-1)]};
+export function withOwnerChatPreference(request,ticket=null){
+ const messages=request?.messages,preference=OWNER_CHAT_PREFERENCE+(ticket?actionGuidance(ticket):'');
+ if(!Array.isArray(messages)||!messages.length||messages.at(-1)?.role!=='user'||messages.some(m=>typeof m?.content!=='string'))return request;
+ if(!ticket&&(messages.length>=30||messages.reduce((n,m)=>n+m.content.length,preference.length)>40000))return request;
+ const prior=messages.slice(0,-1),last=messages.at(-1);
+ // Preserve the full current request and newest context. Reserve bounded
+ // space for the action contract even in a long existing conversation.
+ while(prior.length&&(prior.length+2>30||prior.reduce((n,m)=>n+m.content.length,preference.length+last.content.length)>40000)){
+  if(prior[0]?.role==='user'&&prior[1]?.role==='assistant')prior.splice(0,2);else prior.shift();
+ }
+ if(preference.length+last.content.length>40000)return request;
+ return {...request,messages:[...prior,{role:'user',content:preference},last]};
 }
 export async function claimHostedChat(db,routes,now){
  await expireHostedChat(db,now);
@@ -227,7 +234,7 @@ export async function claimHostedChat(db,routes,now){
   await recordHostedChatTransition(db,now,'claim_unconfirmed');return ret(503,{error:'chat_claim_unconfirmed'});
  }
  await recordHostedChatTransition(db,now,'claim_accepted');
- return ret(200,{job:{id:row.id,model:row.model,request:withOwnerChatPreference(request),lease_token:token,route:p,expires_at:expires}});
+ return ret(200,{job:{id:row.id,model:row.model,request:withOwnerChatPreference(request,await actionTicket(row.id)),lease_token:token,route:p,expires_at:expires}});
 }
 async function lease(db,b,now){
  if(!ID.test(b?.job_id||'')||!HASH.test(b?.lease_token||''))return null;
@@ -311,10 +318,15 @@ export async function finishHostedChat(db,b,now){
    }
   }
  }
+ // Record a model-selected permitted action atomically with the actual
+ // positive-token zero-cost chat decision, never from an unverified answer.
+ const action=b.state==='complete'?parseHostedAction(b.output,await actionTicket(j.id)):null;
+ if(action)statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at)
+ SELECT id,output_sha256,?,'pending',? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,action.kind,now,j.id,await digest(b.output)));
  const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1&&(b.provider!=='bazaarlink'||b.state!=='complete'||result[1]?.meta?.changes===1);
  if(accepted&&b.state==='complete')await recordHostedChatUsage(db,now,b);
  await recordHostedChatTransition(db,now,accepted?(b.state==='complete'?'result_complete':'result_failed'):'result_unconfirmed');
- return accepted?ret(200,{accepted:true}):ret(409,{error:'chat_lease_changed'});
+ return accepted?ret(200,{accepted:true,...(action?{action_pending:true}:{})}):ret(409,{error:'chat_lease_changed'});
 }
 export async function statusHostedChat(db,id,now,session){
  if(!HASH.test(session||''))return ret(403,{error:'chat_session_required'});
@@ -343,11 +355,18 @@ export async function statusHostedChat(db,id,now,session){
   if(next)return ret(200,{state:'redirected',requested_model:j.model,alternate_model:next.alternate_model,alternate_job_id:next.child_job_id,error:'chat_rate_limited'});
  }
  const completed=j.state==='complete';
+ let action=null;
+ if(completed&&parseHostedAction(j.output,await actionTicket(id))){
+  const row=await sql(db,'SELECT kind,state,output_sha256,result_json FROM hud_hosted_chat_actions WHERE job_id=?',id).first();
+  action=actionReceipt(row,id,j.output_sha256);
+  if(action&&['pending','running'].includes(action.state))return ret(200,{state:'running',requested_model:j.model,action_pending:true});
+  if(!action)action={job_id:id,kind:parseHostedAction(j.output,await actionTicket(id)).kind,state:'uncertain',source_sha256:j.output_sha256,result:{text:'The selected workspace action could not be confirmed.'}};
+ }
  const stamps=[j.created_at,j.started_at,j.authorized_at,j.finished_at];
  const timing=completed&&stamps.every(Number.isSafeInteger)&&stamps[0]>0&&stamps.every((v,i)=>i===0||v>=stamps[i-1])&&stamps[3]<=now&&stamps[3]-stamps[0]<=TTL+LEASE
   ?{queue_ms:stamps[1]-stamps[0],preflight_ms:stamps[2]-stamps[1],response_ms:stamps[3]-stamps[2]}:null;
  return ret(200,{state:j.state,requested_model:j.model,output:completed?j.output:null,error:j.error??null,
-  ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt',...(timing?{timing}:{})}:{})});
+  ...(completed?{actual_model:j.actual_model,provider:j.provider,tokens_input:j.tokens_input,tokens_output:j.tokens_output,cost_usd:j.cost_usd,request_id:j.request_id,output_sha256:j.output_sha256,model_attribution:'exact_hosted_receipt',...(action?{action_receipt:action}:{}),...(timing?{timing}:{})}:{})});
 }
 // A receipt ack is not an inference, cancellation, or read by another
 // viewer. Require the exact verified response digest and original browser.

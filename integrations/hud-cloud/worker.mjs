@@ -45,6 +45,7 @@ import {prepareBazaarBootstrap,activateBazaarBootstrap,revokeBazaarBootstrap} fr
 import {prepareKilo,activateKilo,revokeKilo} from './hosted-kilo-free.mjs';
 import {policyResponse,claimHosted,authorizeHosted,retryHosted,finishHosted,closeHostedUncertain,verifiedHostedChatRoutes,hostedRouteAdmissionSummary,readHostedProviderPause,changeHostedProviderPause} from './hosted-workforce.mjs';
 import {hostedChatCatalog,readyHostedChat,publishHostedChat,enqueueHostedChat,claimHostedChat,authorizeHostedChat,finishHostedChat,statusHostedChat,acknowledgeHostedReply,cancelHostedChat,expireHostedChat,recordHostedChatTransition,hostedChatIntakeStage,pruneHostedChatTransitions,pruneHostedChatUsage} from './hosted-chat-relay.mjs';
+import {maintainHostedActions,hostedActionHealth} from './hosted-chat-actions.mjs';
 import {catalog as relayCatalog, publishCatalog, enqueue as enqueueChat, claim as claimChat, finish as finishChat, status as chatStatus, cancel as cancelChat, expire as expireChat} from './omniroute-chat-relay.mjs';
 // Private telemetry only: no inference, job dispatch, or Mac control.
 const PERIODS = new Set(['1m', '1h', '24h', '7d']);
@@ -1179,7 +1180,7 @@ async function aggregateHostedStatus(env,now){
         last_assignment:o.last_assignment?{job_id:o.last_assignment.job_id,task_id:o.last_assignment.task_id,queued_at:o.last_assignment.queued_at,state:o.last_assignment.state,positive_zero_cost_receipt:o.last_assignment.positive_zero_cost_receipt}:null}:null};
      }
     }catch{} // Independent provider status remains available on a queue read failure.
-    return {status:result.status,body:{...result.body,workforce}};
+    return {status:result.status,body:{...result.body,workforce,chat_action_health:await hostedActionHealth(env.DB,now)}};
 }
 function productionMcpStatus(result,period,now){
  const body=result?.body;
@@ -1190,8 +1191,40 @@ function productionMcpStatus(result,period,now){
  const receiptCounts=providers.every(p=>Number.isSafeInteger(p.output_count_30d));
  return {source:'production_hud',production_status:'live',observed_at:body.observed_at,catalog_observed_at:body.catalog_observed_at,requested_period:period,stop_open:body.stop_open,mac_required:body.mac_required,
   selectable_providers:current?providers.filter(p=>p.selectable_routes>0).length:null,selectable_routes:current?providers.reduce((n,p)=>n+p.selectable_routes,0):null,
-  successful_output_providers_30d:receiptCounts?providers.filter(p=>p.output_count_30d>0).length:null,verified_outputs_30d:receiptCounts?providers.reduce((n,p)=>n+p.output_count_30d,0):null,providers,workforce:body.workforce,
+  successful_output_providers_30d:receiptCounts?providers.filter(p=>p.output_count_30d>0).length:null,verified_outputs_30d:receiptCounts?providers.reduce((n,p)=>n+p.output_count_30d,0):null,providers,workforce:body.workforce,chat_action_health:body.chat_action_health,
   message:'Current selectable routes and historical positive-token zero-cost receipts are separate. Unknown route availability is not zero. No inference sent.'};
+}
+// Every model-selected action reuses a previously authorized private tool.
+async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
+ const safeId=x=>typeof x==='string'&&/^[a-z0-9-]{1,150}$/i.test(x)?x:null;
+ const failure=error=>({failed:true,text:error==='workforce_stopped'?'STOP is active; no work was started.':error==='standing_authorization_inactive'?'The current workforce authorization is inactive; no assignment was started.':error==='exact_source_change_required'?'This needs the existing scoped source-edit tool; no written task was substituted.':error==='hud_repair_target_unclear'?'The exact approved HUD source could not be identified; no code was changed.':'The authorized workspace tool could not accept this action.'});
+ if(action.kind==='read_workforce'){
+  const r=await aggregateHostedStatus(env,now),d=productionMcpStatus(r,'24h',now);
+  if(d.production_status!=='live')return {failed:true,text:'Live production status is unavailable.'};
+  const w=d.workforce,work=w?.status==='live'&&Number.isSafeInteger(w.running_or_uncertain)&&Number.isSafeInteger(w.queued)?w.running_or_uncertain+' running or unconfirmed, '+w.queued+' queued':'workforce status unavailable';
+  return {text:work+'. '+(d.selectable_providers==null?'Current route availability is unknown':d.selectable_providers+' selectable providers / '+d.selectable_routes+' free routes')+'.',state:'read'};
+ }
+ if(action.kind==='continue_work'||action.kind==='ask_walter'){
+  const r=await requestBusinessWork(env,{confirm:'continue_public_business_work_v1'},now),d=r.body;
+  if(r.status!==200)return failure(d?.error);
+  const prefix=action.kind==='ask_walter'?(Array.isArray(d.stage_errors)&&d.stage_errors.includes('supervisor_review_unconfirmed')?'Walter’s review queue could not be confirmed. ':'Checked Walter’s existing review and correction queue. '):'';
+  const q=d.queued_project_jobs,active=d.in_flight_project_jobs;
+  if(d.state==='queued'||Number.isSafeInteger(q)&&q>0)return {text:prefix+(d.state==='queued'?'The next authorized assignment was queued. ':'An authorized assignment is already queued. ')+(Number.isSafeInteger(q)&&q>0?q+' queued.':''),state:'queued'};
+  if(d.state==='already_working'||Number.isSafeInteger(active)&&active>0)return {text:prefix+'Existing authorized work is already underway. '+(Number.isSafeInteger(active)&&active>0?active+' running or unconfirmed.':''),state:'active'};
+  const t=d.throughput;
+  if(t&&t.background_attempts>=t.background_limit&&Number.isSafeInteger(t.background_slot)&&t.background_slot>now)
+   return {text:prefix+'The current autonomous work allowance is full. The next eligible slot is '+new Date(t.background_slot).toISOString().slice(11,16)+' UTC; no additional assignment was started.',state:'waiting',next_at:t.background_slot};
+  return {text:prefix+(d.state==='partial'?'Could not confirm the next assignment.':d.state==='waiting_capacity'?'Waiting for the next authorized execution slot.':'No additional eligible assignment was queued on this pass.'),state:'waiting'};
+ }
+ let r;
+ if(action.kind==='assign_task')r=await queueNaturalWork(env,{confirm:'assign_public_typed_work_v1',text:action.text},session,now);
+ else if(action.kind==='repair_hud')r=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:action.text},session,now,fetcher);
+ else return failure('unknown_action');
+ const d=r.body||{};
+ if(![200,201,202].includes(r.status)||d.state==='blocked')return failure(d.error||d.error_code);
+ const job=safeId(d.job_id||d.id),employee=/^(Walter|Mike|Jane|Jesse|Gale|Gus|Saul|Hank)$/.test(d.employee||'')?d.employee:null,queued=d.state==='queued'||d.queued===true;
+ const request=safeId(d.request_id);
+ return {text:queued?(employee?employee+' has the assignment queued.':'The authorized assignment is queued.'):(employee?employee+' has the work request.':'The authorized work request is saved.')+' '+(d.state==='running'?'Execution is in progress.':'Waiting for the existing execution slot.'),state:queued?'queued':d.state==='running'?'running':'waiting',...(job?{job_id:job}:{}),...(request?{request_id:request}:{})};
 }
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);
@@ -1274,6 +1307,10 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
         const result=op==='chat-bridge'?await publishHostedChat(env.DB,routes,now):
           op==='chat-claim'?await withHostedPublicBusinessReference(env,request,await claimHostedChat(env.DB,routes,now)):
           op==='chat-authorize'?await authorizeHostedChat(env.DB,body,routes,now):await finishHostedChat(env.DB,body,now);
+        if(op==='chat-result'&&result.body?.action_pending===true){
+         const run=maintainHostedActions(env.DB,now,(action,session,at)=>dispatchHostedDecision(env,action,session,at,fetcher),body.job_id).catch(()=>{console.warn('hosted_action_execution_unconfirmed');});
+         if(typeof defer==='function')defer(run);else await run;
+        }
         return response(result.status,result.body);
       }
       if(op==='tools/website-inspect'){
@@ -2153,6 +2190,7 @@ export default {
         const now=Date.now();try{await expireChat(env.DB,now);}catch{console.warn('scheduled_chat_expiry_unconfirmed');}
         if(await bootstrapMode(env.DB)){
           for(const [stage,run] of [['hosted_chat_expiry',expireHostedChat],['hosted_chat_transitions',pruneHostedChatTransitions],['hosted_chat_usage',pruneHostedChatUsage]])try{await run(env.DB,now);}catch{console.warn('scheduled_maintenance_unconfirmed:'+stage);}
+          try{await maintainHostedActions(env.DB,Date.now(),(action,session,at)=>dispatchHostedDecision(env,action,session,at));}catch{console.warn('scheduled_hosted_action_unconfirmed');}
           await maintainBusinessLanes(env,Date.now(),Date.now);
         }
         try{await env.DB.prepare('DELETE FROM hud_owner_device_activation WHERE expires_at<=?').bind(now).run();}catch{}

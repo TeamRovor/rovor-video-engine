@@ -103,7 +103,14 @@
     if(hash!==result.output_sha256)throw Error('invalid_receipt');
     const t=result.timing,keys=['queue_ms','preflight_ms','response_ms'];
     const timing=t&&Object.keys(t).sort().join(',')==='preflight_ms,queue_ms,response_ms'&&keys.every(k=>Number.isSafeInteger(t[k])&&t[k]>=0)&&keys.reduce((n,k)=>n+t[k],0)<=210000?t:null;
-    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{})};
+    let workspaceAction=null;
+    if(result.action_receipt!==undefined){
+      const a=result.action_receipt,r=a?.result;
+      if(!a||a.source_sha256!==hash||!hostedJobId(a.job_id)||!['continue_work','ask_walter','read_workforce','assign_task','repair_hud'].includes(a.kind)||
+         !['complete','failed','uncertain'].includes(a.state)||typeof r?.text!=='string'||!r.text.trim()||r.text.length>600)throw Error('invalid_receipt');
+      workspaceAction={kind:a.kind,state:a.state,text:r.text,...(typeof r.job_id==='string'&&/^gc-[a-z0-9-]{1,146}$/i.test(r.job_id)?{job_id:r.job_id}:{}),...(Number.isSafeInteger(r.next_at)&&r.next_at>0?{next_at:r.next_at}:{})};
+    }
+    return {provider:result.provider,actual_model:result.actual_model,tokens_input:result.tokens_input,tokens_output:result.tokens_output,cost_usd:0,...(timing?{timing}:{}),...(workspaceAction?{workspace_action:workspaceAction}:{})};
   }
   const hostedFailureText=error=>({
     user_cancelled:'Request cancelled before the cloud worker claimed it. No inference started.',
@@ -1602,7 +1609,8 @@
         if(meta.receipt&&/^[a-f0-9-]{36}$/i.test(meta.receipt))receipt.title='Private job receipt '+meta.receipt+' (this is a local copy of its last known result)';
         if(reviewHost&&meta.outcome==='complete'&&verified){
           const detail=el('details',{className:'rvc-receipt-details'});
-          detail.append(el('summary',{textContent:'Verified reply · $0'}),receipt);n.append(detail);
+          detail.append(el('summary',{textContent:verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
+          if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/workforce-review.html#job-'+verified.workspace_action.job_id,textContent:'Follow assignment'}));
         }else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
@@ -1758,11 +1766,11 @@
         if(result.state==='redirected'){const redirect=(await import('/chat-private-read-tools.mjs')).hostedSmartRedirect(item,result);if(!redirect)throw Error('invalid_receipt');updated={...item,...redirect};}
         else if(result.state==='complete'){
           const verified=await verifyHostedReply(result,item.model);verifiedHash=result.output_sha256;
-          updated={...item,outcome:'complete',content:result.output,hosted_receipt:verified,recordedAt:Date.now()};
+          updated={...item,outcome:'complete',content:verified.workspace_action?.text||result.output,hosted_receipt:verified,recordedAt:Date.now()};
         }else if(result.state==='failed'){
           updated={...item,outcome:'failed',content:hostedFailureText(result.error),...(result.error==='chat_rate_limited'?{retryable_reason:'chat_rate_limited'}:{}),recordedAt:Date.now()};
         }else if(result.state==='queued'||result.state==='running'){
-          updated={...item,content:result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. The original result will appear automatically.'};
+          updated={...item,content:result.action_pending===true?'Executing the authorized workspace action…':result.state==='queued'?'Still queued · the cloud worker has not claimed this request.':'The cloud worker claimed this request. The original result will appear automatically.'};
         }else throw Error('invalid_receipt');
       }catch(error){
         if(same()){
@@ -2522,13 +2530,13 @@
               renderText(bubble,redirect.content);responsePhase('queued');stop.textContent='Cancel queued request';continue;
             }
             if(result.state==='queued'){pendingJob.phase='queued';responsePhase('queued');stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
-            if(result.state==='running'){pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
+            if(result.state==='running'){pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,result.action_pending===true?'Executing the authorized workspace action…':(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               if(reviewHost){hostedReceipt=await verifyHostedReply(result,target);hostedOutputHash=result.output_sha256;}
               recordReceipt(target,'complete',Date.now()-singleStarted);
               if(reviewHost)recordHostedTiming(target,hostedReceipt,pendingJob.id);
-              reply=result.output;break;
+              reply=hostedReceipt?.workspace_action?.text||result.output;break;
             }
             if(result.state==='failed'){
               terminalReceipt=true;
