@@ -8669,6 +8669,23 @@
         "kind": "plan",
         "prompt": "Create the actual reusable editable video revision and timecode approval tracker as CSV. Exact columns: timestamp, shot_or_asset_ref, requested_change, review_priority, assigned_editor, version, recheck_status, approval_reference, notes. Include six blank or Pending rows for actual feedback. Leave timestamp, asset reference, change, priority, editor, version and approval_reference blank or Pending; status Pending. Do not invent any example timecode, asset ID, editor, version, customer, approval, pricing, dates or commitments. The file bridges edit feedback to final delivery sign-off, independently of the shot list or intake form."
       }
+    },
+    {
+      "id": "rovor-requesty-free-route-20261228",
+      "title": "Connect the approved Requesty free-only Google Gemma route",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / provider integration",
+      "branch": "integration/requesty-free-only-20261228",
+      "scopes": [
+        "subsystem:requesty-free-route"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T06:52:20.556Z",
+      "next_update": "After existing OmniRoute owner console access and exact account route binding are verified.",
+      "next_action": "Store the approved restricted single-model key directly in the existing OmniRoute provider connection, keep inference disabled until exact zero-cost proof, and preserve all existing providers.",
+      "acceptance": "Actual company account remains zero balance with no payment method, auto-topup or BYOK. Only exact pinned Google Gemma free route allowed. Existing STOP, restricted key, $0 receipt, no fallback and no paid inference safeguards remain. No secrets in repository.",
+      "evidence": []
     }
   ]
 }
