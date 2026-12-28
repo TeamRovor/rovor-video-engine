@@ -18,6 +18,7 @@ import {CF_ROUTE,CF_EVIDENCE} from './hosted-cloudflare-proof.mjs';
 import {cloudflareAuthorizeSql,cloudflareAuthorizeArgs} from './hosted-cloudflare-bootstrap.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER} from './hosted-bazaarlink-proof.mjs';
 import {KILO_PROVIDER,KILO_ROUTE,KILO_EVIDENCE,kiloConfigured,kiloPolicy,kiloPublicJob,kiloAuthorizeSql,kiloAuthorizeArgs,validKiloResult,kiloReceiptUnusedSql,kiloReceiptUnusedArgs} from './hosted-kilo-free.mjs';
+import {REQUESTY_PROVIDER,REQUESTY_ROUTE,REQUESTY_EVIDENCE,requestyConfigured,requestyCandidate,requestyPolicy,requestyPublicJob,requestyProofMatches,requestyAuthorizeSql,requestyAuthorizeArgs,validRequestyResult,requestyReceiptUnusedSql,requestyReceiptUnusedArgs} from './hosted-requesty-free.mjs';
 import {BAZAAR_EVIDENCE,bazaarConfigured,bazaarPolicy,bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUnusedSql,bazaarReceiptUnusedArgs} from './hosted-bazaarlink-bootstrap.mjs';
 import {hostedChatCatalog,hostedChatUsageSummary} from './hosted-chat-relay.mjs';
 import {verifyDiscoveryJobFreshness} from './discovery-preflight.mjs';
@@ -29,10 +30,10 @@ const DAY=86400000, MAX_DAILY=HOSTED_BACKGROUND_DAILY, PRIORITY_DAILY=HOSTED_PRI
 // Permanent hard-free account policy, not a quota API. A catalog or 429
 // alone cannot attest a free account or production terms.
 const ORIGINAL_PROVIDERS=['gemini','groq','openrouter','cloudflare-ai','nvidia','mistral','cohere','sambanova','huggingface'];
-const PROVIDERS=new Set([...ORIGINAL_PROVIDERS,BAZAAR_PROVIDER,KILO_PROVIDER]);
+const PROVIDERS=new Set([...ORIGINAL_PROVIDERS,BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER]);
 const COOLDOWN_MS=120000;
 async function pausedProviders(db){
- const rows=(await db.prepare('SELECT provider,paused_at FROM hud_hosted_provider_pause_state UNION ALL SELECT provider,paused_at FROM hud_hosted_kilo_pause').all()).results||[];
+ const rows=(await db.prepare('SELECT provider,paused_at FROM hud_hosted_provider_pause_state UNION ALL SELECT provider,paused_at FROM hud_hosted_kilo_pause UNION ALL SELECT provider,paused_at FROM hud_hosted_requesty_pause').all()).results||[];
  if(rows.length>PROVIDERS.size||rows.some(r=>!PROVIDERS.has(r.provider)||!Number.isSafeInteger(r.paused_at)||r.paused_at<1))throw Error('provider_pause_invalid');
  return new Map(rows.map(r=>[r.provider,r.paused_at]));
 }
@@ -43,9 +44,9 @@ export async function readHostedProviderPause(env,provider,now=Date.now()){
  try{
   const db=env.DB;
   if(!await bootstrapMode(db))return value(404,{error:'hosted_admission_unavailable'});
-  const row=await db.prepare(provider===KILO_PROVIDER?'SELECT provider,paused_at FROM hud_hosted_kilo_pause WHERE provider=?':'SELECT provider,paused_at FROM hud_hosted_provider_pause_state WHERE provider=?').bind(provider).first();
+  const row=await db.prepare(provider===KILO_PROVIDER?'SELECT provider,paused_at FROM hud_hosted_kilo_pause WHERE provider=?':provider===REQUESTY_PROVIDER?'SELECT provider,paused_at FROM hud_hosted_requesty_pause WHERE provider=?':'SELECT provider,paused_at FROM hud_hosted_provider_pause_state WHERE provider=?').bind(provider).first();
   if(row&&(row.provider!==provider||!Number.isSafeInteger(row.paused_at)||row.paused_at<1||row.paused_at>now+5000))return value(503,{error:'provider_state_unconfirmed'});
-  if((provider===BAZAAR_PROVIDER&&!bazaarConfigured(env)||provider===KILO_PROVIDER&&!kiloConfigured(env))&&!row)return value(404,{error:'hosted_admission_unavailable'});
+  if((provider===BAZAAR_PROVIDER&&!bazaarConfigured(env)||provider===KILO_PROVIDER&&!kiloConfigured(env)||provider===REQUESTY_PROVIDER&&!requestyConfigured(env))&&!row)return value(404,{error:'hosted_admission_unavailable'});
   return value(200,{source:'private_hosted_provider_pause_state',provider,paused_at:row?.paused_at??null,observed_at:now});
  }catch{return value(503,{error:'provider_state_unconfirmed'});}
 }
@@ -63,8 +64,9 @@ export async function changeHostedProviderPause(env,body,now=Date.now()){
  try{
   const db=env.DB;if(!await bootstrapMode(db))return value(404,{error:'hosted_admission_unavailable'});
   if(body.provider===BAZAAR_PROVIDER&&!bazaarConfigured(env)&&!(await db.prepare('SELECT provider FROM hud_hosted_bazaarlink_pause WHERE provider=?').bind(BAZAAR_PROVIDER).first()))return value(404,{error:'hosted_admission_unavailable'});
-  const pauseTable=body.provider===KILO_PROVIDER?'hud_hosted_kilo_pause':body.provider===BAZAAR_PROVIDER?'hud_hosted_bazaarlink_pause':'hud_hosted_provider_pauses';
+  const pauseTable=body.provider===KILO_PROVIDER?'hud_hosted_kilo_pause':body.provider===REQUESTY_PROVIDER?'hud_hosted_requesty_pause':body.provider===BAZAAR_PROVIDER?'hud_hosted_bazaarlink_pause':'hud_hosted_provider_pauses';
   if(body.provider===KILO_PROVIDER&&!kiloConfigured(env)&&!(await db.prepare('SELECT provider FROM hud_hosted_kilo_pause WHERE provider=?').bind(KILO_PROVIDER).first()))return value(404,{error:'hosted_admission_unavailable'});
+  if(body.provider===REQUESTY_PROVIDER&&!requestyConfigured(env)&&!(await db.prepare('SELECT provider FROM hud_hosted_requesty_pause WHERE provider=?').bind(REQUESTY_PROVIDER).first()))return value(404,{error:'hosted_admission_unavailable'});
   let r;
   if(body.action==='pause'){
    r=await db.prepare(`INSERT INTO ${pauseTable}(provider,paused_at)
@@ -98,7 +100,7 @@ export function routePolicies(env){
   if(GEMINI_EXTRA_ROUTES.includes(r?.route))continue;
   if(!r||!MODEL.test(r.route||'')||typeof r.provider!=='string'||!r.route.startsWith(r.provider+'/')||
     /(?:^|\/)auto(?:\/|$)/i.test(r.route)||!/^[A-Za-z0-9@][A-Za-z0-9._:/+@-]{0,199}$/.test(r.actual_model||'')||!CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
-    !PROVIDERS.has(r.provider)||[BAZAAR_PROVIDER,KILO_PROVIDER].includes(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
+    !PROVIDERS.has(r.provider)||[BAZAAR_PROVIDER,KILO_PROVIDER,REQUESTY_PROVIDER].includes(r.provider)||r.route!==r.provider+'/'+r.actual_model||(r.provider==='openrouter'&&!r.route.endsWith(':free'))||
     r.hard_zero_cost!==true||r.production_terms_verified!==true||r.restricted_connection!==true||r.no_fallback!==true||seen.has(r.route))return [];
   seen.add(r.route);out.push({route:r.route,provider:r.provider,actual_model:r.actual_model,
    connection_id:r.connection_id,connection_key_marker_sha256:r.connection_key_marker_sha256});
@@ -112,7 +114,8 @@ function proofRoute(p,proof,now){
   (!GEMINI_EXTRA_ROUTES.includes(p.route)||(p.evidence===GEMINI_EVIDENCE&&TOKEN.test(p.project_sha256||'')&&n(p.verified_at)&&p.verified_at<=now&&now-p.verified_at<=90000))&&
   (p.route!==CF_ROUTE||!p.account_sha256||(proof.evidence===CF_EVIDENCE&&proof.account_sha256===p.account_sha256&&proof.observed_at===p.verified_at))&&
   (p.route!==BAZAAR_ROUTE||(p.evidence===BAZAAR_EVIDENCE&&proof.evidence===BAZAAR_EVIDENCE&&proof.observed_at===p.verified_at))&&
-  (p.route!==KILO_ROUTE||(p.evidence===KILO_EVIDENCE&&proof.evidence===KILO_EVIDENCE&&proof.observed_at===p.verified_at));
+  (p.route!==KILO_ROUTE||(p.evidence===KILO_EVIDENCE&&proof.evidence===KILO_EVIDENCE&&proof.observed_at===p.verified_at))&&
+  (p.route!==REQUESTY_ROUTE||(p.evidence===REQUESTY_EVIDENCE&&proof.observed_at===p.verified_at&&requestyProofMatches(p,proof,now)));
 }
 export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
  if(!Array.isArray(proofs)||proofs.length>100)return [];
@@ -123,8 +126,8 @@ export function verifiedRoutes(env,proofs,now,rules=routePolicies(env)){
 async function effectivePolicies(env,now){
  const [dynamic,active]=await Promise.all([bootstrapPolicy(env.DB,now),bootstrapMode(env.DB)]);
  const other=routePolicies(env).filter(r=>!(active&&(r.route===BOOTSTRAP_ROUTE||r.route===CF_ROUTE||r.route===GEMINI_ROUTE))&&!dynamic.some(x=>x.route===r.route));
- const [groq,gemini,bazaar,gemma,kilo]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[],active?geminiExtraBindings(env,now):[],active?kiloPolicy(env,now):[]]);
- return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...kilo,...other];
+ const [groq,gemini,bazaar,gemma,kilo,requesty]=await Promise.all([active&&!other.some(r=>r.provider==='groq')?groqBinding(env):null,active?geminiBinding(env,now):null,active?bazaarPolicy(env,now):[],active?geminiExtraBindings(env,now):[],active?kiloPolicy(env,now):[],active?requestyPolicy(env,now):[]]);
+ return [...(groq?[groq]:[]),...(gemini?[gemini]:[]),...gemma,...dynamic,...bazaar,...kilo,...requesty,...other];
 }
 // Exact, already verified route capabilities match the native Smart selector.
 // Prefer the least recently authorized provider among equally capable routes.
@@ -140,6 +143,7 @@ const WORK_AFFINITY=Object.freeze({
  // independent-review route. Previously its absent affinity scored zero.
  [BAZAAR_ROUTE]:{code:0,review:0,research:2,creative:3,plan:3},
  [KILO_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
+ [REQUESTY_ROUTE]:{code:0,review:0,research:3,creative:3,plan:3},
  'gemini/gemma-4-26b-a4b-it':{code:0,review:0,research:2,creative:3,plan:3},
  'gemini/gemma-4-31b-it':{code:0,review:0,research:2,creative:3,plan:3}
 });
@@ -350,7 +354,7 @@ async function availableRoutes(db,env,proofs,now,jobId=null){
  // Read independent current evidence together; every actual claim and
  // authorization still rechecks control, holds and exact proof atomically.
  const [paused,policies,held]=await Promise.all([pausedProviders(db),effectivePolicies(env,now),db.prepare(`SELECT connection_id,route,job_id,provider FROM hud_hosted_workforce_rejections WHERE cooldown_until>? OR job_id=? UNION ALL SELECT connection_id,route,'' AS job_id,provider FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,jobId||'',now).all()]);
- const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))),rows=held.results||[];
+ const eligible=verifiedRoutes(env,proofs,now,policies).filter(p=>!paused.has(p.provider)&&(p.provider!==KILO_PROVIDER||jobId===null||kiloPublicJob(jobId))&&(p.provider!==REQUESTY_PROVIDER||jobId===null||requestyPublicJob(jobId))),rows=held.results||[];
  return eligible.filter(p=>!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===jobId&&r.provider===p.provider)));
 }
 // Native source admission is a transport capability, not merely worker contact.
@@ -362,13 +366,13 @@ export async function hostedSourceModes(env,now){
   if(!await bootstrapMode(db)||!await gate(db))return {native:false,ordinary:false,alternative:false};
   const [catalog,policies,paused,held]=await Promise.all([hostedChatCatalog(db,now),effectivePolicies(env,now),pausedProviders(db),db.prepare(`SELECT connection_id,route FROM hud_hosted_workforce_rejections WHERE cooldown_until>? UNION ALL SELECT connection_id,route FROM hud_hosted_chat_holds WHERE cooldown_until>?`).bind(now,now).all()]);
   if(!catalog.online||!n(catalog.last_seen_at)||catalog.last_seen_at>now||now-catalog.last_seen_at>45000)return {native:false,ordinary:false,alternative:false};
-  const routes=policies.filter(p=>catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
+  const routes=policies.filter(p=>p.provider!==REQUESTY_PROVIDER&&catalog.models.includes(p.route)&&!paused.has(p.provider)&&!(held.results||[]).some(r=>r.connection_id===p.connection_id||r.route===p.route));
   return {native:routes.some(p=>p.route==='groq/openai/gpt-oss-20b'),ordinary:routes.length>0,alternative:routes.some(p=>p.route!=='groq/openai/gpt-oss-20b')};
  }catch{return {native:false,ordinary:false,alternative:false};}
 }
 export async function verifiedHostedChatRoutes(env,proofs,now){
  if(!await bootstrapMode(env.DB)||!await gate(env.DB))return [];
- return (await availableRoutes(env.DB,env,proofs,now)).filter(p=>p.provider!==KILO_PROVIDER);
+ return (await availableRoutes(env.DB,env,proofs,now)).filter(p=>p.provider!==KILO_PROVIDER&&p.provider!==REQUESTY_PROVIDER);
 }
 // This hint is a read-only optimization, never proof of admission. Check the
 // canonical queue and the exact scoped retry/discovery selectors on each poll.
@@ -426,7 +430,7 @@ export async function policyResponse(env,now=Date.now()){
  // authorization still independently gate the actual claim.
  let interactiveFirst=false,chatWaiting=null,chatVisible=false,chatWaitingModel=null;
  if(chat){
-  const ready=routes.filter(r=>r.provider!==KILO_PROVIDER&&!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
+  const ready=routes.filter(r=>r.provider!==KILO_PROVIDER&&r.provider!==REQUESTY_PROVIDER&&!paused.has(r.provider)&&!blocked.some(b=>b.connection_id===r.connection_id)).map(r=>r.route);
   try{
    const hint=await env.DB.prepare(`SELECT
     (SELECT j.model FROM hud_hosted_chat_jobs j WHERE j.state='queued' AND j.created_at BETWEEN ? AND ? AND j.model IN(SELECT value FROM json_each(?)) ORDER BY j.created_at,j.id LIMIT 1) AS waiting_model,
@@ -445,7 +449,7 @@ export async function policyResponse(env,now=Date.now()){
  const geminiRoute=routes.find(r=>r.route===GEMINI_ROUTE);
  const geminiRefreshDue=!geminiRoute||!Number.isSafeInteger(geminiRoute.verified_at)||now-geminiRoute.verified_at>=45000;
 
- return value(200,{enabled,routes,kilo_candidate:kiloConfigured(env)&&open&&!paused.has(KILO_PROVIDER),stop_open:open,paused_providers:[...paused.keys()],
+ return value(200,{enabled,routes,kilo_candidate:kiloConfigured(env)&&open&&!paused.has(KILO_PROVIDER),requesty_candidate:open&&!paused.has(REQUESTY_PROVIDER)?requestyCandidate(env):null,stop_open:open,paused_providers:[...paused.keys()],
   ...(active&&open&&groqConfigured(env)&&!routes.some(r=>r.provider==='groq')?{bind_groq:true}:{}),blocked_connections:blocked.map(r=>r.connection_id),
   ...(active&&open&&!paused.has('gemini')&&geminiConfigured(env)&&geminiRefreshDue&&(work==='pending'||chat)?{bind_gemini:true}:{}),
   ...(active&&enabled&&open?{work_demand:work,chat_demand:chat,chat_waiting:chatWaiting,chat_waiting_model:chatWaitingModel,chat_visible:chatVisible,...(art?{artwork_proof_demand:true}:{})}:{chat_demand:false,chat_waiting:false,chat_visible:false})});
@@ -493,7 +497,7 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    gemini:geminiSetup.last_binding_state==='verified'?geminiSetup.last_binding_checked_at:null,
    openrouter:previous(orHistory),'cloudflare-ai':previous(cfHistory)
   };
-  const providerList=[...ORIGINAL_PROVIDERS,...(bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[BAZAAR_PROVIDER]:[]),...(kiloConfigured(env)||paused.has(KILO_PROVIDER)||completed.some(r=>r.provider===KILO_PROVIDER)?[KILO_PROVIDER]:[])];
+  const providerList=[...ORIGINAL_PROVIDERS,...(bazaarConfigured(env)||paused.has(BAZAAR_PROVIDER)||completed.some(r=>r.provider===BAZAAR_PROVIDER)?[BAZAAR_PROVIDER]:[]),...(kiloConfigured(env)||paused.has(KILO_PROVIDER)||completed.some(r=>r.provider===KILO_PROVIDER)?[KILO_PROVIDER]:[]),...(requestyConfigured(env)||paused.has(REQUESTY_PROVIDER)||completed.some(r=>r.provider===REQUESTY_PROVIDER)?[REQUESTY_PROVIDER]:[])];
   const providers=providerList.map(provider=>{
    const history=completed.filter(x=>x.provider===provider).reduce((a,r)=>({
     outputs:(a?.outputs??0)+r.outputs,last_output_at:Math.max(a?.last_output_at??0,r.last_output_at),
@@ -503,12 +507,12 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
    const matched=policies.map(p=>({route:p.route,until:rows.filter(r=>r.connection_id===p.connection_id||r.route===p.route)
     .reduce((latest,r)=>n(r.cooldown_until)?Math.max(latest,r.cooldown_until):latest,0)}));
    const held=matched.filter(p=>p.until>now),available=matched.filter(p=>p.until<=now);
-   const pausedAt=paused.get(provider)??null,selectable=catalogAt===null?null:pausedAt!==null?0:available.filter(p=>advertised.has(p.route)||provider===KILO_PROVIDER&&p.route===KILO_ROUTE).length;
+   const pausedAt=paused.get(provider)??null,selectable=catalogAt===null?null:pausedAt!==null?0:available.filter(p=>advertised.has(p.route)||provider===KILO_PROVIDER&&p.route===KILO_ROUTE||provider===REQUESTY_PROVIDER&&p.route===REQUESTY_ROUTE).length;
    const retry=held.length?Math.min(...held.map(p=>p.until)):null;
    const state=!open?'stopped':pausedAt!==null?'owner_paused':!policies.length?'no_current_free_policy':available.length===0?'cooldown':
     selectable>0?'selectable':catalogAt===null?'awaiting_live_check':'not_advertised';
    const usage=history&&n(history.input_tokens)&&history.input_tokens>0&&history.input_tokens<=1e9&&n(history.output_tokens)&&history.output_tokens>0&&history.output_tokens<=1e9;
-   return {provider,...(provider===KILO_PROVIDER?{workforce_only:true}:{}),verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
+   return {provider,...([KILO_PROVIDER,REQUESTY_PROVIDER].includes(provider)?{workforce_only:true}:{}),verified_policy_routes:policies.length,held_routes:held.length,selectable_routes:selectable,
     cooldown_retry_at:retry,state,owner_paused_at:pausedAt,...(dispatches?{dispatch_count_24h:dispatches.get(provider)??0}:{}),...(historicalChecks[provider]!=null?{last_free_check_at:historicalChecks[provider]}:{}),...(provider==='gemini'?{setup:geminiSetup}:{}),output_count_30d:history?.outputs??0,last_output_at:history?.last_output_at??null,tokens_input_30d:usage?history.input_tokens:null,tokens_output_30d:usage?history.output_tokens:null};
   });
   // Model rows are available only to the existing owner session and only
@@ -590,11 +594,12 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_kilo_pause WHERE provider=?)
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider=?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=? OR c.connection_id=?))
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r WHERE (r.cooldown_until>? OR r.job_id=?)
        AND (r.connection_id=? OR r.route=? OR (r.job_id=? AND r.provider=?)))`)
-     .bind(now,id,now,now,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.provider,p.provider,p.connection_id,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
+     .bind(now,id,now,now,now,now-DAY,now-DAY,jobDaily,id,p.provider,p.provider,p.provider,p.provider,p.connection_id,p.connection_id,now,now,id,p.connection_id,p.route,id,p.provider);
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_claims(job_id,lease_digest,expires_at,route,provider,actual_model,connection_id)
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
@@ -649,8 +654,9 @@ export async function authorizeHosted(env,body,now=Date.now()){
     ${geminiAuthorizeSql}
     ${cloudflareAuthorizeSql}
     ${bazaarAuthorizeSql}
-    ${kiloAuthorizeSql}`)
-    .bind(now,now+LEASE,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now),...kiloAuthorizeArgs(p,now)).run();
+    ${kiloAuthorizeSql}
+    ${requestyAuthorizeSql}`)
+    .bind(now,now+LEASE,c.job_id,c.lease_digest,now,c.job_id,c.connection_id,now,now,now,now,now,...geminiAuthorizeArgs(p,now),...cloudflareAuthorizeArgs(p,now),...bazaarAuthorizeArgs(p,now),...kiloAuthorizeArgs(p,now),...requestyAuthorizeArgs(p,now)).run();
   if(r.meta?.changes===1)return value(200,{authorized:true});
   // An expired standing window must fail an unstarted claim without making
   // it look like an uncertain provider call. Never touch a newer lease.
@@ -701,10 +707,11 @@ export async function retryHosted(env,body,now=Date.now()){
     AND ${attemptCount(jobDaily===PRIORITY_DAILY?'1':'0')}<?
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_provider_pause_state WHERE provider=?)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_kilo_pause WHERE provider=?)
+     AND NOT EXISTS(SELECT 1 FROM hud_hosted_requesty_pause WHERE provider=?)
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_jobs c WHERE c.state='running' AND (c.provider=? OR c.connection_id=?))
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE connection_id=? AND cooldown_until>?)
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id=? AND state='running')`)
-    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,jobDaily,next.provider,next.provider,next.provider,next.connection_id,next.connection_id,now,c.job_id):null;
+    .bind(nextDigest,expires,next.route,next.provider,next.actual_model,next.connection_id,c.job_id,oldDigest,now-DAY,now-DAY,jobDaily,next.provider,next.provider,next.provider,next.provider,next.connection_id,next.connection_id,now,c.job_id):null;
   const mark=next?db.prepare(`UPDATE hud_hosted_workforce_rejections SET rerouted=1 WHERE job_id=? AND route=? AND changes()=1`).bind(c.job_id,c.route):null;
   const finish=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='chat_rate_limited'
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=? AND lease_digest=?)
@@ -737,7 +744,7 @@ export async function finishHosted(env,body,now=Date.now()){
   if(body.provider!==c.provider||body.actual_model!==c.actual_model||body.requested_model!==c.route||
     !n(body.tokens_input)||body.tokens_input<1||!n(body.tokens_output)||body.tokens_output<1||
     body.cost_usd!==0||typeof body.request_id!=='string'||! /^[a-zA-Z0-9._:-]{1,160}$/.test(body.request_id)||
-    typeof body.output!=='string'||!body.output.trim()||body.output.length>12000||!validBazaarResult(body,c.authorized_at,now)||!validKiloResult(body,c.job_id,c.authorized_at,now))return value(400,{error:'invalid_exact_receipt'});
+    typeof body.output!=='string'||!body.output.trim()||body.output.length>12000||!validBazaarResult(body,c.authorized_at,now)||!validKiloResult(body,c.job_id,c.authorized_at,now)||!validRequestyResult(body,c.job_id,c.connection_id,c.authorized_at,now))return value(400,{error:'invalid_exact_receipt'});
   const digest=await hash(body.output);
   if(c.job_id===NATIVE_TOOL_JOB_ID&&(c.route!=='groq/openai/gpt-oss-20b'||!parseNativeToolCall(body.output)))return value(400,{error:'invalid_exact_receipt'});
   if(DIRECT_NATIVE_JOB.test(c.job_id)){const stage=await db.prepare('SELECT j.prompt FROM hud_cloud_workforce_jobs j JOIN hud_native_direct_source_stages n ON n.stage_job_id=j.id WHERE j.id=?').bind(c.job_id).first();const pin=parseNativeDirectInitial(stage?.prompt);if(c.route!=='groq/openai/gpt-oss-20b'||!pin||!parseNativeDirectReceipt(body.output,pin.path))return value(400,{error:'invalid_exact_receipt'});}
@@ -751,8 +758,9 @@ export async function finishHosted(env,body,now=Date.now()){
     WHERE id=? AND state='running' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_claims
      WHERE job_id=? AND lease_digest=? AND authorized_at=? AND expires_at>?)
     ${bazaarReceiptUnusedSql}
-    ${kiloReceiptUnusedSql}`)
-    .bind(now,c.actual_model,body.output,digest,error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now,...bazaarReceiptUnusedArgs(body),...kiloReceiptUnusedArgs(body));
+    ${kiloReceiptUnusedSql}
+    ${requestyReceiptUnusedSql}`)
+    .bind(now,c.actual_model,body.output,digest,error,c.job_id,c.job_id,c.lease_digest,c.authorized_at,now,...bazaarReceiptUnusedArgs(body),...kiloReceiptUnusedArgs(body),...requestyReceiptUnusedArgs(body));
   const b=db.prepare(`INSERT INTO hud_hosted_workforce_usage(job_id,output_sha256,provider,requested_model,actual_model,tokens_input,tokens_output,recorded_at,request_id,cost_usd)
    SELECT id,output_sha256,?,?,?,?,?,?,?,0 FROM hud_cloud_workforce_jobs WHERE id=? AND state='needs_review' AND output_sha256=? AND finished_at=? AND changes()=1`)
    .bind(c.provider,c.route,c.actual_model,body.tokens_input,body.tokens_output,now,body.request_id,c.job_id,digest,now);
@@ -835,7 +843,7 @@ export async function retryScopedRejection(db,now,approvedAt,eligible,release=nu
   UNION ALL SELECT '' AS job_id,route,provider,connection_id FROM hud_hosted_chat_holds WHERE cooldown_until>?`)
   .bind(now,id,id,prior.route,now,now).all()).results||[];
  const nativeDirect=NATIVE_PYTHON_JOB.test(id)||NATIVE_TERMINAL_JOB.test(id)||DIRECT_NATIVE_JOB.test(id)||id.startsWith('gc-patch-src-')&&prior.prompt.includes('\"native_direct_source_v2\":true');
- const ready=eligible.find(p=>(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b')&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
+ const ready=eligible.find(p=>(p.provider!==KILO_PROVIDER||kiloPublicJob(id))&&(p.provider!==REQUESTY_PROVIDER||requestyPublicJob(id))&&(!nativeDirect||p.route==='groq/openai/gpt-oss-20b')&&!rows.some(r=>r.connection_id===p.connection_id||r.route===p.route||(r.job_id===id&&r.provider===p.provider)));
  if(!ready)return;
  await db.batch([
   db.prepare(`INSERT OR IGNORE INTO hud_hosted_retry_history
