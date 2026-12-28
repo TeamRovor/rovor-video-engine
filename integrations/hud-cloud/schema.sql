@@ -1250,6 +1250,14 @@ CREATE TABLE IF NOT EXISTS hud_native_python_requests (
  project_id TEXT,project_revision INTEGER,
  CHECK((project_id IS NULL AND project_revision IS NULL) OR (project_id IS NOT NULL AND project_revision IS NOT NULL))
 );
+
+-- Exact request-scoped native claim failure, no raw D1 error text or code.
+CREATE TABLE IF NOT EXISTS hud_native_python_claim_diagnostics (
+ id TEXT PRIMARY KEY REFERENCES hud_native_python_requests(id),
+ stage TEXT NOT NULL CHECK(stage IN ('candidate','lease_write','lease_confirmation')),
+ code TEXT NOT NULL CHECK(code IN ('constraint_rejected','schema_unavailable','binding_mismatch','query_complexity','database_busy','sql_rejected','database_error','timeout','response_unconfirmed')),
+ observed_at INTEGER NOT NULL CHECK(observed_at>0)
+);
 CREATE TABLE IF NOT EXISTS hud_native_python_attempts (
  id TEXT PRIMARY KEY REFERENCES hud_native_python_requests(id),
  code_sha256 TEXT NOT NULL CHECK(length(code_sha256)=64),

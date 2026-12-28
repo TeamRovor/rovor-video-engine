@@ -594,7 +594,9 @@ async function main(){
     assert(await evaluate('const bar=document.querySelector(".rw-toolbar");return bar.scrollWidth<=bar.clientWidth+1 && bar.offsetHeight<78'),'compact toolbar fits on one row at '+width);
     assert(await evaluate('return [...document.querySelectorAll(".rw-mark")].some(m=>m.getBoundingClientRect().width>0&&m.getBoundingClientRect().height>0&&["data:image/svg+xml","M215%20302","circle%20cx%3D%22385%22","circle%20cx%3D%22819%22"].every(part=>getComputedStyle(m).backgroundImage.includes(part)))'),'wheeled ROVOR SVG with both wheels stays visible');
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'workspace overflow at '+width);
-    assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().height<44).map(b=>({label:b.getAttribute("aria-label")||b.textContent.slice(0,60),className:String(b.className),height:b.getBoundingClientRect().height}))'),[],'workspace touch targets at '+width);
+    // Chromium occasionally reports a 44px CSS box as 43.999969px; tolerate
+    // only sub-thousandth-pixel compositor noise, never a short touch target.
+    assert.deepEqual(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().height<43.999).map(b=>({label:b.getAttribute("aria-label")||b.textContent.slice(0,60),className:String(b.className),height:b.getBoundingClientRect().height}))'),[],'workspace touch targets at '+width);
     await evaluate('const b=[...document.querySelectorAll(".rw-nav-button")].find(x=>x.textContent.includes("Overview"));b.click();return true');
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'overview-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     assert(await evaluate('return document.querySelector(".rw-toolbar-status").textContent.includes("Usage reports · 1/9")'));
@@ -716,7 +718,10 @@ async function main(){
       // An already-active programmatically restored draft does not deliver
       // another focus event. Reproduce the real user's first tap.
       await evaluate('document.querySelector("#rvc textarea").blur();return true');
-      const inputPoint=await evaluate('const r=document.querySelector("#rvc textarea").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}');
+      await waitFor(()=>evaluate('const r=document.querySelector(".rw");return r.dataset.chatTyping==="false"&&r.dataset.chatKeyboard==="false"&&getComputedStyle(r.querySelector(".rw-nav")).display!=="none"'),'composer blur viewport settled before real tap '+width);
+      // The viewport/dock update is frame-coalesced. Hit-test the stable,
+      // painted input, not coordinates from before the keyboard closed.
+      const inputPoint=await waitFor(()=>evaluate('return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const i=document.querySelector("#rvc textarea"),r=i.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;resolve(document.elementFromPoint(x,y)===i?{x,y}:null)})))'),'painted mobile composer hit target '+width);
       await cmd('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...inputPoint});
       await cmd('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...inputPoint});
       try{await waitFor(()=>evaluate('return document.activeElement===document.querySelector("#rvc textarea")&&getComputedStyle(document.querySelector(".rw-nav")).display==="none"'),'mobile composer hides global dock');}

@@ -483,6 +483,21 @@ test('Walter makes a real independent quality decision, then queues one scoped c
  assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorAdmissionSql("'"+job.id+"'",NOW+15)).first()).ok,1);
  assert.equal((await maintainSupervisorReviews(s.env,NOW+16)).state,'queue_busy');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_corrections').get().n,1);
+ // An actual second model tool receipt on the scoped correction must
+ // produce the original code's one exact sandbox lease and private file.
+ const correction=s.db.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(job.id),ct='c'.repeat(64);
+ const ch=new Headers(hdr);ch.set('X-OmniRoute-Request-Id','req-supervisor-correction');
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+17,job.id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(job.id,H(ct),NOW+90000,route.route,route.provider,route.actual_model,route.connection_id,NOW+18);
+ const modelResult=completionReceipt(native(),ch,route,{kind:'native_python',artifact_type:'csv'});
+ assert.equal((await finishHosted(s.env,{job_id:job.id,lease_token:ct,...modelResult},NOW+19)).status,200);
+ const pending=await readNativePython(s.env,correction.id,NOW+20);assert.equal(pending.body.execution_state,'awaiting_sandbox_lease');assert.equal(pending.body.inference_used,true);assert.equal(pending.body.attempt_expires_at,undefined);
+ const lease=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,correction:'csv_stdlib_v1'},NOW+21)).body.job;assert.equal(lease.job_id,correction.id);assert(lease.code===code);
+ assert.equal((await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+22)).body.job,null);
+ assert.equal((await finishNativePython(s.env,{job_id:lease.job_id,lease_token:lease.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:lease.job_id,code_sha256:lease.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+23)).status,200);
+ const completed=await readNativePython(s.env,correction.id,NOW+24);assert.equal(completed.body.state,'complete');assert.equal(completed.body.execution_state,'complete');assert.equal(completed.body.artifact_sha256,H(files));
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_attempts WHERE id=?').get(correction.id).n,1);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(job.id).n,1);
 });
 
 import {supervisorQualityRule} from '../integrations/hud-cloud/supervisor-quality.mjs';
@@ -537,4 +552,29 @@ test('creative staffing plan uses all eight actual named roles and queues permit
  const actual=await objectiveTeamPlan(s.env,NOW+1,send);assert.equal(actual.assignments[0].employee,'Jane');assert.equal(actual.assignments[0].state,'queued');
  assert.equal(s.db.prepare('SELECT employee FROM hud_cloud_workforce_jobs').get().employee,'Jane');
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,0);
+});
+
+
+test('native lease write rejection is classified without disclosing D1 text and preserves the original immutable tool call',async()=>{
+ const s=fixture(),q=await queueNativePython(s.env,body,NOW);await actualModelReceipt(s,q.body);
+ const original=s.env.DB.batch;let reject=true;
+ s.env.DB.batch=async st=>{if(reject){reject=false;throw Error('D1_ERROR: SQL syntax error near secret private prompt');}return original.call(s.env.DB,st);};
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE};
+ const fail=await claimNativePython(s.env,req,NOW+4);assert.equal(fail.status,503);assert.deepEqual(fail.body,{error:'python_claim_unconfirmed',stage:'lease_write',reason:'sql_rejected'});
+ const pending=(await readNativePython(s.env,q.body.task_id,NOW+5)).body;
+ assert.equal(pending.execution_state,'awaiting_sandbox_lease');assert.equal(pending.inference_used,true);assert.deepEqual(pending.last_claim_failure,{stage:'lease_write',reason:'sql_rejected',observed_at:NOW+4});
+ assert(!JSON.stringify(pending).includes('secret'));assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_attempts').get().n,0);
+ const successful=await claimNativePython(s.env,req,NOW+6);assert.equal(successful.body.job.job_id,q.body.task_id);
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_attempts').get().n,1);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage').get().n,1);
+});
+test('a committed native lease with a lost D1 batch reply is never replayed or replaced',async()=>{
+ const s=fixture(),q=await queueNativePython(s.env,body,NOW);await actualModelReceipt(s,q.body);
+ const original=s.env.DB.batch;let lost=true;
+ s.env.DB.batch=async st=>{const result=await original.call(s.env.DB,st);if(lost){lost=false;throw Error('response lost after commit');}return result;};
+ const req={format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE};
+ assert.equal((await claimNativePython(s.env,req,NOW+4)).status,503);const originalAttempt=s.db.prepare('SELECT lease_sha256 FROM hud_native_python_attempts').get();
+ assert(originalAttempt.lease_sha256);assert.equal((await claimNativePython(s.env,req,NOW+5)).body.job,null);
+ assert.equal((await claimNativePython(s.env,req,NOW+61000)).body.job,null);assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_attempts').get().n,1);
+ assert.equal(s.db.prepare('SELECT lease_sha256 FROM hud_native_python_attempts').get().lease_sha256,originalAttempt.lease_sha256);
+ assert.equal((await readNativePython(s.env,q.body.task_id,NOW+61001)).body.state,'uncertain');
 });
