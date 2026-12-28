@@ -8387,6 +8387,206 @@
         "kind": "plan",
         "prompt": "Create a directly usable video export quality-control worksheet CSV for ROVOR Digital. Columns: check_id, asset_id, category, inspection, evidence, result, notes, reviewer. Include concise concrete checks for correct aspect ratio and frame size, frame rate, duration, master codec and version, audio peaks and intelligibility, captions spelling and sync, title-safe layout, branding consistency, source rights confirmation, final playback, and delivery filename. Leave evidence, result and reviewer blank for real inspection. Do not claim a review or customer acceptance occurred. No real client details, links, prices, or publication. Return an editable spreadsheet-readable CSV, not instructions."
       }
+    },
+    {
+      "id": "rovor-creative-video-shot-list-20261228",
+      "title": "Draft a reusable video shot and edit continuity sheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Jane",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-video-shot-list"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create exact private saved CSV-formatted text; no rendering or public publication.",
+      "acceptance": "Actual reusable editable CSV-formatted text saved with exact positive-token receipt. No claimed render or file generation.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jane",
+        "kind": "plan",
+        "prompt": "Build a reusable spreadsheet-readable CSV with shot_id, scene, purpose, footage_reference, framing, duration, audio_reference, edit_status, review_notes. Include blank or Pending template rows for introduction, b-roll, demonstration, interview, transition and closing call to action. No invented footage, location, production timing, customer, render, or external links. Return only spreadsheet-readable CSV text, no code or commentary."
+      }
+    },
+    {
+      "id": "rovor-creative-moho-rig-handoff-20261228",
+      "title": "Draft a reusable 2D animation rig and timing handoff",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Jesse",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-moho-rig-handoff"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create exact private saved CSV-formatted text; no rendering or public publication.",
+      "acceptance": "Actual reusable editable CSV-formatted text saved with exact positive-token receipt. No claimed render or file generation.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Jesse",
+        "kind": "plan",
+        "prompt": "Create a reusable Moho 2D animation asset and rig handoff CSV. Fields: asset_role, file_reference, layer_name, rig_group, bone_reference, mouth_shape, frame_range, rights_status, validation_status, notes. Include template rows for character reference, torso, head, eyes, hands, mouth shapes, audio timing and background. All actual filenames, timing, rights and outcomes blank or Pending. Do not claim Moho rendered anything. Return only spreadsheet-readable CSV text, no code or commentary."
+      }
+    },
+    {
+      "id": "rovor-creative-blender-scene-manifest-20261228",
+      "title": "Draft a reusable Blender scene and asset delivery manifest",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gale",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-blender-scene-manifest"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create exact private saved CSV-formatted text; no rendering or public publication.",
+      "acceptance": "Actual reusable editable CSV-formatted text saved with exact positive-token receipt. No claimed render or file generation.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gale",
+        "kind": "plan",
+        "prompt": "Create a reusable Blender 3D production handoff CSV. Fields: asset_role, object_or_collection, source_file, material_reference, texture_reference, units, camera_reference, lighting_reference, delivery_format, rights_status, inspection_notes. Include blank template rows for geometry, materials, textures, rig, camera, lighting, animation and final export. Do not invent files, units, rights, camera, or render. Return only spreadsheet-readable CSV text, no code or commentary."
+      }
+    },
+    {
+      "id": "rovor-creative-scope-intake-20261228",
+      "title": "Create a creative project scope and approval intake worksheet",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Gus",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-scope-intake"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Gus",
+        "kind": "plan",
+        "prompt": "Build a reusable editable CSV for creative client scope intake with field, question, client_input, approval_status, notes. Include intake questions for deliverable scope, audience, platforms, source assets, rights, revisions, accessible captions, delivery format, deadline and approval contact. Leave all client inputs and approvals blank; do not invent prices or make commitments."
+      }
+    },
+    {
+      "id": "rovor-creative-campaign-brief-20261228",
+      "title": "Create an editable creative campaign brief for private planning",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Saul",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-campaign-brief"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "plan",
+        "prompt": "Build a reusable creative campaign brief CSV with category, decision_prompt, proposed_content, evidence, status. Include audience, objective, video concept, 2D animation use, 3D visualization use, message, call to action, channels, creative assets, and measurement. Prompts must be useful; leave customer data, claims, decisions and approved budgets blank. No outreach, publication or external links."
+      }
+    },
+    {
+      "id": "rovor-creative-delivery-inspection-20261228",
+      "title": "Create an editable creative delivery acceptance checklist",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Hank",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-delivery-inspection"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Hank",
+        "kind": "plan",
+        "prompt": "Create a reusable spreadsheet-readable creative production acceptance checklist for video, 2D and 3D projects. Columns: check_id, deliverable_type, check, expected_from_approved_brief, evidence, outcome, reviewer. Cover playback, content accuracy, source rights, accessibility, file integrity, editable project handoff, missing assets, version and delivery. Actual expected technical specs blank pending approved brief; evidence, outcome and reviewer blank. No invented acceptance or fixed codec/resolution."
+      }
+    },
+    {
+      "id": "rovor-creative-delivery-interface-20261228",
+      "title": "Create an editable client delivery status page preview",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Mike",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-delivery-interface"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable HTML with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Mike",
+        "kind": "plan",
+        "prompt": "Create a standalone responsive HTML preview for communicating creative project delivery status. Include neutral editable sections for scope, assigned next milestones, deliverable files, feedback, and delivery readiness; use blank or Pending placeholders and restrained accessible layout. No fake customer, progress, links, forms, scripts, external resources, publication or actual source deployment. Produce actual HTML file, not code explanation."
+      }
+    },
+    {
+      "id": "rovor-creative-decision-matrix-20261228",
+      "title": "Create a reusable internal creative delivery decision matrix",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Walter",
+      "branch": "fix/roster-objective-dispatch-20261228",
+      "scopes": [
+        "subsystem:creative-decision-matrix"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T03:06:00.000Z",
+      "next_update": "After independently verified editable artifact or definitive refusal.",
+      "next_action": "Create the actual private editable artifact; do not publish.",
+      "acceptance": "Verified editable CSV with required template fields, no fabricated facts, and exact private project receipt.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Walter",
+        "kind": "plan",
+        "prompt": "Build a reusable internal decision matrix CSV with checkpoint, evidence_required, pass_criteria, failure_next_action, decision, evidence_reference. Include concrete checkpoints for scope confirmation, asset rights, independent inspection, approved specifications, editable source packaging, feedback resolution, and authorization before external handoff. Leave actual decision and evidence reference blank. No invented approvals. Output real CSV."
+      }
     }
   ]
 }

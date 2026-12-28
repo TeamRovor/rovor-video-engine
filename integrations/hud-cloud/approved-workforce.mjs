@@ -1,4 +1,5 @@
 import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorCorrectionJobSql,supervisorManagedSql,supervisorDecisionSql} from './supervisor-policy.mjs';
+import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
 import {supervisorStatus} from './supervisor.mjs';
 import {attemptCount,backgroundEvents} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
@@ -784,6 +785,7 @@ export async function status(db,now=Date.now(),hosted=false){
     native_writer_budget:hosted?await nativeWriterBudget(db,now).catch(()=>null):null,
     objective_replenishment:hosted?await objectiveWorkStatus(db,now).catch(()=>null):null,
     supervisor:hosted?await supervisorStatus(db).catch(()=>null):null,
+    roster:Object.entries(ROVOR_EMPLOYEE_ROLES).map(([name,role])=>({name,role})),
     recurring_execution_authorized:recurring,
     start_readiness:{source:'read_only_private_D1',observed_at:now,
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,

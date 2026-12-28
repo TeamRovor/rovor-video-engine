@@ -1458,6 +1458,59 @@
       "project": "client_delivery",
       "artifact_type": "csv",
       "artifact_dependencies": ["rovor-video-asset-manifest-20261228"]
+    },
+    "rovor-creative-video-shot-list-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-creative-moho-rig-handoff-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-creative-blender-scene-manifest-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery"
+    },
+    "rovor-creative-scope-intake-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-creative-campaign-brief-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-creative-delivery-inspection-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
+    },
+    "rovor-creative-delivery-interface-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "html"
+    },
+    "rovor-creative-decision-matrix-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv"
     }
   }
 }

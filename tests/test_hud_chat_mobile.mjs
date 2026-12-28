@@ -1244,8 +1244,8 @@ test('cold first Send is accepted as unsent intent while model selection remains
 test('broad natural work commands use autonomous scanning, not a category selector, and preserve specific edit instructions',()=>{
  const start=src.indexOf('  function naturalEvolutionIntent('),end=src.indexOf('  function naturalWorkIntent(',start);
  const c={};vm.runInNewContext(src.slice(start,end)+'\nthis.evolve=naturalEvolutionIntent;',c);
- for(const prompt of ['Keep working.','Work','Make useful changes','Work make useful changes','Work hard and innovative','Keep working. We are super behind','Make shit happen','Can you improve the HUD?','Can you edit the HUD?','Fix the HUD','Make the HUD better','Keep making useful changes','Keep improving and evolving the HUD and GitHub','Keep looking for ways to evolve and improve this.'])assert.equal(c.evolve(prompt),true,prompt);
- for(const prompt of ['Fix the keyboard covering the composer','Do not improve the HUD','Stop workforce','What improvements are possible?','Improve HUD provider usage levels','Generate artwork'])assert.equal(c.evolve(prompt),false,prompt);
+ for(const prompt of ['Keep working.','Work','Make useful changes','Work make useful changes','Work hard and innovative','Keep working. We are super behind','Make shit happen','Can you improve the HUD?','Can you edit the HUD?','Fix the HUD','Make the HUD better','Keep making useful changes','Keep improving and evolving the HUD and GitHub','Keep looking for ways to evolve and improve this.','Assign every employee a job','Give all employees work','Find and assign yourself some jobs','Get everyone working'])assert.equal(c.evolve(prompt),true,prompt);
+ for(const prompt of ['Fix the keyboard covering the composer','Do not improve the HUD','Stop workforce','What improvements are possible?','Improve HUD provider usage levels','Generate artwork','Why assign every employee a job?','Do not assign every employee a job','Assign every employee a job investigating my private files'])assert.equal(c.evolve(prompt),false,prompt);
 });
 
 test('explicit website actions route only the company homepage or fixed search discovery tools, not arbitrary sites or general questions',()=>{
@@ -1486,4 +1486,9 @@ test('embedded entrance sizes its real iframe parent to VisualViewport and messa
  assert.equal(raf,null);
  context.window.visualViewport.height=844;context.window.visualViewport.offsetTop=0;document.activeElement=null;vvEvents.resize();flush();
  assert.equal(props.get('--employee-height'),'844px');assert.equal(messages.at(-1).body.keyboard,false);
+});
+
+test('actual employee roster questions use authenticated workforce data instead of asking owner for names',()=>{
+ for(const q of ['Who are your employees?','List all employees','Show me the employee roster','What jobs are your employees doing?'])assert.equal(groundedIntent(q)?.roster,true,q);
+ assert.equal(groundedIntent('Assign every employee a job'),null);
 });

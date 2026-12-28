@@ -403,12 +403,11 @@
       .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/,'')
       .replace(/(?:[.!] |, | )(?:we are|we're) (?:super |so |very )?behind$/,'').replace(/ please$/,'');
     if(!q||/\b(?:do not|don't|never|stop)\b/.test(q))return false;
+    if(/^(?:assign|give) (?:all|each|every) (?:of )?(?:the |our |my )?(?:employees?|workers?) (?:a |some )?(?:jobs?|tasks?|work)(?: now)?$|^(?:find|discover|look for|identify|pick) (?:and assign )?(?:(?:yourself|itself|themselves|the employees|each employee) )?(?:some |useful |meaningful |new )?(?:jobs?|tasks?|work)(?: to do)?$|^(?:get|put) (?:everyone|every employee|all employees|the workforce) (?:working|to work)$/.test(q))return true;
     return /^(?:work|keep working|continue working|work hard|work hard and innovative|(?:work |work hard and )?make (?:useful changes|things happen|shit happen)|(?:keep )?looking for (?:things|ways) to (?:work on|improve)|keep looking for ways to (?:evolve and improve|improve and evolve) (?:this|the hud|rovor)|keep (?:improving|evolving|making useful changes)|continue (?:improving|evolving))$/.test(q)||
       /^(?:keep |continue )?(?:improve|improving|improve and evolve|improving and evolving|evolving and improving|evolve|evolving|edit|fix|repair|work on|working on|make (?:useful |active )?changes to) (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))?(?: now| please| automatically| continuously)?$/.test(q)||
       /^(?:keep )?make (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))? better(?: now)?$/.test(q);
   }
-  // Project commands are explicit, private workspace actions. Never infer
-  // creation or an assignment from ordinary conversation or a model reply.
   function naturalProjectAction(text){
     const raw=String(text||'').trim(),asked=/^(?:please )?(?:can|could|would) you\b/i.test(raw);
     let q=raw.replace(/^(?:please |(?:can|could|would) you |i (?:want|need) you to )+/i,'');if(asked)q=q.replace(/\?$/,'').trim();
@@ -2214,7 +2213,7 @@
  }
     function evolutionCommand(text){
       if(!naturalEvolutionIntent(text))return null;
-      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees|workers)\b/i.test(text);
+      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign)\b/i.test(text);
       return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
     }
     function localIntent(text){
