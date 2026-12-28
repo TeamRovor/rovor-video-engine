@@ -74,7 +74,10 @@ def prepare(sha,rid):
         tool(release,'clone',DB,snapshot)
         tool(release,'schema',snapshot,release/'integrations/hud-cloud/schema.sql')
         tool(release,'preflight',release,snapshot,CONFIG,sha)
-    command(['docker','run','--rm','--network','none','--memory','128m','--cpus','0.4','-v',str(release/'integrations/hud-cloud')+':/app:ro','-w','/app','oven/bun@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4','bun','build','--target=bun','--outdir','/tmp/rovor-smoke','/app/railway-worker.mjs','/app/omniroute-door.mjs'],timeout=45)
+    # systemd's UMask protects the stage and the private database. Only
+    # the reviewed mount must be readable by the image's non-root bun user.
+    command(['chmod','-R','a+rX',str(release/'integrations/hud-cloud')])
+    command(['docker','run','--rm','--network','none','--user','bun','--memory','128m','--cpus','0.4','-v',str(release/'integrations/hud-cloud')+':/app:ro','-w','/app','oven/bun@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4','bun','build','--target=bun','--outdir','/tmp/rovor-smoke','/app/railway-worker.mjs','/app/omniroute-door.mjs'],timeout=45)
     marker.write_text(sha)
     return release
 def health(sha):
@@ -108,6 +111,14 @@ def compose_update(service,release,backup):
     override.write_text("services:\n  "+service+":\n    environment:\n      ROVOR_VPS_HUD_LOCAL: '1'\n    volumes:\n      - "+str(source)+":"+destination+":ro\n")
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'config','-q'])
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90)
+def worker_ready():
+    for _ in range(15):
+        state=command(['docker','inspect','--format','{{.State.Running}} {{.RestartCount}}',WORKER])
+        if state=='true 0':
+            log=command(['docker','logs','--since','60s',WORKER])
+            if 'worker_contact_confirmed' in log: return True
+        time.sleep(2)
+    return False
 def restore_compose(service,original):
     project='worker' if service=='worker' else 'owner'
     override=ROOT/(project+'-local-hud.override.yml');override.write_bytes(original)
@@ -136,7 +147,9 @@ def activate(release,sha,rid):
         if not health(sha): raise Fail('release_readback_failed')
         # Do not restore an older data snapshot after any new runtime could
         # have accepted a write. The same live SQLite file is retained.
-        if changed_worker: compose_update('worker',release,compose_backups);worker_stopped=False
+        if changed_worker:
+            compose_update('worker',release,compose_backups);worker_stopped=False
+            if not worker_ready(): raise Fail('worker_readback_failed')
         elif paused: command(['docker','unpause',WORKER]);paused=False
         if changed_door: compose_update('owner-console',release,compose_backups)
         (ROOT/'current-hud-release').write_text(sha)
