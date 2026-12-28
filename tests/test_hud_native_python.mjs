@@ -353,7 +353,7 @@ test('actual verified website copy receives a bounded independent review through
  assert.equal(s.db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(id).human_review,'not_recorded');
 });
 
-import {maintainObjectiveWork,objectiveCandidates} from '../integrations/hud-cloud/objective-work.mjs';
+import {maintainObjectiveWork,objectiveCandidates,objectiveWorkStatus} from '../integrations/hud-cloud/objective-work.mjs';
 function artifactObjectiveFixture(){
  const s=fixture();
  s.db.prepare("INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)").run('test','b'.repeat(64),NOW,NOW,'key-id');
@@ -371,6 +371,7 @@ test('approved background artifact goes through actual native tool, existing san
  const j=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs').get(),n=s.db.prepare('SELECT * FROM hud_native_python_requests').get();
  assert.equal(j.task_id,s.packet.id);assert.equal(j.id,n.job_id);assert.equal(n.artifact_type,'csv');
  assert.equal(j.prompt,nativePythonPrompt('csv',body.brief));assert.equal(await hostedPriorityJob(s.env.DB,j.id),false);
+ const waiting=(await objectiveWorkStatus(s.env.DB,NOW+1)).last_assignment;assert.equal(waiting.job_id,j.id);assert.equal(waiting.artifact_state,'submitted');assert.equal(waiting.positive_zero_cost_receipt,false);assert.equal(waiting.artifact_verified,false);
  assert.equal((await selectPreflightJob(s.env.DB,{active:0},NOW+20,()=>true,24,[route],48,true,true,true,true,HEAD)).next.id,j.id);
  const nativeJob={job_id:j.id,task_id:n.id};
  await actualModelReceipt(s,nativeJob);
@@ -378,6 +379,7 @@ test('approved background artifact goes through actual native tool, existing san
  const b=c.body.job;
  assert.equal((await finishNativePython(s.env,{job_id:b.job_id,lease_token:b.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:b.job_id,code_sha256:b.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+7)).body.accepted,true);
  const r=await readNativePython(s.env,n.id,NOW+8);assert.equal(r.body.state,'complete');assert.equal(r.body.cost_usd,0);
+ const status=(await objectiveWorkStatus(s.env.DB,NOW+8)).last_assignment;assert.equal(status.job_id,j.id);assert.equal(status.positive_zero_cost_receipt,true);assert.equal(status.artifact_state,'complete');assert.equal(status.artifact_verified,true);assert.equal(status.artifact_sha256,H(files));
  const file=await nativePythonFile(s.env.DB,n.id,H(files));assert.deepEqual(Buffer.from(await file.arrayBuffer()),files);
  assert.equal((await projectPythonFiles(s.env.DB,PROJECT))[0].href,r.body.artifact_url);
  assert.equal((await maintainObjectiveWork(s.env,NOW+2000,24,s.send)).state,'already_attempted');

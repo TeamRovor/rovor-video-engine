@@ -223,7 +223,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
  return unavailable?done('artifact_tool_unavailable'):capacity?done('project_link_capacity'):record(db,now,'already_attempted',false,commit,z.approved_at);
 }
 
-export async function objectiveWorkStatus(db){
+export async function objectiveWorkStatus(db,now=Date.now()){
  const clock=await db.prepare('SELECT observed_at,result_state FROM hud_project_objective_clock WHERE id=1').first();
  const row=await db.prepare(`SELECT a.job_id,a.objective,a.task_id,a.task_revision,a.queued_at,j.state,j.human_review,
   CASE WHEN j.state='needs_review' AND j.human_review<>'failed' AND length(j.output_sha256)=64 AND EXISTS(
@@ -233,6 +233,19 @@ export async function objectiveWorkStatus(db){
    AND c.actual_model=u.actual_model AND c.route=u.requested_model AND c.provider=u.provider AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at) THEN 1 ELSE 0 END AS positive
  FROM hud_project_objective_assignments a JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id
  JOIN hud_project_assignment_links l ON l.job_id=a.job_id AND l.project_id=a.project_id ORDER BY a.queued_at DESC LIMIT 1`).first();
- const valid=row&&GOALS.has(row.objective)&&/^gc-objective-[a-f0-9]{40}$/.test(row.job_id)&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.task_id)&&REV.test(row.task_revision)&&safeTime(row.queued_at)&&['queued','running','uncertain','failed','needs_review'].includes(row.state)&&['not_recorded','passed','failed'].includes(row.human_review);
- return {last_check:clock&&safeTime(clock.observed_at)&&STATES.has(clock.result_state)?clock:null,last_assignment:valid?{job_id:row.job_id,objective:row.objective,task_id:row.task_id,task_revision:row.task_revision,queued_at:row.queued_at,state:row.state,human_review:row.human_review,positive_zero_cost_receipt:row.positive===1}:null};
+ const native=row&&/^gc-native-python-[a-f0-9]{32}$/.test(row.job_id);
+ const valid=row&&GOALS.has(row.objective)&&(/^gc-objective-[a-f0-9]{40}$/.test(row.job_id)||native)&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.task_id)&&REV.test(row.task_revision)&&safeTime(row.queued_at)&&['queued','running','uncertain','failed','needs_review'].includes(row.state)&&['not_recorded','passed','failed'].includes(row.human_review);
+ let artifact=null;
+ if(valid&&native){
+  const id=row.job_id.slice('gc-native-python-'.length);
+  try{
+   const r=await readNativePython({DB:db},id,now),value=r.body;
+   if(r.status===200&&value.job_id===row.job_id&&PYTHON_KINDS.includes(value.artifact_type)&&['submitted','running','failed','uncertain','complete'].includes(value.state)){
+    const verified=value.state==='complete'&&row.positive===1&&value.inference_used===true&&value.cost_usd===0&&/^[a-f0-9]{64}$/.test(value.artifact_sha256||'')&&Number.isSafeInteger(value.artifact_bytes)&&value.artifact_bytes>0;
+    artifact={artifact_type:value.artifact_type,artifact_state:value.state==='complete'&&!verified?'uncertain':value.state,artifact_verified:verified,...(verified?{artifact_sha256:value.artifact_sha256,artifact_bytes:value.artifact_bytes}:{})};
+   }
+  }catch{}
+  artifact??={artifact_state:'unknown',artifact_verified:false};
+ }
+ return {last_check:clock&&safeTime(clock.observed_at)&&STATES.has(clock.result_state)?clock:null,last_assignment:valid?{job_id:row.job_id,objective:row.objective,task_id:row.task_id,task_revision:row.task_revision,queued_at:row.queued_at,state:row.state,human_review:row.human_review,positive_zero_cost_receipt:row.positive===1,...(artifact||{})}:null};
 }
