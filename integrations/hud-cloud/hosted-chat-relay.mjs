@@ -7,7 +7,7 @@ import {bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUn
 // lease, never the general writer token or arbitrary conversation history.
 import {parseHostedChatRequest} from '../../tools/hud_chat.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
-import {actionTicket,actionGuidance,parseHostedAction,actionReceipt} from './hosted-chat-actions.mjs';
+import {OWNER_CHAT_PREFERENCE,actionTicket,actionGuidance,parseHostedAction,internalActionKind,ACTION_NOT_EXECUTED,actionReceipt} from './hosted-chat-actions.mjs';
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,HASH=/^[a-f0-9]{64}$/;
 const ROUTE=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
 const RECEIPT=/^[A-Za-z0-9._:-]{1,160}$/;
@@ -196,7 +196,7 @@ export async function enqueueHostedChat(db,b,now,session,newId=()=>crypto.random
 // instruction, not hidden workspace data or a fabricated action/receipt.
 // Apply it at dispatch (even with an older open browser), preserving every
 // original message and the immutable request body. No extra inference.
-export const OWNER_CHAT_PREFERENCE='Owner chat preference: Answer naturally. Start with the answer or result; default to 1–3 short sentences or up to 3 useful bullets. No boilerplate, jargon, effort estimates, tutorials or tasks for me unless requested. Use prior context. Provide a real result or one short question if blocked; never claim an action without a receipt. Give detail or full deliverables when requested.';
+export {OWNER_CHAT_PREFERENCE};
 export function withOwnerChatPreference(request,ticket=null){
  const messages=request?.messages,preference=OWNER_CHAT_PREFERENCE+(ticket?actionGuidance(ticket):'');
  if(!Array.isArray(messages)||!messages.length||messages.at(-1)?.role!=='user'||messages.some(m=>typeof m?.content!=='string'))return request;
@@ -208,7 +208,7 @@ export function withOwnerChatPreference(request,ticket=null){
   if(prior[0]?.role==='user'&&prior[1]?.role==='assistant')prior.splice(0,2);else prior.shift();
  }
  if(preference.length+last.content.length>40000)return request;
- return {...request,messages:[...prior,{role:'user',content:preference},last]};
+ return {...request,...(ticket&&/^[a-f0-9]{24}$/.test(ticket)?{workspace_action_ticket:ticket}:{}),messages:[...prior,{role:'user',content:preference},last]};
 }
 export async function claimHostedChat(db,routes,now){
  await expireHostedChat(db,now);
@@ -323,6 +323,9 @@ export async function finishHostedChat(db,b,now){
  const action=b.state==='complete'?parseHostedAction(b.output,await actionTicket(j.id)):null;
  if(action)statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at)
  SELECT id,output_sha256,?,'pending',? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,action.kind,now,j.id,await digest(b.output)));
+ const malformed=b.state==='complete'&&!action?internalActionKind(b.output):null;
+ if(malformed)statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at,finished_at,result_json)
+ SELECT id,output_sha256,?,'failed',?,?,? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,malformed,now,now,JSON.stringify({text:ACTION_NOT_EXECUTED}),j.id,await digest(b.output)));
  const result=await db.batch(statements),accepted=result[0]?.meta?.changes===1&&(b.provider!=='bazaarlink'||b.state!=='complete'||result[1]?.meta?.changes===1);
  if(accepted&&b.state==='complete')await recordHostedChatUsage(db,now,b);
  await recordHostedChatTransition(db,now,accepted?(b.state==='complete'?'result_complete':'result_failed'):'result_unconfirmed');
@@ -356,9 +359,9 @@ export async function statusHostedChat(db,id,now,session){
  }
  const completed=j.state==='complete';
  let action=null;
- if(completed&&parseHostedAction(j.output,await actionTicket(id))){
+ if(completed&&internalActionKind(j.output)){
   const row=await sql(db,'SELECT kind,state,output_sha256,result_json FROM hud_hosted_chat_actions WHERE job_id=?',id).first();
-  action=actionReceipt(row,id,j.output_sha256);
+  action=actionReceipt(row,id,j.output_sha256)||{job_id:id,kind:internalActionKind(j.output),state:'failed',source_sha256:j.output_sha256,result:{text:ACTION_NOT_EXECUTED}};
   if(action&&['pending','running'].includes(action.state))return ret(200,{state:'running',requested_model:j.model,action_pending:true});
   if(!action)action={job_id:id,kind:parseHostedAction(j.output,await actionTicket(id)).kind,state:'uncertain',source_sha256:j.output_sha256,result:{text:'The selected workspace action could not be confirmed.'}};
  }

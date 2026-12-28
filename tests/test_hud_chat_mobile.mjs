@@ -413,7 +413,7 @@ test('editing suggests exactly one available area without hiding ambiguous or un
  assert.equal(choose('Edit my HUD model selector',[...areas,'chat_model']),'chat_model');
 });
 test('hosted context keeps complete recent messages and the exact full current request',()=>{
- const start=src.indexOf('  const conversationContext='),end=src.indexOf('  // Group only by explicit route prefixes',start);
+ const start=src.indexOf('  const ownerReplyText='),end=src.indexOf('  // Group only by explicit route prefixes',start);
  const pack=vm.runInNewContext(src.slice(start,end)+'\npackHostedConversation',{TextEncoder});
  const model='groq/openai/gpt-oss-20b',current='  '+'a'.repeat(13999)+'Z\n';
  const prior=[{role:'user',content:'older '.repeat(3000)},{role:'assistant',outcome:'complete',content:'previous whole answer'},{role:'assistant',outcome:'failed',content:'private failure'},{role:'user',content:'recent whole question'}];
@@ -422,6 +422,9 @@ test('hosted context keeps complete recent messages and the exact full current r
  assert(p.messages.some(m=>m.content==='recent whole question'));
  assert(p.messages.some(m=>m.content==='previous whole answer'));
  assert(!p.messages.some(m=>m.content.includes('private failure')));
+ const malformed=pack([{role:'assistant',outcome:'complete',content:'{"rovor_action":"assign_task","text":"Draft a reusable Blender scene and asset delivery manifest"}'}],current,model);
+ assert(!malformed.messages.some(m=>m.content.includes('rovor_action')));
+ assert.match(malformed.messages[0].content,/No additional work was started/);
  assert.equal(p.omitted,1);
  assert.match(pack([], 'x'.repeat(20001),model).error,/20,000/);
  assert.match(pack([], '😀'.repeat(8000),model).error,/request size/);
