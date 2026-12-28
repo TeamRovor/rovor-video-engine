@@ -913,6 +913,17 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_access (
  job_id TEXT PRIMARY KEY, session_sha256 TEXT NOT NULL
 );
 
+-- A model-selected action remains bound to the original exact chat receipt.
+-- No raw prompt, model output, account or secret is copied into this table.
+CREATE TABLE IF NOT EXISTS hud_hosted_chat_actions (
+ job_id TEXT PRIMARY KEY REFERENCES hud_hosted_chat_jobs(id) ON DELETE CASCADE,
+ output_sha256 TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('continue_work','ask_walter','read_workforce','assign_task','repair_hud')),
+ state TEXT NOT NULL CHECK(state IN ('pending','running','complete','failed','uncertain')),
+ created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER, result_json TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_hosted_chat_actions_pending ON hud_hosted_chat_actions(state,created_at);
+
 -- Opt-in interrupted reply mailbox. Only completed, unacknowledged replies
 -- may survive the former ten-minute window, for a hard maximum of one day.
 -- No prompts or additional output copies; access stays on the original job.

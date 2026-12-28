@@ -1,3 +1,4 @@
+import {actionTicket,actionGuidance,parseHostedAction,maintainHostedActions} from '../integrations/hud-cloud/hosted-chat-actions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -810,7 +811,7 @@ test('Smart fallback queues exactly one preauthorized distinct free route only a
  assert.equal((await statusHostedChat(f.DB,nextId,NOW,'f'.repeat(64))).status,404);
  assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
  const second=(await claimHostedChat(f.DB,routes,NOW)).body.job;assert.equal(second.id,nextId);assert.equal(second.model,alt.route);
- assert.deepEqual(second.request.messages,[{role:'user',content:OWNER_CHAT_PREFERENCE},...prompt.messages]);
+ assert.deepEqual(second.request.messages,[{role:'user',content:OWNER_CHAT_PREFERENCE+actionGuidance(await actionTicket(second.id))},...prompt.messages]);
  const lease2={job_id:nextId,lease_token:second.lease_token};assert.equal((await authorizeHostedChat(f.DB,lease2,routes,NOW)).body.authorized,true);
  assert.equal((await finishHostedChat(f.DB,{...lease2,state:'complete',requested_model:alt.route,provider:alt.provider,actual_model:alt.actual_model,tokens_input:8,tokens_output:9,cost_usd:0,request_id:'smart-alternate-fixture',output:'The actual alternate response'},NOW)).status,200);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,2);
@@ -863,11 +864,11 @@ test('normal chat claim carries concise owner preference without modifying origi
  const row=f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(accepted.body.job_id);
  assert.deepEqual(JSON.parse(row.request_body).messages,messages);
  const job=(await claimHostedChat(f.DB,routes,NOW)).body.job;
- assert.deepEqual(job.request.messages,[...messages.slice(0,-1),{role:'user',content:OWNER_CHAT_PREFERENCE},messages.at(-1)]);
+ assert.deepEqual(job.request.messages,[...messages.slice(0,-1),{role:'user',content:OWNER_CHAT_PREFERENCE+actionGuidance(await actionTicket(job.id))},messages.at(-1)]);
  assert.match(OWNER_CHAT_PREFERENCE,/1–3 short sentences/);assert.match(OWNER_CHAT_PREFERENCE,/never claim an action without a receipt/);
  const parsed=(await import('../integrations/hud-cloud/railway-worker.mjs')).validatedRequest(job);
  assert.equal(parsed.messages.at(-1).content,messages.at(-1).content);
- assert.equal(parsed.messages.at(-2).content,OWNER_CHAT_PREFERENCE);
+ assert.equal(parsed.messages.at(-2).content,OWNER_CHAT_PREFERENCE+actionGuidance(await actionTicket(job.id)));
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,1);
  const full={messages:Array.from({length:30},(_,i)=>({role:'user',content:'message '+i}))};assert.equal(withOwnerChatPreference(full),full);
  const max={messages:[{role:'user',content:'x'.repeat(20000)},{role:'user',content:'y'.repeat(20000)}]};assert.equal(withOwnerChatPreference(max),max);
@@ -1137,4 +1138,22 @@ test('private status follow-up keeps the exact previously displayed assignment a
  assert.equal(privateFollowupIntent('What is the weather?',history),null);
  assert.equal(privateFollowupIntent('When was this?',[{role:'assistant',outcome:'complete',content:'Normal chat reply.'}]),null);
  assert.equal(projectContextAnchor([{role:'user',content:'Explain our ROVOR provider usage.'},{role:'assistant',content:'A reply.'},{role:'user',content:'When was this?'}]),'Explain our ROVOR provider usage.');
+});
+
+test('ordinary language can select an actual bounded workspace action once through a verified model receipt',async()=>{
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await publishHostedChat(f.DB,routes,NOW);
+ const natural={...prompt,messages:[{role:'user',content:'We still have unfinished business. Let the supervisor decide what moves forward.'}]};
+ const a=await enqueueHostedChat(f.DB,natural,NOW,session),id=a.body.job_id;
+ const j=(await claimHostedChat(f.DB,routes,NOW)).body.job,ticket=await actionTicket(id);assert(j.request.messages.some(m=>m.content.includes(ticket)));
+ const b={job_id:id,lease_token:j.lease_token};assert.equal((await authorizeHostedChat(f.DB,b,routes,NOW)).body.authorized,true);
+ const raw=JSON.stringify({rovor_action:'ask_walter',ticket}),receipt={...b,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'actual-action-fixture',output:raw};
+ assert.equal(parseHostedAction(raw,'wrong'),null);assert.equal(parseHostedAction(raw+' extra',ticket),null);assert.equal(parseHostedAction('{"rovor_action":"read_workforce","rovor_action":"ask_walter","ticket":"'+ticket+'"}',ticket),null);
+ assert.equal((await finishHostedChat(f.DB,{...receipt,cost_usd:0.01},NOW+1)).status,400);
+ assert.equal((await finishHostedChat(f.DB,receipt,NOW+1)).body.action_pending,true);
+ assert.equal((await statusHostedChat(f.DB,id,NOW+2,session)).body.action_pending,true);
+ let calls=0;const execute=async(action,ownerSession)=>{calls++;assert.equal(action.kind,'ask_walter');assert.equal(ownerSession,session);return {text:'Checked authorized work; no new assignment available.',state:'waiting'};};
+ await Promise.all([maintainHostedActions(f.DB,NOW+2,execute,id),maintainHostedActions(f.DB,NOW+2,execute,id)]);
+ assert.equal(calls,1);const result=(await statusHostedChat(f.DB,id,NOW+3,session)).body;assert.equal(result.output,raw);assert.equal(result.action_receipt.state,'complete');assert.equal(result.action_receipt.source_sha256,result.output_sha256);assert.equal(result.action_receipt.result.state,'waiting');
+ assert.equal((await statusHostedChat(f.DB,id,NOW+3,'f'.repeat(64))).status,404);assert.equal(await maintainHostedActions(f.DB,NOW+4,execute,id),null);assert.equal(calls,1);
 });

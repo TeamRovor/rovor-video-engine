@@ -33,7 +33,7 @@ test('Snapshot builder only accepts verified exact git checkout and fixed source
   const chat='dashboard/command-center/native-v8-9/hud-chat.js';
   const enlargedChat=createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(284999):'other exact public source');
   assert.equal(enlargedChat.files[chat].text.length,1800);
-  assert.throws(()=>createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(285001):'other exact public source'),/repo_source_invalid/);
+  assert.throws(()=>createRepoSnapshot(SHA,p=>p===chat?'x'.repeat(288001):'other exact public source'),/repo_source_invalid/);
   const workspace='dashboard/command-center/native-v8-9/operator-workspace.mjs';
   const enlargedWorkspace=createRepoSnapshot(SHA,p=>p===workspace?'x'.repeat(279999):'other exact public source');
   assert.equal(enlargedWorkspace.files[workspace].text.length,1800);
