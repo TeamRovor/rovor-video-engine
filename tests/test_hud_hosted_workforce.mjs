@@ -1138,3 +1138,75 @@ test('only a newly accepted exact business receipt wakes existing scheduler, nev
  assert.equal((await send(receipt)).status,409);assert.equal(pending.length,1);
  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_usage WHERE job_id=?').get(id).n,1);
 });
+
+test('Walter discovers exactly one real native continuation from accepted canonical artifact, then never repeats the same evidence',async()=>{
+ const {NATIVE_PYTHON_FORMAT,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const {claimNativePython,finishNativePython,readNativePython}=await import('../integrations/hud-cloud/native-python.mjs');
+ const {maintainSupervisorReviews}=await import('../integrations/hud-cloud/supervisor.mjs');
+ const {changeProjectModelMemory}=await import('../integrations/hud-cloud/project-model-memory.mjs');
+ const f=objectiveFixture(),d=f.sqlite,H=s=>createHash('sha256').update(s).digest('hex');
+ const prepare=f.DB.prepare.bind(f.DB);f.DB.prepare=sql=>Object.assign(prepare(sql),{read:/^\s*(?:SELECT|WITH)\b/i.test(sql)});
+ f.DB.batch=async stmts=>{d.exec('BEGIN');try{const out=[];for(const stmt of stmts)out.push(await(stmt.read?stmt.all():stmt.run()));d.exec('COMMIT');return out;}catch(e){d.exec('ROLLBACK');throw e;}};
+ const creative='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ d.prepare("INSERT INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,updated_at) VALUES(?,2,?,'Creative Production Operations','PRIVATE CUSTOMER OBJECTIVE','PRIVATE NEXT','high','active',?,?)").run(creative,creative,JSON.stringify([{title:'PRIVATE MILESTONE',done:false}]),NOW);
+ d.prepare('INSERT INTO hud_native_python_contact VALUES(1,?)').run(NOW);
+ d.prepare('INSERT INTO hud_hosted_chat_presence VALUES(1,0,?,?)').run(NOW,JSON.stringify([rule.route,rule2.route]));
+ const packet={...f.packet,id:'creative-accepted-source',title:'Produce editable public creative scope intake',cloud_inference:{...f.packet.cloud_inference,employee:'Gus',prompt:'Produce an editable CSV scope intake; leave unknown values blank.'}};
+ const tasks={tasks:[packet]},routing={tasks:{[packet.id]:{lane:'delivery',requires:[],objective:'develop-content-engine',project:'creative_delivery',artifact_type:'csv'}}};
+ const send=async url=>Response.json(url.endsWith('/tasks.json')?tasks:routing);
+ assert.equal((await changeProjectModelMemory(f.DB,{action:'remember_memory',confirm:'rovor_project_memory_v1',id:'f0000000-0000-4000-8000-000000000001',share_with_models:true,text:'Prioritize production handoff and real private deliverables.'},NOW)).status,200);
+ assert.equal((await changeProjectModelMemory(f.DB,{action:'remember_memory',confirm:'rovor_project_memory_v1',id:'f0000000-0000-4000-8000-000000000002',share_with_models:false,text:'Unshared private owner note.'},NOW)).status,200);
+ assert.equal((await maintainObjectiveWork(f.env,NOW,24,send)).state,'objective_queued');
+ const source=d.prepare("SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?").get(packet.id),n=d.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(source.id);
+ const nativeCode="import csv, io\nb=io.StringIO()\nw=csv.writer(b)\nw.writerow(['field','value'])\nw.writerow(['scope',''])\nprint(b.getvalue(),end='')";
+ const file=Buffer.from('field,value\r\nscope,\r\n');
+ const finishArtifact=async(job,base,requestId)=>{
+  const claimed=await claimObjective(f.env,{proofs:[proof(rule,base)],native_tool_contract:'rovor.native_tool_call.v1',native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE},base),claim=claimed.body.job;
+  assert.equal(claim?.id,job.id,JSON.stringify(claimed.body));
+  assert.equal((await authorizeObjective(f.env,{job_id:claim.id,lease_token:claim.lease_token,proof:proof(rule,base)},base+1)).body.authorized,true);
+  const receipt=completionReceipt({model:rule.actual_model,usage:{prompt_tokens:7,completion_tokens:10},choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'native-test',type:'function',function:{name:'run_python_artifact',arguments:JSON.stringify({artifact_type:'csv',code:nativeCode})}}]}}]},new Headers({'X-OmniRoute-Provider':rule.provider,'X-OmniRoute-Model':rule.actual_model,'X-OmniRoute-Tokens-In':'7','X-OmniRoute-Tokens-Out':'10','X-OmniRoute-Response-Cost':'0.0000000000','X-OmniRoute-Cache':'MISS','X-OmniRoute-Request-Id':requestId}),rule,{kind:'native_python',artifact_type:'csv'});
+  assert.equal(receipt.state,'complete');
+  assert.equal((await finishObjective(f.env,{job_id:claim.id,lease_token:claim.lease_token,...receipt},base+2)).body.accepted,true);
+  const started=await claimNativePython(f.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},base+3),run=started.body.job;assert(run,JSON.stringify(started.body));
+  assert.equal((await finishNativePython(f.env,{job_id:run.job_id,lease_token:run.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:run.job_id,code_sha256:run.code_sha256,artifact_type:'csv',state:'complete',bytes:file.length,sha256:H(file),content_b64:file.toString('base64')}},base+4)).body.accepted,true);
+ };
+ await finishArtifact(source,NOW,'canonical-source');
+ // Completion alone does not authorize new work. An actual different-provider
+ // Walter acceptance must bind the source artifact, not an owner review flag.
+ assert.equal((await maintainObjectiveWork(f.env,NOW+5,24,send)).state,'already_attempted');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,0);
+ assert.equal((await maintainSupervisorReviews(f.env,NOW+6)).state,'walter_review_queued');
+ const review=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(source.id).reviewer_id;
+ const rc=(await claimObjective(f.env,{proofs:[proof(rule2,NOW+7)]},NOW+7)).body.job;assert.equal(rc?.id,review);
+ assert.equal((await authorizeObjective(f.env,{job_id:review,lease_token:rc.lease_token,proof:proof(rule2,NOW+7)},NOW+8)).body.authorized,true);
+ assert.equal((await finishObjective(f.env,{job_id:review,lease_token:rc.lease_token,state:'complete',output:'ACCEPT\nUsable editable intake with blank unknown values.',provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'accepted-canonical'},NOW+9)).body.accepted,true);
+ const next=await maintainObjectiveWork(f.env,NOW+10,24,send);assert.deepEqual(next,{state:'objective_queued',queued:true});
+ const row=d.prepare('SELECT * FROM hud_walter_continuations').get(),j=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(row.job_id);
+ assert.equal(row.anchor_job_id,source.id);assert.equal(row.artifact_sha256,H(file));assert.equal(j.employee,'Walter');
+ assert.match(j.prompt,/choose one distinct missing|make one distinct missing/);assert.match(j.prompt,/creative scope intake/);assert.match(j.prompt,/Prioritize production handoff/);
+ assert(!j.prompt.includes('PRIVATE CUSTOMER'));assert(!j.prompt.includes('PRIVATE MILESTONE'));assert(!j.prompt.includes('Unshared private'));
+ const {objectiveAdmissionSql}=await import('../integrations/hud-cloud/objective-work.mjs');
+ const gate=()=>f.DB.prepare('SELECT 1 AS ok WHERE '+objectiveAdmissionSql("'"+j.id+"'",NOW+11,objectiveCommit)).first();
+ assert.equal((await gate()).ok,1);
+ d.prepare("UPDATE hud_project_model_memory SET model_allowed=0 WHERE note_id='f0000000-0000-4000-8000-000000000001'").run();
+ assert.equal(await gate(),null,'a no-longer-shared note revokes the unstarted continuation');
+ d.prepare("UPDATE hud_project_model_memory SET model_allowed=1 WHERE note_id='f0000000-0000-4000-8000-000000000001'").run();
+ d.prepare("UPDATE hud_project_revisions SET milestones='[]' WHERE id=? AND revision=2").run(creative);
+ assert.equal(await gate(),null,'an exhausted project cannot generate another file');
+ d.prepare("UPDATE hud_project_revisions SET milestones=? WHERE id=? AND revision=2").run(JSON.stringify([{title:'PRIVATE MILESTONE',done:false}]),creative);
+ d.prepare("INSERT INTO hud_supervisor_quality_findings(reviewer_id,artifact_sha256,rule,observed_at) VALUES(?,?,'template_structure',?)").run(review,H(file),NOW+10);
+ assert.equal(await gate(),null,'an internal quality rejection invalidates the source evidence');
+ d.prepare('DELETE FROM hud_supervisor_quality_findings WHERE reviewer_id=?').run(review);
+ assert.equal((await gate()).ok,1);
+ // It is a genuine existing native lane job, not a planner record.
+ await finishArtifact(j,NOW+11,'discovered-follow-on');
+ const artifact=await readNativePython(f.env,j.id.slice('gc-native-python-'.length),NOW+16);assert.equal(artifact.body.state,'complete');
+ assert.equal((await maintainObjectiveWork(f.env,NOW+17,24,send)).state,'already_attempted');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1);
+ assert.equal((await maintainSupervisorReviews(f.env,NOW+18)).state,'walter_review_queued');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_supervisor_reviews WHERE parent_job_id=?').get(j.id).n,1);
+ // A STOP or revoked owner note cannot make another job from the same anchor.
+ await control(f.DB,false,null,NOW+19);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+20,24,send)).state,'stopped');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,1);
+});

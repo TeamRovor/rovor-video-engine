@@ -1318,6 +1318,24 @@ CREATE TABLE IF NOT EXISTS hud_project_objective_assignments (
  UNIQUE(task_id,task_revision),
  FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
 );
+-- One real continuation per independently accepted canonical artifact and
+-- current project revision. Never use another generated continuation as
+-- the evidence anchor. The existing objective job owns execution.
+CREATE TABLE IF NOT EXISTS hud_walter_continuations (
+ job_id TEXT PRIMARY KEY REFERENCES hud_project_objective_assignments(job_id),
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ series_approved_at INTEGER NOT NULL,
+ anchor_job_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ artifact_sha256 TEXT NOT NULL CHECK(length(artifact_sha256)=64),
+ reviewer_id TEXT NOT NULL REFERENCES hud_cloud_workforce_jobs(id),
+ review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+ memory_refs TEXT NOT NULL CHECK(json_valid(memory_refs)),
+ memory_checked_at INTEGER NOT NULL,
+ queued_at INTEGER NOT NULL,
+ UNIQUE(project_id,project_revision,anchor_job_id,artifact_sha256),
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
 CREATE TABLE IF NOT EXISTS hud_project_objective_clock (
  id INTEGER PRIMARY KEY CHECK(id=1),
  observed_at INTEGER NOT NULL,
