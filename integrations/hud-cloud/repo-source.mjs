@@ -24,7 +24,7 @@ export const REPO_SOURCE_FILES=Object.freeze([
 const SHA=/^[a-f0-9]{40}$/;
 // Permit bounded growth of the fixed, reviewed source files; the exposed excerpt and bundle remain unchanged.
 const MAX_SOURCE_CHARS=270000;
-const MAX_CHAT_SOURCE_CHARS=285000;
+const MAX_CHAT_SOURCE_CHARS=288000;
 const MAX_WORKSPACE_SOURCE_CHARS=280000;
 const MAX_EXCERPT=1800;
 const MAX_BUNDLE=32000;
