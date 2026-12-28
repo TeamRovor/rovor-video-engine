@@ -1717,18 +1717,19 @@
         }
         const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'Optional workspace shortcuts'),actions);
         const tools=el('div',{className:'studio-tools'});
-        for(const [label,prompt] of [['Client intake sheet','Create a client intake sheet'],['Website launch checklist','Build a website launch checklist'],['Check our website','Check our website']]){
-          const b=el('button',{type:'button',className:'studio-choice'},el('small',{},prompt===label?'Web':'CSV'),label,el('span',{},'↗︎'));
+        for(const [label,prompt] of [['Client intake sheet','Create a client intake sheet'],['Website launch checklist','Build a website launch checklist'],['Draft a landing page','Build a landing page for '],['Check our website','Check our website']]){
+          const b=el('button',{type:'button',className:'studio-choice'},el('small',{},prompt===label||prompt.endsWith(' ')?'Web':'CSV'),label,el('span',{},'↗︎'));
           b.onclick=()=>{
             if(busy||warmSend||choosingModel||input.disabled)return;
             if(input.value.trim()||projectContext?.hasImage()){input.focus();return;}
+            if(prompt.endsWith(' ')){input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus({preventScroll:true});return;}
             if(!['worksheet','web-tool'].includes(resolvedIntent(prompt)?.[0]))return;
             input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));form.requestSubmit();
           };
           tools.append(b);
         }
         log.append(el('div',{className:'rvc-welcome rvc-action-welcome'},
-          el('h2',{},'What shall we make?'),
+          el('h2',{},'How can ROVOR help?'),
           el('p',{},'Ask anything or start with a tool.'),tools,shortcuts));
         return;
       }
@@ -2241,7 +2242,7 @@
       return plan;
     }
     function naturalTerminalIntent(text){
- const website=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|design|produce|draft)\s+(?:(?:me|us)\s+)?(?:an?\s+)?(?:(?:new|editable|responsive|static|private|simple)\s+){0,3}(landing page|website draft|website prototype|website mockup|website|web page|webpage|homepage)(?:\s*:\s*|\s+(?:for|about|with|showcasing)\s+)([\s\S]+)$/i.exec(text.trim());
+ const website=/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)*(?:(?:ask|have)\s+(Mike|Gus|Hank|Saul|Walter)(?:\s+to)?\s+)?(?:make|create|generate|build|design|produce|draft)\s+(?:(?:me|us)\s+)?(?:an?\s+)?(?:(?:new|editable|responsive|static|private|simple)\s+){0,3}(landing page|website draft|website prototype|website mockup|website|web page|webpage|homepage)(?:\s*:\s*|\s+(?:for|about|with|showcasing)\s+)([\s\S]+)$/i.exec(text.trim().replace(/^i (?:need|want) (?:a |an )(?=(?:landing page|website draft|website prototype|website mockup) for )/i,'Build a '));
  if(website&&!/\b(?:hud|github|repo(?:sitory)?|existing (?:site|website)|live (?:site|website)|publish(?: it)?|deploy|upload|connect (?:the |my |a )?domain|replace (?:the |my |our )?(?:existing|current|live) (?:site|website))\b/i.test(website[3].replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|upload)(?: it)?\b/gi,''))){
   const direction='Create a complete attractive static website draft with responsive fluid CSS, readable mobile layout, public supplied content and no invented client facts, prices or testimonials. Use only balanced basic HTML, inline styles or style tags, no @ rules, remote assets, links, forms or scripts. Private preview only. Brief: ';
   const project=/^(?:in |for )?project ([^:\n]+):\s*([\s\S]+)$/i.exec(website[3].trim());
@@ -2261,10 +2262,14 @@
       const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign|find|discover|choose|pick|useful|get busy|get to work|autonomously)\b/i.test(text);
       return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
     }
+    function studioIntent(text){
+      const sheet=/^(?:please |can you )?(?:make|build|create|generate|prepare) (?:me )?(?:a |an |the )?(client intake|lead tracker|website launch)(?: (?:checklist|form|sheet|spreadsheet|csv|template)){1,2}[.!?]?$/i.exec(text.trim());
+      if(!sheet&&/^(?:create|make|build) (?:me )?a lead tracker[.!]?$/i.test(text.trim()))return ['worksheet','Create','lead tracker'];
+      if(sheet)return ['worksheet','Create',sheet[1].toLowerCase()];
+    }
     function localIntent(text){
       if(!reviewHost||!workspaceHost||typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction!=='function')return null;
-      const sheet=/^(?:please |can you )?(?:make|build|create|generate|prepare) (?:me )?(?:a |an |the )?(client intake|lead tracker|website launch)(?: (?:checklist|form|sheet|spreadsheet|csv|template)){1,2}[.!?]?$/i.exec(text.trim());
-      if(sheet)return ['worksheet','Create',sheet[1].toLowerCase()];
+      const sheet=studioIntent(text);if(sheet)return sheet;
       if(/^\s*(?:fix|improve|update|edit) (?:the |my )?hud:\s*\n/i.test(text))return ['work-source','Send',text.trim()];
       const control=naturalHudControl(text,history);if(control)return ['hud-control','Send',control];
       const usage=naturalUsageRefresh(text);if(usage)return ['usage-refresh','Send',usage];
