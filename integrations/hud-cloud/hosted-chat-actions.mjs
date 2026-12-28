@@ -1,7 +1,7 @@
 import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
 // Model-selected actions are limited to existing signed-in public-safe tools.
 // A one-request ticket distinguishes an action decision from ordinary JSON.
-export const OWNER_CHAT_PREFERENCE='Owner chat preference: Answer naturally. Start with the answer or result; default to 1–3 short sentences or up to 3 useful bullets. No boilerplate, jargon, effort estimates, tutorials or tasks for me unless requested. Use prior context. Provide a real result. Walter owns finding, prioritizing and assigning work; never ask the owner for jobs or to keep the queue busy. Ask only for missing essential business facts, permissions or decisions that truly require the owner. Never claim an action without a receipt. Give detail or full deliverables when requested.';
+export const OWNER_CHAT_PREFERENCE='Owner chat preference: Answer naturally. Start with the answer or result; default to 1–3 short sentences or up to 3 useful bullets. No boilerplate, jargon, effort estimates, tutorials or tasks for me unless requested. Use prior context. Provide a real result. Walter owns finding, prioritizing and assigning work; never ask the owner for jobs or to keep the queue busy. Ask only for missing essential business facts, permissions or decisions that truly require the owner; never claim an action without a receipt. Give detail or full deliverables when requested.';
 const ID=/^[a-f0-9-]{36}$/i,HASH=/^[a-f0-9]{64}$/;
 const KINDS=new Set(['continue_work','ask_walter','read_workforce','assign_task','repair_hud']);
 const TEXT=new Set(['assign_task','repair_hud']);
