@@ -53,6 +53,11 @@ export function mountProjectTerminalFiles({doc,make,linked}){
     if(!tools.open||tools.childElementCount>1)return;
     const actions=make(doc,'div','rw-actions'),notice=make(doc,'small','','Choose a template or check a filled CSV on this device. No upload or native app required.');
     notice.setAttribute('role','status');
+    function download(label,csv){
+     const link=doc.createElement('a'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+     link.href=url;link.download='ROVOR-'+label+'-handoff.csv';actions.append(link);link.click();link.remove();
+     setTimeout(()=>URL.revokeObjectURL(url),30000);
+    }
     let check=0;
     for(const [kind,label] of [['moho','Moho'],['blender','Blender']]){
      const template=make(doc,'button','rw-button',label+' template'),choose=make(doc,'button','rw-button','Check '+label+' CSV');
@@ -62,9 +67,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
       try{
        const {handoffTemplate}=await import('./creative-preflight.mjs');
        if(!tools.isConnected)return;
-       const link=doc.createElement('a'),url=URL.createObjectURL(new Blob([handoffTemplate(kind)],{type:'text/csv;charset=utf-8'}));
-       link.href=url;link.download='ROVOR-'+label+'-handoff.csv';actions.append(link);link.click();link.remove();
-       setTimeout(()=>URL.revokeObjectURL(url),30000);
+       download(label,handoffTemplate(kind));
       }catch{notice.textContent='The template did not load. Reopen this project to try again.';}
      };
      choose.onclick=()=>file.click();
@@ -80,7 +83,26 @@ export function mountProjectTerminalFiles({doc,make,linked}){
        notice.textContent=[report.summary,...report.issues].join(' ');
       }catch{if(check===current)notice.textContent='Could not check this file. Use a UTF-8 CSV.';}
      };
-     actions.append(template,choose,file);
+     const employee=kind==='moho'?'Jesse':'Gale';
+     const saved=make(doc,'button','rw-button','Check '+employee+'’s draft');
+     saved.type='button';
+     saved.onclick=async()=>{
+      const current=++check;saved.disabled=true;notice.textContent='Verifying '+employee+'’s saved handoff…';
+      try{
+       const {readGroundedWorkspace}=await import('./chat-private-read-tools.mjs');
+       const result=await readGroundedWorkspace({kind:'files',employee,handoff:true,preview:true});
+       if(current!==check||!tools.isConnected)return;
+       const report=result.handoff;
+       if(!report){notice.textContent='No matching draft could be verified. The blank template is still available.';return;}
+       notice.textContent=[report.summary,...report.issues].join(' ');
+       if(report.valid&&report.csv){
+        const copy=make(doc,'button','rw-button','Download checked '+label+' copy');
+        copy.type='button';copy.onclick=()=>download(label+'-checked',report.csv);notice.append(' ',copy);
+       }
+      }catch{if(current===check)notice.textContent='The saved draft could not be checked.';}
+      finally{saved.disabled=false;}
+     };
+     const group=make(doc,'div','rw-actions');group.append(saved,template,choose,file);actions.append(group);
     }
     tools.append(actions,notice);
    });

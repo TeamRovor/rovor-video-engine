@@ -402,10 +402,11 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
    const excerpt=original.slice(0,limit).replace(/[\uD800-\uDBFF]$/,'');
    const complete=intent.full===true&&excerpt.length===original.length;
    if(first.title===handoffs[first.employee]&&Object.hasOwn(handoffs,first.employee)){
-    const {inspectHandoff}=await import('./creative-preflight.mjs');
-    const report=inspectHandoff(original,first.employee==='Jesse'?'moho':'blender');
+    const {prepareHandoff}=await import('./creative-preflight.mjs');
+    const report=prepareHandoff(original,first.employee==='Jesse'?'moho':'blender');
     lines.unshift(report.summary,...report.issues.slice(0,4));
-    if(intent.handoff)return {text:lines.join('\n'),brief:lines.slice(0,1+Math.min(report.issues.length,4)).join('\n'),links};
+    if(report.csv)lines.splice(1,0,'Open a project and choose Animation handoffs to download the checked copy.');
+    if(intent.handoff)return {text:lines.join('\n'),brief:lines.slice(0,1+Number(!!report.csv)+Math.min(report.issues.length,4)).join('\n'),links,handoff:report};
    }
    if(pythonFile(first)&&first.artifact_type==='html'&&intent.full!==true)lines.push('Verified original — '+fileText(first.title)+'. Open the private preview to see the page; download the editable source if needed.');
    else lines.push((complete?'Verified original — ':'Verified original excerpt — ')+fileText(first.title)+':\n'+excerpt+(excerpt.length<original.length?'\n[Preview ends; open the original for the full deliverable.]':''));
@@ -529,6 +530,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
       }catch{}
       return {text:'I could not verify the current '+kind+' reading. I will not guess or send it to a model.',unavailable:true};
     }));
+    if(intent.kind==='files'&&intent.handoff===true)return results[0];
     const text=results.map(r=>r.text).join('\n\n');
     const project=overview?results[1]:null;
     const brief=overview?

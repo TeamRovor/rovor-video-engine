@@ -39,7 +39,7 @@ function records(text){
  return quoted?null:rows;
 }
 const norm=v=>v.trim().toLowerCase().replace(/[_ -]+/g,' ');
-const missing=v=>/^(?:|pending|unknown|tbd|n\/a|none|not provided)$/i.test(v);
+const missing=v=>/^(?:|_+|pending|unknown|tbd|n\/a|none|not provided)$/i.test(v);
 export function inspectHandoff(text,kind){
  const {name,fields,roles,required}=getSpec(kind),columns=fields.split(','),rows=records(text);
  const invalid=issue=>({valid:false,issues:[issue],summary:name+' handoff needs correction.'});
@@ -72,4 +72,36 @@ export function inspectHandoff(text,kind){
  if(rights)issues.push('Rights information pending on '+rights+' of '+body.length+' rows.');
  const valid=!absent.length;
  return {valid,issues,rows:body.length,incomplete:open.size,summary:name+' · '+(valid?'All required roles and columns are present.':'Required roles are missing.')+' This checks the sheet only. Assets, rights and rendering remain unverified.'};
+}
+
+// Repair only unambiguous template formatting in a separate copy. Keep the
+// source digest, approval state and any filled asset metadata untouched.
+export function prepareHandoff(original,kind){
+ const {fields,roles}=getSpec(kind),count=fields.split(',').length;
+ const fence=/^\s*\x60{3}(?:csv)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60{3}\s*$/i.exec(original);
+ const rows=records(fence?fence[1]:original);
+ const rejected=()=>inspectHandoff(original,kind);
+ if(!rows||rows[0]?.join(',')!==fields||rows[0].length!==count)return rejected();
+ let padded=0,placeholders=0,percent=0;
+ for(const row of rows.slice(1)){
+  if(row.length<count&&row.length>1&&roles.includes(norm(row[0]))&&row.slice(1).every(v=>v==='')){
+   while(row.length<count)row.push('');
+   padded++;
+  }
+  if(row.length!==count)return rejected();
+  for(let i=1;i<row.length-1;i++)if(row[i]==='_'){row[i]='';placeholders++;}
+  if(kind==='moho'&&norm(row[0])==='audio timing'&&row[6]==='0-100%'){
+   row[6]='';percent++;
+  }
+ }
+ const csv=rows.map(row=>row.map(v=>/[",\n]/.test(v)?'"'+v.replaceAll('"','""')+'"':v).join(',')).join('\r\n')+'\r\n';
+ const report=inspectHandoff(csv,kind);
+ if(!report.valid)return rejected();
+ const changes=[];
+ if(fence)changes.push('removed the code fence');
+ if(padded)changes.push('restored blank columns on '+padded+' rows');
+ if(placeholders)changes.push('cleared underscore placeholders');
+ if(percent)changes.push('left percentage timing blank until exact frames are known');
+ if(changes.length)report.summary='Prepared a corrected copy. I '+changes.join(' and ')+'. '+report.summary;
+ return {...report,csv};
 }
