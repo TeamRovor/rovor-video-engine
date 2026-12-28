@@ -41,7 +41,7 @@ export function mountProjectTerminalFiles({doc,make,linked}){
    actions.append(preview,download);card.append(make(doc,'strong','','Social & content service page'),make(doc,'small','','Private HTML · verified employee copy'));appendReview(card,social);card.append(actions);list.append(card);box.hidden=false;
   }
   if(portfolio?.job_id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'&&/^[a-f0-9]{64}$/.test(portfolio.sha256||'')&&portfolio.href==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+portfolio.job_id+'/'+portfolio.sha256){
-   const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open portfolio preview',portfolio.href,'rw-button'),download=linked(doc,'Download editable HTML',portfolio.href,'rw-button');
+   const card=make(doc,'div','rw-list-item'),actions=make(doc,'div','rw-actions'),preview=linked(doc,'Open portfolio preview',portfolio.href,'rw-button'),download=linked(doc,'Download editable HTML',portfolio.href+'?download=1','rw-button');
    preview.target='_blank';preview.rel='noopener noreferrer';download.rel='noreferrer';download.download='rovor-original-studio-portfolio.html';
    actions.append(preview,download);card.append(make(doc,'strong','','Original studio portfolio'),make(doc,'small','','Private concept preview · verified copy and actual original renders'),actions);list.append(card);box.hidden=false;
   }

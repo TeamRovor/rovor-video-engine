@@ -76,7 +76,7 @@ export async function projectPortfolioPreviewReference(db,project,now=Date.now()
   return {job_id:PORTFOLIO_JOB,sha256:r.output_sha256,href:'/api/hud/projects/website-preview/'+project+'/'+PORTFOLIO_JOB+'/'+r.output_sha256};
  }catch{return null;}
 }
-export async function projectPortfolioPreview(db,project,sha,now=Date.now()){
+export async function projectPortfolioPreview(db,project,sha,now=Date.now(),download=false){
  try{
   const copy=await verifiedCopy(db,project,sha,now),refs=await archiveRefs(db);if(!copy||!refs)return fail(409,'verified_portfolio_unavailable');
   const images=[];let total=0;
@@ -86,6 +86,6 @@ export async function projectPortfolioPreview(db,project,sha,now=Date.now()){
    if(bytes.length<33||bytes.length>1048576||total>3145728)return fail(409,'portfolio_image_bounds');
    images.push('data:image/png;base64,'+base64(bytes));
   }
-  return new Response(renderPortfolio(copy,images),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive','X-ROVOR-Output-SHA256':sha}});
+  return new Response(renderPortfolio(copy,images),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox",'Cross-Origin-Resource-Policy':'same-origin','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive','X-ROVOR-Output-SHA256':sha,...(download===true?{'Content-Disposition':'attachment; filename="rovor-original-studio-portfolio.html"'}:{})}});
  }catch{return fail(503,'private_portfolio_preview_unavailable');}
 }

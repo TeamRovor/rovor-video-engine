@@ -53,8 +53,8 @@ export function renderWebsitePreview(copy,receipt){
   '<footer class="footer"><strong>ROVOR DIGITAL</strong><br>'+esc(copy.disclaimer)+'</footer>'+
   '<section class="receipt" aria-label="Source verification"><p>Private source: '+esc(receipt.job_id)+' · employee Jane</p><p>Original output SHA-256: <code>'+esc(receipt.output_sha256)+'</code></p><p>Source commit: <code>'+esc(receipt.source_commit)+'</code></p><p>Source bytes verified; marketing assertions are not independently verified.</p></section></main></body></html>';
 }
-export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now()){
- if(jobId===PORTFOLIO_JOB)return projectPortfolioPreview(db,projectId,sha,now);
+export async function projectWebsitePreview(db,projectId,jobId,sha,now=Date.now(),download=false){
+ if(jobId===PORTFOLIO_JOB)return projectPortfolioPreview(db,projectId,sha,now,download);
  if(projectId!==WEBSITE_PREVIEW_PROJECT||![WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,SOCIAL_CONTENT_COPY_JOB].includes(jobId)||!HASH.test(sha||'')||!Number.isSafeInteger(now)||now<=0)
   return ret(400,'invalid_website_preview_reference');
  try{

@@ -1,7 +1,7 @@
 import {projectPortfolioPreviewReference} from './project-portfolio-preview.mjs';
 import {profileSql,publicProfile} from './blender-profiles.mjs';
 import {readProjectActions} from './project-actions.mjs';
-import {archivedObjectiveLinkSql,projectCapacityLinksSql} from './project-link-capacity.mjs';
+import {archivedObjectiveLinkSql,settledObjectiveLinkSql,projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {websiteQualityReference} from './website-copy-quality.mjs';
 import {projectPythonFiles} from './native-python.mjs';
 import {projectWebsitePreviewReference,projectSocialContentPreviewReference} from './project-website-preview.mjs';
@@ -33,7 +33,7 @@ const ASSIGNMENT_LIMIT=12;
 const assignmentQuery=(db,id)=>db.prepare(`SELECT j.id,j.title,j.employee,j.state,j.human_review,j.error_code,
   j.output_sha256,l.linked_at FROM hud_project_assignment_links l
   JOIN hud_cloud_workforce_jobs j ON j.id=l.job_id WHERE l.project_id=?
-  ORDER BY ${archivedObjectiveLinkSql()} ASC,l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id);
+  ORDER BY CASE WHEN ${archivedObjectiveLinkSql()} THEN 2 WHEN ${settledObjectiveLinkSql()} THEN 1 ELSE 0 END,l.linked_at DESC,j.id LIMIT ${ASSIGNMENT_LIMIT}`).bind(id);
 async function linkedAssignments(db,id){return (await assignmentQuery(db,id).all()).results;}
 const KNOWLEDGE_LIMIT=24,KNOWLEDGE_KINDS=['decision','requirement','context','risk'];
 const knowledgeSource='private_d1_project_knowledge';
