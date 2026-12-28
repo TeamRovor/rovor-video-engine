@@ -52,7 +52,7 @@ export function mountWorkforceJobInspector({doc,win,root,make,button,linked,read
  const showTime=v=>new Date(v).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
  function paint(info){
   rows.replaceChildren();current=info?.job??null;result.hidden=!current||!(current.saved||current.queueCancellable);
-  if(!info){state.textContent='Current exact assignment unavailable.';message.textContent='This bounded recent ledger cannot confirm the assignment. Open the complete review desk.';return;}
+  if(!info){state.textContent='Assignment status unconfirmed.';message.textContent='The recent record does not confirm this assignment.';return;}
   state.textContent=info.job.employee+' · '+info.job.label;
   const fields=Object.entries(info.times).map(([label,at])=>[label,showTime(at)]);
   if(info.attempt){
