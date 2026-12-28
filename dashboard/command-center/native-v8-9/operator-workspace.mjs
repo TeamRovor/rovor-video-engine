@@ -207,14 +207,15 @@ export function artifactPage(data,query,now=Date.now()){
  for(const x of data.items){
   if(!x||typeof x.id!=='string'||!activityId.test(x.id)||seen.has(x.id)||typeof x.output_sha256!=='string'||!activityHash.test(x.output_sha256)||
     typeof x.title!=='string'||!x.title.trim()||x.title.length>180||typeof x.employee!=='string'||!x.employee.trim()||x.employee.length>50||
-    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>120000||
+    !observedTime(x.finished_at,now)||x.finished_at>data.observed_at||!numeric(x.bytes)||x.bytes<1||x.bytes>(x.artifact_type==='blender_archive'?2097152:120000)||
     !['not_recorded','passed','failed'].includes(x.human_review))return null;
   seen.add(x.id);
-  const python=x.artifact_type!==undefined;
+  const terminal=x.artifact_type==='blender_archive',python=x.artifact_type!==undefined&&!terminal;
+  if(terminal&&(!/^[a-f0-9]{32}$/.test(x.id)||x.bytes<22))return null;
   if(python&&(!['csv','html','svg'].includes(x.artifact_type)||!/^gc-native-python-[a-f0-9]{32}$/.test(x.id)||x.bytes>22000))return null;
   files.push({id:x.id,title:x.title,employee:x.employee,...(typeof x.kind==='string'?{kind:x.kind}:{}),at:x.finished_at,bytes:x.bytes,digest:x.output_sha256,
-   status:python?'Verified editable file':x.human_review==='passed'?'Owner accepted':x.human_review==='failed'?'Owner rejected':'Saved draft',
-   href:python?'/api/hud/tools/python-file/'+x.id.slice(17)+'/'+x.output_sha256:'/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256,...(python?{python:true,...(x.artifact_type==='html'?{previewHref:'/api/hud/tools/python-preview/'+x.id.slice(17)+'/'+x.output_sha256}:{})}:{})});
+   status:terminal?'Verified editable Blender file':python?'Verified editable file':x.human_review==='passed'?'Owner accepted':x.human_review==='failed'?'Owner rejected':'Saved draft',
+   href:terminal?'/api/hud/tools/terminal-package/'+x.id+'/'+x.output_sha256:python?'/api/hud/tools/python-file/'+x.id.slice(17)+'/'+x.output_sha256:'/api/hud/workforce/artifact/'+x.id+'/'+x.output_sha256,...(terminal?{terminal:true,previewHref:'/api/hud/tools/terminal-preview/'+x.id+'/'+x.output_sha256}:python?{python:true,...(x.artifact_type==='html'?{previewHref:'/api/hud/tools/python-preview/'+x.id.slice(17)+'/'+x.output_sha256}:{})}:{})});
  }
  const last=files.at(-1),next=data.next;
  if(next!==null&&(!last||files.length!==24||next?.before_at!==last.at||next?.before_id!==last.id))return null;
@@ -1055,7 +1056,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    if(projectArtifactRead!==ctl||destroyed)return;
    if(!data)throw Error('index unavailable');
    artifactPicker.replaceChildren();const blank=make(doc,'option','','Select a saved result');blank.value='';artifactPicker.append(blank);
-   for(const f of data.files.filter(x=>!x.python)){const o=make(doc,'option','',f.title+' · '+f.employee);o.value=f.id+'/'+f.digest;o.dataset.title=f.title;artifactPicker.append(o);}
+   for(const f of data.files.filter(x=>!x.python&&!x.terminal)){const o=make(doc,'option','',f.title+' · '+f.employee);o.value=f.id+'/'+f.digest;o.dataset.title=f.title;artifactPicker.append(o);}
    artifactPicker.hidden=false;projectNotice.textContent=data.files.length?(data.next?'Showing first 24 results. Narrow your search.':'Choose a saved deliverable.'):'No matching saved deliverables.';
   }catch{if(projectArtifactRead===ctl&&!destroyed)projectNotice.textContent='Saved deliverables are unavailable.';}
   finally{win.clearTimeout(timer);}
@@ -1502,7 +1503,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  filter.value='summary';
  const jobRows=make(doc,'div','rw-job-list'),jobMeta=make(doc,'p','rw-source'),inboxBoundary=make(doc,'p','rw-source');inboxBoundary.setAttribute('role','status');inboxBoundary.hidden=true;jobFeed.append(filter,jobMeta,jobRows,button(doc,'Open files',()=>navigate('files')));
  let lastTimeline=null;const paintedJobLists=new WeakMap();
- const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Search every recorded deliverable by title, employee or job ID. Downloads are original digest-checked text.');
+ const files=views.get('files'),filePanel=group(doc,'PRIVATE OUTPUTS','Saved deliverables','Search every recorded deliverable by title, employee or job ID. Open verified previews and download saved original files.');
  const fileSearch=make(doc,'input','rw-search');fileSearch.type='search';fileSearch.maxLength=80;fileSearch.placeholder='Search title, employee or job ID';fileSearch.setAttribute('aria-label','Search saved deliverables');
  const fileMeta=make(doc,'p','rw-source'),fileRows=make(doc,'div','rw-file-list');fileMeta.setAttribute('role','status');
  const fileNav=make(doc,'div','rw-actions'),previousFilePage=button(doc,'Previous',()=>{if(fileStack.length>1){fileStack.pop();void loadFiles();}}),nextFilePage=button(doc,'Next',()=>{if(filePage?.next){fileStack.push(filePage.next);void loadFiles();}}),refreshFiles=button(doc,'Refresh',()=>{fileStack=[null];void loadFiles();});

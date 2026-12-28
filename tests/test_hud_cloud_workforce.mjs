@@ -778,6 +778,27 @@ test('private artifact index searches beyond the status slice, pages tied timest
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n,64);
 });
 
+test('saved Blender archives appear as searchable files, never as editable text links',async()=>{
+ const s=setup(),stamp=now+2000,sha='b'.repeat(64),id='a'.repeat(32),wrong='c'.repeat(32),pending='d'.repeat(32),route='/api/hud/workforce/artifacts';
+ const tasks=s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,artifact_id,artifact_bytes,artifact_digest) VALUES(?,'blender_studio_scene',?,?,?,?,?,'sha256:'||?)");
+ const arc=s.db.prepare("INSERT INTO hud_public_terminal_archives_v4(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,?,?,?,1,?,?,?,?)");
+ tasks.run(id,'dispatching',now,stamp,42,550000,sha);
+ s.db.prepare("INSERT INTO hud_blender_scene_profiles(id,profile) VALUES(?,?)").run(id,'product_pedestal');s.db.prepare("UPDATE hud_public_terminal_tasks_v4 SET state='complete' WHERE id=?").run(id);
+ arc.run(id,42,sha,550000,now,'saved',stamp,'private fixture content');
+ tasks.run(wrong,'complete',now,stamp,43,550001,sha);arc.run(wrong,43,'e'.repeat(64),550001,now,'saved',stamp,'wrong digest');
+ tasks.run(pending,'complete',now,stamp,44,550000,sha);arc.run(pending,44,sha,550000,now,'pending',null,null);
+ const fetcher=()=>{throw Error('no external calls')};
+ const r=await handle(jsonRequest(route+'?q=product',reader),s.env,stamp+10,fetcher);
+ assert.equal(r.status,200);const page=await r.json();assert.equal(page.items.length,1);assert.equal(page.items[0].id,id);
+ assert.equal(page.items[0].artifact_type,'blender_archive');assert.equal(page.items[0].bytes,550000);assert(!JSON.stringify(page).includes('private fixture content'));
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');
+ const f=artifactPage(page,'product',stamp+10)?.files[0];assert(f?.terminal);assert(!f.python);
+ assert.equal(f.href,'/api/hud/tools/terminal-package/'+id+'/'+sha);
+ assert.equal(f.previewHref,'/api/hud/tools/terminal-preview/'+id+'/'+sha);
+ const all=await(await handle(jsonRequest(route,reader),s.env,stamp+10,fetcher)).json();assert.equal(all.items.length,1);
+ assert.equal(artifactPage({...page,items:[{...page.items[0],id:'gc-invalid',artifact_type:'blender_archive'}]},'product',stamp+10),null);
+});
+
 test('private projects: normal browser revisioned writes, service reader access only, idempotency, concurrent conflicts and verified artifact links',async()=>{
  const s=setup(),owner='o'.repeat(40),route='/api/hud/projects';s.env.HUD_OWNER_TOKEN=owner;
  const fetcher=()=>{throw Error('no upstream or inference allowed')};
