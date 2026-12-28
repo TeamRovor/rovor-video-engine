@@ -51,8 +51,11 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
  // continues in the request's existing background lifetime; cron recovers it.
  if(typeof defer==='function'){
   try{
-   const stats=await businessThroughput(db,now);
-   if(!stats)return ret(503,{error:'business_autonomy_unconfirmed'});
+   const stats=await db.prepare(`SELECT
+    (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running') executing,
+    (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued') queued,
+    (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='uncertain') uncertain`).first();
+   if(!stats||![stats.executing,stats.queued,stats.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('work_counts_unconfirmed');
    const active=stats.executing+stats.queued+stats.uncertain;
    const recent=await db.prepare('SELECT observed_at FROM hud_project_objective_clock WHERE id=1').first();
    const requested=!Number.isSafeInteger(recent?.observed_at)||recent.observed_at<now-30000||recent.observed_at>now;
@@ -61,8 +64,8 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
     if(!await bootstrapMode(db)||(await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled!==1)return;
     await maintainBusinessLanes(env,clock(),clock);
    })().catch(()=>console.warn('interactive_business_continuation_unconfirmed')));
-   return ret(200,{source:'authorized_business_autonomy',state:stats.executing?'already_working':stats.queued?'queued':'waiting',project_present:null,active_jobs:active<=100?active:null,active_terminal:null,saved_project_results:stats.saved_outputs<=100?stats.saved_outputs:null,throughput:stats,background_requested:requested,inference_started:false,mac_required:false,stage_errors:[]});
-  }catch{return ret(503,{error:'business_autonomy_unconfirmed'});}
+   return ret(200,{source:'authorized_business_autonomy',state:stats.executing?'already_working':stats.queued?'queued':'waiting',project_present:null,active_jobs:active<=100?active:null,active_terminal:null,saved_project_results:null,work_counts:stats,background_requested:requested,inference_started:false,mac_required:false,stage_errors:[]});
+  }catch{/* Keep the existing synchronous action if the fast snapshot cannot be confirmed. */}
  }
  const {results,errors}=await maintainBusinessLanes(env,now);
  let project=null,operations=null,counts=null,reviews=null,terminals=null;

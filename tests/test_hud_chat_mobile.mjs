@@ -1361,8 +1361,8 @@ test('broad Work uses the authenticated business lane, explicit HUD/GitHub reque
  };
  const broad=await runAutonomyCommand('Keep working',send);assert.equal(broad.source,false);assert.match(broad.text,/real project or terminal work/);assert.equal(broad.brief,'The workforce is already working.');assert.equal(broad.links[0].href,'/#workspace=projects');
  const exact=await runAutonomyCommand('Keep improving the HUD and GitHub',send);assert.equal(exact.source,true);assert.match(exact.text,/exact HUD change/);
- assert.deepEqual(calls.map(x=>x.path),['/api/hud/chat/ready','/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
- assert.equal(calls[1].body.confirm,'continue_public_business_work_v1');assert.equal(calls[3].body.confirm,'continue_public_hud_improvements_v1');
+ assert.deepEqual(calls.map(x=>x.path),['/api/hud/chat/evolve','/api/hud/chat/evolve']);
+ assert.equal(calls[0].body.confirm,'continue_public_business_work_v1');assert.equal(calls[1].body.confirm,'continue_public_hud_improvements_v1');
 });
 
 test('native coding task specifically preserves the unsent pre-intake draft, no replay or overwrite',()=>{
@@ -1513,9 +1513,9 @@ test('approved employee-owned Walter routing repair preserves negative and ordin
 
 test('delegated useful work uses the existing workforce rather than asking the owner for jobs',async()=>{
  const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
- for(const q of ['Make yourself useful','Be useful','Assign every employee a job','Find your own jobs','Choose what to work on'])assert.equal(delegatedAutonomyIntent(q),true,q);
+ for(const q of ['Make yourself useful','Be useful','Work','Work then','Ask Walter','Assign every employee a job','Find your own jobs','Choose what to work on'])assert.equal(delegatedAutonomyIntent(q),true,q);
  const history=[{role:'user',content:'Make yourself useful'},{role:'assistant',content:'What would you like me to change or get done?'}];
- for(const q of ['It’s not my job to figure out what you have to','It is not my job to do that. It is your job to know and decide that for yourself','Get to it','Don’t ask me what to work on'])assert.equal(delegatedAutonomyIntent(q,history),true,q);
+ for(const q of ['It’s not my job to figure out what you have to','It is not my job to do that. It is your job to know and decide that for yourself','Get to it','Figure it out','Excuse me? it is not my job to find that for you','Its not my job to find that for you','Don’t ask me what to work on'])assert.equal(delegatedAutonomyIntent(q,history),true,q);
  for(const q of ['Stop working','Do not assign every employee a job','Write a scene where someone says make yourself useful','How can you make yourself useful?','Make yourself useful by writing a proposal'])assert.equal(delegatedAutonomyIntent(q,history),false,q);
  assert.equal(delegatedAutonomyIntent('It is not my job to do that',[]),false);
  const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
@@ -1524,4 +1524,17 @@ test('delegated useful work uses the existing workforce rather than asking the o
  assert.doesNotMatch(queued.ownerText,/Full reading|provider|unresolved|milestone/);
  assert.match((await run(1,0)).ownerText,/1 assignment in progress/);
  assert.match(src,/recordPrivateRead\(text,\{text:result\.ownerText\},'business-autonomy'\)/);
+});
+
+test('a workspace action renews only a definitely missing chat session, never retries an ambiguous or denied request',async()=>{
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const calls=[];const result=await runAutonomyCommand('Work',async(path,opts)=>{
+  calls.push([path,JSON.parse(opts.body)]);
+  if(calls.length===1)return Response.json({error:'chat_session_required'},{status:403});
+  if(path.endsWith('/ready'))return Response.json({workspace_ready:true});
+  return Response.json({source:'authorized_business_autonomy',state:'waiting',project_present:null,active_jobs:0,active_terminal:null,saved_project_results:null,inference_started:false,mac_required:false,work_counts:{executing:0,queued:0,uncertain:0},background_requested:true});
+ });
+ assert.deepEqual(calls.map(x=>x[0]),['/api/hud/chat/evolve','/api/hud/chat/ready','/api/hud/chat/evolve']);
+ assert.deepEqual(calls[1][1],{workspace_action:true});assert.match(result.ownerText,/Walter is checking existing projects/);
+ let count=0;const denied=await runAutonomyCommand('Work',async()=>{count++;return Response.json({error:'origin_denied'},{status:403});});assert(denied.error);assert.equal(count,1);
 });

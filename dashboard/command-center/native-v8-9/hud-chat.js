@@ -127,7 +127,6 @@
     return previous?.role==='user'&&typeof previous.content==='string'&&previous.content.trim()?previous.content:null;
   }
 
-  // A returned suggestion is never a command. Offer a local review handoff
   // only for the latest verified hosted reply to a HUD-related user request.
   // Keep the exact bounded text; do not silently summarize or submit it.
   function hudResponseProposal(history,item){
@@ -794,7 +793,7 @@
     const active=sessions.find(s=>s.id===selected)||sessions[0];currentId=active.id;history=active.history;}else{
     currentId=crypto.randomUUID();sessions=[{id:currentId,title:'New conversation',source:'gemini',model:null,history:[]}];
   }
-  // Isolated sessions.
+
   let historyPersistenceFailed=false;
   const save=()=>{try{
     // The portable archive and model request remain bounded independently.
@@ -2881,11 +2880,11 @@
       setBusy(true);stop.hidden=true;stateLabel.textContent='Checking authorized work…';
       try{const api=await import('/chat-autonomy.mjs');
         if(kind)return recordPrivateRead(text,await api.exportPacket(kind),'projects');
-        const result=await api.runAutonomyCommand(text);if(result.error){stateLabel.textContent=result.error;return;}
+        const result=await api.runAutonomyCommand(text);if(result.error)return recordPrivateRead(text,{text:result.error},'business-autonomy');
         if(result.source)recordWorkExchange(text,result.text,result.job||null);
         else recordPrivateRead(text,{text:result.ownerText},'business-autonomy');
         if(result.queued)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
-      }catch{stateLabel.textContent='Autonomous work was not confirmed. Your instruction is preserved.';}
+      }catch{recordPrivateRead(text,{text:'I couldn’t confirm this request. No duplicate request was sent.'},'business-autonomy');}
       finally{setBusy(false);updatePlan();}
     }
     async function submitArtwork(text,intent){

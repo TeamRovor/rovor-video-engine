@@ -33,6 +33,16 @@ async function connectBrowser(f,readerCookie,now=NOW){
  assert.match(issued[0],/^__Host-rovor_chat=v1\.[0-9]{13}\.[a-f0-9-]{36}\.[a-f0-9]{64}; Path=\/; Max-Age=604800; Secure; HttpOnly; SameSite=Strict$/);
  return readerCookie+'; '+issued[0].split(';')[0];
 }
+test('workspace-only session renewal is signed-browser-only and never wakes model readiness',async()=>{
+ const f=await enrolled(),login=await loginCookie(f),body={workspace_action:true};
+ assert.equal((await browserReq(f,'ready','POST',{Origin:origin},body)).status,401);
+ assert.equal((await browserReq(f,'ready','POST',{Cookie:login,Origin:'https://example.invalid'},body)).status,403);
+ assert.equal((await browserReq(f,'evolve','POST',{Cookie:login,Origin:origin},{confirm:'continue_public_business_work_v1'})).status,403);
+ const ready=await browserReq(f,'ready','POST',{Cookie:login,Origin:origin},body);
+ assert.equal(ready.status,200);assert.deepEqual(await ready.json(),{workspace_ready:true});assert.equal(ready.headers.getSetCookie().length,1);
+ assert.equal(await hostedChatDemand(f.DB,NOW),false);
+ assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM hud_hosted_chat_jobs').get().n,0);
+});
 test('existing reader login enables explicit native chat, not general API or owner controls',async()=>{
  const f=await enrolled(),login=await loginCookie(f),req=(...a)=>browserReq(f,...a);
  assert.equal((await req('models')).status,401);

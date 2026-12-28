@@ -1571,7 +1571,9 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(request.method==='POST'&&request.headers.get('Origin')!==url.origin)return response(403,{error:'origin_denied'});
       const session=await chatSession(request,env,now);
       if(url.pathname==='/api/hud/chat/ready'&&request.method==='POST'){
-        const result=await readyHostedChat(env.DB,now),reply=response(result.status,result.body);
+        const data=await boundedJSON(request).catch(()=>null);
+        const workspace=data?.workspace_action===true&&Object.keys(data).length===1;
+        const result=workspace?{status:200,body:{workspace_ready:true}}:await readyHostedChat(env.DB,now),reply=response(result.status,result.body);
         if(!session&&reply.ok)reply.headers.append('Set-Cookie',await newChatSession(env,now));
         return reply;
       }
