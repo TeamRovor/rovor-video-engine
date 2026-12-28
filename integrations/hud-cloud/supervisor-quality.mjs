@@ -1,4 +1,4 @@
-// Deterministic checks for the two explicitly authorized reusable video templates.
+// Deterministic checks for authorized reusable creative-production files.
 // No guessing about live customer assets or project specifications.
 const MANIFEST='rovor-video-asset-manifest-20261228',QC='rovor-video-export-qc-20261228';
 const pending=s=>/^(?:\s*|pending|unknown|not yet (?:confirmed|assigned|verified)|tbd|to be (?:confirmed|assigned|verified))$/i.test(s.trim());
@@ -20,9 +20,16 @@ function csv(text){
  row.push(field);if(row.some(s=>s!==''))rows.push(row);return rows;
 }
 export function supervisorQualityRule(taskId,artifact){
- if(![MANIFEST,QC].includes(taskId)||typeof artifact!=='string')return null;
+ const continuation=/^walter-continuation-[a-f0-9]{40}$/.test(taskId);
+ if((!continuation&&![MANIFEST,QC].includes(taskId))||typeof artifact!=='string')return null;
  const rows=csv(artifact);if(!rows||rows.length<2)return 'template_structure';
  const header=rows.shift().map(x=>x.trim().toLowerCase().replace(/[ -]+/g,'_'));
+ if(continuation){
+  // A task/status summary is not a usable operational worksheet. The
+  // program must produce actual process-specific entries, not old titles.
+  const taskSummary=['task_id','title','status','description'].every(k=>header.includes(k));
+  return taskSummary||rows.length<6||header.length<4||rows.some(r=>r.length!==header.length)||new Set(rows.map(r=>r[0]?.trim()).filter(Boolean)).size<6?'template_structure':null;
+ }
  const aliases={asset_role:['asset_role','role'],rights_status:['rights_status','rights'],version:['version'],delivery_location:['delivery_location','location'],filename:['filename','file_name']};
  const index=k=>(aliases[k]||[k]).map(x=>header.indexOf(x)).find(x=>x>=0)??-1;
  const required=taskId===MANIFEST?['asset_id','asset_role','filename','format','aspect_ratio','duration','rights_status','version','delivery_location','notes']:['check_id','asset_id','category','inspection','evidence','result','notes','reviewer'];

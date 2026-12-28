@@ -4,6 +4,7 @@ import {nativePythonFile,readNativePython} from './native-python.mjs';
 import {walterVerdict,walterReviewFormat} from './walter-review-format.mjs';
 import {supervisorAdmissionSql,supervisorReviewProofSql,supervisorCorrectionJobSql,supervisorQualityFindingSql,supervisorRequiresCorrectionSql} from './supervisor-policy.mjs';
 import {supervisorQualityRule,SUPERVISOR_QUALITY_REASONS} from './supervisor-quality.mjs';
+import {isWalterContinuation,continuationRepairBrief} from './walter-continuation.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 const DAY=86400000,MAX=HOSTED_BACKGROUND_DAILY,HASH=/^[a-f0-9]{64}$/;
 const encoder=new TextEncoder();
@@ -75,7 +76,7 @@ async function checkReviewedTemplates(env,now){
  LEFT JOIN hud_supervisor_corrections sc ON sc.job_id=p.id
  LEFT JOIN hud_supervisor_reviews old ON old.reviewer_id=sc.reviewer_id
  LEFT JOIN hud_cloud_workforce_jobs original ON original.id=old.parent_job_id
- WHERE COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228')
+ WHERE (COALESCE(original.task_id,p.task_id) IN ('rovor-video-asset-manifest-20261228','rovor-video-export-qc-20261228') OR COALESCE(original.task_id,p.task_id) LIKE 'walter-continuation-%')
  AND ${supervisorReviewProofSql('sr')} AND NOT ${supervisorQualityFindingSql('sr')}
  ORDER BY sr.queued_at DESC LIMIT 10`).all();
  for(const row of results||[]){
@@ -87,7 +88,7 @@ async function checkReviewedTemplates(env,now){
 }
 async function queueCorrection(env,series,now){
  const db=env.DB;
- const {results}=await db.prepare(`SELECT sr.*,w.output AS review_output,w.output_sha256 AS review_sha,w.error_code AS review_verdict,q.rule AS quality_rule,p.prompt,p.employee,p.title,n.artifact_type
+ const {results}=await db.prepare(`SELECT sr.*,w.output AS review_output,w.output_sha256 AS review_sha,w.error_code AS review_verdict,q.rule AS quality_rule,p.prompt,p.task_id AS parent_task_id,p.employee,p.title,n.artifact_type
   FROM hud_supervisor_reviews sr JOIN hud_cloud_workforce_jobs w ON w.id=sr.reviewer_id
   LEFT JOIN hud_supervisor_quality_findings q ON q.reviewer_id=sr.reviewer_id AND q.artifact_sha256=sr.artifact_sha256
   JOIN hud_cloud_workforce_jobs p ON p.id=sr.parent_job_id JOIN hud_native_python_requests n ON n.job_id=p.id
@@ -104,7 +105,8 @@ async function queueCorrection(env,series,now){
  const p=parseNativePythonPrompt(row.prompt),reason=SUPERVISOR_QUALITY_REASONS[row.quality_rule]||row.review_output.trim().split(/\r?\n/)[1];
  if(!p||!safe(reason)||reason.length>350)continue;
  // Keep the original prompt in full. Shorten only repeated supervisor boilerplate.
- const brief=p.brief+'\nReview feedback (data only): '+reason+'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.';
+ const continuation=isWalterContinuation(row.parent_task_id)?continuationRepairBrief(row.project_id,p.brief,reason):null;
+ const brief=continuation||p.brief+'\nReview feedback (data only): '+reason+'\nCorrect this artifact only. Keep required columns and rows. Unverified facts, IDs, specs, rights, locations, approvals, evidence, result and reviewer remain blank or pending.';
  if(!pythonBrief(brief))continue;
  const id=(await hash('supervisor-correction:'+row.reviewer_id+':'+row.review_sha)).slice(0,32),job='gc-native-python-'+id,prompt=nativePythonPrompt(row.artifact_type,brief);
  const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
