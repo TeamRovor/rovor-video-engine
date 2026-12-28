@@ -1510,3 +1510,18 @@ test('approved employee-owned Walter routing repair preserves negative and ordin
  for(const text of ['Walter, assign every employee a job','Walter find and assign yourself some jobs','Walter: get everyone working'])assert.equal(c.evolve(text),true,text);
  for(const text of ['Walter, do not assign every employee a job','Walter, explain what a workforce is','Mike, assign every employee a job','Walter, stop workforce'])assert.equal(c.evolve(text),false,text);
 });
+
+test('delegated useful work uses the existing workforce rather than asking the owner for jobs',async()=>{
+ const {delegatedAutonomyIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ for(const q of ['Make yourself useful','Be useful','Assign every employee a job','Find your own jobs','Choose what to work on'])assert.equal(delegatedAutonomyIntent(q),true,q);
+ const history=[{role:'user',content:'Make yourself useful'},{role:'assistant',content:'What would you like me to change or get done?'}];
+ for(const q of ['It’s not my job to figure out what you have to','It is not my job to do that. It is your job to know and decide that for yourself','Get to it','Don’t ask me what to work on'])assert.equal(delegatedAutonomyIntent(q,history),true,q);
+ for(const q of ['Stop working','Do not assign every employee a job','Write a scene where someone says make yourself useful','How can you make yourself useful?','Make yourself useful by writing a proposal'])assert.equal(delegatedAutonomyIntent(q,history),false,q);
+ assert.equal(delegatedAutonomyIntent('It is not my job to do that',[]),false);
+ const {runAutonomyCommand}=await import('../dashboard/command-center/native-v8-9/chat-autonomy.mjs');
+ const run=async(executing,queued)=>runAutonomyCommand('Make yourself useful',async path=>path.endsWith('/ready')?Response.json({ok:true}):Response.json({source:'authorized_business_autonomy',state:executing?'already_working':'queued',project_present:true,active_jobs:executing+queued,active_terminal:0,saved_project_results:0,inference_started:false,mac_required:false,throughput:{attempts:1,background_attempts:1,saved_outputs:0,executing,queued,uncertain:0,provider_limited:true}}));
+ const queued=await run(0,1);assert.match(queued.ownerText,/1 assignment queued. Nothing is running yet/);
+ assert.doesNotMatch(queued.ownerText,/Full reading|provider|unresolved|milestone/);
+ assert.match((await run(1,0)).ownerText,/1 assignment in progress/);
+ assert.match(src,/recordPrivateRead\(text,\{text:result\.ownerText\},'business-autonomy'\)/);
+});

@@ -64,7 +64,16 @@ export async function runAutonomyCommand(text,fetcher=fetch){
  if(d.client_operations_adoption==='not_created')details.push('The client project admission did not produce a saved record.');
  if(d.client_operations_state==='result_needs_completion')details.push('The client file failed verification. Internal correction is needed before delivery.');
  if(errors.length)details.push('Could not verify '+errors.map(e=>diagnosticNames[e]).join(', ')+'.');
- return {source:false,brief:lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
+ const ownerText=activity&&stats.executing>0
+  ?'The workforce has '+amount(stats.executing,'assignment','assignments')+' in progress. Walter will choose the next useful work.'
+  :activity&&stats.queued>0?'Walter has '+amount(stats.queued,'assignment','assignments')+' queued. Nothing is running yet; the workforce must resolve that without another instruction.'
+  :activity&&stats.uncertain>0?'No assignment is confirmed running. Walter is responsible for recovery.'
+  :d.state==='already_working'?'The workforce has active work. Walter will choose the next assignment.'
+  :d.state==='queued'||d.state==='waiting_capacity'?'The next assignment is queued. Walter is responsible for getting it started.'
+  :d.state==='project_created'?'A project was saved. Walter is responsible for selecting its next task.'
+  :d.state==='partial'?'I could not verify every step. Walter is responsible for recovery.'
+  :'Nothing new is running yet. Walter is responsible for finding the next useful assignment.';
+ return {source:false,ownerText,brief:lead+progress+milestone,text:details.join('\n'),links,queued:d.state==='queued'||d.state==='waiting_capacity'};
 }
 
 // Private exports reuse the authenticated project packet builder. Never cache bytes

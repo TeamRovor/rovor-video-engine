@@ -890,7 +890,11 @@ async function main(){
       await runAction('Assign a task');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").textContent.includes("What would you like me to change or get done?")'),'explicit task command invites a natural instruction instead of a picker');
       const priorEvolution=evolveRequests;await runAction('work');
-      await waitFor(async()=>evolveRequests===priorEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("already doing real project or terminal work")&&!document.querySelector(".rw-assign-dialog")?.open'),'bare Work advances actual business project without a picker');
+      await waitFor(async()=>evolveRequests===priorEvolution+1&&await evaluate('return document.querySelector("#rvc-log").textContent.includes("Walter will choose the next assignment")&&!document.querySelector(".rw-assign-dialog")?.open'),'bare Work advances actual business project without a picker');
+      assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
+      await runAction('Make yourself useful');
+      await waitFor(async()=>evolveRequests===priorEvolution+2&&await evaluate('return document.querySelector("#rvc-log .rvc-msg:last-child").textContent.includes("Walter will choose the next assignment")'),'broad instruction selects existing work without asking for a task');
+      assert.equal(await evaluate('return document.querySelector("#rvc-log .rvc-msg:last-child").textContent.includes("PRIVATE HUD READ")'),false);
       assert.equal(submits,0);assert.equal(canonicalSubmissions,before);
       const roleRequest='Have Mike review the public HUD source';
       await runAction(roleRequest);

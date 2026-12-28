@@ -200,8 +200,7 @@
     return ranked[0][1]>0?ranked[0][0]:'general';
   }
   // Exact, conversational workspace actions are executed locally, not sent to
-  // a provider. These intents only open existing tools; mutations still use
-  // their own reviewed, explicit confirmation flow.
+  // a provider; mutations use explicit confirmation.
   function workspaceIntent(text){
     const q=String(text||'').trim().toLowerCase().replace(/[.!?]+$/,'').replace(/\s+/g,' ')
       .replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
@@ -408,7 +407,7 @@
       .replace(/(?:[.!] |, | )(?:we are|we're) (?:super |so |very )?behind$/,'').replace(/ please$/,'');
     if(!q||/\b(?:do not|don't|never|stop)\b/.test(q))return false;
     if(/^(?:assign|give) (?:all|each|every) (?:of )?(?:the |our |my )?(?:employees?|workers?) (?:a |some )?(?:jobs?|tasks?|work)(?: now)?$|^(?:find|discover|look for|identify|pick) (?:and assign )?(?:(?:yourself|itself|themselves|the employees|each employee) )?(?:some |useful |meaningful |new )?(?:jobs?|tasks?|work)(?: to do)?$|^(?:get|put) (?:everyone|every employee|all employees|the workforce) (?:working|to work)$/.test(q))return true;
-    if(/^(?:get busy|get to work|find (?:something|things) (?:useful )?to (?:do|work on)|find your own (?:jobs?|tasks?|work)|(?:choose|pick) what to work on|work autonomously)$/.test(q))return true;
+    if(/^(?:make yourself useful|be useful|get busy|get to work|find (?:something|things) (?:useful )?to (?:do|work on)|find your own (?:jobs?|tasks?|work)|(?:choose|pick) what to work on|work autonomously)$/.test(q))return true;
     return /^(?:work|keep working|continue working|work hard|work hard and innovative|(?:work |work hard and )?make (?:useful changes|things happen|shit happen)|(?:keep )?looking for (?:things|ways) to (?:work on|improve)|keep looking for ways to (?:evolve and improve|improve and evolve) (?:this|the hud|rovor)|keep (?:improving|evolving|making useful changes)|continue (?:improving|evolving))$/.test(q)||
       /^(?:keep |continue )?(?:improve|improving|improve and evolve|improving and evolving|evolving and improving|evolve|evolving|edit|fix|repair|work on|working on|make (?:useful |active )?changes to) (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))?(?: now| please| automatically| continuously)?$/.test(q)||
       /^(?:keep )?make (?:the |my |our )?(?:hud|github|repository|rovor)(?: and (?:the )?(?:hud|github|repository|rovor))? better(?: now)?$/.test(q);
@@ -439,9 +438,6 @@
     const q=String(text||'').trim().toLowerCase().replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:need|want) you to\s+)+/,'');
     const intent=workspaceIntent(text);
     if(/^task\s*:\s*$|^(?:have|ask|tell) (?:walter|mike|jane|jesse|gale|gus|saul|hank)\s*$/.test(q))return ['work-detail','Send'];
-    // Written answers belong in ordinary chat by default. Explicit employee
-    // instructions, assignments and requests to save a real deliverable use
-    // the workforce queue, without requiring menus or category selection.
     const named=/^(?:walter|mike|jane|jesse|gale|gus|saul|hank)[,:]?\s+(?:(?:please|can you|could you|would you)\s+)*(?:review|check|fix|research|investigate|build|create|analy[sz]e|write|draft|prepare|outline|improve|update|audit|design|plan|compare|find|produce|develop)\b/.test(q);
     const businessDeliverable=/^(?:create|write|draft|prepare|build|make|design|develop|outline|produce|compile|research|compare)\b/.test(q)&&/\b(?:save (?:it |this |that )?(?:as|to) (?:a |the |my |our )?(?:project|deliverable|private file|workforce result)|assign (?:it|this|that) to (?:an employee|the workforce)|have (?:the |my )?(?:employees|workforce) (?:do|handle|complete) (?:it|this|that))\b/.test(q)&&
       /\b(?:business plan|marketing (?:plan|campaign|strategy)|sales (?:proposal|plan|pitch|script)|client (?:proposal|brief|onboarding|intake)|service (?:proposal|brief|package)|project (?:brief|plan|proposal)|content (?:calendar|plan|strategy)|social media (?:plan|calendar|campaign)|competitor (?:research|analysis|comparison)|market research|pricing (?:plan|strategy|comparison)|seo (?:plan|audit|report)|website (?:copy|content|brief)|production (?:plan|schedule)|video (?:script|storyboard|brief)|outreach (?:draft|template|script))\b/.test(q);
@@ -798,7 +794,7 @@
     const active=sessions.find(s=>s.id===selected)||sessions[0];currentId=active.id;history=active.history;}else{
     currentId=crypto.randomUUID();sessions=[{id:currentId,title:'New conversation',source:'gemini',model:null,history:[]}];
   }
-  // Prior single-chat history remains on this device but new sessions have isolated histories.
+  // New sessions have isolated histories.
   let historyPersistenceFailed=false;
   const save=()=>{try{
     // The portable archive and model request remain bounded independently.
@@ -1515,14 +1511,14 @@
       if(cls!=='rvc-user')text=ownerReplyText(text);
       const n=el('div',{className:'rvc-msg '+cls});n.setAttribute('role','group');n.setAttribute('aria-label',cls==='rvc-user'?'Your message':cls==='rvc-err'?'Request not confirmed':'ROVOR response');
       if(meta&&typeof meta==='object')messageNodes.set(meta,n);
-      if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.';
+      if(reviewHost&&meta?.outcome==='failed'&&text==='No confirmed model reply: invalid_receipt')text='I couldn’t verify that response. No answer was accepted.';
       const brief=meta?.outcome==='local_read'&&typeof meta.local_brief==='string'&&meta.local_brief.trim()&&meta.local_brief!==text?meta.local_brief:null;
-      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));renderText(inner,brief||text);n.append(inner);
-      if(brief){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Full reading'}),body);n.append(detail);}
-      if(meta?.role==='assistant'&&meta.outcome==='local_read'){
+      const inner=el('div',{className:'rvc-message-body'});if(cls==='rvc-user'&&meta?.image_attached===true)n.append(el('small',{className:'ask-evidence',textContent:'Image attached'}));renderText(inner,meta?.local_kind==='business-autonomy'&&brief?brief.split('\n')[0]:brief||text);n.append(inner);
+      if(brief&&meta.local_kind!=='business-autonomy'){const detail=el('details',{className:'rvc-private-reading'}),body=el('div',{className:'rvc-message-body'});renderText(body,text);detail.append(el('summary',{textContent:'Details'}),body);n.append(detail);}
+      if(meta?.role==='assistant'&&meta.outcome==='local_read'&&meta.local_kind!=='business-autonomy'){
         n.classList.add('rvc-work-message');
         if(meta.local_kind==='model-choice')n.classList.add('rvc-model-choice');
-        n.append(el('div',{className:'rvc-receipt',textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
+        n.append(el('div',{className:'rvc-receipt',hidden:true,textContent:meta.local_kind==='layout'?'DISPLAY PREFERENCE · THIS DEVICE':meta.local_kind==='model-choice'?'LOCAL MODEL CHOICE · NO INFERENCE':meta.local_unavailable?'PRIVATE HUD READ · NOT VERIFIED':'PRIVATE HUD READ · NO MODEL CALL'}));
         const openLink=({href,label},textContent=label,blank=true)=>n.append(el('a',{className:'rvc-copy',href,textContent,...(blank?{target:'_blank',rel:'noopener noreferrer'}:{})}));
         for(const link of Array.isArray(meta.local_links)?meta.local_links.slice(0,meta.local_kind==='source-status'?6:5):[]){
           if(typeof link?.label==='string'&&/^\/api\/hud\/workforce\/artifact\/[a-z0-9][a-z0-9-]{0,149}\/[a-f0-9]{64}$/.test(link.href||''))openLink(link,'Open '+link.label,false);
@@ -1609,7 +1605,7 @@
           const detail=el('details',{className:'rvc-receipt-details'});
           detail.append(el('summary',{textContent:verified.workspace_action&&verified.workspace_action.state!=='complete'?'Workspace action not completed · $0':verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
           if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'}));
-        }else n.append(receipt);
+        }else if(reviewHost){const d=el('details',{});d.append(el('summary',{textContent:'Details'}),receipt);n.append(d);}else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});
           recover.setAttribute('aria-label','Check existing hosted response');
@@ -1773,7 +1769,7 @@
       }catch(error){
         if(same()){
           const messages={receipt_session_unavailable:'This browser’s original private request session is unavailable. No new request was sent.',
-           receipt_unavailable:'The server has not confirmed this original receipt. No new request was sent.',
+           receipt_unavailable:'Response not confirmed. No second request was sent.',
            receipt_route_mismatch:'The receipt does not match the selected route. No response was accepted.',
            invalid_receipt:'The response could not be verified. No new request was sent.'};
           const next=messages[error.message]||'Could not check the existing receipt. No new request was sent.';if(item.content!==next){item.content=next;save();replaceRecordedMessage(item);}
@@ -2211,7 +2207,7 @@
     function evolutionCommand(text){
       if(/^\s*get to it[.!]*$/i.test(text)&&naturalEvolutionIntent(previousSourceUser(history)))return 'work';
       if(!naturalEvolutionIntent(text))return null;
-      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign|find|discover|choose|pick|get busy|get to work|autonomously)\b/i.test(text);
+      const last=history.at(-1),explicitScope=/\b(?:hud|github|repository|rovor|workforce|employees?|workers?|jobs?|tasks?|assign|find|discover|choose|pick|useful|get busy|get to work|autonomously)\b/i.test(text);
       return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
     }
     function localIntent(text){
@@ -2242,6 +2238,7 @@
     }
     function resolvedIntent(text){
       if(reviewHost&&workspaceHost){
+      if(projectContext?.delegationIntent(text,history))return ['work-evolve','Send'];
       const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
       if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
       }
@@ -2583,7 +2580,7 @@
           model_not_available:'Route unavailable or not verified eligible for free use.',
           receipt_route_mismatch:'Receipt route differs from the requested route. Reply cannot be verified.',
           chat_rate_limited:'The request limit has been reached.',
-          invalid_receipt:'The model returned a response that ROVOR could not verify. No answer was accepted. Use Smart or select another available model for your next message.',
+          invalid_receipt:'I couldn’t verify that response. No answer was accepted.',
           response_too_large:'The reply exceeded the safe output limit. Ask for a shorter answer.',
           request_not_accepted:'The cloud worker did not accept this request. Check model availability before sending again.',
         };
@@ -2798,7 +2795,6 @@
     function recordWorkExchange(text,result,jobId=null,sourceRequest=null,artworkRequest=null,localKind=null,typedRequest=null,workLookup=null){
       appendPrivateExchange(text,{content:result,outcome:localKind?'local_read':jobId?'work_queued':'work_notice',...(localKind?{local_kind:localKind}:{}),...(jobId?{work_id:jobId}:{}),...(sourceRequest?{source_request:sourceRequest}:{}),...(artworkRequest?{artwork_request:artworkRequest}:{}),...(typedRequest?{typed_request:typedRequest}:{}),...(workLookup?{work_lookup:workLookup}:{})});
     }
-    // Replace only the pending private read, not the next draft.
     function beginPrivateRead(text,kind,message,extra={}){
       appendPrivateExchange(text,{content:message,outcome:'local_read',local_kind:kind,local_unavailable:true,...extra});
       return history.at(-1);
@@ -2887,7 +2883,7 @@
         if(kind)return recordPrivateRead(text,await api.exportPacket(kind),'projects');
         const result=await api.runAutonomyCommand(text);if(result.error){stateLabel.textContent=result.error;return;}
         if(result.source)recordWorkExchange(text,result.text,result.job||null);
-        else recordPrivateRead(text,result,'business-autonomy');
+        else recordPrivateRead(text,{text:result.ownerText},'business-autonomy');
         if(result.queued)setTimeout(()=>{if(!busy)void window.ROVOR_OPERATOR_WORKSPACE?.refresh?.();},0);
       }catch{stateLabel.textContent='Autonomous work was not confirmed. Your instruction is preserved.';}
       finally{setBusy(false);updatePlan();}
