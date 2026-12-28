@@ -934,3 +934,10 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-messa
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-message-body table{display:block}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-user .rvc-message-body{box-sizing:border-box;line-height:1.45}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] #rvc-log .rvc-bot .rvc-message-body a{text-underline-offset:.2em;color:#a2dcff}
+
+/* Creative modules mount asynchronously. Keep every visible touch action
+   large enough even with fractional tablet layout and late media controls. */
+@media(max-width:880px){
+ .rw[data-rw-view=creative] :is(button,a){min-height:45px}
+ .rw[data-rw-view=creative] [data-view-section=creative] a{display:inline-flex;align-items:center}
+}
