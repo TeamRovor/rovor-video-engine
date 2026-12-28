@@ -7,7 +7,8 @@ import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 import {fetchCanonicalQueue,planApprovedJobs} from '../ghost-cloud/approved-feed.mjs';
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {nativePythonPrompt,PYTHON_KINDS,BUSINESS_LANDING_JOB} from './native-python-tools.mjs';
-import {readNativePython} from './native-python.mjs';
+import {readNativePython,pythonDemand} from './native-python.mjs';
+import {isWalterContinuation,openMilestoneSql,walterContinuationAdmissionSql,walterContinuationChangedSql,walterContinuationCandidate,walterContinuationQueueGuard,revalidateWalterContinuation} from './walter-continuation.mjs';
 const PROJECT='a8c81b20-2dd6-4cf6-a839-881339d22901',CLIENT_PROJECT='1cefd927-4346-4b7e-8fe0-0c84b77a51a1',CREATIVE_PROJECT='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
 const projectOf=route=>route.project===undefined||route.project==='business'?PROJECT:route.project==='client_delivery'?CLIENT_PROJECT:route.project==='creative_delivery'?CREATIVE_PROJECT:null;
 const taskIdentity=(task,revision,artifact,project,dependencies=[])=>JSON.stringify([task,revision,...(artifact?[artifact]:[]),...(project===PROJECT?[]:[project]),...(dependencies.length?[dependencies]:[])]);
@@ -91,6 +92,7 @@ export const objectiveAdmissionSql=(id,now,release=null)=>`(NOT ${objectiveJobSq
  JOIN hud_project_revisions p ON p.id=a.project_id AND p.revision=a.project_revision AND p.stage='active'
  JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at AND z.approved_at<=${Number.isSafeInteger(now)?now:0} AND z.expires_at>${Number.isSafeInteger(now)?now:0}
  WHERE a.job_id=${id} AND (${release===null?'1':SHA.test(release||'')?"a.validated_release_sha='"+release+"'":'0'}) AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id)
+ AND ${walterContinuationAdmissionSql('a')}
  AND (j.id NOT LIKE 'gc-native-python-%' OR EXISTS(SELECT 1 FROM hud_native_python_requests n
  WHERE n.job_id=j.id AND n.project_id=a.project_id AND n.project_revision=a.project_revision
  AND n.series_approved_at=a.series_approved_at AND n.expires_at>${Number.isSafeInteger(now)?now:0}))))`;
@@ -127,9 +129,9 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   JOIN hud_cloud_workforce_jobs j ON j.id=a.job_id WHERE j.state='queued' AND j.started_at IS NULL LIMIT 1`).first();
  if(pending&&pending.validated_release_sha!==commit){
   if(!SHA.test(commit||''))return done('source_unavailable');
-  let current;
-  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);current=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,await verifiedNativeObjectives(env,tasks,routing,commit,now));}catch{return done('source_unavailable');}
-  const same=current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
+  let current,verified;
+  try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);current=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
+  const same=isWalterContinuation(pending.task_id)?await revalidateWalterContinuation(db,pending,verified):current.some(c=>c.job.id===pending.job_id&&c.canonical_job_id===pending.canonical_job_id&&c.job.task_id===pending.task_id&&c.revision===pending.task_revision);
   if(same){
    await db.prepare(`UPDATE hud_project_objective_assignments SET validated_release_sha=? WHERE job_id=? AND validated_release_sha=?
     AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE j.id=hud_project_objective_assignments.job_id AND j.state='queued' AND j.started_at IS NULL)`).bind(commit,pending.job_id,pending.validated_release_sha).run();
@@ -147,7 +149,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if(!Number.isSafeInteger(budget?.n)||budget.n>=backgroundLimit)return done('background_capacity_exhausted');
  const projects=new Map();
  for(const project of [PROJECT,CLIENT_PROJECT,CREATIVE_PROJECT]){
-  const p=await db.prepare('SELECT revision,stage FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(project).first();
+  const p=await db.prepare(`SELECT revision,stage,priority,updated_at,CASE WHEN ${openMilestoneSql('p')} THEN 1 ELSE 0 END AS open_milestone FROM hud_project_revisions p WHERE id=? ORDER BY revision DESC LIMIT 1`).bind(project).first();
   if(p?.stage!=='active'||!Number.isSafeInteger(p.revision))continue;
   const links=await db.prepare('SELECT ('+projectCapacityLinksSql+') AS n').bind(project).first();
   if(Number.isSafeInteger(links?.n))projects.set(project,{p,links});
@@ -156,11 +158,10 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  if([...projects.values()].every(x=>x.links.n>=12))return done('project_link_capacity');
  if(!SHA.test(commit||''))return done('source_unavailable');
  const last=await db.prepare('SELECT result_state,observed_at FROM hud_project_objective_clock WHERE id=1 AND source_commit=? AND series_approved_at=?').bind(commit,z.approved_at).first();
- if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=? LIMIT 1`).bind(last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
- let candidates;
+ if(['no_fresh_approved_objective','already_attempted'].includes(last?.result_state)&&!await db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id JOIN hud_project_objective_assignments a ON a.job_id=n.job_id WHERE x.state='complete' AND x.finished_at>=?) OR ${walterContinuationChangedSql}`).bind(last.observed_at,last.observed_at,last.observed_at,last.observed_at).first())return record(db,now,last.result_state,false,commit,z.approved_at);
+ let candidates,verified;
  const started=Date.now();
- try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,await verifiedNativeObjectives(env,tasks,routing,commit,now));}catch{return done('source_unavailable');}
- if(!candidates.length)return record(db,now,'no_fresh_approved_objective',false,commit,z.approved_at);
+ try{const {tasks,routing}=await fetchCanonicalQueue(commit,send);verified=await verifiedNativeObjectives(env,tasks,routing,commit,now);candidates=await objectiveCandidates(tasks,routing,commit,z.approved_at,now,verified);}catch{return done('source_unavailable');}
  // Recheck live time and all mutable prerequisites in the *same atomic batch*
  // that inserts the existing job, project link and authorization receipt.
  const at=Math.max(now+Math.max(0,Date.now()-started),typeof clock==='function'?clock():now);
@@ -172,7 +173,17 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
  AND NOT EXISTS(SELECT 1 FROM hud_hosted_chat_holds WHERE route='groq/openai/gpt-oss-20b' AND cooldown_until>${at})
  AND NOT EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id LEFT JOIN hud_native_python_effective_attempts x ON x.id=n.id WHERE n.expires_at>${at} AND (j.state IN ('queued','running','uncertain') OR j.state='needs_review' AND x.id IS NULL OR x.state='running' AND x.expires_at>${at}))
  AND (SELECT COUNT(*) FROM hud_native_python_requests)<511`;
- for(const c of candidates){
+ // The canonical backlog always goes first. Only genuine exhaustion can
+ // invoke the one-step evidence-based Walter continuation, and a real
+ // correction/review/owner assignment is never displaced.
+ async function* ordered(){
+  yield* candidates;
+  if(!unavailable&&!await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first()&&!await pythonDemand(db,at,true)){
+   const c=await walterContinuationCandidate(env,projects,candidates,verified,z,commit,at);
+   if(c)yield c;
+  }
+ }
+ for await(const c of ordered()){
   const j=c.job,project=c.project,scope=projects.get(project);
   if(!scope||scope.links.n>=12){capacity=true;continue;}
   const {p,links}=scope;
@@ -196,6 +207,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
   // Leave the final project file slot for a direct owner request. Other
   // valid objectives may still run, but do not consume a reserved file slot.
   if(c.artifact_type&&(links.n>=11||!await db.prepare('SELECT 1 WHERE '+artifactReady(at)).first())){unavailable=true;continue;}
+  const continuationGuard=c.continuation?walterContinuationQueueGuard(c,project,p.revision,z):null;
   const put=db.prepare(`INSERT OR IGNORE INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,human_review)
    SELECT ?,?,?,?,?,?,?,?,?,'queued','not_recorded'
    WHERE EXISTS(SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1)
@@ -207,21 +219,24 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=H
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?))
     AND NOT ${ownerWaiting(at)}
     ${c.artifact_type?'AND '+artifactReady(at):''}
+    ${continuationGuard?'AND '+continuationGuard.sql:''}
     ${(c.dependencies||[]).map(()=>`AND EXISTS(SELECT 1 FROM hud_native_python_effective_attempts x JOIN hud_native_python_requests n ON n.id=x.id WHERE n.job_id=? AND x.id=? AND x.artifact_sha256=? AND x.state='complete')`).join(' ')}
     AND ${attemptsSql}<?`)
-   .bind(j.id,j.task_id,j.employee,j.kind,j.title,j.prompt,j.source_commit,c.revision,at,z.source_commit,z.approved_at,z.expires_at,at,at-120000,at,project,p.revision,project,project,j.id,c.canonical_job_id,j.task_id,c.revision,...(c.dependencies||[]).flatMap(e=>[e.job_id,e.id,e.sha]),at-DAY,at-DAY,backgroundLimit);
+   .bind(j.id,j.task_id,j.employee,j.kind,j.title,j.prompt,j.source_commit,c.revision,at,z.source_commit,z.approved_at,z.expires_at,at,at-120000,at,project,p.revision,project,project,j.id,c.canonical_job_id,j.task_id,c.revision,...(continuationGuard?.args||[]),...(c.dependencies||[]).flatMap(e=>[e.job_id,e.id,e.sha]),at-DAY,at-DAY,backgroundLimit);
   const receipt=db.prepare(`INSERT INTO hud_project_objective_assignments(job_id,project_id,project_revision,series_approved_at,objective,task_id,task_revision,source_commit,canonical_job_id,validated_release_sha,queued_at)
     SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(j.id,project,p.revision,z.approved_at,c.objective,j.task_id,c.revision,j.source_commit,c.canonical_job_id,commit,at);
   const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(project,j.id,at);
   const writes=[put,receipt,link];
   if(c.artifact_type)writes.push(db.prepare(`INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision)
    SELECT ?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(j.id.slice('gc-native-python-'.length),j.id,c.artifact_type,j.employee,at,z.approved_at,Math.min(z.expires_at,at+DAY),project,p.revision));
+  if(c.continuation)writes.push(db.prepare(`INSERT INTO hud_walter_continuations(job_id,project_id,project_revision,series_approved_at,anchor_job_id,artifact_sha256,reviewer_id,review_sha256,memory_refs,memory_checked_at,queued_at) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`)
+   .bind(j.id,project,p.revision,z.approved_at,c.continuation.anchor_job_id,c.continuation.artifact_sha256,c.continuation.reviewer_id,c.continuation.review_sha256,c.continuation.memory_refs,c.continuation.memory_checked_at,at));
   const rows=await db.batch(writes);
   if(rows[0]?.meta?.changes!==1)return done('admission_changed');
   if(rows.slice(1).some(r=>r?.meta?.changes!==1))throw Error('objective_receipt_unconfirmed');
   return record(db,at,'objective_queued',true,commit,z.approved_at);
  }
- return unavailable?done('artifact_tool_unavailable'):capacity?done('project_link_capacity'):record(db,now,'already_attempted',false,commit,z.approved_at);
+ return unavailable?done('artifact_tool_unavailable'):capacity?done('project_link_capacity'):record(db,now,candidates.length?'already_attempted':'no_fresh_approved_objective',false,commit,z.approved_at);
 }
 
 export async function objectiveWorkStatus(db,now=Date.now()){
