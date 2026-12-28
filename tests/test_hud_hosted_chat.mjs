@@ -1153,6 +1153,30 @@ test('ordinary company requests use real existing work routes without magic word
  assert.equal(submitted,1);assert.equal(result.task_id,'py-'+'c'.repeat(32));assert.match(result.text,/Queued to build your private page/);
 });
 
+test('explicit company CSV shot list bypasses chat inference and preserves the named project',async()=>{
+ const {naturalExecutionIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const {runPublicTerminal}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ const brief='Create an editable CSV shot list for a 30-second original ROVOR Digital brand intro. Include six shots with start and end times, visual direction, asset dependencies and production status. Save the actual file in Creative Production and give me the download.';
+ const action=naturalExecutionIntent(brief);
+ assert.equal(action[0],'terminal');assert.equal(action[2].python,'csv');assert.equal(action[2].explicitFile,true);
+ let calls=[];
+ const projectId='7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1';
+ const result=await runPublicTerminal(action[2],async(path,opt)=>{
+  calls.push(path);
+  if(path==='/api/hud/projects')return Response.json({source:'private_d1_project_library',items:[{id:projectId,title:'Creative Production Operations',revision:7,stage:'active'}]});
+  assert.equal(path,'/api/hud/tools/python');assert.equal(opt.method,'POST');
+  const body=JSON.parse(opt.body);assert.deepEqual(body.project,{id:projectId,revision:7});assert.equal(body.brief,brief+'\nTransport: verified_csv_source_v1');assert.equal(body.employee,'Gus');assert.equal(body.artifact_type,'csv');
+  return Response.json({source:'private_python_artifact',task_id:'a'.repeat(32),job_id:'gc-native-python-'+'a'.repeat(32),employee:'Gus',artifact_type:'csv',state:'submitted',inference_used:false,external_publication:false},{status:202});
+ });
+ assert.deepEqual(calls,['/api/hud/projects','/api/hud/tools/python']);assert.equal(result.task_id,'py-'+'a'.repeat(32));
+ for(const q of ['How do I create a CSV shot list for ROVOR?','Create an editable CSV shot list for ROVOR and publish it.','Create an editable CSV shot list for ROVOR. Save it in Other Workspace.','Create an HTML file for ROVOR.'])assert.equal(naturalExecutionIntent(q),null,q);
+});
+test('mixed prose and unticketed model action is not a successful action',async()=>{
+ const {internalActionKind,parseHostedAction}=await import('../integrations/hud-cloud/hosted-chat-actions.mjs');
+ const raw='CSV shot list created and saved.\n{"rovor_action":"assign_task","text":"Create a CSV","assignee":"Jane"}';
+ assert.equal(internalActionKind(raw),'continue_work');assert.equal(parseHostedAction(raw,'a'.repeat(24)),null);
+});
+
 test('private status follow-up keeps the exact previously displayed assignment and actual event date with no provider call',async()=>{
  const {privateFollowupIntent,referentialFollowup,projectContextAnchor}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
  const {groundedWork,readGroundedWorkspace}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');

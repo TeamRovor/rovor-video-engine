@@ -2299,7 +2299,9 @@
       const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
       if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
       }
-      const action=projectContext?.followupIntent(text,history)||localIntent(text);return action?.[0]==='terminal'?action:projectContext?.executionIntent(text)||action;
+      const action=projectContext?.followupIntent(text,history)||localIntent(text),execution=projectContext?.executionIntent(text);
+      if(execution?.[0]==='terminal'&&execution[2]?.explicitFile)return execution;
+      return action?.[0]==='terminal'?action:execution||action;
     }
     let planFrame=null;
     function updatePlan(){

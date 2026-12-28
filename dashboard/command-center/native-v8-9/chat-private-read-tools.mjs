@@ -827,10 +827,15 @@ function pythonReceipt(r){
  if(complete){if(!r.inference_used||!artHash.test(r.artifact_sha256||'')||!artHash.test(r.code_sha256||'')||!Number.isSafeInteger(r.artifact_bytes)||r.artifact_bytes<1||r.artifact_bytes>22000||r.artifact_url!=='/api/hud/tools/python-file/'+id+'/'+r.artifact_sha256)throw Error('python_artifact_invalid');if(kind==='html'&&r.preview_url!==undefined){if(r.preview_url!=='/api/hud/tools/python-preview/'+id+'/'+r.artifact_sha256)throw Error('python_preview_invalid');links.push({label:'Open private preview',href:r.preview_url});}links.push({label:'Download editable '+kind.toUpperCase(),href:r.artifact_url});}
  return {phase:r.state,task_id:'py-'+id,artifact_type:kind,terminal:complete||r.state==='failed'||r.state==='uncertain',unavailable:r.state==='uncertain'||r.state==='failed',links,text:employee+' · '+(kind==='html'?'Page draft':kind.toUpperCase())+': '+(complete?(kind==='html'?'Private draft saved. Open the preview or download the editable file. $0; not published.':'The actual Python sandbox created a verified editable file. Download it or open Files. The Groq tool call cost $0; nothing was published.'):r.state==='failed'?'No verified file was created.':r.state==='uncertain'?'The original run is unconfirmed. No blind retry was sent.':r.inference_used?(kind==='html'?'Creating the private draft.':'The $0 native Python tool call is recorded. The isolated VPS is creating the file.'):(kind==='html'?'Queued to build your private page.':'The public-safe task is queued for the verified free model and sandbox.'))};
 }
+// Known workspace names may be spoken with or without their Operations suffix.
+function samePythonProject(a,b){
+ const canonical=x=>String(x||'').trim().toLowerCase().replace(/^(creative production|client delivery) operations$/,'$1');
+ return !!canonical(a)&&canonical(a)===canonical(b);
+}
 async function requestPython(op,fetcher){
  let brief=String(op.brief||'').trim(),project;
  const match=/^(?:in |for )?project ([^:\n]+):\s*([\s\S]+)$/i.exec(brief);
- if(match){const data=await projectRead('/api/hud/projects',fetcher),matches=(data.items||[]).filter(p=>p.title?.toLowerCase()===match[1].trim().toLowerCase()&&p.stage!=='closed'&&Number.isSafeInteger(p.revision)&&p.revision>0);
+ if(match){const data=await projectRead('/api/hud/projects',fetcher),matches=(data.items||[]).filter(p=>samePythonProject(p.title,match[1])&&p.stage!=='closed'&&Number.isSafeInteger(p.revision)&&p.revision>0);
   if(matches.length!==1)return {text:'The exact open project could not be identified. No task was sent.',unavailable:true,terminal:true};
   project={id:matches[0].id,revision:matches[0].revision};brief=match[2].trim();
  }
