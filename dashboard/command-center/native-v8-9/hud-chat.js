@@ -1606,7 +1606,7 @@
         if(reviewHost&&meta.outcome==='complete'&&verified){
           const detail=el('details',{className:'rvc-receipt-details'});
           detail.append(el('summary',{textContent:verified.workspace_action&&verified.workspace_action.state!=='complete'?'Workspace action not completed · $0':verified.workspace_action?'Verified workspace decision · $0':'Verified reply · $0'}),receipt);n.append(detail);
-          if(verified.workspace_action?.job_id)n.append(el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'}));
+          if(verified.workspace_action?.job_id)void import('/chat-private-read-tools.mjs').then(m=>m.mountHostedActionReceipt(n,verified.workspace_action,el,()=>panel.dataset.open==='true'&&!document.hidden)).catch(()=>{});
         }else if(reviewHost){const d=el('details',{});d.append(el('summary',{textContent:'Details'}),receipt);n.append(d);}else n.append(receipt);
         if(reviewHost&&meta.platform==='omniroute'&&meta.outcome==='pending'&&hostedJobId(meta.receipt)&&exactRoute(meta.model)){
           const recover=el('button',{className:'rvc-copy rvc-recover',type:'button',textContent:'Check response'});

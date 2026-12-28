@@ -883,3 +883,28 @@ export async function pollPublicTerminal(id,visible,confirmed,fetcher=fetch,dela
   }catch{}
  }
 }
+
+// Reuse exact native artifact status, not model text or a second POST.
+export function mountHostedActionReceipt(container,action,el,visible){
+ if(!container.isConnected||!action?.job_id)return;
+ const match=/^gc-native-python-([a-f0-9]{32})$/.exec(action.job_id);
+ if(!match||action.kind!=='assign_task'||action.state!=='complete'){
+  container.append(el('a',{className:'rvc-copy',href:'/#workspace=work',textContent:'Open workforce'}));return;
+ }
+ const status=el('div',{className:'rvc-receipt',textContent:'Checking the actual file…'}),files=el('div',{}),check=el('button',{type:'button',className:'rvc-copy',textContent:'Check file'});
+ const id='py-'+match[1],active=()=>container.isConnected&&visible();
+ let checking=false;
+ const update=result=>{
+  if(!container.isConnected||result.task_id!==id)return;
+  status.textContent=result.text;files.replaceChildren();
+  for(const link of result.links||[])files.append(el('a',{className:'rvc-copy',href:link.href,textContent:link.label,target:'_blank',rel:'noopener noreferrer'}));
+  check.hidden=result.terminal;
+ };
+ const read=async()=>{
+  if(checking)return;checking=true;check.disabled=true;
+  try{const result=await readPublicTerminal(id);update(result);if(!result.terminal&&active())await pollPublicTerminal(id,active,update);}
+  catch{if(container.isConnected)status.textContent='File status unavailable. Check the original request again.';}
+  finally{checking=false;check.disabled=false;}
+ };
+ check.onclick=()=>void read();container.append(status,files,check);void read();
+}

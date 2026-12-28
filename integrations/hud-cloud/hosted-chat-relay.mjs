@@ -7,7 +7,7 @@ import {bazaarAuthorizeSql,bazaarAuthorizeArgs,validBazaarResult,bazaarReceiptUn
 // lease, never the general writer token or arbitrary conversation history.
 import {parseHostedChatRequest} from '../../tools/hud_chat.mjs';
 import {normalizeHostedRateLimit} from './hosted-rate-limit.mjs';
-import {OWNER_CHAT_PREFERENCE,actionTicket,actionGuidance,parseHostedAction,internalActionKind,ACTION_NOT_EXECUTED,actionReceipt} from './hosted-chat-actions.mjs';
+import {OWNER_CHAT_PREFERENCE,actionTicket,actionGuidance,parseHostedAction,internalActionKind,ACTION_NOT_EXECUTED,actionReceipt,originalArtifactDecision} from './hosted-chat-actions.mjs';
 import {VISION_ROUTE,verifyVisionAttachment} from './hosted-chat-vision.mjs';
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i,HASH=/^[a-f0-9]{64}$/;
 const ROUTE=/^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,199}$/;
@@ -337,8 +337,11 @@ export async function finishHostedChat(db,b,now){
  // Record a model-selected permitted action atomically with the actual
  // positive-token zero-cost chat decision, never from an unverified answer.
  const action=b.state==='complete'&&!vision?parseHostedAction(b.output,await actionTicket(j.id)):null;
- if(action)statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at)
- SELECT id,output_sha256,?,'pending',? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,action.kind,now,j.id,await digest(b.output)));
+ if(action){
+  const original=action.kind==='assign_task'?originalArtifactDecision(j.request_body):null;
+  statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at,result_json)
+ SELECT id,output_sha256,?,'pending',?,? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,action.kind,now,original?JSON.stringify(original):null,j.id,await digest(b.output)));
+ }
  const malformed=b.state==='complete'&&!vision&&!action?internalActionKind(b.output):null;
  if(malformed)statements.push(sql(db,`INSERT OR IGNORE INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at,finished_at,result_json)
  SELECT id,output_sha256,?,'failed',?,?,? FROM hud_hosted_chat_jobs WHERE id=? AND state='complete' AND output_sha256=?`,malformed,now,now,JSON.stringify({text:ACTION_NOT_EXECUTED}),j.id,await digest(b.output)));

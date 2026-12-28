@@ -1222,7 +1222,8 @@ async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
  }
  let r;
  if(action.kind==='assign_task'){
-  const file=await queueHostedArtifactDecision(env,action.text,now);
+  if(action.native_file_blocked)return {failed:true,text:'The requested file could not be admitted to the public-safe file tool. No text-only work was substituted.'};
+  const file=await queueHostedArtifactDecision(env,action.native_file_brief||action.text,now);
   if(file)return file;
   r=await queueNaturalWork(env,{confirm:'assign_public_typed_work_v1',text:action.text},session,now);
  }

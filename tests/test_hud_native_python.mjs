@@ -722,6 +722,8 @@ test('model-selected editable file action queues genuine sandbox bytes rather th
  assert.equal(r.state,'queued');assert.match(r.text,/Gus \(file execution for Jesse\)/);
  const n=s.db.prepare('SELECT * FROM hud_native_python_requests WHERE job_id=?').get(r.job_id);
  assert.equal(n.artifact_type,'csv');assert.equal(n.project_id,creative);assert.equal(n.employee,'Gus');
+ const stored=s.db.prepare('SELECT id,prompt FROM hud_cloud_workforce_jobs WHERE id=?').get(r.job_id);
+ assert.deepEqual(prepareNativePythonRequest(stored,route).mode,{kind:'native_python_text',artifact_type:'csv'});
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_pending_typed_work').get().n,0);
  const repeated=await queueHostedArtifactDecision(s.env,text,NOW+1);assert.equal(repeated.job_id,r.job_id);
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_native_python_requests').get().n,1);

@@ -1303,3 +1303,28 @@ test('definitive preclaim query failure never creates a lease or blocks separate
  assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_claims').get().n,0);
  f.DB.prepare=original;await publishHostedChat(f.DB,[route],NOW);assert.equal((await enqueueHostedChat(f.DB,prompt,NOW,session)).status,202);assert((await claimHostedChat(f.DB,[route],NOW)).body.job);
 });
+
+test('model cannot turn an explicitly requested real file into a prose assignment by returning CSV rows',async()=>{
+ const {originalArtifactDecision}=await import('../integrations/hud-cloud/hosted-chat-actions.mjs');
+ const f=await enrolled(),routes=await verifiedHostedChatRoutes(f.env,[proof],NOW);
+ await publishHostedChat(f.DB,routes,NOW);
+ const intent='Create an editable CSV for Moho and Blender interchange preflight. Save the real file in the existing creative production project.';
+ const request={...prompt,messages:[{role:'user',content:intent}]};
+ const a=await enqueueHostedChat(f.DB,request,NOW,session),id=a.body.job_id;
+ const j=(await claimHostedChat(f.DB,routes,NOW)).body.job,ticket=await actionTicket(id);
+ assert.equal((await authorizeHostedChat(f.DB,{job_id:id,lease_token:j.lease_token},routes,NOW)).body.authorized,true);
+ const raw=JSON.stringify({rovor_action:'assign_task',ticket,text:'handoff_step,source_requirement\ntransparent frames,alpha channel'});
+ const receipt={job_id:id,lease_token:j.lease_token,state:'complete',requested_model:BOOTSTRAP_ROUTE,provider:'openrouter',actual_model:model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:'actual-file-intent-fixture',output:raw};
+ assert.equal((await finishHostedChat(f.DB,receipt,NOW+1)).body.action_pending,true);
+ assert.equal(f.sqlite.prepare('SELECT request_body FROM hud_hosted_chat_jobs WHERE id=?').get(id).request_body,null);
+ assert(!JSON.stringify((await statusHostedChat(f.DB,id,NOW+1,session)).body.action_receipt||{}).includes(intent));
+ let calls=0;
+ await maintainHostedActions(f.DB,NOW+2,async(action)=>{
+  calls++;assert.equal(action.kind,'assign_task');assert.equal(action.native_file_brief,intent);assert.match(action.text,/^handoff_step,/);
+  return {text:'The actual file task was queued.',state:'queued',job_id:'gc-native-python-'+'d'.repeat(32)};
+ },id);
+ assert.equal(calls,1);
+ assert(!f.sqlite.prepare('SELECT result_json FROM hud_hosted_chat_actions WHERE job_id=?').get(id).result_json.includes(intent));
+ assert.deepEqual(originalArtifactDecision(JSON.stringify({messages:[{role:'user',content:'Create an editable CSV with person@example.com'}]})),{native_file_blocked:true});
+ assert.equal(originalArtifactDecision(JSON.stringify({messages:[{role:'user',content:'Explain how to create an editable CSV'}]})),null);
+});

@@ -23,6 +23,7 @@ const submittedJobs=new Map(),fixtureProjects=new Map(),fixtureAssignmentLinks=n
 const fixtureJpeg=Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCABAAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDj6KKK9s8oKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooA/9k=','base64'),fixtureJpegSha=createHash('sha256').update(fixtureJpeg).digest('hex');
 const artIndexId='11111111-1111-4111-8111-111111111111';
 let conceptEnabled=false,conceptSubmits=0;const manualConceptPending=new Map();
+let hostedFileDecisionFixture=false;
 let draftRejectSeen=false,pythonDirectCalls=0,pythonDirectBody=null,pythonDirectReady=false,pythonDirectReads=0;
  let routeCatalogStale=false,privateReadFailure=false,usageRefreshes=0,usageRefreshAt=0,providerPauseAt=null,providerPauseWrites=0,ownerSessionValid=true,ownerSessionDelay=0,ownerSessionReads=0,workforceStatusReads=0,runtimeRss=41943040,hostedUsageReads=0,usageRemaining=16;
 let canonicalEnabled=false,canonicalSubmissions=0,projectCanonicalSubmissions=0,projectTaskMode=false,batchFixtureMode=false,batchSubmissions=0,controlReady=false,reserveFixture=false,sourceWaitFixture=false,controlWrites=[],nativeReviewVerdict='not_recorded',nativeReviewApplied=false,nativeReviewWrites=0,cancelFixture=null,cancelWrites=0,uncertainFixture=null;
@@ -418,7 +419,7 @@ async function main(){
       const html=pythonDirectBody.artifact_type==='html',id=(html?'e':'d').repeat(32);
       return respond(res,{source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:html?'html':'csv',employee:'Mike',external_publication:false,inference_used:false,state:'submitted'});
     }
-    if((route==='/api/hud/tools/python/'+'d'.repeat(32)||route==='/api/hud/tools/python/'+'e'.repeat(32))&&req.method==='GET'){
+    if((route==='/api/hud/tools/python/'+'d'.repeat(32)||route==='/api/hud/tools/python/'+'e'.repeat(32)||route==='/api/hud/tools/python/'+'f'.repeat(32))&&req.method==='GET'){
       pythonDirectReads++;
       const id=route.split('/').at(-1),html=id==='e'.repeat(32),base={source:'private_python_artifact',task_id:id,job_id:'gc-native-python-'+id,artifact_type:html?'html':'csv',employee:'Mike',external_publication:false};
       return respond(res,pythonDirectReady?{...base,inference_used:true,state:'complete',provider:'groq',cost_usd:0,tokens_input:3,tokens_output:5,tool_call_sha256:'a'.repeat(64),artifact_sha256:'b'.repeat(64),code_sha256:'c'.repeat(64),artifact_bytes:120,artifact_url:'/api/hud/tools/python-file/'+id+'/'+'b'.repeat(64),...(html?{preview_url:'/api/hud/tools/python-preview/'+id+'/'+'b'.repeat(64)}:{})}:{...base,inference_used:false,state:'submitted'});
@@ -429,7 +430,7 @@ async function main(){
       if(submittedPayload.messages?.at(-1)?.content==='Restore this exact unsent client draft'&&!draftRejectSeen){draftRejectSeen=true;return respond(res,{error:'chat_busy'},429);}
       const id=submittedPayload.client_request_id||'051bf69b-cc2d-4453-825e-'+(0x8d10f16556b3+submits).toString(16).padStart(12,'0');
       const output=submittedPayload.messages?.at(-1)?.content==='Recommend one small HUD improvement.'?'Increase mobile header text size to improve readability.':'Confirmed mocked backend response. '+submittedPayload.model;
-      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output,readyAtSubmit:readinessRequests});
+      submittedJobs.set(id,{model:submittedPayload.model,polls:0,rateLimited:terminalRateLimit,smartAlternate:submittedPayload.smart_alternate||null,output,readyAtSubmit:readinessRequests,hostedFileDecision:hostedFileDecisionFixture});
       // Simulate an intermediary dropping the success acknowledgement after acceptance.
       if(submittedPayload.messages?.at(-1)?.content?.startsWith('Use OpenRouter to answer. Native explicit test prompt')){return respond(res,{error:'transport_unconfirmed'},502);}
       return respond(res,{job_id:id},202);}
@@ -444,7 +445,7 @@ async function main(){
       return respond(res,job.polls===1?{state:'queued',requested_model:job.model}:
         job.polls===2?{state:'running',requested_model:job.model}:
         job.rateLimited?{state:'failed',requested_model:job.model,error:'chat_rate_limited'}:
-        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output,timing:{queue_ms:900,preflight_ms:200,response_ms:1200}});}
+        {state:'complete',requested_model:job.model,provider:job.model.split('/')[0],actual_model:job.model.split('/').slice(1).join('/'),tokens_input:3,tokens_output:4,cost_usd:0,output_sha256:createHash('sha256').update(job.output).digest('hex'),model_attribution:'exact_hosted_receipt',output:job.output,timing:{queue_ms:900,preflight_ms:200,response_ms:1200},...(job.hostedFileDecision?{action_receipt:{job_id:id,kind:'assign_task',state:'complete',source_sha256:createHash('sha256').update(job.output).digest('hex'),result:{text:'The real CSV file task is queued.',state:'queued',job_id:'gc-native-python-'+'f'.repeat(32)}}}:{})});}
     if(route.startsWith('/api/hud/chat/ack/')){
       const id=route.split('/').at(-1),job=submittedJobs.get(id);
       let raw='';for await(const part of req)raw+=part.toString();
@@ -2300,6 +2301,15 @@ async function main(){
   await memoryCommand('Forget ROVOR memory: Use concise, precise language.');
   await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("memory was removed")&&!document.querySelector("#rvc textarea").disabled'),'memory forgotten without inference');
   assert.equal(submits,beforeMemory+3);assert(fixtureMemories.every(n=>!n.shared));
+
+  // A model-selected file action must show the same real sandbox receipt
+  // on the original response, without requiring a second chat or POST.
+  hostedFileDecisionFixture=true;pythonDirectReady=true;
+  const beforeNativeDecision=submits,beforeNativeIntake=pythonDirectCalls;
+  await memoryCommand('Please turn our previous discussion into a usable deliverable.');
+  await waitFor(()=>submits===beforeNativeDecision+1&&evaluate('return [...document.querySelectorAll("#rvc-log .rvc-bot:last-child a")].some(a=>a.textContent==="Download editable CSV"&&a.getAttribute("href")==="/api/hud/tools/python-file/"+"f".repeat(32)+"/"+"b".repeat(64))'),'model-selected file action exposes exact verified download in its originating response',200);
+  assert.equal(pythonDirectCalls,beforeNativeIntake,'no duplicate native intake or additional inference when displaying action output');
+  hostedFileDecisionFixture=false;
 
   console.log('PASS Ask ROVOR responsive Chromium: iPhone, iPad portrait/landscape, Mac/Windows desktop.');
   console.log('PASS model discovery, nine historical provider slots, keyboard-safe font sizing, receipts and history.');
