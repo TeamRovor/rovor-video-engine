@@ -1317,9 +1317,47 @@ test('Walter discovers exactly one real native continuation from accepted canoni
  const subsequent=d.prepare('SELECT wc.*,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(correction.id);
  assert(subsequent);assert.equal(subsequent.artifact_sha256,H(correctedFile));assert.match(subsequent.prompt,/Asset provenance and rights evidence register/);assert(!subsequent.prompt.includes('Build the Media relink'));
  assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
- await control(f.DB,false,null,NOW+34);
- assert.equal((await maintainObjectiveWork(f.env,NOW+35,24,send)).state,'stopped');
- assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,2);
+ // A later independent gap whose original and one correction both receive
+ // exact rejected reviews must not poison all unrelated work.
+ const reviewAgainst=async(parent,base,verdict,requestId)=>{
+  assert.equal((await maintainSupervisorReviews(f.env,base)).state,'walter_review_queued');
+  const reviewId=d.prepare('SELECT reviewer_id FROM hud_supervisor_reviews WHERE parent_job_id=?').get(parent.id).reviewer_id;
+  const lease=(await claimObjective(f.env,{proofs:[proof(rule2,base+1)]},base+1)).body.job;assert.equal(lease?.id,reviewId);
+  assert.equal((await authorizeObjective(f.env,{job_id:reviewId,lease_token:lease.lease_token,proof:proof(rule2,base+1)},base+2)).body.authorized,true);
+  assert.equal((await finishObjective(f.env,{job_id:reviewId,lease_token:lease.lease_token,state:'complete',output:verdict,provider:rule2.provider,requested_model:rule2.route,actual_model:rule2.actual_model,tokens_input:7,tokens_output:5,cost_usd:0,request_id:requestId},base+3)).body.accepted,true);
+  return reviewId;
+ };
+ const rightsJob=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(subsequent.job_id);
+ await finishArtifact(rightsJob,NOW+34,'rights-original',file);
+ const rightsReview=await reviewAgainst(rightsJob,NOW+39,'ESCALATE\nMissing the rights evidence register.','rights-rejection');
+ assert.equal((await maintainSupervisorReviews(f.env,NOW+43)).state,'correction_queued');
+ const rightsCorrection=d.prepare('SELECT j.* FROM hud_supervisor_corrections c JOIN hud_cloud_workforce_jobs j ON j.id=c.job_id WHERE c.reviewer_id=?').get(rightsReview);
+ await finishArtifact(rightsCorrection,NOW+44,'rights-correction',file);
+ await reviewAgainst(rightsCorrection,NOW+49,'ESCALATE\nRights evidence still incomplete.','rights-rejected-correction');
+ // Earlier owner-requested interchange work failed definitively and has a
+ // generic native title. It must not be repeated or leak the brief.
+ const {nativePythonPrompt}=await import('../integrations/hud-cloud/native-python-tools.mjs');
+ const priorId='a'.repeat(32),priorJob='gc-native-python-'+priorId;
+ d.prepare("INSERT INTO hud_cloud_workforce_jobs(id,task_id,employee,kind,title,prompt,source_commit,revision,created_at,state,error_code,human_review) VALUES(?,?, 'Gus','plan','Generate a public-safe editable Python artifact',?,?,'v2',?,'failed','chat_upstream_failed','not_recorded')").run(priorJob,priorJob,nativePythonPrompt('csv','Create an editable CSV for Moho and Blender interchange preflight.'),objectiveCommit,NOW+52);
+ d.prepare("INSERT INTO hud_native_python_requests(id,job_id,artifact_type,employee,created_at,series_approved_at,expires_at,project_id,project_revision) VALUES(?,?,'csv','Gus',?,?,?,?,2)").run(priorId,priorJob,NOW+52,NOW-1000,NOW+86400000,creative);
+ d.prepare('INSERT INTO hud_project_assignment_links VALUES(?,?,?)').run(creative,priorJob,NOW+52);
+ // A separate canonical receipt becomes available, not a reused anchor or
+ // a revision of the rejected work. Existing approvals and guards still apply.
+ const alternate={...packet,id:'creative-independent-source',title:'Create independently accepted creative production decision matrix',cloud_inference:{...packet.cloud_inference,prompt:'Create an editable public decision matrix; unknown fields blank.'}};
+ tasks.tasks.push(alternate);routing.tasks[alternate.id]={lane:'delivery',requires:[],objective:'develop-content-engine',project:'creative_delivery',artifact_type:'csv'};
+ assert.equal((await maintainObjectiveWork(f.env,NOW+53,24,send)).state,'objective_queued');
+ const anchor=d.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE task_id=?').get(alternate.id);
+ await finishArtifact(anchor,NOW+54,'independent-source',file);
+ await reviewAgainst(anchor,NOW+59,'ACCEPT\nUsable independently accepted source.','independent-source-review');
+ assert.deepEqual(await maintainObjectiveWork(f.env,NOW+63,24,send),{state:'objective_queued',queued:true});
+ const resumedGap=d.prepare('SELECT wc.*,j.prompt FROM hud_walter_continuations wc JOIN hud_cloud_workforce_jobs j ON j.id=wc.job_id WHERE wc.anchor_job_id=?').get(anchor.id);
+ assert(resumedGap);assert.equal(resumedGap.artifact_sha256,H(file));assert.match(resumedGap.prompt,/Moho and Blender connection readiness checklist/);
+ assert.doesNotMatch(resumedGap.prompt,/Build the Asset provenance|Build the Moho and Blender interchange/);
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,3);
+ assert.equal(d.prepare('SELECT error_code FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+rightsCorrection.id).error_code,'walter_escalated');
+ await control(f.DB,false,null,NOW+64);
+ assert.equal((await maintainObjectiveWork(f.env,NOW+65,24,send)).state,'stopped');
+ assert.equal(d.prepare('SELECT COUNT(*) n FROM hud_walter_continuations').get().n,3);
 });
 
 test('a rejected broad creative continuation corrects the actual worksheet rather than copying task titles',async()=>{

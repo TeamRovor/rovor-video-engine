@@ -30,7 +30,8 @@ const handoffs=[
   pending:['source_reference','rights_evidence','usage_scope','restriction','status'],action:'verification_action'},
  {title:'Moho and Blender interchange preflight',
   columns:'handoff_step,source_requirement,validation_method,recovery_action,observed_result,status,verified_by',
-  pending:['observed_result','status','verified_by'],action:'validation_method'}
+  pending:['observed_result','status','verified_by'],action:'validation_method'},
+ {title:'Moho and Blender connection readiness checklist',columns:'check_item,tool,expected_capability,verification_method,observed_result,status,verified_by',pending:['observed_result','status','verified_by'],action:'verification_method',checks:[/moho.*(?:executable|version)|(?:executable|version).*moho/i,/blender.*(?:executable|version)|(?:executable|version).*blender/i,/moho.*(?:command|export)|(?:command|export).*moho/i,/blender.*headless|headless.*blender/i,/workspace.*path|path.*workspace/i,/render.*(?:retrieval|output)|(?:retrieval|output).*render/i]}
 ];
 const column=x=>x.trim().toLowerCase().replace(/[ -]+/g,'_');
 function handoffSchema(header){
@@ -82,6 +83,7 @@ export function supervisorQualityRule(taskId,artifact){
       schema.pending.some(field=>!pending(row[header.indexOf(field)]||'')))return 'template_structure';
     keys.add(name);
    }
+   if(schema.checks&&schema.checks.some(pattern=>![...keys].some(name=>pattern.test(name))))return 'template_structure';
   }
   const taskSummary=['task_id','title','status','description'].every(k=>header.includes(k));
   return taskSummary||rows.length<6||header.length<4||rows.some(r=>r.length!==header.length)||(!schema&&new Set(rows.map(r=>r[0]?.trim()).filter(Boolean)).size<6)?'template_structure':null;
