@@ -2084,7 +2084,7 @@ test('structural HUD requests never spend inference on the chat intent regex or 
 });
 
 test('real two-file scope waits for independent Walter and exact isolated worktree before one atomic draft',async()=>{
- const {queueMultiFilePatchTask,claimRepoWorktree,finishRepoWorktree,repoWorktreeDemand}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {queueMultiFilePatchTask,claimRepoWorktree,finishRepoWorktree,repoWorktreeDemand,releaseScopedWorktreeDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {gitBlobSha,worktreeExpected}=await import('../integrations/hud-cloud/repo-worktree.mjs');
  const s=setup(),db=s.sqlite;enable(s);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
@@ -2146,20 +2146,35 @@ test('real two-file scope waits for independent Walter and exact isolated worktr
  assert.equal(calls.filter(x=>x.route==='/git/trees'&&x.method==='POST').length,1);
  assert.equal(calls.filter(x=>x.route==='/pulls'&&x.method==='POST').length,1);
  assert(!calls.some(x=>x.route?.includes('/merge')));
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+13,send)).state,'no_scoped_release_ready');
 });
 
 test('one model-normalized coordinated request durably resolves two exact static HUD scopes without a selector or replay',async()=>{
- const {queueDirectHudRepair,maintainDirectHudRequests,directCoordinatedHudParts,directHudRequestStatus}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
- const {gitBlobSha}=await import('../integrations/hud-cloud/repo-worktree.mjs');
+ const {queueDirectHudRepair,maintainDirectHudRequests,directCoordinatedHudParts,directHudRequestStatus,claimRepoWorktree,finishRepoWorktree,releaseScopedWorktreeDraft,repoWorktreeDemand}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {gitBlobSha,worktreeExpected}=await import('../integrations/hud-cloud/repo-worktree.mjs');
  const s=setup(),db=s.sqlite;enable(s);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  const input='Fix the HUD together:\n1. Improve the chat welcome heading size.\n2. Improve the worker resource display.';
  const sources=[{path:'dashboard/command-center/native-v8-9/operator-workspace.css',content:'body.rw-active #rvc[data-workspace=true] .rvc-welcome h2{font-size:18px}'},{path:'dashboard/command-center/native-v8-9/operator-workspace.mjs',content:" function renderRuntime(model){\n  state.textContent='Unknown';\n }"}];
  for(const x of sources)x.blob_sha=await gitBlobSha(x.content);
- s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify(sources.map(x=>x.path));const calls=[];
+ s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify(sources.map(x=>x.path));const calls=[];let branch,releaseReceipt,draft=true,merged=false,allowCi=false;
  const send=async(url,init)=>{
   const route=url.split('/rovor-video-engine')[1],body=init.body?JSON.parse(init.body):null;calls.push({route,method:init.method});
+  if(url==='https://api.github.com/graphql'){assert(draft);draft=false;return Response.json({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_MULTI_99',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});}
+  if(route==='/pulls/99')return Response.json({number:99,node_id:'PR_MULTI_99',state:merged?'closed':'open',merged,draft,mergeable:true,head:{sha:commit,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:2,commits:1});
+  if(route==='/pulls/99/files?per_page=3')return Response.json(releaseReceipt.changes.map(x=>({filename:x.path,status:'modified',sha:x.new_blob_sha})));
+  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return Response.json({total_count:3,workflow_runs:[398705089,393717671,393727147].map((workflow_id,i)=>({head_sha:commit,event:'pull_request',head_branch:branch,id:100+i,workflow_id,status:'completed',conclusion:!allowCi&&i===1?'failure':'success'}))});
+  if(route==='/git/commits/'+commit)return Response.json({sha:commit,tree:{sha:newTree},parents:[{sha:base}]});
+  if(merged&&route==='/git/commits/'+'e'.repeat(40))return Response.json({sha:'e'.repeat(40),tree:{sha:newTree},parents:[{sha:base}]});
+  if(route==='/git/trees/'+newTree+'?recursive=1')return Response.json({sha:newTree,truncated:false,tree:releaseReceipt.changes.map(x=>({path:x.path,type:'blob',mode:'100644',sha:x.new_blob_sha}))});
+  const newEntry=releaseReceipt?.changes.find(x=>route==='/git/blobs/'+x.new_blob_sha);
+  if(newEntry){const source=sources.find(x=>x.path===newEntry.path),c=changes.find(x=>x.path===newEntry.path),content=source.content.replace(c.before,c.after);return Response.json({sha:newEntry.new_blob_sha,encoding:'base64',size:Buffer.byteLength(content),content:Buffer.from(content).toString('base64')});}
+  if(route==='/git/trees'&&init.method==='POST'){assert.deepEqual(body.tree,sources.map(x=>{const c=changes.find(c=>c.path===x.path);return {path:x.path,mode:'100644',type:'blob',content:x.content.replace(c.before,c.after)}}));return Response.json({sha:newTree},{status:201});}
+  if(route==='/git/commits'&&init.method==='POST')return Response.json({sha:commit,tree:{sha:newTree},parents:[{sha:base}]},{status:201});
+  if(route==='/git/refs'&&init.method==='POST'){branch=body.ref.slice('refs/heads/'.length);return Response.json({ref:body.ref,object:{sha:commit}},{status:201});}
+  if(route==='/pulls'&&init.method==='POST'){assert.equal(body.draft,true);return Response.json({number:99,draft:true,head:{sha:commit,ref:branch},base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}}},{status:201});}
+  if(route==='/pulls/99/merge'&&init.method==='PUT'){assert.equal(draft,false);assert.equal(body.sha,commit);merged=true;return Response.json({merged:true,sha:'e'.repeat(40)});}
   if(url.endsWith('/access_tokens'))return Response.json({token:'mock-read-token-123456789',expires_at:new Date(NOW+3600000).toISOString(),permissions:{...body.permissions,metadata:'read'}},{status:201});
   if(route==='/git/ref/heads/main')return Response.json({object:{sha:base}});
   if(route==='/git/commits/'+base)return Response.json({sha:base,tree:{sha:tree}});
@@ -2206,16 +2221,33 @@ test('one model-normalized coordinated request durably resolves two exact static
  await githubPatchTick(s.env,NOW+7,send);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+job).n,1);
  assert(!calls.some(c=>c.method==='POST'&&c.route));
+ const verdict='ACCEPT\nBoth scoped improvements preserve exact presentation code.',whash=digest(verdict);
+ db.prepare("UPDATE hud_cloud_workforce_jobs SET state='needs_review',output=?,output_sha256=?,error_code='walter_accepted',finished_at=?,actual_model='model' WHERE id=?").run(verdict,whash,NOW+8,'wr-'+job);
+ db.prepare("INSERT INTO hud_hosted_workforce_usage VALUES(?,?,'gemini','gemini/model','model',4,5,?,?,0)").run('wr-'+job,whash,NOW+8,'coordinated-walter');
+ db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run('wr-'+job,'2'.repeat(64),NOW+60000,'gemini/model','gemini','model','fixture',NOW+7);
+ assert.ok(await repoWorktreeDemand(s.env.DB,NOW+9));
+ const claimed=await claimRepoWorktree(s.env,{format:'rovor.repo_worktree.v1'},NOW+10,send);
+ assert.equal(claimed.status,200,JSON.stringify(claimed.body));const j=claimed.body.job;assert.equal(j.payload.files.length,2);
+ releaseReceipt=await worktreeExpected(j.payload);
+ assert.equal((await finishRepoWorktree(s.env,{job_id:job,lease_token:j.lease_token,result:releaseReceipt},NOW+11)).body.state,'complete');
+ assert.equal((await queueGithubPatch(s.env,{job_id:job,output_sha256:hash},NOW+12)).status,202);
+ assert.equal((await githubPatchTick(s.env,NOW+13,send)).state,'opened');
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+14,send)).state,'exact_ci_not_green');
+ allowCi=true;
+ const published=await releaseScopedWorktreeDraft(s.env,NOW+15,send);
+ assert.equal(published.state,'merged_pending_protected_deploy',JSON.stringify(published));assert.equal(published.pr_number,99);
+ assert.equal(calls.filter(x=>x.route==='/pulls/99/merge'&&x.method==='PUT').length,1);
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+16,send)).state,'scoped_release_pending_publication');
 });
 
 test('one explicit public website repair uses exact website root, independent review and isolated worktree, never legacy patch',async()=>{
- const {queueDirectHudRepair,maintainDirectHudRequests,directHudRequestStatus,claimRepoWorktree,finishRepoWorktree,repoWorktreeDemand,observeDirectCodeReleases,verifiedWebsiteRelease}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
+ const {queueDirectHudRepair,maintainDirectHudRequests,directHudRequestStatus,claimRepoWorktree,finishRepoWorktree,repoWorktreeDemand,observeDirectCodeReleases,verifiedWebsiteRelease,releaseScopedWorktreeDraft}=await import('../integrations/hud-cloud/github-patch-gateway.mjs');
  const {gitBlobSha,worktreeExpected}=await import('../integrations/hud-cloud/repo-worktree.mjs');
  const s=setup(),db=s.sqlite;enable(s);
  db.prepare('UPDATE hud_cloud_workforce_series SET active=1,source_commit=?,approved_at=?,expires_at=? WHERE id=1').run(base,NOW-1000,NOW+3600000);
  db.prepare('INSERT INTO hud_hosted_bootstrap_route VALUES(1,?,?,?,?,?)').run('fixture','f'.repeat(64),NOW,NOW,'fixture-key');
  const path='website/public/index.html',before='<p>Websites and branding for your business.</p>',content='<html><section id="home"><h1>Clear work</h1>'+before+'</section><form action="/"><input name="email"></form></html>';
- const blob=await gitBlobSha(content);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);const calls=[];let branch,published=false,merged=false,siteReceipt;const merge='e'.repeat(40);
+ const blob=await gitBlobSha(content);s.env.ROVOR_GITHUB_PATCH_PATHS=JSON.stringify([path]);const calls=[];let branch,published=false,merged=false,siteReceipt,draft=true,ciGreen=false,wrongFile=false,stale=false;const merge='e'.repeat(40);
  const send=async(url,init)=>{
   const route=url.split('/rovor-video-engine')[1],body=init.body?JSON.parse(init.body):null;calls.push({route,method:init.method});
   if(url==='https://www.rovordigital.com/rovor-website-release.json'){
@@ -2224,10 +2256,23 @@ test('one explicit public website repair uses exact website root, independent re
    return Response.json({source:'rovor_netlify_public_website',commit:published?merge:base,root_blob_sha:c.new_blob_sha,root_sha256:c.sha256,bytes:Buffer.byteLength(content.replace(before,'<p>Websites and branding, clearly presented.</p>'))},{headers:{'Cache-Control':'no-store'}});
   }
   if(merged&&route==='/pulls/99')return Response.json({number:99,state:'closed',merged:true,draft:false,head:{sha:commit,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:1,commits:1,merge_commit_sha:merge});
-  if(merged&&route==='/git/commits/'+merge)return Response.json({sha:merge,tree:{sha:newTree}});
-  if(merged&&route==='/git/trees/'+newTree+'?recursive=1')return Response.json({sha:newTree,truncated:false,tree:[{path,type:'blob',mode:'100644',sha:siteReceipt.changes[0].new_blob_sha}]});
+  if(merged&&route==='/git/commits/'+merge)return Response.json({sha:merge,parents:[{sha:base}],tree:{sha:newTree}});
+  if(route==='/git/trees/'+newTree+'?recursive=1')return Response.json({sha:newTree,truncated:false,tree:[{path,type:'blob',mode:'100644',sha:siteReceipt.changes[0].new_blob_sha}]});
+  if(url==='https://api.github.com/graphql'){
+   assert(draft);draft=false;return Response.json({data:{markPullRequestReadyForReview:{pullRequest:{id:'PR_TEST_99',number:99,isDraft:false,headRefOid:commit,baseRefName:'main'}}}});
+  }
+  if(!merged&&route==='/pulls/99')return Response.json({number:99,node_id:'PR_TEST_99',state:'open',merged:false,draft,mergeable:true,head:{sha:commit,ref:branch,repo:{full_name:'TeamRovor/rovor-video-engine'}},base:{sha:base,ref:'main',repo:{full_name:'TeamRovor/rovor-video-engine'}},changed_files:1,commits:1});
+  if(route==='/pulls/99/files?per_page=2')return Response.json([{filename:wrongFile?'website/public/_headers':path,status:'modified',sha:siteReceipt.changes[0].new_blob_sha}]);
+  if(route==='/actions/runs?event=pull_request&head_sha='+commit+'&per_page=25')return Response.json({total_count:1,workflow_runs:[{head_sha:commit,event:'pull_request',head_branch:branch,id:99,workflow_id:471142205,status:'completed',conclusion:ciGreen?'success':'failure'}]});
+  if(route==='/git/commits/'+commit)return Response.json({sha:commit,tree:{sha:newTree},parents:[{sha:base}]});
+  if(siteReceipt&&route==='/git/blobs/'+siteReceipt.changes[0].new_blob_sha){
+   const newContent=content.replace(before,'<p>Websites and branding, clearly presented.</p>');return Response.json({sha:siteReceipt.changes[0].new_blob_sha,encoding:'base64',size:Buffer.byteLength(newContent),content:Buffer.from(newContent).toString('base64')});
+  }
+  if(route==='/pulls/99/merge'&&init.method==='PUT'){
+   assert.equal(draft,false);assert.equal(body.sha,commit);assert.equal(body.merge_method,'squash');merged=true;return Response.json({merged:true,sha:merge});
+  }
   if(url.endsWith('/access_tokens'))return Response.json({token:'mock-read-token-123456789',expires_at:new Date(NOW+3600000).toISOString(),permissions:{...body.permissions,metadata:'read'}},{status:201});
-  if(route==='/git/ref/heads/main')return Response.json({object:{sha:base}});
+  if(route==='/git/ref/heads/main')return Response.json({object:{sha:merged?merge:stale?'9'.repeat(40):base}});
   if(route==='/git/commits/'+base)return Response.json({sha:base,tree:{sha:tree}});
   if(route==='/git/trees/'+tree+'?recursive=1')return Response.json({sha:tree,truncated:false,tree:[{path,type:'blob',mode:'100644',sha:blob}]});
   if(route==='/git/blobs/'+blob)return Response.json({sha:blob,encoding:'base64',size:Buffer.byteLength(content),content:Buffer.from(content).toString('base64')});
@@ -2272,17 +2317,30 @@ test('one explicit public website repair uses exact website root, independent re
  assert.equal(calls.filter(x=>x.route==='/git/trees'&&x.method==='POST').length,1);
  assert.equal(calls.filter(x=>x.route==='/pulls'&&x.method==='POST').length,1);
  assert(!calls.some(x=>x.route?.includes('/merge')));
- merged=true;
- assert.equal(await observeDirectCodeReleases(s.env,NOW+12,send),1);
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+12,send)).state,'exact_ci_not_green');
+ ciGreen=true;wrongFile=true;
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+13,send)).state,'pr_file_scope_invalid');
+ wrongFile=false;stale=true;
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+14,send)).state,'source_changed');
+ stale=false;db.prepare('UPDATE hud_cloud_workforce_control SET enabled=0 WHERE id=1').run();
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+15,send)).state,'disabled_or_stopped');
+ db.prepare('UPDATE hud_cloud_workforce_control SET enabled=1 WHERE id=1').run();
+ assert(!calls.some(x=>x.route?.includes('/merge')));
+ const result=await releaseScopedWorktreeDraft(s.env,NOW+16,send);
+ assert.equal(result.state,'merged_pending_protected_deploy',JSON.stringify(result));assert.equal(result.merge_sha,merge);
+ assert.equal(calls.filter(x=>x.route==='/pulls/99/merge'&&x.method==='PUT').length,1);
+ assert.equal((await releaseScopedWorktreeDraft(s.env,NOW+17,send)).state,'scoped_release_pending_publication');
+ assert.equal(await observeDirectCodeReleases(s.env,NOW+18,send),1);
  let observed=(await directHudRequestStatus(s.env,id,auth)).body;
  assert.equal(observed.release_state,'merged');assert.equal(observed.deployment_verified,false);assert.equal(observed.deployment_target,'public_website');
  published=true;
- assert.equal(await observeDirectCodeReleases(s.env,NOW+13,send),1);
+ assert.equal(await observeDirectCodeReleases(s.env,NOW+19,send),1);
  observed=(await directHudRequestStatus(s.env,id,auth)).body;
  assert.equal(observed.deployment_verified,true);
  const release=db.prepare('SELECT deployed_at,deployment_run_id FROM hud_github_direct_release_observations WHERE job_id=?').get(job);
- assert.equal(release.deployed_at,NOW+13);assert.equal(release.deployment_run_id,null);
- assert(!calls.some(x=>x.route?.includes('/actions/runs')));
+ assert.equal(release.deployed_at,NOW+19);assert.equal(release.deployment_run_id,null);
+ assert.equal(db.prepare('SELECT deployed_at FROM hud_github_native_releases WHERE job_id=?').get(job).deployed_at,NOW+19);
+ assert(!calls.some(x=>x.route?.includes('/actions/runs?event=push')));
  const c=receipt.changes[0],marker={source:'rovor_netlify_public_website',commit:merge,root_blob_sha:c.new_blob_sha,root_sha256:c.sha256,bytes:42};
  for(const bad of [{...marker,commit:base},{...marker,root_blob_sha:base},{...marker,root_sha256:'0'.repeat(64)},{...marker,bytes:0},{...marker,extra:true}])assert.equal(await verifiedWebsiteRelease(merge,c,async()=>Response.json(bad,{headers:{'Cache-Control':'no-store'}})),false);
  assert.equal(await verifiedWebsiteRelease(merge,c,async()=>Response.json(marker)),false);
