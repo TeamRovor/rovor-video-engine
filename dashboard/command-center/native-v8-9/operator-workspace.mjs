@@ -2633,6 +2633,11 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(leavingChat){renderLedger(overviewLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderLedger(workLedger,latestLedger||lastVerifiedLedger,!latestLedger&&!!lastVerifiedLedger);renderRuntime(latestRuntime);updateTimeline();if(deferredUsage!==undefined)updateUsage(deferredUsage.report,deferredUsage.retained);renderEngineering();}
   for(const [name,b] of navButtons){b.setAttribute('aria-current',name===id?'page':'false');b.classList.toggle('selected',name===id);}paintDock();
   place.textContent=titles[id][0];h1.textContent=titles[id][0];sub.textContent=titles[id][1];sub.hidden=!titles[id][1];
+  hero.querySelector('.studio-emblem')?.remove();
+  if(id!=='overview'&&id!=='ai'){
+   const emblem=navButtons.get(id).querySelector('svg')?.cloneNode(true);
+   if(emblem){emblem.classList.add('studio-emblem');h1.prepend(emblem);}
+  }
   paintJumps(id);
   if(changingView&&doc.scrollingElement?.scrollTop>0)doc.scrollingElement.scrollTop=0;
   if(main.scrollTop>0)main.scrollTo({top:0,behavior:'auto'});

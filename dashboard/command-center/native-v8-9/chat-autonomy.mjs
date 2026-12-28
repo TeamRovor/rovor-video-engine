@@ -130,3 +130,70 @@ export async function exportPacket(kind){
    text:filename+' · '+bytes.length+' bytes. Verified against the private project receipt. Nothing was sent or published.\nSHA-256 '+receipt.sha};
  }catch{return {text:'Could not verify the current ZIP. Check the project and retry the export.',unavailable:true,links};}
 }
+
+// Keep local templates versioned with the application. Only literal cells are
+// exported. A chat transcript can select a key but cannot supply cell data.
+const studioSheets=new Map([
+ ['client intake',[
+  ['Section','Question','Client response','Follow-up owner'],
+  ...[
+   ['Contact','Who owns final approval and how can we reach them?'],
+   ['Business','What do you sell and where do you serve customers?'],
+   ['Audience','Who is your highest priority customer?'],
+   ['Goal','What should a visitor do next?'],
+   ['Measurement','What is the current conversion rate and the target?'],
+   ['Scope','Which pages and languages are required for launch?'],
+   ['Scope','Which forms, booking systems or integrations are essential?'],
+   ['Content','Who supplies approved copy, photos and usage rights?'],
+   ['Brand','Where are your approved logo, fonts and brand guidelines?'],
+   ['Access','Who manages the domain and hosting? Invite collaborators separately.'],
+   ['Delivery','What is the launch date and what depends on it?'],
+   ['Budget','What spending range has been approved?'],
+   ['Review','Who reviews the preview and by what date?'],
+   ['Support','Who will own content updates after launch?']
+  ].map(row=>[...row,'',''])
+ ]],
+ ['website launch',[
+  ['Phase','Check','Pass criterion','Status','Owner','Evidence URL','Date'],
+  ...[
+   ['Prepare','Rollback','Backup restored successfully in staging'],
+   ['Prepare','Content approval','Owner approved the final copy and licensed media'],
+   ['Review','Mobile navigation','Menu and primary action work in portrait and landscape'],
+   ['Review','Keyboard','Every control can be reached and has visible focus'],
+   ['Review','Accessibility','Images have appropriate alt text and fields have labels'],
+   ['Review','Forms','Test inquiry reaches intended inbox and errors are recoverable'],
+   ['Review','Performance','Mobile load and layout stability meet the agreed budget'],
+   ['Review','Links','All internal links resolve and missing pages return 404'],
+   ['Review','Privacy','Consent controls match enabled analytics and approved policy'],
+   ['Release','Domain','HTTPS works and alternate host redirects to canonical URL'],
+   ['Release','Discovery','Public pages are indexable and sitemap resolves'],
+   ['Release','Conversion','Production inquiry verified end to end'],
+   ['Handoff','Ownership','Support contact, monitoring and rollback owner confirmed']
+  ].map(row=>[...row,'Unchecked','','',''])
+ ]],
+ ['lead tracker',[
+  ['Company','Contact','Email','Source','Service','Estimated value','Currency','Stage','Owner','Last contact','Next action','Follow-up date','Notes'],
+  ...Array.from({length:25},()=>Array(13).fill(''))
+ ]]
+]);
+export function mountWorksheet(node,key){
+ const rows=studioSheets.get(key);
+ if(!rows||rows.some(r=>r.length!==rows[0].length))throw Error('Unknown worksheet');
+ const csv=rows.map(r=>r.map(cell=>'"'+cell.replaceAll('"','""')+'"').join(',')).join('\r\n')+'\r\n';
+ const make=tag=>node.ownerDocument.createElement(tag);
+ const preview=make('details'),summary=make('summary'),list=make('ol'),download=make('button');
+ preview.className='studio-preview';
+ summary.textContent='Preview · '+(rows.length-1)+' rows';
+ for(const line of key==='lead tracker'?rows[0]:rows.slice(1).map(row=>row.filter(Boolean).slice(0,3).join(' · '))){
+  const item=make('li');item.textContent=line;list.append(item);
+ }
+ preview.append(summary,list);
+ download.type='button';download.className='studio-download';download.textContent='Download CSV';
+ download.onclick=()=>{
+  const link=make('a');
+  link.download='ROVOR-'+key.replaceAll(' ','-')+'.csv';
+  link.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
+  node.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+ };
+ node.append(preview,download);
+}
