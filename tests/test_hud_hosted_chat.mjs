@@ -976,6 +976,23 @@ test('public project memory persists across fresh model sessions, but never trea
    assert.equal(outbound.messages.at(-2).content,ref);
    assert.deepEqual(outbound.messages.at(-1),messages[0]);
  }
+ const {withOwnerChatPreference}=await import('../integrations/hud-cloud/hosted-chat-relay.mjs');
+ const {actionTicket}=await import('../integrations/hud-cloud/hosted-chat-actions.mjs');
+ const vague={role:'user',content:'Figure out what needs doing.'};
+ const requestWithContract=withOwnerChatPreference({model:BOOTSTRAP_ROUTE,context:false,messages:[vague]},await actionTicket(id));
+ const original={status:200,body:{job:{id,model:BOOTSTRAP_ROUTE,request:requestWithContract}}};
+ const current=await withHostedPublicBusinessReference(env,request,original);
+ assert.match(current.body.job.request.messages.at(-2).content,/ROVOR public project catalogue: historical/);
+ assert.match(current.body.job.request.messages.at(-2).content,/Verify reusable website package/);
+ assert.doesNotMatch(current.body.job.request.messages.at(-2).content,/MUST_NOT_APPEAR|Actual draft saved/);
+ assert.deepEqual(current.body.job.request.messages.at(-1),vague);
+ const optedOut={status:200,body:{job:{id,model:BOOTSTRAP_ROUTE,request:{...requestWithContract,context_mode:'off'}}}};
+ assert.equal(await withHostedPublicBusinessReference(env,request,optedOut),optedOut);
+ const prior={role:'user',content:'What is our ROVOR project progress?'},follow={role:'user',content:'Make it more concise.'};
+ const followContract=withOwnerChatPreference({model:BOOTSTRAP_ROUTE,context:false,messages:[prior,{role:'assistant',content:'Earlier status.'},follow]},await actionTicket(id));
+ const withPrior=await withHostedPublicBusinessReference(env,request,{status:200,body:{job:{id,model:BOOTSTRAP_ROUTE,request:followContract}}});
+ assert.match(withPrior.body.job.request.messages.at(-2).content,/Actual draft saved; human review pending/);
+ assert.deepEqual(withPrior.body.job.request.messages.at(-1),follow);
  assert.equal(await readPublicProjectMemory({...env,ROVOR_HUD_RELEASE_SHA:'c'.repeat(40)},request),null);
  const changed=structuredClone(memory);changed.entries[0].title='tampered';
  assert.equal(await readPublicProjectMemory({...env,ASSETS:{fetch:async()=>Response.json(changed)}},request),null);
@@ -1007,6 +1024,20 @@ test('private project memory is shared across signed-in devices only after expli
  assert.match(context,/Use only verified zero-cost routes/);assert.doesNotMatch(context,/Private project planning placeholder/);
  assert.equal(payload.messages[0].content,tail.content);assert.equal(info.content,'Business reference');
  assert.equal(appendModelMemory(payload,[],info,tail,[sharedText],20),'Business reference');
+ // The real hosted claim also loads opted-in notes when the browser did not
+ // attach them, without widening the scope to private-only notes.
+ const {withOwnerChatPreference}=await import('../integrations/hud-cloud/hosted-chat-relay.mjs');
+ const {actionTicket}=await import('../integrations/hud-cloud/hosted-chat-actions.mjs');
+ const {withHostedPublicBusinessReference}=await import('../integrations/hud-cloud/hosted-chat-public-reference.mjs');
+ const jobId='123e4567-e89b-42d3-a456-426614174000';
+ const contract=withOwnerChatPreference(payload,await actionTicket(jobId));
+ const fromServer=await withHostedPublicBusinessReference(f.env,new Request(origin+'/api/hud/hosted-worker/chat-claim'),{status:200,body:{job:{id:jobId,model:BOOTSTRAP_ROUTE,request:contract}}});
+ assert.match(fromServer.body.job.request.messages.at(-2).content,/Use only verified zero-cost routes/);
+ assert.doesNotMatch(fromServer.body.job.request.messages.at(-2).content,/Private project planning placeholder/);
+ const unrelated=withOwnerChatPreference({...payload,messages:[{role:'user',content:'Tell me a penguin joke.'}]},await actionTicket(jobId));
+ const noNotes=await withHostedPublicBusinessReference(f.env,new Request(origin+'/api/hud/hosted-worker/chat-claim'),{status:200,body:{job:{id:jobId,model:BOOTSTRAP_ROUTE,request:unrelated}}});
+ assert.doesNotMatch(JSON.stringify(noNotes),/Use only verified zero-cost routes|Private project planning placeholder/);
+
  const invalid=await runModelMemory(modelMemoryIntent('Remember for ROVOR AI: Contact person@example.com'),firstFetch,()=> 'dddddddd-dddd-4ddd-8ddd-dddddddddddd');
  assert.equal(invalid.unavailable,true);
  const before=f.sqlite.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs').get().n;
