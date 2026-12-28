@@ -2070,6 +2070,63 @@ html.private-workspace,html.private-workspace body{background:#040c18!important}
  .rd-desktop.rw[data-rw-view][data-quiet=false] :is(.rd-counter,.rd-jump,.rw-nav-button,.rw-job-row){transition:background-color .14s,color .14s}
 }
 
+</style><style id="operations-layout">
+/* The workspace uses existing live controls and counts in a new responsive grid. */
+.rw.desk-live[data-rw-view] .rw-main{background:radial-gradient(ellipse at 90% 0,#142b4155,transparent 52%),#090d13}
+.rw.desk-live[data-rw-view] .rw-toolbar{background:#090d13ed;border-bottom:1px solid #ffffff0e}
+.rw.desk-live[data-rw-view=overview] .rw-toolbar .rw-ask{display:none!important}
+.rw.desk-live[data-rw-view=overview] .rw-content{padding-top:12px}
+.rw.desk-live[data-rw-view] .rd-stage{border-radius:24px;background:linear-gradient(120deg,#102b43,#0b1422);box-shadow:inset 0 0 0 1px #b4dcff20;isolation:isolate}
+.rw.desk-live[data-rw-view] .rd-stage:before{width:clamp(200px,50%,390px);height:auto;aspect-ratio:1;left:auto;right:-7%;top:-30%;border-radius:50%;background:var(--rd-art-0) 53% 44%/cover;box-shadow:inset 10px 12px 22px #93d6ff66,inset -35px -40px 55px #061120,0 0 36px #59baff44;animation:none}
+.rw.desk-live[data-rw-view] .rd-stage:after{background:linear-gradient(95deg,#0c1829 8%,#0b172787 55%,transparent),linear-gradient(0deg,#09121e,transparent 75%)}
+.rw.desk-live[data-rw-view] .rd-launch{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"label" "title" "stats" "ask";padding:22px;gap:9px}
+.rw.desk-live[data-rw-view] .rd-wordmark{grid-area:label;color:#b7d5eb;font-size:10px;letter-spacing:.24em}
+.rw.desk-live[data-rw-view] .rd-question{grid-area:title;font-size:clamp(27px,4vw,42px);letter-spacing:-.05em;font-weight:600}
+.rw.desk-live[data-rw-view] .rd-launch .rd-ask{grid-area:ask;justify-self:start;margin:0;width:100%;min-height:46px;padding:5px 9px 5px 15px;background:#e2f3ff!important;color:#102238!important;border:0!important;box-shadow:none;border-radius:15px}
+.rw.desk-live[data-rw-view] .rd-ask :is(strong,svg){color:#102238!important}
+.rw.desk-live[data-rw-view] .rd-ask svg:last-child{background:transparent;width:28px;height:28px;padding:4px}
+.rw.desk-live[data-rw-view] .rd-pulse{grid-area:stats;background:none;border:0;gap:7px;padding:4px 0}
+.rw.desk-live[data-rw-view] .rd-pulse .rd-counter{align-items:flex-start;background:#101e30db;min-height:72px;padding:10px;border-radius:14px;border:1px solid #ffffff16;color:#e2eef9}
+.rw.desk-live[data-rw-view] .rd-pulse .rd-counter:last-child{background:#392f25e6;border-color:#ebc18755}
+.rw.desk-live[data-rw-view] .rd-counter strong{font-size:27px;letter-spacing:-.04em}
+.rw.desk-live[data-rw-view] .rd-counter span{font-size:12px;color:#c8d6e6}
+.rw.desk-live[data-rw-view] .rd-counter:last-child span{color:#ffdaaa}
+.rw.desk-live[data-rw-view] .rw-command .rw-actions{background:none;border:0;gap:7px;border-radius:0}
+.rw.desk-live[data-rw-view] .rw-command .rw-quick{border-radius:14px;min-height:54px;gap:5px;background:#151e29!important;box-shadow:inset 0 0 0 1px #ffffff0d;padding:7px 4px}
+.rw.desk-live[data-rw-view] .rw-command .rw-quick:nth-child(3n+1) svg{color:#d5baff}
+.rw.desk-live[data-rw-view] .rw-command .rw-quick:nth-child(3n) svg{color:#ffd7a1}
+.rw.desk-live[data-rw-view] .rw-home-controls .rw-button{border-radius:12px}
+.rw.desk-live[data-rw-view] .rw-view.desk-sections:not([hidden]){display:flex;flex-direction:column;gap:14px;align-items:stretch}
+.rw.desk-live .desk-sections>.desk-away{display:none!important}
+.rw.desk-live .rw-content:has(.desk-sections:not([hidden])) .rd-jumps{display:none!important}
+.rw.desk-live:is([data-rw-view=work],[data-rw-view=network]) :is(.rd-jumps,.rw-heading p){display:none!important}
+.rw.desk-live .desk-switch{display:flex;gap:3px;padding:4px;border-radius:17px;background:#070c13;border:1px solid #ffffff17}
+.rw.desk-live .desk-switch button{flex:1;min-width:0;min-height:44px;border-radius:13px;background:none;border:0;font:550 14px system-ui;color:#a9bbd0;cursor:pointer;padding:4px}
+.rw.desk-live .desk-switch [aria-pressed=true]{background:#25394e;color:#effaff;box-shadow:inset 0 1px #ffffff19,0 2px 5px #0003}
+.rw.desk-live .desk-sections .rw-card.rw-card{background:#101822!important;border:1px solid #b2d5ff1a!important;border-radius:19px;box-shadow:none}
+.rw.desk-live .desk-sections .rw-role-grid,.rw.desk-live .rw-connection-admission>.rw-tool-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px;align-items:start}
+.rw.desk-live .desk-sections :is(.rw-role-button,[data-provider-state]){min-width:0;border:1px solid #ffffff16;background:#182332;border-radius:16px;padding:14px;overflow-wrap:anywhere}
+.rw.desk-live .rw-role-avatar{background:linear-gradient(145deg,#315479,#1b3249);color:#c8f4ff;border-radius:12px}
+.rw.desk-live .desk-sections .rw-job-list{max-height:none;overflow:visible}
+.rw.desk-live .desk-sections .rw-job-row{content-visibility:auto;contain-intrinsic-size:auto 110px}
+.rw.desk-live .rw-sidebar .rw-nav-button.selected{box-shadow:inset 3px 0 #9bdeff;background:#183246!important;color:#ddf4ff!important}
+@media(max-width:880px){
+ .rw.desk-live[data-rw-view] .rd-launch{padding:15px;gap:6px}
+ .rw.desk-live[data-rw-view] .rd-pulse .rd-counter{min-height:62px;padding:8px}
+ .rw.desk-live[data-rw-view] .rd-counter strong{font-size:23px}
+ .rw.desk-live[data-rw-view] .rw-sidebar .rw-nav{border-radius:20px;background:#111922fa;border-color:#ffffff18;box-shadow:0 5px 20px #0005}
+ .rw.desk-live[data-rw-view] .rw-sidebar .rw-nav-button.selected{box-shadow:inset 0 2px #96dfff;border-radius:14px}
+}
+@media(min-width:881px){
+ .rw.desk-live[data-rw-view] .rw-sidebar{background:#0b111b;border-right:1px solid #ffffff0f}
+ .rw.desk-live[data-rw-view] .rw-command .rw-quick{flex-direction:row;gap:9px}
+ .rw.desk-live .desk-switch{max-width:540px}
+ .rw.desk-live .desk-sections .rw-role-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:no-preference){
+ .rw.desk-live[data-quiet=false] .desk-sections>:not(.desk-away,.desk-switch){animation:desk-enter .16s ease-out}
+ @keyframes desk-enter{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
+}
 </style></head>
 <body>
 <div id="workspace-start" role="status"><span class="launch-name">ROVOR DIGITAL</span><span class="launch-wait">Opening workspace…</span><a hidden id="workspace-reload" href="">Reload workspace</a></div>
