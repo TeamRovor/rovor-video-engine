@@ -1569,3 +1569,18 @@ test('Ask ROVOR lists actual Blender archives and portfolio links instead of rej
  await assert.rejects(()=>privateReadTools.groundedFiles({...projection,items:[{...portfolio,portfolio_preview:'https://example.com/unsafe'}]}, {},now),/files_snapshot_invalid/);
  await assert.rejects(()=>privateReadTools.groundedFiles({...projection,items:[{...archive,id:'invalid'}]}, {},now),/files_snapshot_invalid/);
 });
+
+
+test('natural named artifact lookup uses existing private search and gives actual project archive links',async()=>{
+ assert.deepEqual(groundedIntent('Find my portfolio'),{kind:'files',query:'portfolio',preview:true});
+ assert.deepEqual(groundedIntent('Download the brand motion clip'),{kind:'files',query:'brand motion clip',preview:true});
+ assert.deepEqual(groundedIntent('Find the file named quarterly summary'),{kind:'files',query:'quarterly summary',preview:true});
+ assert.equal(groundedIntent('Create a new motion clip'),null);
+ assert.equal(groundedIntent('Show my files').kind,'files');
+ const now=Date.now(),id='1'.repeat(32),sha='a'.repeat(64),data={source:'private_d1_artifact_index',query:'brand motion clip',observed_at:now,next:null,items:[{id,title:'ROVOR brand motion clip',employee:'Creative Studio',artifact_type:'terminal_archive',bytes:110293,human_review:'not_recorded',finished_at:now-1,output_sha256:sha}]};
+ const result=await privateReadTools.groundedFiles(data,{query:'brand motion clip',preview:true},now,()=>{throw Error('no binary text fetch');});
+ assert.match(result.text,/verified project archive/);assert.deepEqual(result.links.map(x=>x.href),['/api/hud/tools/terminal-package/'+id+'/'+sha,'/api/hud/tools/terminal-preview/'+id+'/'+sha]);
+ await assert.rejects(()=>privateReadTools.groundedFiles(data,{query:'portfolio'},now),/files_snapshot_unavailable/);
+ const {artifactPage}=await import('../dashboard/command-center/native-v8-9/operator-workspace.mjs');assert.equal(artifactPage(data,'brand motion clip',now).files[0].previewHref,result.links[1].href);
+ assert.equal(artifactPage({...data,items:[{...data.items[0],bytes:131073}]},'brand motion clip',now),null);
+});

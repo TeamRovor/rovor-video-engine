@@ -369,9 +369,9 @@ const fileId=/^[a-z0-9][a-z0-9-]{0,149}$/;
 const fileText=(s,max=120)=>typeof s==='string'?s.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,max):'';
 const filePeople=['Walter','Mike','Jane','Jesse','Gale','Gus','Saul','Hank'];
 export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,crypt=globalThis.crypto){
- const employee=filePeople.includes(intent.employee)?intent.employee:null;
+ const employee=filePeople.includes(intent.employee)?intent.employee:null,query=employee||intent.query||null;
  if(data?.source!=='private_d1_artifact_index'||!groundedRecent(data.observed_at,now,300000)||!Array.isArray(data.items)||data.items.length>24||
-    (employee&&data.query!==employee))throw Error('files_snapshot_unavailable');
+    (query&&(typeof query!=='string'||query.length>80||data.query!==query)))throw Error('files_snapshot_unavailable');
  const candidates=data.items.filter(f=>!employee||f?.employee===employee);
  if(candidates.some(f=>!fileId.test(f?.id||'')||!artHash.test(f.output_sha256||'')||!fileText(f.title)||!fileText(f.employee))||new Set(candidates.map(f=>f.id)).size!==candidates.length)throw Error('files_snapshot_invalid');
  const handoffs={Jesse:'Draft a reusable 2D animation rig and timing handoff',Gale:'Draft a reusable Blender scene and asset delivery manifest'};
@@ -379,25 +379,25 @@ export async function groundedFiles(data,intent={},now=Date.now(),fetcher=fetch,
  const safe=candidates.filter(f=>!ownerTechnicalRecord(f)&&f.human_review!=='failed');
  const rows=intent.handoff?safe.filter(f=>f.title===handoffs[employee]):safe;
  if(intent.handoff&&!rows.length)return {text:'No matching handoff from '+employee+' was found in the latest saved files. No file was validated.',links:[],unavailable:true};
- if(!rows.length)return {text:employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
+ if(!rows.length)return {text:intent.query?'No saved deliverable matching “'+fileText(intent.query,80)+'” was found.':employee?'No saved deliverables for '+employee+' were returned by the private file index.':'No saved workforce deliverables were returned by the private file index.',links:[]};
  const pythonFile=f=>['csv','html','svg'].includes(f.artifact_type)&&/^gc-native-python-[a-f0-9]{32}$/.test(f.id)&&f.bytes<=22000;
- const blender=f=>f.artifact_type==='blender_archive'&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=2097152;
+ const terminal=f=>['blender_archive','terminal_archive'].includes(f.artifact_type)&&/^[a-f0-9]{32}$/.test(f.id)&&Number.isSafeInteger(f.bytes)&&f.bytes>=22&&f.bytes<=(f.artifact_type==='blender_archive'?2097152:131072);
  const portfolio=f=>f.artifact_type===undefined&&f.id==='gc-objective-2e6f5d222b6f0a7eb91a7dbb5f8b2a96d81c54d9'&&f.portfolio_preview==='/api/hud/projects/website-preview/a8c81b20-2dd6-4cf6-a839-881339d22901/'+f.id+'/'+f.output_sha256;
- if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!blender(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
+ if(rows.some(f=>f.artifact_type!==undefined&&!pythonFile(f)&&!terminal(f)||f.portfolio_preview!==undefined&&!portfolio(f)))throw Error('files_snapshot_invalid');
  const shown=rows.slice(0,5),links=shown.flatMap(f=>{
-  if(blender(f)){const path=f.id+'/'+f.output_sha256;return [{label:fileText(f.title)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
+  if(terminal(f)){const path=f.id+'/'+f.output_sha256;return [{label:fileText(f.title)+' · Download',href:'/api/hud/tools/terminal-package/'+path},{label:'Open creative preview',href:'/api/hud/tools/terminal-preview/'+path}];}
   if(portfolio(f))return [{label:fileText(f.title)+' · Download',href:f.portfolio_preview+'?download=1'},{label:'Open private portfolio',href:f.portfolio_preview}];
   const href=pythonFile(f)?'/api/hud/tools/python-file/'+f.id.slice(17)+'/'+f.output_sha256:'/api/hud/workforce/artifact/'+f.id+'/'+f.output_sha256;
   return [{label:fileText(f.title),href},...(pythonFile(f)&&f.artifact_type==='html'?[{label:'Open private preview',href:href.replace('/python-file/','/python-preview/')}]:[])];
  });
- const lines=[employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
- for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(blender(f)?' · verified creative archive':portfolio(f)?' · private portfolio preview':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
+ const lines=[intent.query?'Saved deliverables matching “'+fileText(intent.query,80)+'”:':employee?'Latest saved deliverables from '+employee+':':'Latest saved workforce deliverables:'];
+ for(const f of shown)lines.push('• '+fileText(f.title)+' — '+fileText(f.employee)+(terminal(f)?(f.artifact_type==='blender_archive'?' · verified creative archive':' · verified project archive'):portfolio(f)?' · private portfolio preview':pythonFile(f)?' · verified editable file':['passed','failed','not_recorded'].includes(f.human_review)?' · '+({passed:'accepted result',failed:'not accepted',not_recorded:'saved result'})[f.human_review]:'')+'.');
  if(data.next)lines.push('More records are available in Files.');
  if(intent.preview===true){
   const first=shown[0];
   // Binary archives and composed HTML have a dedicated authenticated preview.
   // Never decode a ZIP as text or substitute the portfolio source copy.
-  if(blender(first)||portfolio(first)){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links};}
+  if(terminal(first)||portfolio(first)){lines.push('Open the private preview or download the original using the links below.');return {text:lines.join('\n'),links};}
   try{
    if(!Number.isSafeInteger(first.bytes)||first.bytes<1||first.bytes>120000||!crypt?.subtle)throw Error('artifact_preview_unavailable');
    const r=await fetcher(links[0].href,{method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8000)});
@@ -633,7 +633,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
           // Validate against completion time, not the earlier request start.
           return groundedCapacity(u,d,intent,suppliedNow??Date.now(),undefined,a);
         }
-        if(kind==='files'){const path='/api/hud/workforce/artifacts'+(intent.employee?'?q='+encodeURIComponent(intent.employee):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
+        if(kind==='files'){const path='/api/hud/workforce/artifacts'+(intent.employee||intent.query?'?q='+encodeURIComponent(intent.employee||intent.query):''),data=await get(path);return await groundedFiles(data,intent,now,fetcher);}
         if(kind==='github'){const data=await get('/api/hud/workforce/repo-catchup');return groundedGithub(data,now);}
         if(kind==='artwork'){const data=await get('/api/hud/tools/artwork');return groundedArtwork(data,intent,suppliedNow??Date.now());}
       }catch{}

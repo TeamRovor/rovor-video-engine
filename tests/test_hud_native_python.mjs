@@ -771,3 +771,15 @@ test('owner file paging skips internal calls, reviews and rejected rows without 
  assert.equal(next.status,200);assert.equal(next.body.items.length,1);assert.equal(next.body.next,null);assert(!p.body.items.some(r=>r.id===next.body.items[0].id));
  assert.equal(s.db.prepare('SELECT count(*) n FROM hud_cloud_workforce_jobs').get().n,35);
 });
+
+test('owner file index includes all completed exact project archives, not pending or mismatched archive rows',async()=>{
+ const s=fixture(),task=s.db.prepare("INSERT INTO hud_public_terminal_tasks_v4(id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at) VALUES(?,?,'complete',?,?,1,?,1,50,?,?)");
+ const add=s.db.prepare("INSERT INTO hud_public_terminal_archives_v4(task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64) VALUES(?,1,?,50,1,0,?,?,?)");
+ const ops=['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit'];
+ for(let i=0;i<ops.length;i++){const id=(i+1).toString(16).repeat(32),sha=H(id);task.run(id,ops[i],NOW-10,NOW-1,HEAD,'sha256:'+sha,NOW+1000);add.run(id,sha,'saved',NOW-1,'dGVzdA==');}
+ for(const [n,shaState] of [['a','mismatch'],['b','pending']]){const id=n.repeat(32),sha=H(id);task.run(id,'brand_motion_clip',NOW-10,NOW-1,HEAD,'sha256:'+sha,NOW+1000);add.run(id,shaState==='mismatch'?'f'.repeat(64):sha,shaState==='pending'?'pending':'saved',shaState==='pending'?null:NOW-1,shaState==='pending'?null:'dGVzdA==');}
+ const result=await listArtifacts(s.env.DB,new URLSearchParams(),NOW);
+ assert.equal(result.status,200);assert.equal(result.body.items.length,4);assert(result.body.items.every(r=>r.artifact_type==='terminal_archive'));
+ const motion=await listArtifacts(s.env.DB,new URLSearchParams({q:'brand motion clip'}),NOW);assert.equal(motion.body.items.length,1);assert.equal(motion.body.items[0].title,'ROVOR brand motion clip');
+ assert.match(artifactPage(motion.body,'brand motion clip',NOW).files[0].href,/^\/api\/hud\/tools\/terminal-package\//);
+});
