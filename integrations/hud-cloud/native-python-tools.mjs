@@ -94,6 +94,26 @@ export const pythonExecutionIdleSql=now=>`NOT EXISTS(SELECT 1 FROM hud_native_py
 export function repairRejectedCsvSource(code,kind){
  if(kind!=='csv'||!codeValid(code)||/["']{3}|\\\r?\n/.test(code))return null;
  const lines=code.split('\n');
+ // The approved revision tracker generated one otherwise safe, exact CSV
+ // skeleton with a missing header-list bracket and an unused underscore loop
+ // target (the broker denies identifiers starting with underscores). Only
+ // this complete inert skeleton, with the approved headers and blank/Pending
+ // rows, qualifies. Do not fix arbitrary syntax or broaden the sandbox.
+ const tracker=[
+  'import csv, io',
+  'buffer = io.StringIO()',
+  'writer = csv.writer(buffer)',
+  'writer.writerow(["timestamp","shot_or_asset_ref","requested_change","review_priority","assigned_editor","version","recheck_status","approval_reference","notes")',
+  'for _ in range(6):',
+  '    writer.writerow(["", "", "", "", "", "", "Pending", "", ""])  # Pending status, other fields blank',
+  'print(buffer.getvalue(), end="")'
+ ];
+ if(lines.length===tracker.length&&lines.every((line,i)=>line===tracker[i])){
+  lines[3]=lines[3].slice(0,-1)+'])';
+  lines[4]='for row_index in range(6):';
+  const corrected=lines.join('\n');
+  return corrected!==code&&codeValid(corrected)?corrected:null;
+ }
  const imports=lines.map((line,i)=>/^import csv, sys[ \t]*\r?$/.test(line)?i:-1).filter(i=>i>=0);
  const buffer=lines.map((line,i)=>/^[ \t]*[A-Za-z][A-Za-z0-9_]*[ \t]*=[ \t]*csv\.StringIO\(\)[ \t]*\r?$/.test(line)?i:-1).filter(i=>i>=0);
  // Only the exact one unused import and one invalid buffer constructor.
