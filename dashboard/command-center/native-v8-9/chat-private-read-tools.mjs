@@ -645,7 +645,8 @@ async function requestPython(op,fetcher){
  const employee=String(op.employee||'Mike').toLowerCase().replace(/^./,c=>c.toUpperCase());
  const r=await fetcher('/api/hud/tools/python',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json'},body:JSON.stringify({artifact_type:String(op.python).toLowerCase(),employee,brief,confirm:'public_safe_python_v1',...(project?{project}:{})})});
  const data=await r.json();if(data?.source==='private_python_artifact'){if(data.artifact_type!==String(op.python).toLowerCase()||data.employee!==employee)throw Error('python_intake_receipt_mismatch');return pythonReceipt(data);}
- return {text:'The Python assignment was not admitted. Use a public-safe task without credentials or private details; the exact VPS capability, current approval and shared free caps must be open.',unavailable:true,terminal:true};
+ const failure={python_public_task_required:'That file request was not accepted by the public-safe file tool. No inference was started.',python_worker_unavailable_or_cap:'The file worker did not admit this assignment because its readiness or capacity gate was closed. No new model call was started.',python_request_unconfirmed:'I could not confirm the original file assignment. I will not submit it twice.'};
+ return {text:failure[data?.error]||'The file request was not confirmed. No completed file has been reported.',unavailable:true,terminal:true};
 }
 
 export async function readPublicTerminal(id,fetcher=fetch){

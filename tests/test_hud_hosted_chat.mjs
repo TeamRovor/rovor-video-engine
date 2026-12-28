@@ -1087,3 +1087,25 @@ test('hosted claim refreshes verified business references for a natural follow-u
  assert.equal(await withHostedPublicBusinessReference(env,request,switched),switched);
  assert.equal(reads,1);
 });
+
+
+test('ordinary company requests use real existing work routes without magic words or publication',async()=>{
+ const {naturalExecutionIntent}=await import('../dashboard/command-center/native-v8-9/ask-context.mjs');
+ const {runPublicTerminal}=await import('../dashboard/command-center/native-v8-9/chat-private-read-tools.mjs');
+ for(const q of ['Build a landing page for ROVOR Digital video editing services.','Can you create a homepage for our business?','Make our website look more professional.','Redesign the ROVOR website with clearer service categories.']){
+  const r=naturalExecutionIntent(q);assert.equal(r?.[0],'terminal');assert.equal(r[2].python,'html');assert.match(r[2].brief,/private HTML preview/);assert.match(r[2].brief,/Do not claim an existing website was changed/);
+ }
+ assert.equal(naturalExecutionIntent('Prepare our marketing plan for website services.')[0],'work-text');
+ assert.equal(naturalExecutionIntent('Create a client onboarding checklist for ROVOR.')[0],'work-text');
+ for(const q of ['How do I make a website for ROVOR?','Do not create our website.','Publish our website now.','Create a website starter kit for ROVOR.','Make the HUD look better.','Design a new ROVOR provider dashboard.','Create a story about ROVOR.','Build a landing page for a hypothetical business.','Create an HTML file for ROVOR.']){
+  assert.equal(naturalExecutionIntent(q),null,q);
+ }
+ const chosen=naturalExecutionIntent('Build a landing page for ROVOR Digital video editing services.');
+ let submitted=0;
+ const result=await runPublicTerminal(chosen[2],async(path,opt)=>{
+  assert.equal(path,'/api/hud/tools/python');assert.equal(opt.method,'POST');
+  const b=JSON.parse(opt.body);assert.equal(b.artifact_type,'html');assert.equal(b.confirm,'public_safe_python_v1');assert.match(b.brief,/ROVOR Digital video editing services/);
+  submitted++;return Response.json({source:'private_python_artifact',task_id:'c'.repeat(32),job_id:'gc-native-python-'+'c'.repeat(32),employee:'Mike',artifact_type:'html',state:'submitted',inference_used:false,external_publication:false},{status:202});
+ });
+ assert.equal(submitted,1);assert.equal(result.task_id,'py-'+'c'.repeat(32));assert.match(result.text,/Queued to build your private page/);
+});

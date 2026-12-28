@@ -2252,10 +2252,10 @@ async function main(){
   await waitFor(async()=>pythonDirectReads>beforeFileFollowup&&await evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Download editable CSV")'),'natural file follow-up reads precisely the original verified file');
   assert.deepEqual(pythonDirectBody,{artifact_type:'csv',employee:'Mike',brief:'a public project revision log with columns asset, version, status?',confirm:'public_safe_python_v1'});
   assert.equal(submits,projectModelBefore,'creating the real file uses the existing worker tool, not a generic chat model');
-  const pageRequest='Could you build me a landing page for ROVOR Digital video editing services?';
+  const pageRequest='Redesign our ROVOR website with a clear ROVOR Digital video editing services section.';
   await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'composer is ready for natural page draft');
   await evaluate('const box=document.querySelector("#rvc textarea");box.value='+JSON.stringify(pageRequest)+';box.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector("#rvc form").requestSubmit();return true');
-  await waitFor(async()=>pythonDirectCalls===2&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Open private preview"&&a.getAttribute("href")==="/api/hud/tools/python-preview/"+"e".repeat(32)+"/"+"b".repeat(64))'),'ordinary page request uses existing sandbox and returns actual preview link',200);
+  await waitFor(async()=>pythonDirectCalls===2&&await evaluate('return [...document.querySelectorAll("#rvc-log a")].some(a=>a.textContent==="Open private preview"&&a.getAttribute("href")==="/api/hud/tools/python-preview/"+"e".repeat(32)+"/"+"b".repeat(64))'),'natural website redesign uses existing sandbox and returns actual private preview link',200);
   assert.equal(pythonDirectBody.artifact_type,'html');assert.equal(pythonDirectBody.employee,'Mike');assert.match(pythonDirectBody.brief,/ROVOR Digital video editing services/);assert.equal(pythonDirectBody.confirm,'public_safe_python_v1');
   assert.equal(submits,projectModelBefore,'no ordinary chat inference was substituted for actual page creation');
   const pageReads=pythonDirectReads;
