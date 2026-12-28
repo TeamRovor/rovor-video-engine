@@ -1235,6 +1235,8 @@ test('verified Groq native workspace call uses server-bound ticket, not model-ge
  const user={role:'user',content:'Walter, take care of the next useful work and the problems yourself.'};
  const job={id,model,request:{model,context:false,workspace_action_ticket:ticket,messages:[{role:'user',content:OWNER_CHAT_PREFERENCE+actionGuidance(ticket)},user]}};
  const req=validatedRequest(job);assert.equal(req.tool_choice,'auto');assert.equal(req.parallel_tool_calls,false);assert.equal(req.tools.length,5);
+ const compactRequest=validatedRequest({...job,request:{...job.request,messages:[job.request.messages[0],{role:'user',content:'How do we check a registration chart for distortion?'}]}});
+ assert.equal(compactRequest.tools.length,5);assert(Buffer.byteLength(JSON.stringify(compactRequest))<5500,'compact context without losing native tools');
  assert(!JSON.stringify(req).includes(ticket));assert.deepEqual(req.messages.at(-1),user);
  assert.match(req.tools.find(t=>t.function.name==='rovor_read_workforce').function.description,/Only use when the user wants information/);
  const bad=validatedRequest({...job,request:{...job.request,workspace_action_ticket:'b'.repeat(24)}});assert(!bad.tools);
