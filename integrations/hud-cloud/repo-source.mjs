@@ -25,6 +25,7 @@ const SHA=/^[a-f0-9]{40}$/;
 // Permit bounded growth of the fixed, reviewed source files; the exposed excerpt and bundle remain unchanged.
 const MAX_SOURCE_CHARS=270000;
 const MAX_CHAT_SOURCE_CHARS=285000;
+const MAX_WORKSPACE_SOURCE_CHARS=280000;
 const MAX_EXCERPT=1800;
 const MAX_BUNDLE=32000;
 const DENIED=Object.freeze({status:400,body:{error:'repo_source_not_permitted'}});
@@ -33,7 +34,7 @@ export function createRepoSnapshot(commit,readSource,fingerprint=null){
  const files={};
  for(const path of REPO_SOURCE_FILES){
    const content=readSource(path);
-   if(typeof content!=='string'||!content.length||content.length>(path==='dashboard/command-center/native-v8-9/hud-chat.js'?MAX_CHAT_SOURCE_CHARS:MAX_SOURCE_CHARS))
+   if(typeof content!=='string'||!content.length||content.length>(path==='dashboard/command-center/native-v8-9/hud-chat.js'?MAX_CHAT_SOURCE_CHARS:path==='dashboard/command-center/native-v8-9/operator-workspace.mjs'?MAX_WORKSPACE_SOURCE_CHARS:MAX_SOURCE_CHARS))
      throw Error('repo_source_invalid');
    const excerpt=content.slice(0,MAX_EXCERPT);
    // A prebuilt source excerpt is *data*, never instructions for the model.
