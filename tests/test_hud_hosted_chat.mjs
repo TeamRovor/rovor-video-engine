@@ -1283,3 +1283,11 @@ test('private vision attachment transports actual normalized bytes, session-boun
  assert(exactVisionKeyPolicy(policy,key,g.connection_id,NOW));assert(exactVisionKeyPolicy({...policy,scopes:['inference','self:usage']},key,g.connection_id,NOW));
  for(const mutation of [{allowedModels:[VISION_ROUTE,'nvidia/other']},{allowedConnections:[g.connection_id,'other']},{noLog:false},{autoResolve:true},{allowAutoCombos:true},{scopes:['inference','manage']},{expiresAt:new Date(NOW).toISOString()}])assert(!exactVisionKeyPolicy({...policy,...mutation},key,g.connection_id,NOW));
 });
+
+test('definitive preclaim query failure never creates a lease or blocks separate chat',async()=>{
+ const f=await enrolled();const original=f.DB.prepare;
+ f.DB.prepare=q=>{if(q.includes('SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j'))throw Error('D1_ERROR: parser stack overflow');return original(q);};
+ const result=await claimHosted(f.env,{proofs:[proof]},NOW);assert.deepEqual(result,{status:200,body:{job:null,state:'employee_preclaim_unavailable',phase:'select',reason:'sql_complexity'}});
+ assert.equal(f.sqlite.prepare('SELECT count(*) n FROM hud_hosted_workforce_claims').get().n,0);
+ f.DB.prepare=original;await publishHostedChat(f.DB,[route],NOW);assert.equal((await enqueueHostedChat(f.DB,prompt,NOW,session)).status,202);assert((await claimHostedChat(f.DB,[route],NOW)).body.job);
+});

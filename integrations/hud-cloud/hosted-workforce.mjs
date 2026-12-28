@@ -531,9 +531,10 @@ export async function hostedRouteAdmissionSummary(env,now=Date.now(),ownerModelU
 }
 async function gate(db){return (await db.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first())?.enabled===1;}
 export async function claimHosted(env,body,now=Date.now(),send=fetch){
- const db=env.DB;
+ const db=env.DB;let phase='control';
  try{
   if((env.ROVOR_HOSTED_WORKFORCE!=='1'&&!await bootstrapMode(db))||!await gate(db))return value(200,{job:null,state:'stopped_or_disabled'});
+  phase='reconcile';
   // Rotate only pre-inference leases on the hosted bootstrap transport.
   if(await bootstrapMode(db))await db.batch([
    db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='queued',started_at=NULL
@@ -552,22 +553,32 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='uncertain',finished_at=?,error_code='hosted_claim_expired'
     WHERE state='running' AND id IN (SELECT job_id FROM hud_hosted_workforce_claims WHERE expires_at<=? AND authorized_at IS NOT NULL)`).bind(now,now)
   ]);
+  phase='standing';
   const plan=await db.prepare('SELECT active,source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1').first();
   if(plan?.active===1&&plan.expires_at<=now){await control(db,false,null,now);return value(200,{job:null,state:'standing_approval_expired'});}
+  phase='route_proof';
   const eligible=await availableRoutes(db,env,body?.proofs,now);
   if(!eligible.length)return value(200,{job:null,state:'no_verified_free_route'});
+  phase='review_cleanup';
   await db.prepare(`UPDATE hud_cloud_workforce_jobs AS w SET state='failed',finished_at=?,error_code='owner_review_recorded'
     WHERE state='queued' AND id LIKE 'wr-%' AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j
     WHERE j.id=w.task_id AND j.human_review!='not_recorded')`).bind(now).run();
-  if(plan?.active===1&&await bootstrapMode(db))await retryScopedRejection(db,now,plan.approved_at,eligible,env.ROVOR_HUD_RELEASE_SHA||null);
+  phase='retry_replenishment';
+  // Retries cannot enqueue into an occupied queue. Avoid the historical
+  // admission query ahead of a real already-queued assignment.
+  if(plan?.active===1&&await bootstrapMode(db)&&!await db.prepare("SELECT id FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())
+   await retryScopedRejection(db,now,plan.approved_at,eligible,env.ROVOR_HUD_RELEASE_SHA||null);
+  phase='select';
   const picked=await selectPreflightJob(db,plan,now,taskId=>verifyDiscoveryJobFreshness(env,taskId,now,send),MAX_DAILY,eligible,PRIORITY_DAILY,body?.native_tool_contract==='rovor.native_tool_call.v1',body?.native_direct_contract==='rovor.native_direct_source.v2',body?.native_terminal_contract===NATIVE_TERMINAL_FORMAT,body?.native_python_contract===NATIVE_PYTHON_FORMAT&&body?.native_python_image===PYTHON_IMAGE,env.ROVOR_HUD_RELEASE_SHA||'');
   if(picked.blocked)return value(200,{job:null,state:picked.blocked.state});
+  phase='job_route';
   const id=picked.next.id,jobDaily=await hostedPriorityJob(db,id)?PRIORITY_DAILY:MAX_DAILY;
   // The global policy can include a previously rejected route after its
   // account cooldown expires. Select for THIS job before creating a lease,
   // rather than consuming a job that authorizeHosted will reject.
   const p=await chooseVerifiedJobRoute(db,id,await availableRoutes(db,env,body?.proofs,now,id),now);
   if(!p)return value(200,{job:null,state:'no_verified_free_route_for_job'});
+  phase='prepare_claim';
   const leaseToken=token(),digest=await hash(leaseToken),expires=now+LEASE;
   const a=db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='running',started_at=?
     WHERE id=? AND state='queued'
@@ -599,12 +610,21 @@ export async function claimHosted(env,body,now=Date.now(),send=fetch){
    SELECT id,?,?,?,?,?,? FROM hud_cloud_workforce_jobs
    WHERE id=? AND state='running' AND started_at=? AND changes()=1 AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_claims WHERE job_id=?)`)
    .bind(digest,expires,p.route,p.provider,p.actual_model,p.connection_id,id,now,id);
+  phase='claim_write';
   const results=await db.batch([a,b]);
   if(results[0].meta?.changes!==1||results[1].meta?.changes!==1)return value(200,{job:null,state:'idle_or_safety_limited'});
   const claimed=await db.prepare('SELECT prompt,employee FROM hud_cloud_workforce_jobs WHERE id=? AND state=\'running\'').bind(id).first();
   if(!claimed)return value(503,{error:'claim_unconfirmed'});
   return value(200,{job:{id,employee:claimed.employee,prompt:claimed.prompt,lease_token:leaseToken,route:p,expires_at:expires},state:'claimed'});
- }catch{return value(503,{error:'hosted_claim_unconfirmed'});}
+ }catch(e){
+  // Before the atomic claim write no new lease exists. Do not hold the
+  // unrelated foreground chat for 120 seconds on a definitive preclaim error.
+  // Only fixed phases and coarse failure classes cross the private boundary.
+  if(phase==='claim_write')return value(503,{error:'hosted_claim_unconfirmed'});
+  const msg=typeof e?.message==='string'?e.message:'';
+  const reason=/parser stack|expression tree/i.test(msg)?'sql_complexity':/no such (?:table|column)|schema/i.test(msg)?'schema':/timeout|deadline|CPU time|query execution/i.test(msg)?'query_timeout':/bind|parameter|too many SQL variables/i.test(msg)?'query_binding':'unavailable';
+  return value(200,{job:null,state:'employee_preclaim_unavailable',phase,reason});
+ }
 }
 async function findLease(db,body,now){
  if(!ID.test(body?.job_id||'')||!TOKEN.test(body?.lease_token||''))return null;

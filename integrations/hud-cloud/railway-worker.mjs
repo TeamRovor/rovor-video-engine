@@ -266,12 +266,14 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
  let activeEmployee=null,foregroundTask=null,foregroundReservedProvider=null;
  const safeLog=(event,num)=>log({event,...(count(num)?{count:num}:{})});
  let lastClaimDiagnostic=null;
- const claimStates=new Set(['claimed','stopped_or_disabled','standing_approval_expired','no_verified_free_route','no_verified_free_route_for_job','idle_or_safety_limited','discovery_source_unverified','discovery_no_longer_actionable','artifact_tool_unavailable','employee_claim_unconfirmed']);
- function claimDiagnostic(state){
+ const claimStates=new Set(['claimed','stopped_or_disabled','standing_approval_expired','no_verified_free_route','no_verified_free_route_for_job','idle_or_safety_limited','discovery_source_unverified','discovery_no_longer_actionable','artifact_tool_unavailable','employee_claim_unconfirmed','employee_preclaim_unavailable']);
+ function claimDiagnostic(state,detail=null){
   const reason=claimStates.has(state)?state:'other_unconfirmed';
-  const current=reason+':'+pythonAvailable+':'+repoWorktreeAvailable;
+  const phase=reason==='employee_preclaim_unavailable'&&['control','reconcile','standing','route_proof','review_cleanup','retry_replenishment','select','job_route','prepare_claim'].includes(detail?.phase)?detail.phase:null;
+  const failure=phase&&['sql_complexity','schema','query_timeout','query_binding','unavailable'].includes(detail?.reason)?detail.reason:'unavailable';
+  const current=reason+':'+pythonAvailable+':'+repoWorktreeAvailable+':'+phase+':'+failure;
   if(lastClaimDiagnostic===current)return;
-  lastClaimDiagnostic=current;log({event:'employee_claim_state',state:reason,native_python_ready:pythonAvailable,repo_worktree_ready:repoWorktreeAvailable});
+  lastClaimDiagnostic=current;log({event:'employee_claim_state',state:reason,native_python_ready:pythonAvailable,repo_worktree_ready:repoWorktreeAvailable,...(phase?{phase,reason:failure}:{})});
  }
  const hud=(path,body)=>{
   const target=config.bootstrap&&path.startsWith(PREFIX)?PRIVATE+path.slice(PREFIX.length):path;
@@ -748,7 +750,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const order=[...options.slice(start),...options.slice(0,start)];
   let result;
   try{result=await rpc(PREFIX+'claim',{proofs:order.map(r=>r.proof),...(config.bootstrap&&config.consoleOrigin==='https://omni.rovordigital.com'?{native_tool_contract:NATIVE_CODE_FORMAT,native_direct_contract:DIRECT_NATIVE_FORMAT,native_terminal_contract:NATIVE_TERMINAL_FORMAT,...(pythonAvailable?{native_python_contract:NATIVE_PYTHON_FORMAT,native_python_image:PYTHON_IMAGE,...(pythonRepairAvailable?{native_python_correction:'csv_stdlib_v1'}:{}),...(repoWorktreeAvailable?{repo_worktree_contract:'rovor.repo_worktree.v1'}:{})}:{})}:{})});}catch{claimDiagnostic('employee_claim_unconfirmed');heldUntil=clock()+120000;return 'employee_claim_unconfirmed';}
-  if(result?.job===null){claimDiagnostic(result.state);return result.state;}
+  if(result?.job===null){claimDiagnostic(result.state,result);return result.state;}
   claimDiagnostic('claimed');
   // Each 429 yields a fresh durable lease and is distinct from an uncertain
   // request. It never retries the same connection or bypasses STOP.
@@ -1032,7 +1034,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    // once per shared dispatch turn, even when the preferred queue has no job.
    // Exact STOP, lease authorization and receipt rules remain in each lane.
    const chatFirst=preferChat;preferChat=!preferChat;
-   if(!chatFirst){const a=await employee();if(a.startsWith('employee_'))return {state:a};return {state:await chat()};}
+   if(!chatFirst){const a=await employee();if(a==='employee_preclaim_unavailable'&&interactiveWaiting===true)return {state:await chat()};if(a.startsWith('employee_'))return {state:a};return {state:await chat()};}
    const a=await chat();if(a!=='idle')return {state:a};return {state:await employee()};
   }finally{
    // A finished employee can save its own receipt immediately. Do not start
