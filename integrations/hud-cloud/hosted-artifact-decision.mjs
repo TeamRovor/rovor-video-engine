@@ -26,7 +26,9 @@ export async function queueHostedArtifactDecision(env,text,now){
   if(!p)return blocked('The requested project is unavailable. No file task was substituted.');
   project={id:p.id,revision:p.revision};projectLabel=label;
  }else if(/\b(?:save|store|attach|link)\b.{0,80}\b(?:in|to|under)\b.{0,60}\bproject\b/i.test(text))return blocked('The requested project could not be identified. No file was saved into a different project.');
- const r=await queueNativePython(env,{confirm:'public_safe_python_v1',artifact_type:format,brief:text,employee,...(project?{project}:{})},now);
+ const brief=format==='csv'?text+'\nTransport: verified_csv_source_v1':text;
+ if(!pythonBrief(brief))return blocked('The requested file instruction exceeds the existing bounded file tool. No text-only work was substituted.');
+ const r=await queueNativePython(env,{confirm:'public_safe_python_v1',artifact_type:format,brief,employee,...(project?{project}:{})},now);
  const d=r.body;
  if(![200,202].includes(r.status)||!/^gc-native-python-[a-f0-9]{32}$/.test(d?.job_id||''))return blocked('The real file tool could not accept this request. No text-only assignment was substituted.');
  if(d.state==='failed'||d.state==='uncertain')return blocked('The existing file request did not complete. No file was claimed.');
