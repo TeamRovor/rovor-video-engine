@@ -136,7 +136,14 @@ export function validatedRequest(job){
 // substantially more. The hard-free account cap still applies. A bounded
 // output allowance reserves room for a final answer rather than returning
 // reasoning-only content; no model/connection/price authorization is changed.
-export function providerRequest(route,request){
+export function providerRequest(route,request,interactive=false){
+ // GPT-OSS 20B spent the entire default 1024 completion budget on hidden
+ // reasoning during an actual short owner action request (finish_reason
+ // length, no visible answer). Keep the exact zero-cost route and reserve
+ // an answer budget. Detailed chat can still reason at medium; employee
+ // tool contracts and their output bounds remain unchanged.
+ if(interactive===true&&route?.provider==='groq'&&route.route==='groq/openai/gpt-oss-20b'&&route.actual_model==='openai/gpt-oss-20b')
+  return {...request,reasoning_effort:request.max_tokens<=1024?'low':'medium',max_tokens:4096};
  if(route?.provider==='cloudflare-ai'&&route.route===CF_ROUTE&&route.actual_model===CF_MODEL)
   return {...request,reasoning_effort:'low',max_tokens:4096};
  return request;
@@ -568,10 +575,10 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     log({event:'bootstrap_blocked',reason});
    }else safeLog('admission_unavailable');}
  }
- async function execute(route,request,timeout=75000,mode=null){
+ async function execute(route,request,timeout=75000,mode=null,interactive=false){
   let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
-   const adjusted=providerRequest(route,request);
+   const adjusted=providerRequest(route,request,interactive);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
    // Keep the existing lease budget. Reserve time for exact upstream receipt
    // lookup before sending BazaarLink inference; no started inference is replayed.
@@ -695,7 +702,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   if(auth.authorized!==true)return 'chat_not_authorized';
   // Authorization only occurs for a valid request and current selected route.
   // Never replay an uncertain response, silently switch models or forward source files.
-  const answer=req&&!req.error?await execute(r,req):failure('model_not_available');
+  const answer=req&&!req.error?await execute(r,req,75000,null,true):failure('model_not_available');
   try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
   catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
@@ -745,7 +752,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   let answer;
   if(req?.error)answer=failure(req.error);
   else if(!req||!r)answer=failure('model_not_available');
-  else {let proof=null;try{proof=await connectionProof(r);}catch{};answer=proof?await execute(r,req):failure('model_not_available');}
+  else {let proof=null;try{proof=await connectionProof(r);}catch{};answer=proof?await execute(r,req,75000,null,true):failure('model_not_available');}
   const wire=answer.state==='complete'?{state:'complete',output:answer.output}:failure(answer.error==='invalid_receipt'?'chat_upstream_failed':answer.error);
   try{const done=await rpc('/api/hud/chat/result/'+j.id,wire);if(done.accepted!==true)throw Error('unconfirmed');}catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
   lastRefresh=0;safeLog(wire.state==='complete'?'chat_completed':'chat_failed');return 'chat_'+wire.state;

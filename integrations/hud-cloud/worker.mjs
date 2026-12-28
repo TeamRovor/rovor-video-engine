@@ -1227,6 +1227,20 @@ async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
  const scope=action.kind==='repair_hud'&&/^Fix the public website:/i.test(action.text||'')?'public website repair':d.files===2?'coordinated two-file HUD repair':'assignment';
  return {text:queued?(employee?employee+' has the '+scope+' queued.':'The authorized '+scope+' is queued.'):(employee?employee+' has the '+scope+' request.':'The authorized '+scope+' request is saved.')+' '+(d.state==='running'?'Execution is in progress.':'Waiting for the existing execution slot.'),state:queued?'queued':d.state==='running'?'running':'waiting',...(job?{job_id:job}:{}),...(request?{request_id:request}:{})};
 }
+// A persisted business result wakes the existing scheduler, not another worker.
+// Native model text is not a finished deliverable; its separate verified sandbox
+// callback owns this wake. Duplicate/failed callbacks never reach this helper.
+// Cron remains the recovery fallback. Every lane retains its atomic STOP, series,
+// free-route, project and existing-job admission predicates.
+function continueBusinessAfterReceipt(env,defer){
+ if(typeof defer!=='function')return;
+ try{defer((async()=>{
+  if(!await bootstrapMode(env.DB))return;
+  const gate=await env.DB.prepare('SELECT enabled FROM hud_cloud_workforce_control WHERE id=1').first();
+  if(gate?.enabled!==1)return;
+  await maintainBusinessLanes(env,Date.now(),Date.now);
+ })().catch(()=>console.warn('business_receipt_continuation_unconfirmed')));}catch{}
+}
 export async function handle(request, env, now = Date.now(), fetcher = fetch, artworkWait = ms => new Promise(resolve => setTimeout(resolve,ms)), defer = null) {
   const url = new URL(request.url);
   if(url.pathname===EMPLOYEE_GATEWAY.slice(0,-1)||url.pathname.startsWith(EMPLOYEE_GATEWAY))return employeeGateway(request,inner=>handle(inner,env,now,fetcher,artworkWait,defer));
@@ -1326,6 +1340,7 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
       if(op==='python-claim'||op==='python-result'){
         if(request.headers.get('X-ROVOR-Console-Origin')!=='https://omni.rovordigital.com'||!await bootstrapMode(env.DB))return response(403,{error:'python_vps_only'});
         const result=op==='python-claim'?await claimNativePython(env,body,now):await finishNativePython(env,body,now);
+        if(op==='python-result'&&result.status===200&&result.body?.accepted===true&&body.result?.state==='complete')continueBusinessAfterReceipt(env,defer);
         return response(result.status,result.body);
       }
       const allowed=new Set(['policy','claim','authorize','retry','result']);
@@ -2017,6 +2032,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
             try{defer(maintainNativeTerminal(env,now,fetcher).catch(()=>{}));}catch{}
           }else if(/^gc-native-src-[a-f0-9]{40}$/.test(body?.job_id||'')){
             try{defer(maintainDirectHudRequests(env,now,fetcher).catch(()=>{}));}catch{}
+          }else if(!/^gc-native-python-[a-f0-9]{32}$/.test(body?.job_id||'')){
+            continueBusinessAfterReceipt(env,defer);
           }
         }
       }
