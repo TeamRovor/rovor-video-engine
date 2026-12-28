@@ -3,6 +3,7 @@ import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';
 import {readProjectModelMemory,changeProjectModelMemory} from './project-model-memory.mjs';
 import {withHostedPublicBusinessReference} from './hosted-chat-public-reference.mjs';
 import {queueNativePython,readNativePython,claimNativePython,finishNativePython,pythonDemand,nativePythonFile} from './native-python.mjs';
+import {queueHostedArtifactDecision} from './hosted-artifact-decision.mjs';
 import {queueNativeTerminal,readNativeTerminal,listNativeTerminal,maintainNativeTerminal} from './native-terminal.mjs';
 import {startPublicTerminalTask,readPublicTerminalTask,listPublicTerminalTasks,maintainPublicTerminalTasks} from './public-terminal.mjs';
 import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';
@@ -1220,7 +1221,11 @@ async function dispatchHostedDecision(env,action,session,now,fetcher=fetch){
   return {text:prefix+(d.state==='partial'?'Could not confirm the next assignment.':d.state==='waiting_capacity'?'Waiting for the next authorized execution slot.':'No additional eligible assignment was queued on this pass.'),state:'waiting'};
  }
  let r;
- if(action.kind==='assign_task')r=await queueNaturalWork(env,{confirm:'assign_public_typed_work_v1',text:action.text},session,now);
+ if(action.kind==='assign_task'){
+  const file=await queueHostedArtifactDecision(env,action.text,now);
+  if(file)return file;
+  r=await queueNaturalWork(env,{confirm:'assign_public_typed_work_v1',text:action.text},session,now);
+ }
  else if(action.kind==='repair_hud')r=await queueDirectHudRepair(env,{confirm:'assign_public_hud_source_v1',text:action.text},session,now,fetcher);
  else return failure('unknown_action');
  const d=r.body||{};
