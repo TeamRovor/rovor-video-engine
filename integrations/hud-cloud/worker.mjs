@@ -92,24 +92,31 @@ button{border-radius:16px;background:linear-gradient(115deg,#acfbff,#63c4ff);box
 </style><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20rx%3D%2223%22%20fill%3D%22%23101318%22%2F%3E%3Csvg%20x%3D%2212%22%20y%3D%2212%22%20width%3D%2276%22%20height%3D%2276%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22210%20296%20850%20625%22%20fill%3D%22%23f3ead8%22%3E%3Cpath%20d%3D%22M215%20302H806C1008%20302%201067%20590%20879%20678L1053%20903H898A90%2090%200%201%200%20736%20889H467A90%2090%200%201%200%20301%20884H265Q215%20884%20215%20839V623L245%20580H400Q438%20580%20458%20608L620%20820H695L513%20580H759C833%20580%20833%20454%20759%20454H215Z%22%2F%3E%3Ccircle%20cx%3D%22385%22%20cy%3D%22852%22%20r%3D%2263%22%2F%3E%3Ccircle%20cx%3D%22819%22%20cy%3D%22852%22%20r%3D%2263%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E"></head><body><main>
 <div class="brand"><div class="mark" style="border-radius:24%;background:linear-gradient(145deg,#383b40,#090a0c 60%);border-color:#afa695;box-shadow:0 4px 16px #0006" aria-hidden="true"><img alt="" width="80%" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%22210%20296%20850%20625%22%20fill%3D%22url(%23m)%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22m%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20stop-color%3D%22%23fff9eb%22%2F%3E%3Cstop%20offset%3D%22.55%22%20stop-color%3D%22%23cbb695%22%2F%3E%3Cstop%20offset%3D%22.75%22%20stop-color%3D%22%23fff9eb%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23a28c6b%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Cpath%20d%3D%22M215%20302H806C1008%20302%201067%20590%20879%20678L1053%20903H898A90%2090%200%201%200%20736%20889H467A90%2090%200%201%200%20301%20884H265Q215%20884%20215%20839V623L245%20580H400Q438%20580%20458%20608L620%20820H695L513%20580H759C833%20580%20833%20454%20759%20454H215Z%22%2F%3E%3Ccircle%20cx%3D%22385%22%20cy%3D%22852%22%20r%3D%2263%22%2F%3E%3Ccircle%20cx%3D%22819%22%20cy%3D%22852%22%20r%3D%2263%22%2F%3E%3C%2Fsvg%3E"></div><span>ROVOR DIGITAL<small>Private cloud workspace</small></span></div>
 <h1>Welcome back</h1><p>Use your existing ROVOR access key to open Ask ROVOR, provider controls and the workforce. No second sign-in is needed.</p>
-<form id="login"><label for="key">Access key</label><input id="key" type="password" autocomplete="current-password" required><button id="submit" type="submit">Sign in</button></form>
-<p id="status" role="status" aria-live="polite"></p><p class="footer">Private access · Your key is sent only to this ROVOR workspace.</p></main>
+<form id="login"><label for="key">Access key</label><input id="key" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required><button id="submit" type="submit">Sign in</button></form>
+<p id="status" role="status" aria-live="polite"></p><p><a id="direct-login" href="/login" target="_blank" rel="noopener noreferrer" hidden>Open the same private workspace directly</a></p><p class="footer">Private access · Your key is sent only to this ROVOR workspace.</p></main>
 <script>
 document.getElementById('login').onsubmit=async e=>{
- e.preventDefault();const key=document.getElementById('key'),submit=document.getElementById('submit'),status=document.getElementById('status');
+ e.preventDefault();const key=document.getElementById('key'),submit=document.getElementById('submit'),status=document.getElementById('status'),direct=document.getElementById('direct-login');
  if(submit.disabled)return;
- submit.disabled=true;submit.textContent='Signing in…';status.textContent='';
+ submit.disabled=true;submit.textContent='Signing in…';status.textContent='';direct.hidden=true;
  try{
-  const r=await fetch('/login',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:key.value})});
+  const cleaned=key.value.replace(/^[\\s\\u200B\\uFEFF]+|[\\s\\u200B\\uFEFF]+$/g,'');
+  const token=/^[a-f0-9]{64}$/i.test(cleaned)?cleaned:key.value;
+  const r=await fetch('/login',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
   key.value='';
   if(r.ok){
+   status.textContent='Access key accepted. Confirming this browser session…';
+   const session=await fetch('/login/check',{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error'});
+   if(session.status!==204){status.textContent='Your key was accepted, but this browser did not retain the private session. Open the same workspace directly or try again.';direct.hidden=false;}else{
    const next=new URLSearchParams(location.search).get('next');
    const allowed=['/usage','/usage?view=cloud','/usage?view=24h','/usage?view=history','/api/hud/owner/omniroute','/workforce-review.html','/owner-activate'];
    const workspace=/^#workspace=(overview|ai|projects|files|creative|website|google|network|work|activity|system)$/.test(location.hash)?location.hash:'';
    location.replace(allowed.includes(next)?next:'/'+workspace);return;
-  }
-  status.textContent='Sign-in failed. Check your existing key and try again.';
- }catch{key.value='';status.textContent='Connection unavailable. Try again.';}
+   }
+  }else if(r.status===401)status.textContent='Sign-in failed: this key was not accepted. Paste the original access key and try again.';
+  else if(r.status===403){status.textContent='The embedded browser rejected this sign-in request. Open the same workspace directly if retrying does not work.';direct.hidden=false;}
+  else status.textContent='The private sign-in service did not respond successfully. Your key has not changed; try again.';
+ }catch{key.value='';status.textContent='Connection unavailable. Try again or open the same private workspace directly.';direct.hidden=false;}
  submit.disabled=false;submit.textContent='Sign in';key.focus();
 };
 </script></body></html>`;
@@ -1161,6 +1168,14 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     if(url.search)return response(400,{error:'invalid_access_link'});
     try{return await continueAccess(request,env,now);}catch{return response(503,{error:'access_unavailable'});}
   }
+  // Confirm the new browser cookie, not a bearer key, before redirecting the
+  // login form. A blocked cookie must not create a silent sign-in loop.
+  if (url.pathname === '/login/check') {
+    if(request.method!=='GET'||url.search||request.headers.has('Authorization')||request.headers.get('Sec-Fetch-Site')==='cross-site')return response(403,{error:'login_check_denied'});
+    const raw=cookieValue(request,'rovor_hud_reader');
+    const ok=typeof raw==='string'&&await authorized({headers:new Headers({Authorization:'Bearer '+raw})},env.HUD_READER_TOKEN);
+    return new Response(null,{status:ok?204:401,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+  }
   if (url.pathname === '/login') {
     if (request.method === 'GET') return new Response(LOGIN, {headers: {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
     if (request.method !== 'POST') return response(405, {error: 'method_not_allowed'});
@@ -1168,6 +1183,8 @@ export async function handle(request, env, now = Date.now(), fetcher = fetch, ar
     let token;
     try { token = (await boundedJSON(request)).token; } catch { return response(400, {error: 'invalid_login'}); }
     if(typeof token!=='string')return response(401,{error:'unauthorized'});
+    const cleaned=token.replace(/^[\s\u200B\uFEFF]+|[\s\u200B\uFEFF]+$/g,'');
+    if(/^[a-f0-9]{64}$/i.test(cleaned))token=cleaned;
     const presented={headers:new Headers({Authorization:'Bearer '+token})};
     const owner=ownerConfigured(env)&&await authorized(presented,env.HUD_OWNER_TOKEN);
     if(!owner&&!await authorized(presented,env.HUD_READER_TOKEN))return response(401,{error:'unauthorized'});
