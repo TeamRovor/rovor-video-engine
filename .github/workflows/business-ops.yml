@@ -206,7 +206,7 @@ jobs:
           if-no-files-found: error
 
   blender-terminal:
-    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene'
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && github.event.client_payload.profile != 'product_composite_handoff'
     name: Public Blender deliverable (fixed recipe)
     permissions:
       contents: read
@@ -214,3 +214,12 @@ jobs:
     with:
       request_id: ${{ github.event.client_payload.request_id }}
       profile: ${{ github.event.client_payload.profile || '' }}
+
+  blender-compositing-terminal:
+    if: github.event_name == 'repository_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'TeamRovor/rovor-video-engine' && github.event.repository.private == false && github.actor == 'rovor-cloud-workforce[bot]' && github.event.client_payload.operation == 'blender_studio_scene' && github.event.client_payload.profile == 'product_composite_handoff'
+    name: Public Blender compositing handoff (fixed recipe)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rovor-blender-composite-handoff.yml
+    with:
+      request_id: ${{ github.event.client_payload.request_id }}

@@ -47,10 +47,12 @@ function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer),profile=null}
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_v4(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
  CREATE TABLE hud_blender_scene_profiles(id TEXT,profile TEXT);
+ CREATE TABLE hud_blender_composite_profiles(id TEXT);
  CREATE TABLE hud_public_terminal_archives_v4(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
  sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v4 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
  sqlite.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
- if(profile)sqlite.prepare('INSERT INTO hud_blender_scene_profiles VALUES(?,?)').run(id,profile);
+ if(profile==='product_composite_handoff')sqlite.prepare('INSERT INTO hud_blender_composite_profiles VALUES(?)').run(id);
+ else if(profile)sqlite.prepare('INSERT INTO hud_blender_scene_profiles VALUES(?,?)').run(id,profile);
  const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;}};}};}};
  return {db,sha,sqlite,id};
 }
@@ -198,4 +200,27 @@ test('Blender flat archive requires exact dispatch identity and file digests and
   const bad=zip([...files,['manifest.json',JSON.stringify({...manifest,files:[{...manifest.files[0],sha256:'0'.repeat(64)},manifest.files[1]]})]]);
   await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad)}));
  }finally{s.sqlite.close();}
+});
+
+test('compositing handoff verifies exact separate PNG sequence, including real alpha and receipt identity',async()=>{
+ const chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
+ const png=(w,h,height=null)=>{
+  const hdr=Buffer.alloc(13);hdr.writeUInt32BE(w);hdr.writeUInt32BE(h,4);hdr[8]=8;hdr[9]=6;
+  const raw=Buffer.alloc(h*(1+w*4));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*(1+w*4)+1+x*4;raw[p]=96;raw[p+1]=80;raw[p+2]=64;
+   raw[p+3]=height===null?255:x>150&&x<300&&y>150&&y<150+height?255:x===150&&y>150&&y<150+height?128:0;}
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ };
+ const plate=png(640,640),sheet=png(960,640),files=[['pedestal_backdrop.png',plate],['pedestal_contact_sheet.png',sheet],['pedestal_composite_preview.png',plate],
+  ...[30,60,90].map((n,i)=>['pedestal_fg_000'+(i+1)+'.png',png(640,640,n)]),['README.txt',Buffer.from('Moho import unverified')],
+  ['verification.json',Buffer.from(JSON.stringify({format:'rovor-product-composite-handoff-v1',frame_count:3,width:640,height:640,opaque_foreground_pixels:[4300,8800,13200],foreground_centroids:[[200,170],[210,190],[220,220]],source_recipe_sha256:'b'.repeat(64),blender_render_verified:true,moho_import_verified:false}))]];
+ const pack=(rows,request_id=ID)=>zip([...rows,['manifest.json',JSON.stringify({format:'rovor-blender-composite-build-v1',blender:'4.5.14',source_commit:REV,profile:'product_composite_handoff',request_id,inference_used:false,website_publication:false,public_repo_build:true,moho_import_verified:false,files:rows.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))})]],{descriptor:true});
+ const outer=pack(files),f=fixture('blender_studio_scene',outer,{profile:'product_composite_handoff'});
+ try{
+  const preview=await terminalPreviewFile(f.db,ID,f.sha);assert(preview);assert.deepEqual(Buffer.from(await preview.arrayBuffer()),sheet);
+  const download=await terminalPackageFile(f.db,ID,f.sha);assert(download);assert.deepEqual(Buffer.from(await download.arrayBuffer()),outer);
+  assert.match(download.headers.get('Content-Disposition'),/product-compositing-handoff/);
+  for(const bad of [pack(files,'c'.repeat(32)),pack(files.map(([n,b])=>[n,n==='pedestal_fg_0001.png'?plate:b])),pack(files.map(([n,b])=>[n,n==='pedestal_fg_0002.png'?files[3][1]:b]))])
+   await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad),profile:'product_composite_handoff'}));
+ }finally{f.sqlite.close();}
 });

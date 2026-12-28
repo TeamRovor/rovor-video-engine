@@ -5,7 +5,7 @@
 import {terminalArchiveFile} from './terminal-archive.mjs';
 const ID=/^[a-f0-9]{32}$/,HASH=/^[a-f0-9]{64}$/,COMMIT=/^[a-f0-9]{40}$/;
 const MAX_ARCHIVE=131072,MAX_EXPANDED=196608,MANIFEST='manifest.json';
-import {validBlenderProfile,profileSql,publicProfile} from './blender-profiles.mjs';
+import {validBlenderProfile,profileSql,publicProfile,COMPOSITE_PROFILE} from './blender-profiles.mjs';
 const BLENDER='blender_studio_scene',BLENDER_ARCHIVE=2097152,BLENDER_EXPANDED=3145728;
 const LOGO_PATH='dashboard/command-center/rovor-mark.svg';
 const LOGO_SHA='b216cfcf97912ee299b0a034e5411085ceffc42038f36da46de76d117f4851ce';
@@ -61,7 +61,7 @@ export async function readTerminalZip(bytes,limits,blender=false){
  const e=bytes.length-22,count=u16(e+10),central=u32(e+16),centralSize=u32(e+12);
  const expected=Object.keys(limits);
  if(u32(e)!==0x06054b50||u16(e+4)!==0||u16(e+6)!==0||u16(e+8)!==count||u16(e+20)!==0||
-  count!==expected.length||count<1||count>8||central<30||central+centralSize!==e)invalid();
+  count!==expected.length||count<1||count>(blender&&expected.length===9?9:8)||central<30||central+centralSize!==e)invalid();
  let at=central,total=0;const entries=[],seen=new Set();
  for(let i=0;i<count;i++){
   if(at+46>e||u32(at)!==0x02014b50)invalid();
@@ -137,7 +137,82 @@ function verifiedRaster(profile,inner){
 // The Blender build is already one flat GitHub ZIP. It contains only an
 // editable scene, a real PNG, and the fixed signed-run-bound manifest. Do
 // not execute the scene, render untrusted content, or expose an arbitrary URL.
+
+// The fixed compositing build contains separately rendered PNG assets, not
+// a second .blend. Inspect actual foreground alpha after bounded zlib decode.
+const compositeFrames=['pedestal_fg_0001.png','pedestal_fg_0002.png','pedestal_fg_0003.png'];
+const compositeImages={'pedestal_backdrop.png':[640,640],...Object.fromEntries(compositeFrames.map(x=>[x,[640,640]])),
+ 'pedestal_contact_sheet.png':[960,640],'pedestal_composite_preview.png':[640,640]};
+const compositeLimits={...Object.fromEntries(Object.keys(compositeImages).map(x=>[x,1048576])),'README.txt':8192,'verification.json':8192};
+async function pngAlphaStats(bytes,w,h,foreground=false){
+ if(!bytes||bytes.length<33||bytes.length>1048576)invalid();
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(v.getUint32(0)!==0x89504e47||v.getUint32(4)!==0x0d0a1a0a||
+  v.getUint32(8)!==13||v.getUint32(12)!==0x49484452||v.getUint32(16)!==w||v.getUint32(20)!==h||
+  bytes[24]!==8||!(foreground?[6]:[2,6]).includes(bytes[25])||bytes[26]!==0||bytes[27]!==0||bytes[28]!==0||
+  v.getUint32(bytes.length-12)!==0||v.getUint32(bytes.length-8)!==0x49454e44)invalid();
+ // Foreground verification checks the actual decoded alpha plane, not IHDR.
+ if(!foreground)return null;
+ let p=8,parts=[],seenEnd=false;
+ while(p<bytes.length){
+  if(p+12>bytes.length||parts.length>128)invalid();
+  const n=v.getUint32(p),type=v.getUint32(p+4),end=p+8+n;
+  if(n>1048576||end+4>bytes.length||crc32(bytes.subarray(p+4,end))!==v.getUint32(end))invalid();
+  if(type===0x49444154)parts.push(bytes.subarray(p+8,end)); // IDAT
+  if(type===0x49454e44){if(n!==0||end+4!==bytes.length)invalid();seenEnd=true;}
+  p=end+4;
+ }
+ if(!seenEnd||!parts.length)invalid();
+ const stride=w*4,expected=(stride+1)*h,out=new Uint8Array(expected);
+ const reader=new Blob(parts).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+ let at=0;
+ try{for(;;){const r=await reader.read();if(r.done)break;if(at+r.value.length>expected)invalid();out.set(r.value,at);at+=r.value.length;}}
+ finally{await reader.cancel().catch(()=>{});}
+ if(at!==expected)invalid();
+ let prev=new Uint8Array(stride),row=new Uint8Array(stride),opaque=0,transparent=0,edges=0;
+ const paeth=(a,b,c)=>{const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c;};
+ for(let y=0;y<h;y++){
+  const base=y*(stride+1),filter=out[base];if(filter>4)invalid();
+  for(let x=0;x<stride;x++){
+   const a=x>=4?row[x-4]:0,b=prev[x],c=x>=4?prev[x-4]:0;
+   row[x]=(out[base+1+x]+(filter===0?0:filter===1?a:filter===2?b:filter===3?Math.floor((a+b)/2):paeth(a,b,c)))&255;
+   if(x%4===3){if(row[x]>=243)opaque++;else if(row[x]<=2)transparent++;else edges++;}
+  }
+  [prev,row]=[row,prev];
+ }
+ if(opaque<=1200||transparent<=w*h*.6||edges<=20)invalid();
+ return opaque;
+}
+async function verifyCompositePreview(outer,{id,commit,sha}){
+ const inner=await readTerminalZip(outer,{...compositeLimits,[MANIFEST]:8192},true),m=json(inner.get(MANIFEST));
+ if(!keys(m,['format','blender','source_commit','profile','request_id','inference_used','website_publication','public_repo_build','moho_import_verified','files'])||
+  m.format!=='rovor-blender-composite-build-v1'||m.blender!=='4.5.14'||m.source_commit!==commit||m.profile!==COMPOSITE_PROFILE||m.request_id!==id||
+  m.inference_used!==false||m.website_publication!==false||m.public_repo_build!==true||m.moho_import_verified!==false||
+  !Array.isArray(m.files)||m.files.length!==Object.keys(compositeLimits).length)invalid();
+ const seen=new Set();
+ for(const f of m.files){
+  if(!keys(f,['name','bytes','sha256'])||!Object.hasOwn(compositeLimits,f.name)||seen.has(f.name)||
+   !Number.isSafeInteger(f.bytes)||f.bytes!==inner.get(f.name)?.length||!HASH.test(f.sha256||'')||await hash(inner.get(f.name))!==f.sha256)invalid();
+  seen.add(f.name);
+ }
+ const v=json(inner.get('verification.json'));
+ if(!keys(v,['format','frame_count','width','height','opaque_foreground_pixels','foreground_centroids','source_recipe_sha256','blender_render_verified','moho_import_verified'])||
+   v.format!=='rovor-product-composite-handoff-v1'||v.frame_count!==3||v.width!==640||v.height!==640||v.blender_render_verified!==true||v.moho_import_verified!==false||
+   !HASH.test(v.source_recipe_sha256||'')||!Array.isArray(v.opaque_foreground_pixels)||v.opaque_foreground_pixels.length!==3||
+   v.opaque_foreground_pixels.some(x=>!Number.isSafeInteger(x)||x<=1200||x>=640*640)||
+   !Array.isArray(v.foreground_centroids)||v.foreground_centroids.length!==3||v.foreground_centroids.some(x=>!Array.isArray(x)||x.length!==2||x.some(n=>typeof n!=='number'||!Number.isFinite(n)||n<0||n>=640))||
+   !(v.opaque_foreground_pixels[0]<v.opaque_foreground_pixels[1]&&v.opaque_foreground_pixels[1]<v.opaque_foreground_pixels[2])||
+   v.foreground_centroids[2][1]<=v.foreground_centroids[0][1]+10)invalid();
+ const counts=[];
+ for(const [name,[w,h]] of Object.entries(compositeImages)){
+  const count=await pngAlphaStats(inner.get(name),w,h,compositeFrames.includes(name));
+  if(count!==null)counts.push(count);
+ }
+ if(!(counts[0]<counts[1]&&counts[1]<counts[2]))invalid();
+ return {operation:BLENDER,profile:COMPOSITE_PROFILE,inner,archive:outer,archive_sha256:sha,pngName:'pedestal_contact_sheet.png'};
+}
 async function verifyBlenderPreview(outer,{id,commit,sha,profile=null}){
+ if(profile===COMPOSITE_PROFILE)return verifyCompositePreview(outer,{id,commit,sha});
  if(profile!==null&&!validBlenderProfile(profile))invalid();
  const prefix=profile?'rovor-'+profile.replaceAll('_','-'):'rovor-orbital';
  const blendName=profile?prefix+'.blend':prefix+'-studio.blend',pngName=prefix+'-preview.png';
@@ -249,7 +324,7 @@ export async function terminalPackageFile(db,id,sha){
   const verified=await verifiedSavedTerminal(db,id,sha);if(!verified)return null;
   const h=headers('application/zip',verified.archive_sha256);
   h.set('X-ROVOR-Outer-Artifact-SHA256',sha);
-  h.set('Content-Disposition','attachment; filename="rovor-'+verified.operation+'.zip"');
+  h.set('Content-Disposition','attachment; filename="rovor-'+(verified.profile===COMPOSITE_PROFILE?'product-compositing-handoff':verified.operation)+'.zip"');
   return new Response(verified.archive,{headers:h});
  }catch{return null;}
 }
