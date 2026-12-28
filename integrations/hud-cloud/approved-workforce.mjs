@@ -1,7 +1,7 @@
 import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorCorrectionJobSql,supervisorManagedSql,supervisorDecisionSql} from './supervisor-policy.mjs';
 import {ROVOR_EMPLOYEE_ROLES} from './model-operating-profile.mjs';
 import {supervisorStatus} from './supervisor.mjs';
-import {attemptCount,backgroundEvents} from './attempt-budget.mjs';
+import {attemptCount,backgroundEvents,HOSTED_PROVIDER_LIMITED,HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
 import {CLIENT_OPERATIONS_JOB_IDS} from './client-operations-next.mjs';
@@ -23,10 +23,8 @@ import {hostedPresence,bootstrapMode} from './hosted-bootstrap.mjs';
 
 const MODEL='gemini-3.5-flash-lite';
 const MAX_DAILY=3;
-// Preserve the existing background discovery budget. An extra bounded
-// reserve is solely for actual source edits, their independent review, and
-// explicitly requested work. It never changes provider admission or billing.
-export const HOSTED_BACKGROUND_DAILY=24,HOSTED_PRIORITY_DAILY=48;
+// Hosted provider allowances, not a project-wide daily ceiling, govern work.
+export {HOSTED_BACKGROUND_DAILY,HOSTED_PRIORITY_DAILY,HOSTED_PROVIDER_LIMITED};
 const MAX_HOSTED_DAILY=HOSTED_PRIORITY_DAILY;
 const clientOperationsIdsSql="('gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1')";
 const clientOperationsProjectSql=id=>`EXISTS(SELECT 1 FROM hud_project_assignment_links l JOIN hud_project_revisions p ON p.id=l.project_id WHERE l.job_id=${id} AND l.project_id='1cefd927-4346-4b7e-8fe0-0c84b77a51a1' AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id) AND p.stage='active' AND p.request_id=CASE WHEN ${id}='gc-biz-client-operations-intake-v1' THEN '1cefd927-4346-4b7e-8fe0-0c84b77a51a2' ELSE '1cefd927-4346-4b7e-8fe0-0c84b77a51a3' END)`;
@@ -593,7 +591,7 @@ export async function refillDiscovery(db,series,now,daily=MAX_DAILY){
    AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>?)
    AND (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='needs_review'
       AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded'))<?
-   AND ${daily===HOSTED_BACKGROUND_DAILY?attemptCount():`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<?`)
+   AND ${daily>MAX_DAILY?attemptCount():`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<?`)
   .bind(job.id,job.task_id,job.employee,job.kind,job.title,job.prompt,job.source_commit,'v2',now,
    series.approved_at,series.source_commit,now,job.task_id,now,now,daily>MAX_DAILY?2147483647:MAX_PENDING_REVIEWS,now-DAY,now-DAY,daily).run();
  return {queued:saved.meta.changes===1,reason:saved.meta.changes===1?'fresh_discovery_queued':'queue_or_review_limit'};
@@ -796,13 +794,13 @@ export async function status(db,now=Date.now(),hosted=false){
     admission:{source:'read_only_private_D1',observed_at:now,
       queued_jobs:counts.queued,running_or_uncertain:counts.in_flight,
       pending_reviews:counts.pending_review,rolling_day_attempts:counts.rolling_attempts,
-      rolling_day_limit:daily,...(hosted?{background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,background_attempts:backgroundAttempts,priority_reserve_active:backgroundAttempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
+      rolling_day_limit:daily,...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED,background_attempt_limit:HOSTED_BACKGROUND_DAILY,priority_attempt_limit:HOSTED_PRIORITY_DAILY,background_attempts:backgroundAttempts,priority_reserve_active:backgroundAttempts>=HOSTED_BACKGROUND_DAILY&&counts.rolling_attempts<HOSTED_PRIORITY_DAILY,priority_queued_jobs:counts.priority_queued,background_queued_jobs:counts.queued-counts.priority_queued,earliest_background_slot_at:backgroundSlot,source_requests_waiting:sourceWaiting.n,oldest_source_request_at:sourceWaiting.oldest,typed_requests_waiting:typedWaiting.n,oldest_typed_request_at:typedWaiting.oldest}:{}),pending_review_limit:MAX_PENDING_REVIEWS,
       fresh_unattempted_discoveries:fresh.n,
       earliest_rolling_slot_at:nextSlot,
       observed_constraints:observed,provider_admission_verified_by_this_read:false},
     standing_plan:{active:plan?.active===1&&plan.expires_at>now,
       expires_at:plan?.active===1?plan.expires_at:null,
-      source:'fresh_github_discovery',max_attempts_per_rolling_day:daily,
+      source:'fresh_github_discovery',...(hosted?{provider_limited:HOSTED_PROVIDER_LIMITED}:{}),max_attempts_per_rolling_day:daily,
       max_pending_reviews:MAX_PENDING_REVIEWS},items:(rows.results||[]).map(row=>projectAuthorizedAttempt(row,now)),
     native_schedule:{source:'cloudflare_scheduled_event',recent_ticks:ticks.results||[],
       last_tick:(ticks.results||[])[0]||null},
@@ -900,7 +898,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${supervisorDispatchSql('j.id',now)}
     AND ${clientOperationsDispatchSql('j.id',now)}
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
-    AND ${routeJSON!==null&&daily===HOSTED_BACKGROUND_DAILY&&priorityDaily===HOSTED_PRIORITY_DAILY?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
+    AND ${routeJSON!==null&&priorityDaily-daily===24?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b')
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}

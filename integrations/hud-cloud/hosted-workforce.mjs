@@ -289,12 +289,14 @@ export async function preferPatchRoute(db,routes,now){
 export async function recentInvalidTextReceiptRoutes(db,now){
  try{
   const rows=(await db.prepare(`SELECT route,failed,finished_at FROM (
-   SELECT c.route AS route,CASE WHEN j.state='failed' THEN 1 ELSE 0 END AS failed,j.finished_at
+   SELECT c.route AS route,CASE WHEN j.state='failed' AND j.error_code='chat_rate_limited' THEN 2 WHEN j.state='failed' THEN 1 ELSE 0 END AS failed,j.finished_at
    FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_claims c ON c.job_id=j.id
    WHERE j.started_at BETWEEN ? AND ? AND j.finished_at BETWEEN ? AND ?
     AND j.kind IN ('research','plan','checklist') AND j.employee<>'Mike' AND j.id NOT LIKE 'wr-%' AND j.id NOT LIKE 'gc-native-%' AND j.id NOT LIKE 'gc-patch-src-%' AND j.id<>'gc-agent-code-tool-v1'
     AND c.authorized_at>0 AND c.authorized_at<=j.finished_at
-    AND ((j.state='failed' AND j.error_code='invalid_receipt' AND j.output_sha256 IS NULL)
+    AND ((j.state='failed' AND j.output_sha256 IS NULL AND (j.error_code='invalid_receipt' OR (j.error_code='chat_rate_limited'
+      AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r JOIN hud_hosted_rate_limit_evidence e ON e.job_id=r.job_id AND e.rejected_at=r.rejected_at
+       WHERE r.job_id=j.id AND r.route=c.route AND r.rejected_at BETWEEN j.started_at AND j.finished_at))))
       OR (j.state='needs_review' AND EXISTS(SELECT 1 FROM hud_hosted_workforce_usage u
        WHERE u.job_id=j.id AND u.requested_model=c.route AND u.provider=c.provider AND u.actual_model=c.actual_model AND u.actual_model=j.actual_model
        AND length(u.request_id)>0 AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0)))
@@ -315,7 +317,7 @@ export async function recentInvalidTextReceiptRoutes(db,now){
    if(!MODEL.test(r?.route||'')||!PROVIDERS.has(r.route.split('/')[0])||![0,1,2].includes(r.failed)||laterSuccess.has(r.route)||!n(r.finished_at))continue;
    if(r.failed===0){laterSuccess.add(r.route);continue;}
    const count=(failures.get(r.route)||0)+1;failures.set(r.route,count);
-   if(count>=2||r.failed===1&&r.finished_at>=now-3600000)invalid.add(r.route);
+   if(count>=2||r.failed!==0&&r.finished_at>=now-3600000)invalid.add(r.route);
   }
   return invalid;
  }catch{return null;}
@@ -682,7 +684,13 @@ export async function retryHosted(env,body,now=Date.now()){
   const nextToken=next?token():null,nextDigest=nextToken?await hash(nextToken):null,expires=now+LEASE;
   const oldDigest=await hash(body.lease_token);
   const evidence=normalizeHostedRateLimit(body.rate_limit,c.provider,now);
-  const cooldownUntil=Math.max(now+COOLDOWN_MS,evidence.retry_not_before||0);
+  // Actual refusal, not a guessed provider quota. Honor explicit reset;
+  // repeated headerless refusals back off this exact connection instead
+  // of consuming every new business job while other free routes remain.
+  const recent=await db.prepare('SELECT COUNT(*) n FROM hud_hosted_workforce_rejections WHERE provider=? AND connection_id=? AND rejected_at BETWEEN ? AND ?').bind(c.provider,c.connection_id,now-6*3600000,now).first();
+  const consecutive=Number.isSafeInteger(recent?.n)&&recent.n>=0?Math.min(recent.n,4):0;
+  const fallback=[COOLDOWN_MS,10*60000,30*60000,60*60000,120*60000][consecutive];
+  const cooldownUntil=Math.max(now+(evidence.retry_not_before?COOLDOWN_MS:fallback),evidence.retry_not_before||0);
   const reject=db.prepare(`INSERT INTO hud_hosted_workforce_rejections(job_id,route,provider,connection_id,rejected_at,cooldown_until,rerouted)
     SELECT job_id,route,provider,connection_id,?,?,0 FROM hud_hosted_workforce_claims
     WHERE job_id=? AND lease_digest=? AND authorized_at IS NOT NULL AND expires_at>?

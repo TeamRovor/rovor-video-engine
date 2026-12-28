@@ -1,3 +1,4 @@
+import {HOSTED_PRIORITY_DAILY} from './attempt-budget.mjs';
 import {inspectProjectPacket} from './project-delivery-packet.mjs';
 import {stagingAvailable} from './business-quality.mjs';
 import {terminalArchiveFile} from './terminal-archive.mjs';
@@ -18,7 +19,7 @@ const DAY=86400000,HASH=/^[a-f0-9]{64}$/;
 const sha=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))),x=>x.toString(16).padStart(2,'0')).join('');
 async function waitingCapacity(db,now){
  const r=await db.prepare(`SELECT (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?) n`).bind(now-DAY,now-DAY).first();
- return Number.isSafeInteger(r?.n)&&r.n>=48;
+ return Number.isSafeInteger(r?.n)&&r.n>=HOSTED_PRIORITY_DAILY;
 }
 const readProject=db=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(PROJECT).first();
 async function receipt(db,id,expected=null){
@@ -123,7 +124,7 @@ export async function advanceClientOperations(env,now=Date.now()){
  const link=db.prepare('INSERT INTO hud_project_assignment_links(project_id,job_id,linked_at) SELECT ?,?,? WHERE changes()=1').bind(PROJECT,id,now);
  const result=await db.batch([insert,link]);if(result[0]?.meta?.changes!==1)return {state:'waiting'};if(result[1]?.meta?.changes!==1)throw Error('client_operations_assignment_unconfirmed');
  // A saved assignment is not a provider attempt. The existing atomic
- // hosted claim gate still enforces the unchanged rolling 48 limit.
+ // hosted claim gate still enforces the exact provider admission and serial execution.
  return {state:await waitingCapacity(db,now)?'waiting_capacity':'queued',queued:true};
 }
 

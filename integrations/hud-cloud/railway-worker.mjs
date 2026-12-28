@@ -1,4 +1,4 @@
-import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem} from './native-python-tools.mjs';
+import {NATIVE_PYTHON_FORMAT,NATIVE_PYTHON_JOB,PYTHON_SANDBOX_FORMAT,PYTHON_IMAGE,PYTHON_KINDS,prepareNativePythonRequest,nativePythonReceipt,nativePythonReceiptProblem,nativePythonTextReceipt} from './native-python-tools.mjs';
 import {sandboxRPC,sandboxCapabilities} from './python-sandbox-client.mjs';
 import {NATIVE_TERMINAL_FORMAT,NATIVE_TERMINAL_JOB,prepareNativeTerminalRequest,nativeTerminalReceipt} from './native-terminal-tools.mjs';
 import {DIRECT_NATIVE_FORMAT,DIRECT_NATIVE_JOB,prepareNativeDirectRequest,nativeDirectReceiptEnvelope} from './native-direct-source.mjs';
@@ -161,6 +161,7 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
  const requestId=headers.get('X-OmniRoute-Request-Id'),text=doc?.choices?.[0]?.message?.content;
  if(!requestId||! /^[A-Za-z0-9._:-]{1,160}$/.test(requestId))return 'request_id_missing';
  if(mode?.kind==='native_python')return nativePythonReceipt(doc,mode.artifact_type)?null:'native_tool_call_invalid';
+ if(mode?.kind==='native_python_text')return nativePythonTextReceipt(doc,mode.artifact_type,requestId)?null:'native_tool_call_invalid';
  if(mode?.kind==='native_terminal')return nativeTerminalReceipt(doc,mode.operation)?null:'native_tool_call_invalid';
  if(mode==='native_read')return nativeCodeReceiptEnvelope(doc)?null:'native_tool_call_invalid';
  if(mode?.kind==='native_direct_read')return nativeDirectReceiptEnvelope(doc,mode.path)?null:'native_tool_call_invalid';
@@ -171,7 +172,7 @@ export function completionReceiptProblem(doc,headers,route,mode=null){
 export function completionReceipt(doc,headers,route,mode=null){
  if(completionReceiptProblem(doc,headers,route,mode))return failure('invalid_receipt');
  const input=numericHeader(headers,'X-OmniRoute-Tokens-In'),output=numericHeader(headers,'X-OmniRoute-Tokens-Out');
- const text=mode?.kind==='native_python'?JSON.stringify(nativePythonReceipt(doc,mode.artifact_type)):mode?.kind==='native_terminal'?JSON.stringify(nativeTerminalReceipt(doc,mode.operation)):mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):mode?.kind==='native_direct_read'?JSON.stringify(nativeDirectReceiptEnvelope(doc,mode.path)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
+ const text=mode?.kind==='native_python_text'?JSON.stringify(nativePythonTextReceipt(doc,mode.artifact_type,headers.get('X-OmniRoute-Request-Id'))):mode?.kind==='native_python'?JSON.stringify(nativePythonReceipt(doc,mode.artifact_type)):mode?.kind==='native_terminal'?JSON.stringify(nativeTerminalReceipt(doc,mode.operation)):mode==='native_read'?JSON.stringify(nativeCodeReceiptEnvelope(doc)):mode?.kind==='native_direct_read'?JSON.stringify(nativeDirectReceiptEnvelope(doc,mode.path)):doc.choices[0].message.content,requestId=headers.get('X-OmniRoute-Request-Id');
  if(text.length>12000)return failure('response_too_large');
  return {state:'complete',output:text,provider:route.provider,requested_model:route.route,actual_model:route.actual_model,tokens_input:input,tokens_output:output,cost_usd:0,request_id:requestId};
 }
