@@ -4,7 +4,7 @@
 const PARENT='https://www.rovordigital.com';
 const MESSAGE='rovor:employee-viewport:v1';
 const valid=n=>typeof n==='number'&&Number.isFinite(n);
-const mobileQuery='(max-width:880px)';
+const mobileQuery='(max-width:880px), (min-width:881px) and (max-width:1024px) and (max-height:500px)';
 export function viewportGeometry(win,embedded=false){
  const v=win.visualViewport;
  const normal=!v||v.scale==null||Math.abs(v.scale-1)<.02;

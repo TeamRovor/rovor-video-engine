@@ -710,7 +710,7 @@ export function workSubmissionReceipt(r,source){
  if(request&&r.source==='private_typed_work_request'&&r.deliverable==='written_work'&&['waiting','blocked','expired'].includes(r.state)&&r.job_id===null)
   return out(r.state==='waiting'?'Your task is saved for '+r.employee+'. The VPS workforce will pick it up automatically when capacity opens'+(r.project_link&&!r.project_link.linked?' and link it to your private project':'')+'. You can leave the HUD.':r.error_code==='project_revision_closed_or_link_capacity'?'The project changed, closed or reached its assignment limit before execution. No inference was sent.':'This saved assignment ended before execution.',null,request);
  if(!/^gc-chat-task-[a-f0-9]{40}$/.test(r.job_id||'')||(!r.duplicate&&(r.state!=='queued'||r.deliverable!=='written_work')))return null;
- return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+(r.project_link?.linked===true&&projectUuid.test(r.project_link.id||'')?' and linked to your project.':'.'),r.job_id,request);
+ return out(r.duplicate?'This assignment already exists. Follow its recorded result below.':'Assigned to '+r.employee+(r.project_link?.linked===true&&projectUuid.test(r.project_link.id||'')?' and linked to the private project.':'.'),r.job_id,request);
 }
 export function watchUnconfirmedWork(lookup,container,line,visible,confirmed,fetcher=fetch){
  let attempts=0;

@@ -701,6 +701,14 @@ async function main(){
         await waitFor(()=>evaluate('const i=document.querySelector("#rvc textarea").getBoundingClientRect(),f=document.querySelector("#rvc footer").getBoundingClientRect();return i.height>60&&Math.abs(f.bottom-428)<2'),'multiline composer grows without moving its bottom');
         await evaluate('const i=document.querySelector("#rvc textarea");i.value="";i.dispatchEvent(new Event("input",{bubbles:true}));delete visualViewport.height;delete visualViewport.offsetTop;visualViewport.dispatchEvent(new Event("resize"));i.blur();return true');
         await waitFor(()=>evaluate('const root=document.querySelector(".rw"),f=document.querySelector("#rvc footer").getBoundingClientRect(),nav=document.querySelector(".rw-nav").getBoundingClientRect();return root.dataset.chatKeyboard==="false"&&getComputedStyle(document.querySelector(".rw-nav")).display!=="none"&&f.bottom<=nav.top+1'),'keyboard dismissal restores normal navigation');
+        // A wide phone crosses the normal 880px breakpoint in landscape.
+        await cmd('Emulation.setDeviceMetricsOverride',{width:932,height:430,deviceScaleFactor:1,mobile:true});
+        await waitFor(()=>evaluate('return innerWidth===932&&document.querySelector(".rw").dataset.chatViewport==="true"'),'wide landscape viewport');
+        await evaluate('document.querySelector("#rvc textarea").focus();Object.defineProperty(visualViewport,"height",{configurable:true,get:()=>241});window.dispatchEvent(new Event("pageshow"));return true');
+        await waitFor(()=>evaluate('const box=document.querySelector("#rvc textarea").getBoundingClientRect(),log=document.querySelector("#rvc-log");return box.bottom<=241&&box.height>=44&&log.clientHeight>=60&&document.documentElement.scrollWidth<=932'),'landscape resume keeps composer and log above keyboard');
+        await evaluate('delete visualViewport.height;document.querySelector("#rvc textarea").blur();window.dispatchEvent(new Event("pageshow"));return true');
+        await cmd('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true});
+        await waitFor(()=>evaluate('return innerWidth===390&&document.querySelector(".rw").dataset.chatKeyboard==="false"'),'restored portrait viewport');
       }else await evaluate('document.querySelector("#rvc textarea").blur();return true');
       // Blur is not the same as the viewport controller's next painted frame.
       // Let the real dock reappear before measuring unrelated drawer geometry.
