@@ -452,7 +452,7 @@ test('a client-delivery objective uses only the existing active client project, 
 });
 
 import {maintainSupervisorReviews,supervisorStatus} from '../integrations/hud-cloud/supervisor.mjs';
-import {supervisorAdmissionSql,supervisorIndependentSql} from '../integrations/hud-cloud/supervisor-policy.mjs';
+import {supervisorAdmissionSql,nativeSupervisorAdmissionSql,supervisorIndependentSql} from '../integrations/hud-cloud/supervisor-policy.mjs';
 test('Walter makes a real independent quality decision, then queues one scoped corrective file without human review',async()=>{
  const s=artifactObjectiveFixture();
  const gemini={provider:'gemini',actual_model:'gemini-3.5-flash-lite',route:'gemini/gemini-3.5-flash-lite',connection_id:'gemini-test'};
@@ -492,7 +492,10 @@ test('Walter makes a real independent quality decision, then queues one scoped c
  const modelResult=completionReceipt(native(),ch,route,{kind:'native_python',artifact_type:'csv'});
  assert.equal((await finishHosted(s.env,{job_id:job.id,lease_token:ct,...modelResult},NOW+19)).status,200);
  const pending=await readNativePython(s.env,correction.id,NOW+20);assert.equal(pending.body.execution_state,'awaiting_sandbox_lease');assert.equal(pending.body.inference_used,true);assert.equal(pending.body.attempt_expires_at,undefined);
- const lease=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,correction:'csv_stdlib_v1'},NOW+21)).body.job;assert.equal(lease.job_id,correction.id);assert(lease.code===code);
+ assert.equal(await s.env.DB.prepare('SELECT 1 AS ok WHERE '+nativeSupervisorAdmissionSql("'"+w.id+"'",NOW+20)).first(),null);
+ const prepare=s.env.DB.prepare.bind(s.env.DB);let flatLeaseSeen=false;
+ s.env.DB.prepare=sql=>{if(sql.includes('INSERT INTO hud_native_python_attempts')){assert.match(sql,/SELECT [^\n]+ FROM hud_native_python_requests n JOIN/);flatLeaseSeen=true;}return prepare(sql);};
+ const lease=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,correction:'csv_stdlib_v1'},NOW+21)).body.job;assert.equal(lease.job_id,correction.id);assert(lease.code===code);assert.equal(flatLeaseSeen,true);s.env.DB.prepare=prepare;
  assert.equal((await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+22)).body.job,null);
  assert.equal((await finishNativePython(s.env,{job_id:lease.job_id,lease_token:lease.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:lease.job_id,code_sha256:lease.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+23)).status,200);
  const completed=await readNativePython(s.env,correction.id,NOW+24);assert.equal(completed.body.state,'complete');assert.equal(completed.body.execution_state,'complete');assert.equal(completed.body.artifact_sha256,H(files));
