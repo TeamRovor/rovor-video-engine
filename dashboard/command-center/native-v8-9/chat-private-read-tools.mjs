@@ -68,6 +68,57 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
     if(!live?.stopped&&!view.overview)brief[0]+=' Remaining quota is not verified.';
     return {text,brief:brief.join('\n')};
   }
+// A status snapshot carries the exact displayed assignment and separate
+// event times. It is local conversation context, not model input or new work.
+const eventTime=(v,at)=>Number.isSafeInteger(v)&&v>0&&v<=at?v:null;
+const fullStamp=v=>new Date(v).toLocaleString([], {year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'});
+function workReference(row,at){
+ const job=row&&groundedText(row.employee)&&groundedText(row.title)?{
+  id:typeof row.id==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(row.id)?row.id:null,
+  employee:groundedText(row.employee),title:groundedText(row.title),state:groundedText(row.state),
+  created_at:eventTime(row.created_at,at),started_at:eventTime(row.started_at,at),finished_at:eventTime(row.finished_at,at)}:null;
+ return {kind:'workforce',observed_at:at,job};
+}
+function validWorkReference(ref,now){
+ if(ref?.kind!=='workforce'||!groundedTime(ref.observed_at,now))return null;
+ if(ref.job===null)return ref;
+ const row=workReference(ref.job,ref.observed_at).job;
+ return row&&row.employee===ref.job?.employee&&row.title===ref.job?.title?{kind:'workforce',observed_at:ref.observed_at,job:row}:null;
+}
+function describedTime(reference){
+ const r=reference.job;if(!r)return '';
+ const at=r.finished_at||r.started_at||r.created_at;
+ return at?(r.finished_at?'Finished: ':r.started_at?'Started: ':'Queued: ')+fullStamp(at)+'.':'Assignment timestamp not recorded.';
+}
+function explainReference(ref,prefix='I was referring to'){
+ const j=ref.job;
+ return j?prefix+' '+j.employee+'’s assignment: '+j.title+'. State in that reading: '+j.state.replaceAll('_',' ')+'.\n'+
+  [j.created_at?'Queued: '+fullStamp(j.created_at)+'.':null,j.started_at?'Started: '+fullStamp(j.started_at)+'.':null,j.finished_at?'Finished: '+fullStamp(j.finished_at)+'.':null].filter(Boolean).join('\n')+
+  (!j.created_at&&!j.started_at&&!j.finished_at?'The assignment event time was not recorded.':'')+'\nLedger checked: '+fullStamp(ref.observed_at)+'.':
+  'I was referring to the workforce status checked at '+fullStamp(ref.observed_at)+'. No specific assignment was shown.';
+}
+async function previousPrivateReply(previous,get,now){
+ const saved=validWorkReference(previous?.reference,now);
+ if(saved)return {text:explainReference(saved),reference:saved};
+ const text=typeof previous?.content==='string'?previous.content.trim():'';
+ const brief=typeof previous?.brief==='string'?previous.brief.trim():text;
+ const match=/(?:^|\n)(?:Latest recorded(?: assignment)?|Current(?: recorded assignment)?):\s*([^:\n]{1,50}):\s*([^\n]+?)\s+—\s+[^\n]+/i.exec(brief);
+ if(match){
+  // Older saved messages didn't retain the exact assignment's event times.
+  // Match that displayed employee AND title, never just the newest job.
+  try{
+   const d=await get('/api/hud/workforce/status'),at=d?.admission?.observed_at;
+   if(d?.source==='existing_cloudflare_hud_gemini_workforce'&&d.mac_required===false&&groundedRecent(at,now)&&Array.isArray(d.items)){
+    const matches=d.items.filter(r=>groundedText(r.employee)===match[1].trim()&&groundedText(r.title)===match[2].trim());
+    if(matches.length===1){const ref=workReference(matches[0],at);return {text:explainReference(ref,'The earlier answer referred to the matching saved record for'),reference:ref};}
+   }
+  }catch{}
+  return {text:'The earlier answer was about '+match[1].trim()+'’s assignment: '+match[2].trim()+'. It did not save the actual assignment time, and I could not uniquely match it in the current ledger. I won’t substitute a different assignment.',unavailable:true};
+ }
+ const replyAt=eventTime(previous?.recordedAt,now);
+ return {text:'I was referring to this preceding private reading:\n'+(brief||text||'No saved text was available.')+
+  (replyAt?'\nThat reply was recorded at '+fullStamp(replyAt)+'. That is the reply time, not proof of when the underlying event occurred.':'')};
+}
   export function groundedWork(data,intent,now,view=false){
     const a=data?.admission;
     if(data?.source!=='existing_cloudflare_hud_gemini_workforce'||data.mac_required!==false||typeof data.enabled!=='boolean'||
@@ -124,7 +175,9 @@ const defaultProviderNames=quotaAtlas.PROVIDERS.map(p=>[p.id==='cloudflare'?'clo
       brief=[diagnosis||(!latest?'No recent recorded assignment for '+intent.employee+' in this ledger.':(active?'Current recorded assignment: ':'Latest recorded assignment: ')+rowSummary(active||latest)),diagnosis&&latest?rowSummary(active||latest):null,(!online||!data.enabled)?header:null].filter(Boolean);
     }else brief=[intent.kind==='overview'?overviewHeader:header,diagnosis|| (waiting.length?waiting.join(' and ')+' waiting for pickup.':latest?(active?'Current: ':'Latest recorded: ')+rowSummary(active||latest):null)].filter(Boolean);
         const result=[...rows].sort((a,b)=>(Number(b.finished_at)||0)-(Number(a.finished_at)||0)).find(r=>r.state==='needs_review'&&r.human_review!=='failed'&&r.error_code!=='native_tool_call_recorded'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(r.id||'')&&/^[a-f0-9]{64}$/.test(r.output_sha256||''));
-    return {text,brief:brief.join('\n'),...(result?{links:[{label:groundedText(result.title),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
+    const picked=active||latest,reference=workReference(picked&&brief.some(line=>line.includes(rowSummary(picked)))?picked:null,a.observed_at);
+    if(reference.job){const index=brief.findIndex(line=>line.includes(rowSummary(picked)));brief[index]+=' '+describedTime(reference);}
+    return {text,brief:brief.join('\n'),reference,...(result?{links:[{label:groundedText(result.title),href:'/api/hud/workforce/artifact/'+result.id+'/'+result.output_sha256}]}:{})};
   }
   export function groundedProjects(data,now,view=false){
     if(data?.source!=='private_d1_project_library'||!groundedRecent(data.observed_at,now)||!Array.isArray(data.items))throw Error('projects_snapshot_unavailable');
@@ -404,6 +457,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
       if(!r.ok)throw Error('private_read_unavailable');
       return r.json();
     };
+    if(intent.kind==='previous-reply')return previousPrivateReply(intent.previous,get,suppliedNow??Date.now());
     const catalog=async()=>{const c=await get('/api/hud/chat/models').catch(()=>null),at=suppliedNow??Date.now();return recoverCatalog&&!groundedLiveCatalog(c,at,providers)?await recoverCatalog().catch(()=>null)||c:c;};
     const kinds=intent.kind==='overview'?['workforce','projects','providers']:[intent.kind];
     const results=await Promise.all(kinds.map(async kind=>{
@@ -444,7 +498,7 @@ export async function readGroundedWorkspace(intent,fetcher=fetch,now=null,provid
     const brief=intent.kind==='overview'?
       [results[0].brief||results[0].text,results[2].brief||results[2].text].join('\n'):
       results.map(r=>r.brief||r.text).join('\n');
-    return {text,...(brief!==text?{brief}:{}),links:results.flatMap(r=>r.links||[]),
+    return {text,...(brief!==text?{brief}:{}),...(results[0].reference?{reference:results[0].reference}:{}),links:results.flatMap(r=>r.links||[]),
       unavailable:results.every(r=>r.unavailable===true)};
   }
 

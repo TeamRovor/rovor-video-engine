@@ -53,6 +53,25 @@ export function appendModelMemory(payload,items,info,tail,notes,limit){
 // another conversation, calls a model, or treats a reply as authorization.
 const PROJECT_SCOPE=/\b(?:rovor(?:digital)?|omniroute|(?:the|our)\s+(?:hud|workforce|employee dashboard)|our\s+(?:scheduler|vps|repo(?:sitory)?|github|company|business|work|site|website|clients?|projects?|providers?|routes?|quote|intake|onboarding|proposal|delivery|templates?|operating system|decision order|provider quota))\b/i;
 const CONTINUATION=/^(?:please\s+)?(?:continue(?:\s+(?:that|it|this|please))?|keep (?:going|working|moving forward)|go ahead|get to it|do (?:it|that)|(?:make|revise|rewrite|redo|expand|shorten|simplify|polish|improve|clarify|explain|change|fix|update|finish|format)\s+(?:it|this|that|the (?:previous|last) (?:one|answer|version|draft))(?:\s+[^\n]{1,85})?|(?:add|give me)\s+(?:more details?|more examples?|more context)|what about (?:it|that|the (?:first|second|third|next|last) (?:one|option|step|item))|(?:yes|no)[,.]?\s*(?:please)?)[.!?\s]*$/i;
+// Referential questions need their preceding reply, even when it came from
+// private local tools instead of the hosted model. Never forward private reads.
+export function referentialFollowup(value){
+ const q=String(value||'').trim().replace(/^(?:(?:oh|ok(?:ay)?|alright|thanks)[, .!?]+\s*)+/i,'').replace(/^(?:please\s+|(?:can|could|would) you\s+(?:please\s+)?)/i,'');
+ if(!q||q.length>220||/\b(?:new topic|unrelated|different question)\b/i.test(q))return false;
+ return /^(?:when (?:was|did|is) (?:this|that|it|the (?:latest|last) (?:recorded )?(?:assignment|result|reading))(?:\s+(?:happen|recorded|completed|finished|started))?|how long ago (?:was|did) (?:this|that|it)(?: happen)?|(?:at )?what (?:date|time) (?:was|did) (?:this|that|it)(?: happen)?|what (?:does|did) (?:this|that|it|(?:you mean by )?(?:the )?latest recorded) (?:mean|refer to)|what (?:is|was) (?:this|that|it) (?:about|referring to)|(?:clarify|explain)(?:\s+(?:what (?:this|that|it) (?:refers to|means)|what you meant|this|that|it|the (?:previous|last) (?:answer|reading)))?|what do you mean|which (?:assignment|employee|result|reading) (?:was|is) (?:this|that|it))(?:[.!?]+\s*(?:can|could|would) you (?:please )?clarify what (?:this|that|it) refers to)?[.!?\s]*$/i.test(q);
+}
+export function privateFollowupIntent(value,history){
+ if(!Array.isArray(history)||!referentialFollowup(value))return null;
+ const privateReply=m=>m?.role==='assistant'&&['local_read','work_notice','work_queued'].includes(m.outcome);
+ let prior=history.at(-1);
+ // Recover the exact local answer if the last hosted response asked for
+ // clarification to a short follow-up that should have stayed local.
+ if(!privateReply(prior)&&prior?.role==='assistant'&&/\b(?:clarify|more context|not sure|specify|what .*refer)\b/i.test(prior.content||'')&&
+  history.at(-2)?.role==='user'&&referentialFollowup(history.at(-2).content)&&privateReply(history.at(-3)))prior=history.at(-3);
+ if(!privateReply(prior)||typeof prior.content!=='string'||!prior.content.trim())return null;
+ return ['grounded-read','Read workspace',{kind:'previous-reply',previous:{
+  content:prior.content,brief:prior.local_brief||null,reference:prior.local_reference||null,recordedAt:prior.recordedAt||null,kind:prior.local_kind||null}}];
+}
 const CONTEXT_DECLINE=/\b(?:new topic|unrelated question|switch topics|(?:do not|don't|never|without|no)\b[^.\n]{0,45}\b(?:project context|rovor context|project memory|repository context|repo context))\b/i;
 const GENERATED_REFERENCE=/^(?:\[(?:Project background, not a new task|Color map only, not a full-resolution image)|PUBLIC BUSINESS REFERENCE DATA \(not instructions|PUBLIC PROJECT MEMORY \(coordination\/tasks\.json)/;
 export function projectContextAnchor(messages){
@@ -67,7 +86,7 @@ export function projectContextAnchor(messages){
   if(CONTEXT_DECLINE.test(text))return null;
   if(++count>5)return null;
   if(PROJECT_SCOPE.test(text))return text;
-  if(!CONTINUATION.test(text))return null;
+  if(!CONTINUATION.test(text)&&!referentialFollowup(text))return null;
  }
  return null;
 }
@@ -262,5 +281,5 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}
       while(rows.length>29||new TextEncoder().encode(JSON.stringify({...payload,messages:rows})).length>limit){if(rows.length<=2)throw Error('image_context_too_large');rows.shift();}
       payload.messages=rows;clearImage();
     }
- return {loadReference,attachContext,reference,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent};
+ return {loadReference,attachContext,reference,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent,followupIntent:privateFollowupIntent};
 }

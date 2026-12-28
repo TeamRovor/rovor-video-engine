@@ -811,6 +811,13 @@ async function main(){
       await runAction('Show me the full reading');
       await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Earlier saved reading (not a new check)")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Attempts in the rolling day")'),'plain-language follow-up reads the exact previous reading, no new model call');
       assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'private reading composer restored');
+      await runAction('When was this?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review a scoped change")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Finished:")'),'follow-up uses the exact previous assignment and real event date');
+      await waitFor(()=>evaluate('return !document.querySelector("#rvc textarea").disabled'),'prior-reply composer restored');
+      await runAction('Could you please clarify what this refers to?');
+      await waitFor(()=>evaluate('return document.querySelector("#rvc-log").lastElementChild.textContent.includes("Review a scoped change")&&document.querySelector("#rvc-log").lastElementChild.textContent.includes("Ledger checked:")'),'second referential question preserves the same saved reference');
+      assert.equal(submits,0);assert.equal(typedWorkSubmissions,0);
 
       await waitFor(()=>evaluate('return !!document.querySelector("#rvc-model").value&&Array.from(document.querySelectorAll("#rvc-model option")).some(o=>o.value==="openrouter/example:free")'),'actual selectable model restored without blocking private status reply');
       await evaluate('delete document.hasFocus;return true');
