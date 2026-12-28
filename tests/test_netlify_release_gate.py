@@ -57,6 +57,20 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertIn("Unsafe ZIP entry", errors)
         self.assertIn("Missing required file: _redirects", errors)
 
+    def test_earlier_rule_overrides_employee_proxy(self):
+        for source in ("/*", "/login", "https://employees.rovordigital.com/app/*"):
+            with self.subTest(source=source):
+                self.files["_redirects"] = f"{source} /index.html 200!\n{REDIRECT}\n"
+                self.assertIn(f"Earlier redirect can override the employee proxy: {source}",
+                              self.run_gate())
+
+    def test_harmless_redirect_order(self):
+        for rules in (f"https://rovordigital.com/* https://www.rovordigital.com/:splat 301!\n{REDIRECT}\n",
+                      f"{REDIRECT}\n/* /index.html 200\n"):
+            with self.subTest(rules=rules):
+                self.files["_redirects"] = rules
+                self.assertEqual(self.run_gate(), [])
+
     def test_public_private_iframe(self):
         self.files["index.html"] += f'<iframe src="{EMPLOYEE_ORIGIN}/"></iframe>'
         self.assertIn("Public home contains the private employee iframe", self.run_gate())

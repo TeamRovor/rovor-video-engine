@@ -130,6 +130,15 @@ def check_bundle(path):
     matching = [line for line in redirect_lines if line.split()[0] == EMPLOYEE_ORIGIN + "/*"]
     if matching != [REDIRECT]:
         errors.append("Employee proxy redirect is missing, duplicated or changed")
+    else:
+        # Netlify uses the first matching rule. A path-only source applies to
+        # every host, so it can also take employee traffic.
+        for line in redirect_lines[:redirect_lines.index(REDIRECT)]:
+            source = line.split()[0]
+            url = urlsplit(source)
+            if source.startswith("/") or (url.scheme == "https"
+                                          and url.hostname == "employees.rovordigital.com"):
+                errors.append(f"Earlier redirect can override the employee proxy: {source}")
     blocks, malformed = parse_headers(data["_headers"])
     errors.extend(malformed)
     for path in EMPLOYEE_PATHS:
