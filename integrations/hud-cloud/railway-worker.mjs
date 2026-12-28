@@ -8,7 +8,7 @@ import {makeRuntimeSampler} from './hosted-runtime-sample.mjs';
 import {CF_ROUTE,CF_MODEL,CF_EVIDENCE,cloudflareProof,cloudflareBinding} from './hosted-cloudflare-proof.mjs';
 import {BAZAAR_ROUTE,BAZAAR_PROVIDER,BAZAAR_MODEL,BAZAAR_RECEIPT_LOOKUP_MS,bazaarReceiptBudget,exactBazaarNativeBinding,bazaarReadOnlyProof,bazaarReceiptEvidence} from './hosted-bazaarlink-proof.mjs';
 import {BAZAAR_EVIDENCE} from './hosted-bazaarlink-bootstrap.mjs';
-import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceVerified,requestyPublicJob,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
+import {REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,requestyConnectionBinding,exactRequestyNativeDiscovery,requestyPublicPriceVerified,requestyPublicJob,requestyAdmissionWindow,requestyCompletionReceipt} from './hosted-requesty-free.mjs';
 import {KILO_ROUTE,KILO_PROVIDER,KILO_MODEL,KILO_ENDPOINT,KILO_EVIDENCE,kiloConnectionBinding,kiloPublicJob,kiloCompletionReceipt} from './hosted-kilo-free.mjs';
 /** ROVOR persistent private Railway worker. One replica. No public server.
  * bun integrations/hud-cloud/railway-worker.mjs
@@ -755,7 +755,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     try{const proof=await connectionProof(r,connections);if(proof)routes.set(r.route,{...r,...(r.route===KILO_ROUTE?{native_provider:connections.find(c=>c.id===r.connection_id)?.provider}:{}),proof,catalog_verified_at:now});}catch{}
    }
    // Optional admission must not erase already-proven core routes.
-   if(!chatDemand&&policy.requesty_candidate&&policy.stop_open===true&&(cooldown.get(REQUESTY_ROUTE)||0)<=clock()){
+   if(requestyAdmissionWindow(policy)&&policy.requesty_candidate&&(cooldown.get(REQUESTY_ROUTE)||0)<=clock()){
     const extra=await freshRequesty(policy.requesty_candidate,connections);
     if(extra)routes.set(REQUESTY_ROUTE,extra);
    }else if(!policy.requesty_candidate&&requestyKey){await clearRequesty(null);}
