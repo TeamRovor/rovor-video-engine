@@ -1527,6 +1527,16 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "rovor-creative-video-revision-tracker-20261228": {
+      "lane": "delivery",
+      "requires": [],
+      "objective": "develop-content-engine",
+      "project": "creative_delivery",
+      "artifact_type": "csv",
+      "artifact_dependencies": [
+        "rovor-creative-scope-intake-20261228"
+      ]
     }
   }
 }
