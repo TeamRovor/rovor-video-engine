@@ -648,15 +648,15 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     log({event:'bootstrap_blocked',reason});
    }else safeLog('admission_unavailable');}
  }
- async function execute(route,request,timeout=75000,mode=null,interactive=false){
-  let r,phase='request_or_headers',visionKey=null;const requestStarted=clock(),monotonicStarted=performance.now();
+ async function execute(route,request,timeout=75000,mode=null,interactive=false,visionKey=null){
+  let r,phase='request_or_headers';const requestStarted=clock(),monotonicStarted=performance.now();
   try{
-   if(mode?.kind==='vision'){visionKey=await privateVisionKey(route);if(!visionKey)return failure('model_not_available');}
+   if(mode?.kind==='vision'&&!visionKey)return failure('model_not_available');
    const adjusted=providerRequest(route,request,interactive);
    const payload=config.bootstrap&&route.route===BOOTSTRAP_ROUTE?{...adjusted,provider:{only:['google-ai-studio'],allow_fallbacks:false,max_price:{prompt:0,completion:0}}}:adjusted;
    // Keep the existing lease budget. Reserve time for exact upstream receipt
    // lookup before sending BazaarLink inference; no started inference is replayed.
-   const inferenceTimeout=mode?.kind==='vision'?Math.min(timeout,Math.max(0,90000-(clock()-requestStarted))):route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:timeout;
+   const inferenceTimeout=route.route===BAZAAR_ROUTE?timeout-BAZAAR_RECEIPT_LOOKUP_MS:timeout;
    if(inferenceTimeout<1000){if(route.route===BAZAAR_ROUTE)log({event:'receipt_contract_rejected',provider:BAZAAR_PROVIDER,reason:'bazaar_receipt_budget_exhausted'});return failure('chat_upstream_failed');}
    r=await native('/v1/chat/completions',payload,{'x-omniroute-connection':route.connection_id,'X-OmniRoute-No-Cache':'true','x-omniroute-no-memory':'true','x-omniroute-no-log':'true'},inferenceTimeout,visionKey?.key??config.key);
    phase='response_body';
@@ -704,7 +704,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
       ...(reason==='response_text_missing'?{finish_reason:finish,reasoning_reported:typeof choice?.message?.reasoning_content==='string'&&!!choice.message.reasoning_content.trim(),...(count(reasoning)?{reasoning_tokens:reasoning}:{})}:{})});
    }
    return answer;
-  }catch{log({event:'upstream_outcome_unknown',provider:route.provider,phase});return {state:'uncertain',error:'chat_upstream_unavailable'};}finally{if(visionKey)await retireVisionKey(visionKey.id);}
+  }catch{log({event:'upstream_outcome_unknown',provider:route.provider,phase});return {state:'uncertain',error:'chat_upstream_unavailable'};}
  }
  async function employee(){
   const options=[...routes.values()];
@@ -770,18 +770,24 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const j=result?.job,r=eligible.get(j?.model);
   if(!UUID.test(j?.id||'')||!TOKEN.test(j?.lease_token||'')||!r||r.provider===KILO_PROVIDER||j.route?.connection_id!==r.connection_id){heldUntil=clock()+120000;return 'chat_claim_unconfirmed';}
   const lease={job_id:j.id,lease_token:j.lease_token},req=validatedRequest(j);
-  let proof=null;
-  if(req&&!req.error)try{proof=await connectionProof(r);}catch{}
-  let auth;try{auth=await rpc(PRIVATE+'chat-authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'chat_authorization_unconfirmed';}
-  if(auth.authorized!==true)return 'chat_not_authorized';
-  // Authorization only occurs for a valid request and current selected route.
-  // Never replay an uncertain response, silently switch models or forward source files.
   const vision=j.request?.image_attachment,mode=vision&&req&&!req.error?{kind:'vision',sha256:vision.sha256}:workspaceMode(j,req);
-  const answer=req&&!req.error?await execute(r,req,75000,mode,true):failure('model_not_available');
-  try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
-  catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
-  if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
-  return answer.state==='complete'?'chat_complete':'chat_failed';
+  let proof=null,visionKey=null;
+  try{
+   // Complete temporary privacy-key preparation before the final durable
+   // STOP/account authorization. No new provider call after a denied gate.
+   if(req&&!req.error)try{
+    if(mode?.kind==='vision')visionKey=await privateVisionKey(r);
+    if(mode?.kind!=='vision'||visionKey)proof=await connectionProof(r);
+   }catch{}
+   let auth;try{auth=await rpc(PRIVATE+'chat-authorize',{...lease,proof});}catch{heldUntil=clock()+120000;return 'chat_authorization_unconfirmed';}
+   if(auth.authorized!==true)return 'chat_not_authorized';
+   // Never replay an uncertain response, silently switch models or forward source files.
+   const answer=req&&!req.error?await execute(r,req,75000,mode,true,visionKey):failure('model_not_available');
+   try{const done=await rpc(PRIVATE+'chat-result',{...lease,...answer});if(done.accepted!==true)throw Error('unconfirmed');}
+   catch{heldUntil=clock()+120000;return 'chat_result_unconfirmed';}
+   if(answer.state!=='complete')lastRefresh=0;else if(proof)r.proof=proof;rotation++;safeLog(answer.state==='complete'?'hosted_chat_completed':'hosted_chat_failed');
+   return answer.state==='complete'?'chat_complete':'chat_failed';
+  }finally{if(visionKey)await retireVisionKey(visionKey.id);}
  }
  // Foreground polling never starts a second worker, a new employee, or a
  // provider request without an existing owner chat lease. Restrict it to
