@@ -972,7 +972,7 @@ async function main(){
     assert(await evaluate('return !document.querySelector("#rvc .rvc-workspace-options").hidden'));
     assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'AI workspace width '+width);
     assert(await evaluate('const m=document.querySelector("#rvc form");const r=m.getBoundingClientRect();const dock=document.querySelector(".rw-nav");return r.height>0&&r.bottom<=innerHeight+1&&(innerWidth>880||r.bottom<=dock.getBoundingClientRect().top+1)'),'composer remains above phone navigation at '+width);
-    assert(await evaluate('const m=document.querySelector("#rvc-model");const r=m.getBoundingClientRect();return r.width>90&&r.height>=44'),'usable model selector at '+width);
+    const modelBox=await evaluate('const r=document.querySelector("#rvc-model").getBoundingClientRect();return {width:r.width,height:r.height}');assert(modelBox.width>90&&modelBox.height>=44,'usable model selector at '+width+' '+JSON.stringify(modelBox));
 
     if(process.env.ROVOR_QA_CAPTURE_DIR&&(width===390||width===1440)){const shot=await cmd('Page.captureScreenshot',{format:'png'});fs.mkdirSync(process.env.ROVOR_QA_CAPTURE_DIR,{recursive:true});fs.writeFileSync(path.join(process.env.ROVOR_QA_CAPTURE_DIR,'ai-'+width+'.png'),Buffer.from(shot.data,'base64'));}
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("overview");return true');

@@ -124,11 +124,11 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header strong{flex:0 1 auto;max-width:38%;min-width:0}
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-slot{
- flex:1 1 170px;min-width:96px;max-width:280px!important;margin-left:auto!important;
+ flex:1 1 170px;min-width:112px!important;max-width:280px!important;margin-left:auto!important;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-slot select{
  background:transparent!important;border:0!important;color:#e2ecf7!important;
- font:500 15px system-ui!important;min-height:44px!important;width:100%;text-overflow:ellipsis;padding:0 4px!important;
+ font:500 15px system-ui!important;min-height:46px!important;height:46px!important;min-width:102px!important;width:100%!important;text-overflow:ellipsis;padding:0 4px!important;
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] footer form{
  --compose-row:1;display:grid!important;grid-template-columns:44px minmax(0,1fr) 44px!important;
@@ -159,8 +159,8 @@ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray .
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rw-composer-tray button[type=submit]:disabled{opacity:.38!important}
 @media(max-width:880px){
  body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header{gap:5px!important;padding-inline:8px!important}
- body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header strong{max-width:32%;min-width:0}
- body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-slot{flex:1 1 96px;max-width:175px!important;min-width:96px}
+ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header strong{max-width:min(32%,88px);min-width:0}
+ body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-slot{flex:1 1 112px;max-width:175px!important;min-width:112px!important}
  body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] header .rvc-model-slot select{font-size:16px!important}
 }
 body.rw-active .rw #rvc.rw-chat-focused[data-workspace=true] .rvc-sidebar .ask-tools{
