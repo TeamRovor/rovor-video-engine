@@ -23,6 +23,13 @@ const hash=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-25
 // classified, approved objective planner. At claim/authorize, also retain
 // the existing objectiveAdmissionSql/standing-control/STOP checks.
 export const requestyPublicJob=id=>typeof id==='string'&&JOB.test(id);
+// chat_demand is an always-on catalog/heartbeat signal, not a queued chat.
+// Only use a freshly confirmed empty interactive queue during the ordinary
+// dispatch window. Unknown queue state, STOP or reconciliation fail closed.
+export function requestyAdmissionWindow(policy){
+ return policy?.enabled===true&&policy.stop_open===true&&
+  policy.chat_waiting===false&&['idle','pending'].includes(policy.work_demand);
+}
 export function requestyStaticPolicyAllowed(p){
  return p?.route===REQUESTY_ROUTE&&p.provider===REQUESTY_PROVIDER&&p.actual_model===REQUESTY_MODEL&&
  p.workforce_only===true&&p.hard_zero_cost===true&&p.production_terms_verified===true&&p.restricted_connection===true&&

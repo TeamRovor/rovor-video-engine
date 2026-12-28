@@ -4,7 +4,7 @@ import {
  REQUESTY_ROUTE,REQUESTY_PROVIDER,REQUESTY_MODEL,REQUESTY_EVIDENCE,
  exactRequestyPriceCatalog,exactRequestyNativeDiscovery,requestyConnectionBinding,
  requestyProofMatches,requestyStaticPolicyAllowed,requestyCompletionReceipt,
- validRequestyResult,requestyPublicJob,requestyPublicPriceVerified
+ validRequestyResult,requestyPublicJob,requestyPublicPriceVerified,requestyAdmissionWindow
 } from '../integrations/hud-cloud/hosted-requesty-free.mjs';
 const ID='connection-a',NOW=1800000000000,JOB='gc-objective-'+'a'.repeat(40);
 const marker='rqsty-AB****CDE=',sha=async s=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),n=>n.toString(16).padStart(2,'0')).join('');
@@ -89,4 +89,12 @@ test('bounded price read is unauthenticated GET-only and fail closed',async()=>{
  });
  assert.equal(verified,true);assert.equal(calls,1);
  assert.equal(await requestyPublicPriceVerified(async()=>new Response('',{status:429})),false);
+});
+
+
+test('optional Requesty admission uses the actual queue, not persistent catalog demand',()=>{
+ const idle={enabled:true,stop_open:true,chat_demand:true,chat_waiting:false,work_demand:'idle'};
+ assert.equal(requestyAdmissionWindow(idle),true);
+ assert.equal(requestyAdmissionWindow({...idle,work_demand:'pending'}),true);
+ for(const blocked of [{chat_waiting:true},{chat_waiting:null},{chat_waiting:undefined},{stop_open:false},{enabled:false},{work_demand:'reconcile'},{work_demand:undefined}])assert.equal(requestyAdmissionWindow({...idle,...blocked}),false);
 });
