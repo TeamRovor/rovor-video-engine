@@ -91,9 +91,9 @@ export function bundleSitesWorker(core, adapter, html, quotaJS = '') {
   const terminalPreviewImport="import {terminalPreviewFile,terminalPackageFile} from './terminal-preview.mjs';";
   if(core.split(terminalPreviewImport).length!==2)throw Error('Unexpected terminal preview import');
   const terminalPreviewUnavailable='const terminalPreviewFile=__cloudflareOnlyWorkforce,terminalPackageFile=__cloudflareOnlyWorkforce;\n';
-  const terminalArchiveImport="import {archiveTerminalArtifact,terminalArchiveFile} from './terminal-archive.mjs';";
+  const terminalArchiveImport="import {archiveTerminalArtifact,terminalArchiveFile,deferCompletedBlenderArchive} from './terminal-archive.mjs';";
   if(core.split(terminalArchiveImport).length!==2)throw Error('Unexpected terminal archive import');
-  const terminalArchiveUnavailable='const archiveTerminalArtifact=__cloudflareOnlyWorkforce,terminalArchiveFile=__cloudflareOnlyWorkforce;\n';
+  const terminalArchiveUnavailable='const archiveTerminalArtifact=__cloudflareOnlyWorkforce,terminalArchiveFile=__cloudflareOnlyWorkforce,deferCompletedBlenderArchive=()=>false;\n';
   // The employee gateway is Cloudflare-only; the legacy Sites bundle must not proxy it.
   const employeeGatewayImport="import {EMPLOYEE_GATEWAY,employeeGateway} from './employee-portal-gateway.mjs';";
   if(core.split(employeeGatewayImport).length!==2)throw Error('Unexpected employee gateway import');
