@@ -8696,12 +8696,15 @@
       "branch": "product/ask-continuity",
       "scopes": [
         "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
-        "subsystem:ask-receipt-continuity"
+        "subsystem:ask-receipt-continuity",
+        "dashboard/command-center/native-v8-9/chat-viewport.mjs",
+        "integrations/hud-cloud/walter-continuation.mjs",
+        "integrations/hud-cloud/supervisor-quality.mjs"
       ],
       "depends_on": [],
       "updated_at": "2026-12-28T10:28:30Z",
       "next_update": "After browser verification",
-      "next_action": "Implement verified downloads, receipt recovery and selective reuse without changing Dot runtime or composer.",
+      "next_action": "Validate return from suspension and prevent duplicate creative handoffs using verified worksheet headers. Coordinate the one mismatched browser fixture with Dot through this PR.",
       "acceptance": "Only matched receipts unlock results. No duplicate dispatch or false deployment status.",
       "evidence": []
     }

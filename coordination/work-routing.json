@@ -1545,6 +1545,14 @@
         "github-write",
         "hosted-ci"
       ]
+    },
+    "ask-continuity-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }
