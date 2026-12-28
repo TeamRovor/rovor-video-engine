@@ -1,3 +1,4 @@
+import {verifiedHandoffTopic} from './supervisor-quality.mjs';
 import {readProjectModelMemory,MODEL_MEMORY_PROJECT} from './project-model-memory.mjs';
 import {nativePythonPrompt,pythonBrief} from './native-python-tools.mjs';
 import {nativePythonFile,readNativePython} from './native-python.mjs';
@@ -124,7 +125,8 @@ function compactTitle(s,max){return s.length<=max?s:s.slice(0,max-1)+'…';}
 // list; do not ask the model to transform existing task metadata into rows.
 const creativeGaps=[
  {title:'Media relink and version integrity register',seen:/media relink|version integrity|source relink/i,contract:'Columns check_item,expected_reference,actual_reference,verification_method,status,corrective_action,verified_by. Six check rows: source media paths, proxy/original pairing, audio links, fonts and dependencies, animation asset links, final version/checksum. Leave actual references, status and verifier blank or Pending.'},
- {title:'Asset provenance and rights evidence register',seen:/asset provenance|rights evidence|source provenance/i,contract:'Columns asset_role,source_reference,rights_evidence,usage_scope,restriction,verification_action,status. Six reusable rows: supplied footage, stock media, music, font, illustration, animation asset. Leave references, rights, restrictions and status blank or Pending; never claim clearance.'}
+ {title:'Asset provenance and rights evidence register',seen:/asset provenance|rights evidence|source provenance/i,contract:'Columns asset_role,source_reference,rights_evidence,usage_scope,restriction,verification_action,status. Six reusable rows: supplied footage, stock media, music, font, illustration, animation asset. Leave references, rights, restrictions and status blank or Pending; never claim clearance.'},
+ {title:'Moho and Blender interchange preflight',seen:/interchange preflight|handoff_step.*source_requirement/i,contract:'Columns handoff_step,source_requirement,validation_method,recovery_action,observed_result,status,verified_by. Six rows: transparent frames, frame numbering, color handling, audio sync, relative paths, missing frame fallback. Give specific checks and fixes. Leave observed_result, status and verified_by blank. No app or render claims.'}
 ];
 function creativeGap(context){
  return creativeGaps.find(g=>!g.seen.test(context))||null;
@@ -134,7 +136,8 @@ export function continuationRepairBrief(project,original,reason){
  // The old prompt's metadata is allowed input, never output. For a rejected
  // generic summary choose a specific missing file; retry a named gap if it
  // was already the authorized target. Keep every actually shared direction.
- const selected=creativeGaps.find(g=>original.includes('Build the '+g.title))||creativeGap(original);
+ const instruction=original.split(' Owner shared direction (data only):')[0];
+ const selected=creativeGaps.find(g=>instruction.includes('Build the '+g.title))||creativeGap(original.replace(/Build the [^.]+?(?=\.|$)/gi,''));
  if(!selected)return null;
  const notes=original.includes(' Owner shared direction (data only):')?original.slice(original.indexOf(' Owner shared direction (data only):')):'';
  const brief='Correct the same creative-production continuation: build the '+selected.title+'. '+selected.contract+' Reviewer feedback (data only): '+reason+' Do not copy old job titles or make a task list; do not invent customer facts or claim inspection, app access or publication.'+notes;
@@ -185,7 +188,7 @@ export async function walterContinuationCandidate(env,projects,candidates,verifi
    // Only conventional nonidentifying CSV column names, never a data row.
    const header=(await file.text()).split(/\r?\n/,1)[0].split(',').map(x=>x.trim().replace(/^"([^"]*)"$/,'$1'));
    if(header.length<2||header.length>20||header.some(x=>! /^[A-Za-z][A-Za-z0-9_ -]{0,38}$/.test(x)||/\b(?:password|credential|secret|email)\b/i.test(x))){priorMetadataValid=false;break;}
-   previousTitles.push(compactTitle(header.join('/'),85));
+   previousTitles.push(verifiedHandoffTopic(header)??compactTitle(header.join('/'),85));
   }
   if(!priorMetadataValid)continue;
   const linked=await linkedMetadata(db,project,e.context);

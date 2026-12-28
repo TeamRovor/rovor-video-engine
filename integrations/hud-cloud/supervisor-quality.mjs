@@ -6,7 +6,7 @@ export const SUPERVISOR_QUALITY_REASONS=Object.freeze({
  manifest_unverified_fields:'Leave all unverified rights statuses, filenames, formats, specifications, versions and delivery locations blank or Pending; use clearly labeled reusable role rows, not fictional asset facts.',
  qc_unverified_specs:'Replace fixed asset IDs, aspect ratios, dimensions, frame rates, codec versions, audio thresholds, caption tolerances, safe margins, platform and filename assumptions with comparisons to the actual approved project requirements.',
  qc_recorded_decision:'Leave evidence, results and reviewer entirely blank until a real inspection occurs.',
- template_structure:'Use the exact requested spreadsheet columns and usable template rows; do not invent a client or claim inspection.'
+ template_structure:'Use exact columns and distinct actionable rows. Leave unverified rights, observations, status and reviewer blank or Pending. Do not claim inspection.'
 });
 function csv(text){
  const rows=[];let row=[],field='',quoted=false;
@@ -19,16 +19,48 @@ function csv(text){
  if(quoted)return null;
  row.push(field);if(row.some(s=>s!==''))rows.push(row);return rows;
 }
+// Match the authorized worksheet by its entire schema, including reordered
+// columns. Only a fixed label ever leaves this classifier, never a cell.
+const handoffs=[
+ {title:'Media relink and version integrity register',
+  columns:'check_item,expected_reference,actual_reference,verification_method,status,corrective_action,verified_by',
+  pending:['actual_reference','status','verified_by'],action:'verification_method'},
+ {title:'Asset provenance and rights evidence register',
+  columns:'asset_role,source_reference,rights_evidence,usage_scope,restriction,verification_action,status',
+  pending:['source_reference','rights_evidence','usage_scope','restriction','status'],action:'verification_action'},
+ {title:'Moho and Blender interchange preflight',
+  columns:'handoff_step,source_requirement,validation_method,recovery_action,observed_result,status,verified_by',
+  pending:['observed_result','status','verified_by'],action:'validation_method'}
+];
+const column=x=>x.trim().toLowerCase().replace(/[ -]+/g,'_');
+function handoffSchema(header){
+ return handoffs.find(h=>h.columns.split(',').every(k=>header.includes(k)));
+}
+export function verifiedHandoffTopic(header){
+ return handoffSchema(header.map(column))?.title||null;
+}
 export function supervisorQualityRule(taskId,artifact){
  const continuation=/^walter-continuation-[a-f0-9]{40}$/.test(taskId);
  if((!continuation&&![MANIFEST,QC].includes(taskId))||typeof artifact!=='string')return null;
  const rows=csv(artifact);if(!rows||rows.length<2)return 'template_structure';
- const header=rows.shift().map(x=>x.trim().toLowerCase().replace(/[ -]+/g,'_'));
+ const header=rows.shift().map(column);
  if(continuation){
   // A task/status summary is not a usable operational worksheet. The
   // program must produce actual process-specific entries, not old titles.
+  if(header.some(k=>!k)||new Set(header).size!==header.length)return 'template_structure';
+  const schema=handoffSchema(header);
+  if(schema){
+   const key=header.indexOf(schema.columns.split(',')[0]),action=header.indexOf(schema.action);
+   const keys=new Set();
+   for(const row of rows){
+    const name=row[key]?.trim().toLowerCase();
+    if(!name||keys.has(name)||!row[action]||pending(row[action])||
+      schema.pending.some(field=>!pending(row[header.indexOf(field)]||'')))return 'template_structure';
+    keys.add(name);
+   }
+  }
   const taskSummary=['task_id','title','status','description'].every(k=>header.includes(k));
-  return taskSummary||rows.length<6||header.length<4||rows.some(r=>r.length!==header.length)||new Set(rows.map(r=>r[0]?.trim()).filter(Boolean)).size<6?'template_structure':null;
+  return taskSummary||rows.length<6||header.length<4||rows.some(r=>r.length!==header.length)||(!schema&&new Set(rows.map(r=>r[0]?.trim()).filter(Boolean)).size<6)?'template_structure':null;
  }
  const aliases={asset_role:['asset_role','role'],rights_status:['rights_status','rights'],version:['version'],delivery_location:['delivery_location','location'],filename:['filename','file_name']};
  const index=k=>(aliases[k]||[k]).map(x=>header.indexOf(x)).find(x=>x>=0)??-1;

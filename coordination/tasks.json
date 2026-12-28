@@ -8697,6 +8697,7 @@
       "scopes": [
         "dashboard/command-center/native-v8-9/chat-private-read-tools.mjs",
         "subsystem:ask-receipt-continuity",
+        "subsystem:ask-session-navigation",
         "dashboard/command-center/native-v8-9/chat-viewport.mjs",
         "integrations/hud-cloud/walter-continuation.mjs",
         "integrations/hud-cloud/supervisor-quality.mjs"
