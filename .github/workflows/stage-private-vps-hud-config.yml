@@ -1,0 +1,108 @@
+name: Stage protected HUD runtime configuration on VPS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime-config:
+    if: github.repository == 'TeamRovor/rovor-video-engine' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: rovor-hud-production
+    concurrency:
+      group: rovor-hud-private-deployment
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ROVOR_HUD_WRITER_TOKEN: ${{ secrets.ROVOR_HUD_WRITER_TOKEN }}
+      ROVOR_HUD_READER_TOKEN: ${{ secrets.ROVOR_HUD_READER_TOKEN }}
+      ROVOR_HUD_OWNER_TOKEN: ${{ secrets.ROVOR_HUD_OWNER_TOKEN }}
+      # Dedicated owner-private Site aggregate status reader only.
+      ROVOR_SITE_STATUS_READER_TOKEN: ${{ secrets.ROVOR_SITE_STATUS_READER_TOKEN }}
+      # Existing Site service key, optionally bridged to Worker; never echoed.
+      ROVOR_GHOST_SERVICE_TOKEN: ${{ secrets.ROVOR_GHOST_SERVICE_TOKEN }}
+      # Optional direct GET-only catalogs. Preserve legacy names, then accept the exact
+      # ROVOR_CLOUD_* secret names. A missing value never installs a blank key.
+      # Catalog authentication is not free billing, quota or inference approval.
+      ROVOR_CLOUD_MISTRAL_API_KEY: ${{ secrets.ROVOR_MISTRAL_API_KEY || secrets.MISTRAL_API_KEY || secrets.ROVOR_CLOUD_MISTRAL_API_KEY }}
+      ROVOR_CLOUD_NVIDIA_API_KEY: ${{ secrets.ROVOR_NVIDIA_API_KEY || secrets.NVIDIA_API_KEY || secrets.ROVOR_CLOUD_NVIDIA_API_KEY }}
+      ROVOR_CLOUD_COHERE_API_KEY: ${{ secrets.ROVOR_COHERE_API_KEY || secrets.COHERE_API_KEY || secrets.ROVOR_CLOUD_COHERE_API_KEY }}
+      ROVOR_CLOUD_SAMBANOVA_API_KEY: ${{ secrets.ROVOR_SAMBANOVA_API_KEY || secrets.SAMBANOVA_API_KEY || secrets.ROVOR_CLOUD_SAMBANOVA_API_KEY }}
+      ROVOR_CLOUD_OPENROUTER_API_KEY: ${{ secrets.ROVOR_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY || secrets.ROVOR_CLOUD_OPENROUTER_API_KEY }}
+      ROVOR_CLOUD_HUGGINGFACE_API_KEY: ${{ secrets.ROVOR_HUGGINGFACE_API_KEY || secrets.HUGGINGFACE_API_KEY || secrets.ROVOR_CLOUD_HUGGINGFACE_API_KEY }}
+      ROVOR_CLOUD_CLOUDFLARE_AI_API_KEY: ${{ secrets.ROVOR_CLOUDFLARE_AI_API_KEY || secrets.ROVOR_CLOUD_CLOUDFLARE_AI_API_KEY }}
+      ROVOR_HUD_DEPLOY_ORIGIN: ${{ vars.ROVOR_HUD_DEPLOY_ORIGIN }}
+      ROVOR_GITHUB_APP_ID: ${{ secrets.ROVOR_GITHUB_APP_ID }}
+      ROVOR_GITHUB_INSTALLATION_ID: ${{ secrets.ROVOR_GITHUB_INSTALLATION_ID }}
+      ROVOR_GITHUB_APP_PRIVATE_KEY: ${{ secrets.ROVOR_GITHUB_APP_PRIVATE_KEY }}
+      # A one-time owner-requested activation may supply the default if the
+      # repository variable is unset. Explicit false always takes precedence.
+      ROVOR_NATIVE_DISCOVERY_ENABLED: ${{ vars.ROVOR_NATIVE_DISCOVERY_ENABLED || (github.event_name == 'push' && contains(github.event.head_commit.message, '[rovor-native-discovery-activate]') && 'true' || '') }}
+      ROVOR_GITHUB_PATCH_ENABLED: ${{ vars.ROVOR_GITHUB_PATCH_ENABLED }}
+      ROVOR_GITHUB_PATCH_PATHS: ${{ vars.ROVOR_GITHUB_PATCH_PATHS }}
+      # Optional private independently reviewed hard-free account policies.
+      # Never pass provider credentials or policy values to PR jobs or logs.
+      ROVOR_HOSTED_WORKFORCE: ${{ vars.ROVOR_HOSTED_WORKFORCE }}
+      ROVOR_HOSTED_ROUTE_POLICY: ${{ secrets.ROVOR_HOSTED_ROUTE_POLICY }}
+      ROVOR_KILO_FREE_ENABLED: ${{ vars.ROVOR_KILO_FREE_ENABLED }}
+      ROVOR_KILO_CONNECTION_ID: ${{ secrets.ROVOR_KILO_CONNECTION_ID }}
+      ROVOR_KILO_BINDING_SHA256: ${{ secrets.ROVOR_KILO_BINDING_SHA256 }}
+      ROVOR_BAZAARLINK_FREE_ENABLED: ${{ vars.ROVOR_BAZAARLINK_FREE_ENABLED }}
+      ROVOR_BAZAARLINK_CONNECTION_ID: ${{ secrets.ROVOR_BAZAARLINK_CONNECTION_ID }}
+      ROVOR_BAZAARLINK_KEY_MARKER_SHA256: ${{ secrets.ROVOR_BAZAARLINK_KEY_MARKER_SHA256 }}
+      GROQ_HUD_API_KEY: ${{ secrets.ROVOR_HUD_GROQ_API_KEY }}
+      GROQ_HUD_CHAT_ENABLED: ${{ vars.ROVOR_HUD_GROQ_CHAT_ENABLED }}
+      GROQ_HUD_FREE_TIER_VERIFIED: ${{ vars.ROVOR_HUD_GROQ_FREE_TIER_VERIFIED }}
+      GROQ_HUD_EVIDENCE_SHA256: ${{ vars.ROVOR_HUD_GROQ_EVIDENCE_SHA256 }}
+      GROQ_HUD_VERIFIED_AT: ${{ vars.ROVOR_HUD_GROQ_VERIFIED_AT }}
+      GROQ_HUD_VALID_UNTIL: ${{ vars.ROVOR_HUD_GROQ_VALID_UNTIL }}
+      GROQ_HUD_DAILY_BUDGET: ${{ vars.ROVOR_HUD_GROQ_DAILY_BUDGET }}
+      GEMINI_ACTIVATE_ONCE: 'false'
+      SNAPSHOT_HOST: ${{ secrets.ROVOR_VPS_SNAPSHOT_TRANSFER_HOST }}
+      SNAPSHOT_SSH_KEY: ${{ secrets.ROVOR_VPS_SNAPSHOT_TRANSFER_SSH_KEY }}
+      SNAPSHOT_KNOWN_HOST: ${{ secrets.ROVOR_VPS_SNAPSHOT_TRANSFER_KNOWN_HOST }}
+      ROVOR_VPS_HUD_EDGE_SECRET: ${{ secrets.ROVOR_VPS_HUD_EDGE_SECRET }}
+    defaults:
+      run:
+        working-directory: integrations/hud-cloud
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify existing independent GitHub App scope without inference
+        run: node verify-github-app.mjs --patch-effective
+      - name: Transfer only the existing runtime config to the protected VPS receiver
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          python3 - <<'PY'
+          import hashlib,ipaddress,json,os,subprocess,tempfile
+          from pathlib import Path
+          def fail(reason): raise SystemExit(reason)
+          host=os.environ.get('SNAPSHOT_HOST','');key=os.environ.get('SNAPSHOT_SSH_KEY','');known=os.environ.get('SNAPSHOT_KNOWN_HOST','')
+          try:
+              if ipaddress.ip_address(host).version!=4: fail('invalid_vps_destination')
+          except ValueError: fail('invalid_vps_destination')
+          edge=os.environ.get('ROVOR_VPS_HUD_EDGE_SECRET','')
+          if not (key and known and len(edge)>=43): fail('transfer_configuration_unavailable')
+          with tempfile.TemporaryDirectory(prefix='rovor-private-config-') as tmp:
+              directory=Path(tmp);identity=directory/'id';identity.write_text(key.rstrip()+'\n');identity.chmod(0o600)
+              hosts=directory/'known_hosts';hosts.write_text(known.rstrip()+'\n');hosts.chmod(0o600)
+              result=subprocess.run(['node','private-worker-secret-payload.mjs'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
+              if result.returncode: fail('runtime_payload_unconfirmed')
+              try: config=json.loads(result.stdout)
+              except Exception: fail('runtime_payload_invalid')
+              if any(len(config.get(k,''))<32 for k in ('HUD_WRITER_TOKEN','HUD_READER_TOKEN','HUD_OWNER_TOKEN')): fail('existing_owner_auth_missing')
+              if 'CLOUDFLARE_API_TOKEN' in config: fail('unnecessary_admin_credential')
+              config['ROVOR_VPS_HUD_EDGE_SECRET']=edge
+              raw=json.dumps(config,separators=(',',':')).encode()
+              if len(raw)>128*1024: fail('runtime_config_size_limit')
+              digest=hashlib.sha256(raw).hexdigest()
+              result=subprocess.run(['ssh','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=15','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(hosts),'-i',str(identity),'rovor-d1-transfer@'+host,'runtime-config'],input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=45)
+              if result.returncode or result.stdout.decode('ascii',errors='ignore').strip()!=digest: fail('private_runtime_transfer_unconfirmed')
+              print('Existing scoped HUD runtime configuration securely staged on VPS. No secrets printed or production service changed.')
+          PY
