@@ -288,6 +288,9 @@ function organizeWorkspace(host){
   const [status,brief,queue,team,history]=work.children;
   const choose=sections(work,[['Status',[status]],['Team',[team,history]],['Tasks',[brief,queue]]],'Workforce views');
   if(choose){
+   new MutationObserver(()=>{
+    if(!work.hidden)choose(history.querySelector('select')?.value?1:0);
+   }).observe(work,{attributes:true,attributeFilter:['hidden']});
    const controls=status.querySelector('.rw-workforce-controls');
    if(controls)work.insertBefore(controls,status);
    work.addEventListener('click',e=>{if(e.target.closest('.rw-role-button'))history.scrollIntoView({block:'start'})});
@@ -298,11 +301,11 @@ function organizeWorkspace(host){
   const choose=sections(network,[['Providers',[providers]],['Usage',[usage]],['Catalog',[catalog]]],'Network views');
   if(choose){
    network.addEventListener('click',e=>{if(e.target.closest('.rw-inspect')?.textContent==='View models')choose(2)},true);
-   const details=catalog.querySelector('.ma-model-details');
-   if(details)details.addEventListener('toggle',()=>{if(details.open)choose(2)});
+   new MutationObserver(()=>{
+    if(network.hidden)choose(0);
+   }).observe(network,{attributes:true,attributeFilter:['hidden']});
    root.addEventListener('click',e=>{
-    if(e.target.closest('[data-nav="network"],.rw-quick')&&!network.hidden)choose(0);
-    if(!network.hidden&&catalog.querySelector('.ma-model-details[open]')&&!e.target.closest('[data-view-section="network"],[data-nav]'))choose(2);
+    if(!network.hidden&&!e.target.closest('[data-view-section="network"],[data-nav],.rw-quick')&&catalog.querySelector('.ma-model-details[open]'))choose(2);
    });
   }
  }
