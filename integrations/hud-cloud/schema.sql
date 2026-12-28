@@ -1306,3 +1306,28 @@ CREATE TABLE IF NOT EXISTS hud_project_objective_clock (
  source_commit TEXT,
  series_approved_at INTEGER
 );
+
+-- Delegated internal supervisor decisions: exact parent/reviewer receipts.
+-- Human review and publication approvals are never impersonated.
+CREATE TABLE IF NOT EXISTS hud_supervisor_reviews (
+ reviewer_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ parent_job_id TEXT NOT NULL UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
+ parent_output_sha256 TEXT NOT NULL,
+ artifact_sha256 TEXT,
+ parent_provider TEXT NOT NULL,
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL,
+ queued_at INTEGER NOT NULL,
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);
+CREATE TABLE IF NOT EXISTS hud_supervisor_corrections (
+ job_id TEXT PRIMARY KEY REFERENCES hud_cloud_workforce_jobs(id),
+ reviewer_id TEXT NOT NULL UNIQUE REFERENCES hud_supervisor_reviews(reviewer_id),
+ review_sha256 TEXT NOT NULL,
+ project_id TEXT NOT NULL,
+ project_revision INTEGER NOT NULL,
+ series_approved_at INTEGER NOT NULL,
+ queued_at INTEGER NOT NULL,
+ FOREIGN KEY(project_id,project_revision) REFERENCES hud_project_revisions(id,revision)
+);

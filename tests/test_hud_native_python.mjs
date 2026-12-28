@@ -450,3 +450,37 @@ test('a client-delivery objective uses only the existing active client project, 
  assert.equal(s.db.prepare('SELECT project_id FROM hud_project_assignment_links').get().project_id,client);
  assert.doesNotMatch(s.db.prepare('SELECT prompt FROM hud_cloud_workforce_jobs').get().prompt,/Private details/);
 });
+
+import {maintainSupervisorReviews,supervisorStatus} from '../integrations/hud-cloud/supervisor.mjs';
+import {supervisorAdmissionSql,supervisorIndependentSql} from '../integrations/hud-cloud/supervisor-policy.mjs';
+test('Walter makes a real independent quality decision, then queues one scoped corrective file without human review',async()=>{
+ const s=artifactObjectiveFixture();
+ const gemini={provider:'gemini',actual_model:'gemini-3.5-flash-lite',route:'gemini/gemini-3.5-flash-lite',connection_id:'gemini-test'};
+ s.db.prepare('UPDATE hud_hosted_chat_presence SET models=?').run(JSON.stringify([route.route,gemini.route]));
+ assert.equal((await maintainObjectiveWork(s.env,NOW,24,s.send)).queued,true);
+ const n=s.db.prepare('SELECT * FROM hud_native_python_requests').get(),parent=n.job_id;
+ await actualModelReceipt(s,{job_id:parent,task_id:n.id});
+ const c=(await claimNativePython(s.env,{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE},NOW+6)).body.job;assert(c);
+ assert.equal((await finishNativePython(s.env,{job_id:c.job_id,lease_token:c.lease_token,result:{format:PYTHON_SANDBOX_FORMAT,image:PYTHON_IMAGE,job_id:c.job_id,code_sha256:c.code_sha256,artifact_type:'csv',state:'complete',bytes:files.length,sha256:H(files),content_b64:files.toString('base64')}},NOW+7)).status,200);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+10)).state,'walter_review_queued');
+ const w=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get('wr-'+parent),review=s.db.prepare('SELECT * FROM hud_supervisor_reviews').get();
+ assert.equal(w.employee,'Walter');assert.equal(w.task_id,parent);assert.equal(review.artifact_sha256,H(files));assert.match(w.prompt,/day,task/);assert.doesNotMatch(w.prompt,/import csv/);
+ assert.equal(await hostedPriorityJob(s.env.DB,w.id),false);
+ assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorIndependentSql("'"+w.id+"'","'groq'")).first()),null);
+ assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorIndependentSql("'"+w.id+"'","'gemini'")).first()).ok,1);
+ const token='b'.repeat(64);
+ s.db.prepare("UPDATE hud_cloud_workforce_jobs SET state='running',started_at=? WHERE id=?").run(NOW+11,w.id);
+ s.db.prepare("INSERT INTO hud_hosted_workforce_claims VALUES(?,?,?,?,?,?,?,?)").run(w.id,H(token),NOW+90000,gemini.route,gemini.provider,gemini.actual_model,gemini.connection_id,NOW+12);
+ const decision='ESCALATE\nReplace unsupported assumed specifications with fields for the agreed project requirements.';
+ const done=await finishHosted(s.env,{job_id:w.id,lease_token:token,state:'complete',output:decision,provider:gemini.provider,actual_model:gemini.actual_model,requested_model:gemini.route,tokens_input:10,tokens_output:12,cost_usd:0,request_id:'supervisor-fixture'},NOW+13);
+ assert.equal(done.status,200);
+ assert.equal((await supervisorStatus(s.env.DB)).needs_revision,1);
+ assert.equal(s.db.prepare('SELECT human_review FROM hud_cloud_workforce_jobs WHERE id=?').get(parent).human_review,'not_recorded');
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+14)).state,'correction_queued');
+ const sc=s.db.prepare('SELECT * FROM hud_supervisor_corrections').get(),job=s.db.prepare('SELECT * FROM hud_cloud_workforce_jobs WHERE id=?').get(sc.job_id);
+ assert.equal(job.state,'queued');assert.equal(job.employee,'Mike');assert.match(job.prompt,/Review feedback/);assert.equal(await hostedPriorityJob(s.env.DB,job.id),false);
+ assert.equal((await supervisorStatus(s.env.DB)).last_decision.correction_job_id,job.id);
+ assert.equal((await s.env.DB.prepare('SELECT 1 AS ok WHERE '+supervisorAdmissionSql("'"+job.id+"'",NOW+15)).first()).ok,1);
+ assert.equal((await maintainSupervisorReviews(s.env,NOW+16)).state,'queue_busy');
+ assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_supervisor_corrections').get().n,1);
+});

@@ -1,3 +1,5 @@
+import {supervisorAdmissionSql,supervisorDispatchSql,supervisorIndependentSql,supervisorReviewJobSql,supervisorCorrectionJobSql,supervisorManagedSql,supervisorDecisionSql} from './supervisor-policy.mjs';
+import {supervisorStatus} from './supervisor.mjs';
 import {attemptCount,backgroundEvents} from './attempt-budget.mjs';
 import {objectiveAdmissionSql,objectiveDispatchSql,objectiveWorkStatus} from './objective-work.mjs';
 import {websiteQualityScopeSql,websiteQualityIndependentSql} from './website-copy-quality.mjs';
@@ -34,7 +36,7 @@ export const hostedPriorityJobSql=id=>`(EXISTS(SELECT 1 FROM hud_github_patch_ta
  OR EXISTS(SELECT 1 FROM hud_chat_work_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_owner_canonical_assignments a WHERE a.job_id=${id})
  OR EXISTS(SELECT 1 FROM hud_native_terminal_requests t WHERE t.job_id=${id})
- OR EXISTS(SELECT 1 FROM hud_native_python_requests t WHERE t.job_id=${id} AND t.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=t.job_id))
+ OR EXISTS(SELECT 1 FROM hud_native_python_requests t WHERE t.job_id=${id} AND t.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=t.job_id) AND NOT ${supervisorCorrectionJobSql('t.job_id')})
  OR (${id} IN ${clientOperationsIdsSql} AND ${clientOperationsProjectSql(id)})
  OR ${id}='gc-agent-code-tool-v1' OR (${id} LIKE 'gc-native-src-%' AND EXISTS(SELECT 1 FROM hud_native_direct_source_stages n WHERE n.stage_job_id=${id}))
  OR ((${id}='gc-biz-client-website-package-v1' OR ${id}='gc-biz-client-website-copy-v1' OR ${id}='gc-biz-client-website-copy-schema-v1' OR ${id}='gc-biz-local-website-seo-kit-v1' OR ${id} GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]') AND EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=CASE WHEN ${id} IN ('gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1','gc-biz-local-website-seo-kit-v1') THEN ${id} ELSE 'gc-biz-client-website-package-v1' END AND l.project_id='a8c81b20-2dd6-4cf6-a839-881339d22901')))`;
@@ -668,7 +670,7 @@ export async function status(db,now=Date.now(),hosted=false){
     COALESCE(SUM(CASE WHEN state='queued' THEN 1 ELSE 0 END),0) queued,
     COALESCE(SUM(CASE WHEN state='queued' AND ${hostedPriorityJobSql('hud_cloud_workforce_jobs.id')} THEN 1 ELSE 0 END),0) priority_queued,
     COALESCE(SUM(CASE WHEN state IN ('running','uncertain') THEN 1 ELSE 0 END),0) in_flight,
-    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
+    COALESCE(SUM(CASE WHEN state='needs_review' AND human_review='not_recorded' AND id NOT LIKE 'wr-%' ${hosted?"AND id NOT LIKE 'gc-rec-%' AND NOT "+supervisorManagedSql('hud_cloud_workforce_jobs.id'):''} AND NOT ${patchResolvedSql} AND NOT ${businessResolvedSql} AND NOT ((id='gc-agent-code-tool-v1' OR id LIKE 'gc-native-src-%' OR id LIKE 'gc-native-terminal-%' OR id LIKE 'gc-native-python-%') AND error_code='native_tool_call_recorded') THEN 1 ELSE 0 END),0) pending_review,
     COALESCE(SUM(CASE WHEN started_at>=? THEN 1 ELSE 0 END),0) rolling_attempts,
     MIN(CASE WHEN started_at>=? THEN started_at ELSE NULL END) oldest_attempt
     FROM hud_cloud_workforce_jobs`).bind(now-DAY,now-DAY).first();
@@ -731,6 +733,7 @@ export async function status(db,now=Date.now(),hosted=false){
     j.started_at,j.finished_at,j.state,j.actual_model,j.output_sha256,j.human_review,j.reviewed_at,j.error_code,
     CASE WHEN ${queuedOwnerCancellationSql} THEN 1 ELSE 0 END AS owner_queue_cancel_ready,
     w.error_code AS walter_verdict,w.state AS walter_state,w.id AS walter_id,w.output AS walter_reason,
+    CASE WHEN ${hosted?'1':'0'}=1 AND j.id LIKE 'gc-rec-%' THEN 'archived_plan' WHEN ${supervisorManagedSql('j.id')} THEN ${supervisorDecisionSql('j.id')} ELSE NULL END AS supervisor_disposition,
     wu.actual_model AS walter_model,wu.tokens_input AS walter_input,wu.tokens_output AS walter_output,
     u.provider,u.requested_model,u.tokens_input,u.tokens_output,u.transport,
     ap.commit_sha AS applied_commit,ap.observed_at AS applied_at,
@@ -780,6 +783,7 @@ export async function status(db,now=Date.now(),hosted=false){
     hosted_runtime:hosted?await readHostedRuntime(db,now).catch(()=>null):null,
     native_writer_budget:hosted?await nativeWriterBudget(db,now).catch(()=>null):null,
     objective_replenishment:hosted?await objectiveWorkStatus(db,now).catch(()=>null):null,
+    supervisor:hosted?await supervisorStatus(db).catch(()=>null):null,
     recurring_execution_authorized:recurring,
     start_readiness:{source:'read_only_private_D1',observed_at:now,
       prior_owner_pass:prior?.accepted===1,stopped:gate.enabled===0,standing_inactive:plan?.active!==1,
@@ -877,7 +881,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
  const requiresNative="(j.id LIKE 'gc-native-python-%' OR j.id LIKE 'gc-native-terminal-%' OR j.id LIKE 'gc-native-src-%' OR j.id='gc-agent-code-tool-v1' OR (j.id LIKE 'gc-patch-src-%' AND instr(j.prompt,'\"native_tool_call\":')>0))";
  const baseQuery=`SELECT j.id,j.task_id FROM hud_cloud_workforce_jobs j
     WHERE j.state='queued'
-    ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%'":''}
+    ${routeJSON===null?"AND j.id NOT LIKE 'gc-objective-%' AND NOT "+supervisorReviewJobSql('j.id')+" AND NOT "+supervisorCorrectionJobSql('j.id'):''}
     ${nativeToolWorker&&routeJSON!==null?'':`AND NOT ${requiresNative}`}
     ${nativeDirectWorker&&routeJSON!==null?'':`AND NOT ${requiresDirect}`}
     ${nativeTerminalWorker&&routeJSON!==null?'':"AND j.id NOT LIKE 'gc-native-terminal-%'"}
@@ -890,12 +894,15 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
     AND ${initialBusinessProjectSql('j.id')}
     AND ${objectiveAdmissionSql('j.id',now,objectiveRelease)}
     AND ${objectiveDispatchSql('j.id',now)}
+    AND ${supervisorAdmissionSql('j.id',now)}
+    AND ${supervisorDispatchSql('j.id',now)}
     AND ${clientOperationsDispatchSql('j.id',now)}
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('running','uncertain'))
     AND ${routeJSON!==null&&daily===HOSTED_BACKGROUND_DAILY&&priorityDaily===HOSTED_PRIORITY_DAILY?attemptCount(hostedPriorityJobSql('j.id')):`((SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE started_at>=?)+(SELECT COUNT(*) FROM (SELECT rejected_at FROM hud_hosted_workforce_rejections WHERE rerouted=1 UNION ALL SELECT rejected_at FROM hud_hosted_retry_history) WHERE rejected_at>=?))`}<${budgetLimit}`;
  const routeFilter=` AND EXISTS(SELECT 1 FROM json_each(?) AS candidate_route
     WHERE (NOT ${requiresNative} OR json_extract(candidate_route.value,'$.route')='groq/openai/gpt-oss-20b')
     AND ${websiteQualityIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
+    AND ${supervisorIndependentSql('j.id',"json_extract(candidate_route.value,'$.provider')")}
     AND NOT EXISTS(SELECT 1 FROM hud_hosted_workforce_rejections r
       WHERE (r.cooldown_until>? OR r.job_id=j.id)
       AND (r.connection_id=json_extract(candidate_route.value,'$.connection_id')
@@ -912,7 +919,7 @@ export async function selectPreflightJob(db,plan,now,checkFreshness,daily=MAX_DA
      OR EXISTS(SELECT 1 FROM hud_github_patch_chat_edits a WHERE a.job_id=j.id AND a.cancelled_at IS NULL)
      OR EXISTS(SELECT 1 FROM hud_direct_source_requests a WHERE a.job_id=j.id AND a.state='queued')
      OR EXISTS(SELECT 1 FROM hud_native_terminal_requests n WHERE n.job_id=j.id)
-     OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id AND n.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=n.job_id)) THEN 1
+     OR EXISTS(SELECT 1 FROM hud_native_python_requests n WHERE n.job_id=j.id AND n.job_id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments oa WHERE oa.job_id=n.job_id) AND NOT ${supervisorCorrectionJobSql('n.job_id')}) THEN 1
    WHEN j.id IN ${clientOperationsIdsSql} THEN 2
    WHEN j.id LIKE 'gc-patch-src-%' OR j.id='gc-agent-code-tool-v1' THEN 3
    WHEN j.id LIKE 'gc-rec-%' THEN 5 ELSE 4 END,j.created_at,j.id LIMIT 1`;

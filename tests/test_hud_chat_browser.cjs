@@ -1602,7 +1602,8 @@ async function main(){
       }
 
       assert(await evaluate('return document.documentElement.scrollWidth<=innerWidth+2'),'app overflow '+app+' '+width);
-      assert(await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length).every(b=>b.getBoundingClientRect().height>=44)'),'app touch targets '+app+' '+width);
+      const tooSmall=await evaluate('return [...document.querySelectorAll(".rw button,.rw a")].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().height<44).map(b=>({label:(b.getAttribute("aria-label")||b.textContent||"").trim().slice(0,80),height:b.getBoundingClientRect().height,className:String(b.className).slice(0,100)}))');
+      assert.deepEqual(tooSmall,[],'app touch targets '+app+' '+width+' '+JSON.stringify(tooSmall));
     }
     conceptEnabled=false;
     await evaluate('window.ROVOR_OPERATOR_WORKSPACE.navigate("creative");return true');

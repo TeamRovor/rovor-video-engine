@@ -1,3 +1,4 @@
+import {supervisorCorrectionJobSql,supervisorReviewJobSql} from './supervisor-policy.mjs';
 import {attemptCount} from './attempt-budget.mjs';
 import {projectCapacityLinksSql} from './project-link-capacity.mjs';
 // The canonical GitHub queue already owns work. Promote a newly approved,
@@ -95,7 +96,7 @@ export const objectiveAdmissionSql=(id,now,release=null)=>`(NOT ${objectiveJobSq
  AND n.series_approved_at=a.series_approved_at AND n.expires_at>${Number.isSafeInteger(now)?now:0}))))`;
 const ownerWaiting=(at)=>`(EXISTS(SELECT 1 FROM hud_pending_typed_work a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>${at} AND z.expires_at>${at})
  OR EXISTS(SELECT 1 FROM hud_direct_source_requests a JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=a.series_approved_at WHERE a.state='waiting' AND a.expires_at>${at} AND z.expires_at>${at})
- OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.expires_at>${at} AND z.expires_at>${at} AND j.id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id)))`;
+ OR EXISTS(SELECT 1 FROM hud_native_python_requests n JOIN hud_cloud_workforce_jobs j ON j.id=n.job_id AND j.state='queued' JOIN hud_cloud_workforce_series z ON z.id=1 AND z.active=1 AND z.approved_at=n.series_approved_at WHERE n.expires_at>${at} AND z.expires_at>${at} AND j.id<>'${BUSINESS_LANDING_JOB}' AND NOT EXISTS(SELECT 1 FROM hud_project_objective_assignments a WHERE a.job_id=j.id) AND NOT ${supervisorCorrectionJobSql('j.id')}))`;
 export const objectiveDispatchSql=(id,now)=>`(NOT ${objectiveJobSql(id)} OR NOT ${ownerWaiting(Number.isSafeInteger(now)?now:0)})`;
 
 const STATES=new Set(['stopped','standing_inactive','worker_contact_stale','queue_busy','owner_request_waiting','background_capacity_exhausted','project_inactive','project_link_capacity','source_unavailable','no_fresh_approved_objective','already_attempted','objective_queued','admission_changed','artifact_tool_unavailable','artifact_execution_pending']);
@@ -137,7 +138,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
   await db.prepare(`UPDATE hud_cloud_workforce_jobs SET state='failed',finished_at=?,error_code='objective_source_revoked' WHERE id=? AND state='queued' AND started_at IS NULL`).bind(now,pending.job_id).run();
   return done('admission_changed');
  }
- if(await db.prepare("SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain') LIMIT 1").first())return done('queue_busy');
+ if(await db.prepare(`SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}) LIMIT 1`).first())return done('queue_busy');
  if(await db.prepare('SELECT 1 WHERE '+ownerWaiting(now)).first())return done('owner_request_waiting');
  // A model tool call is not a delivered file. Give the existing sandbox the
  // next slot and do not cache an exhausted backlog before its receipt exists.
@@ -202,7 +203,7 @@ export async function maintainObjectiveWork(env,now=Date.now(),backgroundLimit=2
     AND EXISTS(SELECT 1 FROM hud_hosted_worker_contact WHERE id=1 AND observed_at BETWEEN ? AND ?)
     AND EXISTS(SELECT 1 FROM hud_project_revisions WHERE id=? AND revision=? AND stage='active' AND revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=?))
     AND (${projectCapacityLinksSql})<${c.artifact_type?11:12}
-    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+    AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j WHERE state IN ('running','uncertain') OR (state='queued' AND NOT ${supervisorReviewJobSql('j.id')} AND NOT ${supervisorCorrectionJobSql('j.id')}))
     AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE id IN (?,?) OR (task_id=? AND revision=?))
     AND NOT ${ownerWaiting(at)}
     ${c.artifact_type?'AND '+artifactReady(at):''}
