@@ -1414,3 +1414,101 @@ CREATE TABLE IF NOT EXISTS hud_hosted_chat_vision_receipts (
  bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 196608),
  verified_at INTEGER
 );
+
+
+-- Forward-only terminal lane expansion for the fixed public Blender build.
+CREATE TABLE IF NOT EXISTS hud_terminal_v4_migration (id INTEGER PRIMARY KEY CHECK(id=1));
+-- Preserve every v3 task, archive, project link and employee receipt. A
+-- single authoritative v4 lane admits both old recipes and the new operation.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_tasks_v4 (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene')),
+ state TEXT NOT NULL CHECK(state IN ('dispatching','submitted','running','uncertain','complete','failed')),
+ created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+ run_id INTEGER,commit_sha TEXT,artifact_id INTEGER,artifact_bytes INTEGER,artifact_digest TEXT,artifact_expires_at INTEGER,error_code TEXT
+);
+CREATE INDEX IF NOT EXISTS hud_public_terminal_v4_operation ON hud_public_terminal_tasks_v4(operation,created_at);
+INSERT OR IGNORE INTO hud_public_terminal_tasks_v4 SELECT id,operation,state,created_at,updated_at,run_id,commit_sha,artifact_id,artifact_bytes,artifact_digest,artifact_expires_at,error_code FROM hud_public_terminal_tasks_v3;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_v3_v4_guard BEFORE INSERT ON hud_public_terminal_tasks_v3
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v3 WHERE id=NEW.id)
+ AND (EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.id OR (operation=NEW.operation AND created_at>=NEW.created_at-86400000) OR (state IN ('dispatching','submitted','running','uncertain') AND created_at>=NEW.created_at-86400000))
+ OR (SELECT COUNT(*) FROM hud_public_terminal_tasks_v4 WHERE created_at>=NEW.created_at-86400000)>=2)
+ BEGIN SELECT RAISE(ABORT,'terminal_v4_lane_active'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_v3_v4_insert AFTER INSERT ON hud_public_terminal_tasks_v3
+ BEGIN INSERT OR IGNORE INTO hud_public_terminal_tasks_v4 VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_v3_v4_update AFTER UPDATE ON hud_public_terminal_tasks_v3
+ BEGIN INSERT INTO hud_public_terminal_tasks_v4 VALUES(NEW.id,NEW.operation,NEW.state,NEW.created_at,NEW.updated_at,NEW.run_id,NEW.commit_sha,NEW.artifact_id,NEW.artifact_bytes,NEW.artifact_digest,NEW.artifact_expires_at,NEW.error_code)
+ ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at,run_id=excluded.run_id,commit_sha=excluded.commit_sha,artifact_id=excluded.artifact_id,artifact_bytes=excluded.artifact_bytes,artifact_digest=excluded.artifact_digest,artifact_expires_at=excluded.artifact_expires_at,error_code=excluded.error_code
+ WHERE hud_public_terminal_tasks_v4.operation=excluded.operation AND hud_public_terminal_tasks_v4.updated_at<=excluded.updated_at AND hud_public_terminal_tasks_v4.state NOT IN ('complete','failed'); END;
+
+-- Only the new reviewed Blender recipe may archive up to 2 MiB.
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archives_v4 (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id),
+ artifact_id INTEGER NOT NULL,sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ bytes INTEGER NOT NULL CHECK(bytes BETWEEN 22 AND 2097152),
+ attempts INTEGER NOT NULL CHECK(attempts BETWEEN 0 AND 3),next_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','saved')),saved_at INTEGER,content_b64 TEXT,
+ CHECK((state='pending' AND saved_at IS NULL AND content_b64 IS NULL) OR (state='saved' AND saved_at IS NOT NULL AND content_b64 IS NOT NULL))
+);
+INSERT OR IGNORE INTO hud_public_terminal_archives_v4 SELECT task_id,artifact_id,sha256,bytes,attempts,next_at,state,saved_at,content_b64 FROM hud_public_terminal_archives_v3;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_guard BEFORE INSERT ON hud_public_terminal_archives_v4
+ WHEN NEW.bytes>131072 AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_tasks_v4 WHERE id=NEW.task_id AND operation='blender_studio_scene')
+ BEGIN SELECT RAISE(ABORT,'terminal_archive_recipe_limit'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_legacy_guard BEFORE INSERT ON hud_public_terminal_archives_v3
+ WHEN NOT EXISTS(SELECT 1 FROM hud_public_terminal_archives_v3 WHERE task_id=NEW.task_id)
+ AND NOT EXISTS(SELECT 1 FROM hud_public_terminal_archives_v4 WHERE task_id=NEW.task_id)
+ AND (SELECT COUNT(*) FROM hud_public_terminal_archives_v4)>=128
+ BEGIN SELECT RAISE(ABORT,'terminal_v4_archive_cap'); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_insert AFTER INSERT ON hud_public_terminal_archives_v3
+ BEGIN INSERT OR IGNORE INTO hud_public_terminal_archives_v4 VALUES(NEW.task_id,NEW.artifact_id,NEW.sha256,NEW.bytes,NEW.attempts,NEW.next_at,NEW.state,NEW.saved_at,NEW.content_b64); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_update AFTER UPDATE ON hud_public_terminal_archives_v3
+ BEGIN INSERT INTO hud_public_terminal_archives_v4 VALUES(NEW.task_id,NEW.artifact_id,NEW.sha256,NEW.bytes,NEW.attempts,NEW.next_at,NEW.state,NEW.saved_at,NEW.content_b64)
+ ON CONFLICT(task_id) DO UPDATE SET attempts=MAX(hud_public_terminal_archives_v4.attempts,excluded.attempts),next_at=MAX(hud_public_terminal_archives_v4.next_at,excluded.next_at),state=excluded.state,saved_at=excluded.saved_at,content_b64=excluded.content_b64
+ WHERE hud_public_terminal_archives_v4.state='pending' AND hud_public_terminal_archives_v4.artifact_id=excluded.artifact_id AND hud_public_terminal_archives_v4.sha256=excluded.sha256 AND hud_public_terminal_archives_v4.bytes=excluded.bytes AND (excluded.state='saved' OR hud_public_terminal_archives_v4.attempts<=excluded.attempts); END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_v4_retry_guard BEFORE UPDATE ON hud_public_terminal_archives_v3
+ WHEN NEW.attempts>OLD.attempts AND EXISTS(SELECT 1 FROM hud_public_terminal_archives_v4 a WHERE a.task_id=OLD.task_id AND (a.state<>'pending' OR a.attempts<>OLD.attempts OR a.next_at<>OLD.next_at))
+ BEGIN SELECT RAISE(ABORT,'terminal_v4_archive_retry_reserved'); END;
+
+CREATE TABLE IF NOT EXISTS hud_public_terminal_archive_diagnostics_v4 (
+ task_id TEXT PRIMARY KEY REFERENCES hud_public_terminal_tasks_v4(id),
+ stage TEXT NOT NULL CHECK(stage IN ('app_token','github_redirect','storage_location','storage_fetch','archive_length','archive_bytes','archive_digest','private_write','saved')),
+ observed_at INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO hud_public_terminal_archive_diagnostics_v4 SELECT task_id,stage,observed_at FROM hud_public_terminal_archive_diagnostics_v3;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_diag_v4_insert AFTER INSERT ON hud_public_terminal_archive_diagnostics_v3
+ BEGIN INSERT INTO hud_public_terminal_archive_diagnostics_v4 VALUES(NEW.task_id,NEW.stage,NEW.observed_at)
+ ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE hud_public_terminal_archive_diagnostics_v4.observed_at<=excluded.observed_at; END;
+CREATE TRIGGER IF NOT EXISTS hud_public_terminal_archive_diag_v4_update AFTER UPDATE ON hud_public_terminal_archive_diagnostics_v3
+ BEGIN INSERT INTO hud_public_terminal_archive_diagnostics_v4 VALUES(NEW.task_id,NEW.stage,NEW.observed_at)
+ ON CONFLICT(task_id) DO UPDATE SET stage=excluded.stage,observed_at=excluded.observed_at WHERE hud_public_terminal_archive_diagnostics_v4.observed_at<=excluded.observed_at; END;
+
+CREATE TABLE IF NOT EXISTS hud_project_terminal_links_v4 (
+ project_id TEXT NOT NULL,
+ task_id TEXT NOT NULL REFERENCES hud_public_terminal_tasks_v4(id),
+ sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+ project_revision INTEGER NOT NULL CHECK(project_revision>0),
+ linked_at INTEGER NOT NULL CHECK(linked_at>0),
+ PRIMARY KEY(project_id,task_id)
+);
+INSERT OR IGNORE INTO hud_project_terminal_links_v4 SELECT project_id,task_id,sha256,project_revision,linked_at FROM hud_project_terminal_links WHERE NOT EXISTS(SELECT 1 FROM hud_terminal_v4_migration WHERE id=1);
+CREATE TRIGGER IF NOT EXISTS hud_project_terminal_links_v4_insert AFTER INSERT ON hud_project_terminal_links
+ BEGIN INSERT OR IGNORE INTO hud_project_terminal_links_v4 VALUES(NEW.project_id,NEW.task_id,NEW.sha256,NEW.project_revision,NEW.linked_at); END;
+CREATE TRIGGER IF NOT EXISTS hud_project_terminal_links_v4_update AFTER UPDATE ON hud_project_terminal_links
+ BEGIN UPDATE hud_project_terminal_links_v4 SET sha256=NEW.sha256,project_revision=NEW.project_revision,linked_at=NEW.linked_at WHERE project_id=OLD.project_id AND task_id=OLD.task_id; END;
+CREATE TRIGGER IF NOT EXISTS hud_project_terminal_links_v4_delete AFTER DELETE ON hud_project_terminal_links
+ BEGIN DELETE FROM hud_project_terminal_links_v4 WHERE project_id=OLD.project_id AND task_id=OLD.task_id; END;
+
+-- v2 preserves original native terminal receipts and permits Gale only for
+-- the exact new Blender recipe. No generic shell or additional tool scope.
+CREATE TABLE IF NOT EXISTS hud_native_terminal_requests_v2 (
+ id TEXT PRIMARY KEY CHECK(length(id)=32 AND id NOT GLOB '*[^a-f0-9]*'),
+ job_id TEXT NOT NULL UNIQUE REFERENCES hud_cloud_workforce_jobs(id),
+ operation TEXT NOT NULL CHECK(operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene')),
+ employee TEXT NOT NULL CHECK(employee IN ('Mike','Gus','Hank','Saul','Walter') OR (employee='Gale' AND operation='blender_studio_scene')),
+ created_at INTEGER NOT NULL,series_approved_at INTEGER NOT NULL,expires_at INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO hud_native_terminal_requests_v2 SELECT id,job_id,operation,employee,created_at,series_approved_at,expires_at FROM hud_native_terminal_requests;
+CREATE TRIGGER IF NOT EXISTS hud_native_terminal_requests_v2_insert AFTER INSERT ON hud_native_terminal_requests
+ BEGIN INSERT OR IGNORE INTO hud_native_terminal_requests_v2 VALUES(NEW.id,NEW.job_id,NEW.operation,NEW.employee,NEW.created_at,NEW.series_approved_at,NEW.expires_at); END;
+
+INSERT OR IGNORE INTO hud_terminal_v4_migration VALUES(1);

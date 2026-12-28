@@ -81,7 +81,7 @@ export async function requestBusinessWork(env,body,now=Date.now(),defer=null){
    FROM hud_cloud_workforce_jobs j WHERE EXISTS(SELECT 1 FROM hud_project_assignment_links l WHERE l.job_id=j.id AND l.project_id IN (?,?,?))`).bind(P,CLIENT_OPERATIONS_PROJECT,'7a9e381b-35bd-45f9-9cce-2b0e3eebf5a1').first();if(![v?.total,v?.active,v?.saved,v?.queued,v?.in_flight].every(integer))throw Error();counts=v;
  }catch{errors.push('project_results_unconfirmed');}
  try{const v=await db.prepare(`SELECT COUNT(*) AS n FROM hud_cloud_workforce_jobs WHERE (id GLOB 'wr-gc-biz-client-website-package-v1-part-0[1-4]' OR id IN ${websiteQualityReviewIdsSql}) AND state IN ('queued','running','uncertain')`).first();if(!integer(v?.n))throw Error();reviews=v.n;}catch{errors.push('review_status_unconfirmed');}
- try{const v=await db.prepare("SELECT COUNT(*) AS n FROM hud_public_terminal_tasks_v3 WHERE state IN ('dispatching','submitted','running','uncertain')").first();if(!integer(v?.n))throw Error();terminals=v.n;}catch{errors.push('terminal_status_unconfirmed');}
+ try{const v=await db.prepare("SELECT COUNT(*) AS n FROM hud_public_terminal_tasks_v4 WHERE state IN ('dispatching','submitted','running','uncertain')").first();if(!integer(v?.n))throw Error();terminals=v.n;}catch{errors.push('terminal_status_unconfirmed');}
  const active=counts&&reviews!==null?counts.active+reviews:null;
  const queued=results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued||results.supervisor_review?.queued||results.objective_replenishment?.queued;
  const created=results.system_project?.state==='created'||results.client_operations?.state==='created';

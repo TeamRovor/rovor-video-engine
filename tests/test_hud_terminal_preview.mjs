@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {createHash} from 'node:crypto';
-import {deflateRawSync} from 'node:zlib';
+import {createHash,randomBytes} from 'node:crypto';
+import {deflateRawSync,deflateSync} from 'node:zlib';
 import {mkdtempSync,readFileSync,rmSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
@@ -45,10 +45,10 @@ function wrap(operation,kit,descriptor=true){
 }
 function fixture(operation,outer,{id=ID,commit=REV,sha=hash(outer)}={}){
  const sqlite=new DatabaseSync(':memory:');
- sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_v3(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
- CREATE TABLE hud_public_terminal_archives_v3(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
- sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v3 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
- sqlite.prepare("INSERT INTO hud_public_terminal_archives_v3 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
+ sqlite.exec(`CREATE TABLE hud_public_terminal_tasks_v4(id TEXT,operation TEXT,commit_sha TEXT,state TEXT,artifact_id INTEGER,artifact_digest TEXT);
+ CREATE TABLE hud_public_terminal_archives_v4(task_id TEXT,artifact_id INTEGER,sha256 TEXT,bytes INTEGER,state TEXT,content_b64 TEXT);`);
+ sqlite.prepare("INSERT INTO hud_public_terminal_tasks_v4 VALUES(?,?,?,'complete',123,?)").run(id,operation,commit,'sha256:'+sha);
+ sqlite.prepare("INSERT INTO hud_public_terminal_archives_v4 VALUES(?,123,?,?,'saved',?)").run(id,sha,outer.length,outer.toString('base64'));
  const db={prepare(sql){const stmt=sqlite.prepare(sql);return{bind(...args){return{async first(){return stmt.get(...args)||null;}};}};}};
  return {db,sha,sqlite,id};
 }
@@ -96,7 +96,7 @@ test('one-tap package delivers the byte-exact inner kit with original wrapper di
   assert.equal(authorized.status,200);assert.deepEqual(Buffer.from(await authorized.arrayBuffer()),kit.inner);
   assert.equal((await handle(new Request(path+'?extra=1',{headers:{Authorization:'Bearer '+token}}),{DB:s.db,HUD_READER_TOKEN:token})).status,405);
   assert.equal(await terminalPackageFile(s.db,s.id,'e'.repeat(64)),null);
-  s.sqlite.prepare("UPDATE hud_public_terminal_tasks_v3 SET commit_sha=?").run('e'.repeat(40));
+  s.sqlite.prepare("UPDATE hud_public_terminal_tasks_v4 SET commit_sha=?").run('e'.repeat(40));
   assert.equal(await terminalPackageFile(s.db,s.id,s.sha),null);
  }finally{s.sqlite.close();}
 });
@@ -163,4 +163,27 @@ test('real raster kit fits private archive and previews only verified PNG data w
  }
  const altered=new Map(verified.inner);altered.get('favicon-32.png')[25]=6;
  assert.throws(()=>rasterPreviewResponse(altered,sha));
+});
+
+test('Blender flat archive requires exact dispatch identity and file digests and serves a private PNG',async()=>{
+ // A generated PNG and a header fixture exercise the verifier; the real
+ // repo Blender workflow separately builds and measures the actual scene.
+ const chunk=(kind,b)=>{const h=Buffer.alloc(8);h.writeUInt32BE(b.length);h.write(kind,4);const end=Buffer.alloc(4);end.writeUInt32BE(crc32(Buffer.concat([h.subarray(4),b])));return Buffer.concat([h,b,end]);};
+ const hdr=Buffer.alloc(13);hdr.writeUInt32BE(640,0);hdr.writeUInt32BE(640,4);hdr[8]=8;hdr[9]=2;
+ const raw=Buffer.alloc(640*(1+640*3));for(let y=0;y<640;y++)randomBytes(640*3).copy(raw,y*(1+640*3)+1);
+ const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hdr),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ const blend=Buffer.concat([Buffer.from('BLENDER'),randomBytes(180000)]);
+ const files=[['rovor-orbital-studio.blend',blend],['rovor-orbital-preview.png',png]];
+ const manifest={format:'rovor-blender-build-v1',blender:'4.5.14',source_commit:REV,request_id:ID,inference_used:false,website_publication:false,public_repo_build:true,width:640,height:640,files:files.map(([name,b])=>({name,bytes:b.length,sha256:hash(b)}))};
+ const outer=zip([...files,['manifest.json',JSON.stringify(manifest)]],{descriptor:true});
+ assert(outer.length>131072&&outer.length<2097152);
+ const s=fixture('blender_studio_scene',outer);
+ try{
+  const result=await terminalPreviewFile(s.db,ID,s.sha);assert(result);assert.equal(result.headers.get('Content-Type'),'image/png');assert.deepEqual(Buffer.from(await result.arrayBuffer()),png);
+  const archive=await terminalPackageFile(s.db,ID,s.sha);assert(archive);assert.deepEqual(Buffer.from(await archive.arrayBuffer()),outer);
+  await assert.rejects(verifyTerminalPreview(outer,{id:'b'.repeat(32),operation:'blender_studio_scene',commit:REV,sha:s.sha}));
+  await assert.rejects(readTerminalZip(outer,{'manifest.json':8192,'rovor-orbital-preview.png':2097152,'rovor-orbital-studio.blend':2097152}));
+  const bad=zip([...files,['manifest.json',JSON.stringify({...manifest,files:[{...manifest.files[0],sha256:'0'.repeat(64)},manifest.files[1]]})]]);
+  await assert.rejects(verifyTerminalPreview(bad,{id:ID,operation:'blender_studio_scene',commit:REV,sha:hash(bad)}));
+ }finally{s.sqlite.close();}
 });

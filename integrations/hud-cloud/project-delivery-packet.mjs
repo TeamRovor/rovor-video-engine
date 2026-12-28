@@ -113,12 +113,12 @@ const docsQuery=(db,id)=>db.prepare(`SELECT l.document_id id,l.sha256,d.name,d.b
 const docLinkCount=(db,id)=>db.prepare(`SELECT COUNT(*) n FROM hud_project_document_links l LEFT JOIN hud_owner_documents d
  ON d.id=l.document_id AND d.sha256=l.sha256 AND d.deleted_at IS NULL WHERE l.project_id=? AND d.id IS NULL`).bind(id);
 const terminalQuery=(db,id)=>db.prepare(`SELECT t.id,t.operation,a.sha256,a.bytes,a.saved_at,
- CASE WHEN a.bytes BETWEEN 22 AND 131072 AND length(a.content_b64)<=174764 THEN a.content_b64 END content_b64
- FROM hud_public_terminal_tasks_v3 t JOIN hud_public_terminal_archives_v3 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id
+ CASE WHEN a.bytes BETWEEN 22 AND CASE WHEN t.operation='blender_studio_scene' THEN 2097152 ELSE 131072 END AND length(a.content_b64)<=CASE WHEN t.operation='blender_studio_scene' THEN 2796204 ELSE 174764 END THEN a.content_b64 END content_b64
+ FROM hud_public_terminal_tasks_v4 t JOIN hud_public_terminal_archives_v4 a ON a.task_id=t.id AND a.artifact_id=t.artifact_id
  AND t.artifact_digest='sha256:'||a.sha256 AND t.artifact_bytes=a.bytes AND a.state='saved'
  WHERE t.state='complete' AND ((?=? AND t.created_at>=(SELECT updated_at FROM hud_project_revisions WHERE id=? AND revision=1))
- OR EXISTS(SELECT 1 FROM hud_project_terminal_links l WHERE l.project_id=? AND l.task_id=t.id AND l.sha256=a.sha256))
- AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit')
+ OR EXISTS(SELECT 1 FROM hud_project_terminal_links_v4 l WHERE l.project_id=? AND l.task_id=t.id AND l.sha256=a.sha256))
+ AND t.operation IN ('website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene')
  ORDER BY a.saved_at DESC,t.id LIMIT 9`).bind(id,ROVOR,id,id);
 const pythonQuery=(db,id)=>db.prepare(`SELECT n.id,n.job_id,n.employee,n.artifact_type,j.state job_state,j.error_code,j.output,j.output_sha256,j.finished_at job_finished_at,
  a.state,a.bytes,a.corrected,a.prior_code_sha256,a.code_sha256,a.artifact_sha256,a.content_b64,a.image,a.finished_at,u.provider,u.requested_model,u.actual_model,u.tokens_input,u.tokens_output,u.cost_usd,u.recorded_at
@@ -224,8 +224,8 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
   // Archives are exact nested ZIPs, never extracted or executed here.
   for(const r of terminals.slice(0,8)){
    if(!TID.test(r.id||'')||!HASH.test(r.sha256||'')||!positive(r.saved_at)||r.saved_at>now||
-    !['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
-   const b=decode(r.content_b64,r.bytes,MAX_TERMINAL);
+    !['website_starter_kit','brand_asset_kit','brand_motion_clip','brand_raster_kit','blender_studio_scene'].includes(r.operation))return ret(409,'project_packet_terminal_invalid');
+   const b=decode(r.content_b64,r.bytes,r.operation==='blender_studio_scene'?2097152:MAX_TERMINAL);
    if(!b||b.length<22||b[0]!==80||b[1]!==75||b[2]!==3||b[3]!==4||await digest(b)!==r.sha256)return ret(409,'project_packet_terminal_digest_mismatch');
    if(!await add('terminal/'+r.id+'.zip',b,{kind:'project_terminal_archive',task_id:r.id,operation:r.operation,archive_sha256:r.sha256,saved_at:r.saved_at}))
     omit('terminal',r.id,'packet_byte_limit');
