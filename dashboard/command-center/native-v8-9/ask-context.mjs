@@ -230,8 +230,9 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread,
     let image=null,thread=null,generation=0;
     function clearImage(expected){
       if(typeof expected==='string'&&image?.sha256!==expected)return;
+      const changed=!card.hidden||image!==null||thread!==null;
       generation++;image=null;thread=null;card.hidden=true;picker.value='';
-      thumb.width=32;onImageChange();
+      thumb.width=32;if(changed)onImageChange();
     }
     const hasImage=()=>!card.hidden&&thread===getThread();
     const imageReady=()=>hasImage()&&!!image;

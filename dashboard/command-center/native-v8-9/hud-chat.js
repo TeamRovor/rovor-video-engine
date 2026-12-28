@@ -1114,7 +1114,7 @@
     let drafts=null;
     const rememberDraft=()=>drafts?.stage(currentId,input.value,sessions.map(s=>s.id));
     const flushDraft=()=>{rememberDraft();drafts?.flush();};
-    const restoreDraft=()=>{projectContext?.clearImage();if(drafts)input.value=drafts.get(currentId);};
+    const restoreDraft=()=>{if(drafts)input.value=drafts.get(currentId);projectContext?.clearImage();};
     window.ROVOR_HUD_CHAT.attachDraftStore=s=>{drafts=s;if(!busy&&!input.value)restoreDraft();updatePlan();};
     window.addEventListener('pagehide',flushDraft);
     const send=el('button',{type:'submit',textContent:'Send'});send.setAttribute('aria-label','Send');
