@@ -1,14 +1,16 @@
+import {events,backgroundEvents} from './attempt-budget.mjs';
+import {prioritizeActions,reconcileProjectActions} from './project-actions.mjs';
 import {maintainObjectiveWork} from './objective-work.mjs';
 import {advanceWebsiteQuality,websiteQualityReviewIdsSql} from './website-copy-quality.mjs';
 // Broad normal-key "keep working" advances real private projects. Independent
 // bounded lanes share the same existing queue, standing scope, STOP and budget.
 import {bootstrapMode} from './hosted-bootstrap.mjs';
 import {ensureRovorProjectFromVerifiedWork,ensureClientOperationsFromVerifiedWork,CLIENT_OPERATIONS_PROJECT,CLIENT_OPERATIONS_ERRORS} from './project-library.mjs';
-import {queueInitialBusinessProject} from './approved-workforce.mjs';
+import {queueInitialBusinessProject,HOSTED_PRIORITY_DAILY,HOSTED_BACKGROUND_DAILY} from './approved-workforce.mjs';
 import {advanceBusinessQuality} from './business-quality.mjs';
 import {queueBusinessResearchNext} from './business-research-next.mjs';
 import {queueNextBusinessProject} from './business-next.mjs';
-import {advanceClientOperations} from './client-operations-next.mjs';
+import {advanceClientOperations,validateClientFile} from './client-operations-next.mjs';
 import {queueWebsiteCopyRepair} from './website-copy-repair.mjs';
 const P='a8c81b20-2dd6-4cf6-a839-881339d22901';
 const ret=(status,body)=>({status,body});
@@ -26,9 +28,11 @@ export async function maintainBusinessLanes(env,now=Date.now(),clock=null){
   ['website_repair',()=>queueWebsiteCopyRepair(env,now)],
   ['research_next',()=>queueBusinessResearchNext(env,now)],
   ['website_quality',()=>advanceWebsiteQuality(db,now)],
+  ['project_actions',()=>reconcileProjectActions(db,typeof clock==='function'?Math.max(now,clock()):now,validateClientFile)],
   ['objective_replenishment',()=>maintainObjectiveWork(env,typeof clock==='function'?Math.max(now,clock()):now,24,fetch,clock)]
  ];
- for(const [stage,execute] of stages){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
+ const ordered=await prioritizeActions(db,stages).catch(()=>stages);
+ for(const [stage,execute] of ordered){try{results[stage]=await execute();if(stage==='client_operations'&&CLIENT_OPERATIONS_ERRORS.includes(results[stage]?.stage_error)){errors.push(results[stage].stage_error);console.warn('business_lane_unconfirmed:'+results[stage].stage_error);}}catch{errors.push(stage+'_unconfirmed');console.warn('business_lane_unconfirmed:'+stage);}}
  return {results,errors};
 }
 export async function requestBusinessWork(env,body,now=Date.now()){
@@ -59,5 +63,33 @@ export async function requestBusinessWork(env,body,now=Date.now()){
  const queued=results.client_operations_next?.queued||results.initial_business||results.quality_review?.queued||results.next_business||results.website_repair||results.research_next||results.website_quality?.queued||results.objective_replenishment?.queued;
  const created=results.system_project?.state==='created'||results.client_operations?.state==='created';
  return ret(200,{source:'authorized_business_autonomy',state:results.client_operations_next?.state==='waiting_capacity'?'waiting_capacity':queued?'queued':active>0||terminals>0?'already_working':created?'project_created':errors.length?'partial':project?'waiting':'no_current_project',project_present:project,operations_project_present:operations,
-  objective_replenishment_state:results.objective_replenishment?.state??null,client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
+  throughput:await businessThroughput(db,now).catch(()=>null),project_actions:results.project_actions??[],objective_replenishment_state:results.objective_replenishment?.state??null,client_operations_state:results.client_operations_next?.state??null,client_operations_adoption:results.client_operations?.state??null,active_jobs:active,queued_project_jobs:counts?.queued??null,in_flight_project_jobs:counts?.in_flight??null,active_terminal:terminals,saved_project_results:counts?.saved??null,inference_started:false,mac_required:false,stage_errors:errors});
+}
+
+// Report application pressure independently of provider balances. The event
+// sources and inclusive rolling boundary match hosted admission, including retries.
+export async function businessThroughput(db,now){
+ const day=86400000,start=now-day;
+ const r=await db.prepare(`WITH attempts AS (${events}), background AS (${backgroundEvents})
+ SELECT (SELECT COUNT(*) FROM attempts) total,(SELECT COUNT(*) FROM background) background_count,
+ (SELECT at FROM attempts ORDER BY at DESC LIMIT 1 OFFSET ?) overall_boundary,
+ (SELECT at FROM background ORDER BY at DESC LIMIT 1 OFFSET ?) background_boundary,
+ (SELECT COUNT(*) FROM hud_hosted_workforce_usage u
+  JOIN hud_cloud_workforce_jobs j ON j.id=u.job_id AND j.output_sha256=u.output_sha256
+   AND j.actual_model=u.actual_model AND j.finished_at=u.recorded_at AND j.state='needs_review'
+  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model
+   AND c.actual_model=u.actual_model AND c.provider=u.provider AND c.authorized_at BETWEEN 1 AND u.recorded_at
+  WHERE u.recorded_at BETWEEN ? AND ? AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0
+   AND length(u.request_id)>0 AND length(j.output)>0) saved,
+ (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='running') executing,
+ (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='queued') queued,
+ (SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state='uncertain') uncertain`)
+ .bind(start,start,start,start,HOSTED_PRIORITY_DAILY-1,HOSTED_BACKGROUND_DAILY-1,start,now).first();
+ if(!r||![r.total,r.background_count,r.saved,r.executing,r.queued,r.uncertain].every(n=>Number.isSafeInteger(n)&&n>=0)||r.background_count>r.total)return null;
+ const next=at=>Number.isSafeInteger(at)&&at>=start&&at<=now?at+day+1:null;
+ const overall=next(r.overall_boundary),background=next(r.background_boundary);
+ return {observed_at:now,attempts:r.total,overall_limit:HOSTED_PRIORITY_DAILY,
+  background_attempts:r.background_count,background_limit:HOSTED_BACKGROUND_DAILY,
+  overall_slot:overall,background_slot:Math.max(overall||0,background||0)||null,
+  saved_outputs:r.saved,executing:r.executing,queued:r.queued,uncertain:r.uncertain};
 }

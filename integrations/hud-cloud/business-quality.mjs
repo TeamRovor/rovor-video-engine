@@ -84,3 +84,20 @@ export async function advanceBusinessQuality(db,now=Date.now()){
  }
  return status;
 }
+
+// At most one staged assignment per known business resource. The VPS still
+// owns free-route selection, attempt caps and execution. Never classify an
+// unknown job, direct instruction or overlapping assignment as independent.
+const resources={
+ client:['gc-biz-client-operations-intake-v1','gc-biz-client-operations-delivery-v1'],
+ site:['gc-biz-client-website-copy-v1','gc-biz-client-website-copy-schema-v1',
+       'wr-gc-biz-client-website-copy-v1','wr-gc-biz-client-website-copy-schema-v1',
+       'wr-gc-biz-social-content-copy-v1']
+};
+export function stagingAvailable(resource){
+ const other=resource==='client'?resources.site:resource==='site'?resources.client:null;
+ if(!other)throw Error('unknown_business_resource');
+ return `(SELECT COUNT(*) FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))<2
+ AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain')
+ AND id NOT IN ('${other.join("','")}'))`;
+}

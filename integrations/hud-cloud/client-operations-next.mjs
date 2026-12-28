@@ -1,3 +1,5 @@
+import {inspectProjectPacket} from './project-delivery-packet.mjs';
+import {stagingAvailable} from './business-quality.mjs';
 import {terminalArchiveFile} from './terminal-archive.mjs';
 import {verifyTerminalPreview} from './terminal-preview.mjs';
 // Two bounded, useful private deliverables after the genuine client checklist.
@@ -20,7 +22,7 @@ async function waitingCapacity(db,now){
 }
 const readProject=db=>db.prepare('SELECT * FROM hud_project_revisions WHERE id=? ORDER BY revision DESC LIMIT 1').bind(PROJECT).first();
 async function receipt(db,id,expected=null){
- const r=await db.prepare(`SELECT j.id,j.output,j.output_sha256,j.finished_at,u.provider,u.requested_model FROM hud_cloud_workforce_jobs j
+ const r=await db.prepare(`SELECT j.id,j.employee,j.kind,j.output,j.output_sha256,j.finished_at,u.provider,u.requested_model FROM hud_cloud_workforce_jobs j
  JOIN hud_project_assignment_links l ON l.job_id=j.id AND l.project_id=?
  JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.actual_model=j.actual_model AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 AND length(u.request_id)>0
  JOIN hud_hosted_workforce_claims c ON c.job_id=j.id AND c.route=u.requested_model AND c.provider=u.provider AND c.actual_model=u.actual_model AND c.authorized_at>0 AND c.authorized_at<=u.recorded_at
@@ -71,13 +73,24 @@ export async function advanceClientOperations(env,now=Date.now()){
  const series=await db.prepare('SELECT source_commit,approved_at,expires_at FROM hud_cloud_workforce_series WHERE id=1 AND active=1 AND approved_at<=? AND expires_at>?').bind(now,now).first();
  if(!series||!await db.prepare('SELECT 1 FROM hud_cloud_workforce_control WHERE id=1 AND enabled=1').first())return {state:'stopped'};
  const prior=await receipt(db,project.artifact_id,project.artifact_sha256);if(!prior)return {state:'prior_artifact_unverified'};
+ // Never use a prior milestone alone as evidence that a file is still usable.
+ // The same read-only builder used for private download checks the active revision.
+ let packet;
+ const check=async(index,expected)=>{
+  packet??=await inspectProjectPacket(db,PROJECT,project.revision,now);
+  const kind=index===0?'derived_client_quote_workbook':'derived_client_handoff';
+  const file=packet.entries?.find(e=>e.kind===kind&&e.job_id===CLIENT_OPERATIONS_JOB_IDS[index]);
+  return !!file&&(!expected||expected===file.output_sha256)&&await validateClientFile(db,index,file.output_sha256,now);
+ };
+ if(project.revision>=2&&!await check(0,project.revision===2?prior.output_sha256:null))return {state:'result_needs_completion'};
+ if(project.revision===3&&!await check(1,prior.output_sha256))return {state:'result_needs_completion'};
  if(project.revision===3){const attached=await attachClientWebsiteStarter(db,project,series,now);return {state:'complete',reusable_starter:attached.state};}
  const index=project.revision-1,step=steps[index],id=CLIENT_OPERATIONS_JOB_IDS[index];
  const old=await db.prepare('SELECT state,human_review FROM hud_cloud_workforce_jobs WHERE id=?').bind(id).first();
  if(old){
   if(old.state==='queued'&&await waitingCapacity(db,now))return {state:'waiting_capacity'};
   if(old.state!=='needs_review'||old.human_review==='failed')return {state:old.state==='failed'?'attempt_failed':old.state==='uncertain'?'outcome_unknown':'already_working'};
-  const saved=await receipt(db,id);if(!saved||!usable(saved,step))return {state:'result_needs_completion'};
+  const saved=await receipt(db,id);if(!saved||!await check(index,saved.output_sha256))return {state:'result_needs_completion'};
   const milestones=JSON.parse(project.milestones);if(!Array.isArray(milestones)||milestones.length!==4||milestones[index+1]?.done!==false)return {state:'project_changed'};
   milestones[index+1].done=true;
   const write=await db.prepare(`INSERT OR IGNORE INTO hud_project_revisions(id,revision,request_id,title,objective,next_action,priority,stage,milestones,artifact_id,artifact_sha256,updated_at)
@@ -103,7 +116,7 @@ export async function advanceClientOperations(env,now=Date.now()){
  AND EXISTS(SELECT 1 FROM hud_project_revisions p WHERE p.id=? AND p.revision=? AND p.request_id=? AND p.stage='active' AND p.artifact_id=? AND p.artifact_sha256=? AND p.revision=(SELECT MAX(revision) FROM hud_project_revisions WHERE id=p.id))
  AND EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs j JOIN hud_hosted_workforce_usage u ON u.job_id=j.id AND u.output_sha256=j.output_sha256 AND u.recorded_at=j.finished_at AND u.cost_usd=0 AND u.tokens_input>0 AND u.tokens_output>0 WHERE j.id=? AND j.output_sha256=? AND j.state='needs_review' AND j.human_review<>'failed')
  AND (SELECT COUNT(*) FROM hud_project_assignment_links WHERE project_id=?)<12
- AND NOT EXISTS(SELECT 1 FROM hud_cloud_workforce_jobs WHERE state IN ('queued','running','uncertain'))
+ AND ${stagingAvailable('client')}
  AND NOT EXISTS(SELECT 1 FROM hud_pending_typed_work WHERE state='waiting' AND expires_at>?)
  AND NOT EXISTS(SELECT 1 FROM hud_direct_source_requests WHERE state='waiting' AND expires_at>?)`)
  .bind(id,'rovor-'+id,step.employee,step.title,prompt,series.source_commit,now,series.approved_at,series.source_commit,now,now-120000,now,PROJECT,project.revision,project.request_id,prior.id,prior.output_sha256,prior.id,prior.output_sha256,PROJECT,now,now);
@@ -112,4 +125,14 @@ export async function advanceClientOperations(env,now=Date.now()){
  // A saved assignment is not a provider attempt. The existing atomic
  // hosted claim gate still enforces the unchanged rolling 48 limit.
  return {state:await waitingCapacity(db,now)?'waiting_capacity':'queued',queued:true};
+}
+
+export async function validateClientFile(db,index,sha256,now){
+ const row=await receipt(db,CLIENT_OPERATIONS_JOB_IDS[index],sha256);
+ if(!row||row.finished_at>now||row.employee!==steps[index].employee||row.kind!=='plan'||!usable(row,steps[index]))return false;
+ // The actual workbook supplies calculations and the blank handoff supplies
+ // version tracking. Require editable employee content in several sections too.
+ const sections=row.output.split(/^#{1,4}[ \t]+/m).slice(1);
+ const field=/(?:_{3,}|\[(?![^\]]*\]\()[^\]\n]{1,64}\]|\{[^{}\n]{1,64}\}|\|[ \t]*\||☐)/;
+ return sections.filter(section=>field.test(section.slice(section.indexOf('\n')+1))).length>=3;
 }

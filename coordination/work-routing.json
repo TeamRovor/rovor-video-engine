@@ -1429,6 +1429,13 @@
       "lane": "efficiency",
       "requires": [],
       "objective": "reduce-repeat-work"
+    },
+    "project-business-actions-20261227": {
+      "lane": "delivery",
+      "requires": [
+        "github-write"
+      ],
+      "objective": "deliver-promised-work"
     }
   }
 }
