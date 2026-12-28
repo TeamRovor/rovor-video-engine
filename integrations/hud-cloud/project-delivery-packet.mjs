@@ -1,7 +1,7 @@
 import {archivedObjectiveLinkSql} from './project-link-capacity.mjs';
 import {CLIENT_QUOTE_PROJECT,CLIENT_QUOTE_JOB,CLIENT_QUOTE_PATH,CLIENT_QUOTE_SHA256,CLIENT_QUOTE_BYTES,clientQuoteWorkbookBytes} from './client-quote-workbook.mjs';
 import {projectWebsitePreview,WEBSITE_PREVIEW_JOB,WEBSITE_PREVIEW_REPAIR_JOB,parseWebsiteCopy,renderWebsitePreview,SOCIAL_CONTENT_COPY_JOB} from './project-website-preview.mjs';
-import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedCsvSource} from './native-python-tools.mjs';
+import {PYTHON_IMAGE,parseNativePythonReceipt,repairRejectedArtifactSource,nativeCorrectionLabel} from './native-python-tools.mjs';
 // Private owner download from one current transactional D1 snapshot. This is
 // an offline working packet, not client publication/acceptance. No writes,
 // inference, remote fetches, knowledge/prompt copying or arbitrary paths.
@@ -235,12 +235,12 @@ async function buildPacket(db,projectId,revision,now,includeOwnerDocuments,inspe
   for(const r of python){
    if(!TID.test(r.id||'')||r.job_id!=='gc-native-python-'+r.id||!['csv','html','svg'].includes(r.artifact_type))return ret(409,'project_packet_python_invalid');
    if(r.state!=='complete'){omit('python',r.id,'sandbox_artifact_unavailable');continue;}
-   const call=parseNativePythonReceipt(r.output,r.artifact_type),code=call&&(r.corrected===1?repairRejectedCsvSource(call.arguments.code,r.artifact_type):call.arguments.code),b=decode(r.content_b64,r.bytes,22000);
+   const call=parseNativePythonReceipt(r.output,r.artifact_type),code=call&&(r.corrected===1?repairRejectedArtifactSource(call.arguments.code,r.artifact_type):call.arguments.code),b=decode(r.content_b64,r.bytes,22000);
    if(!call||!code||r.corrected===1&&await digest(enc.encode(call.arguments.code))!==r.prior_code_sha256||!b||r.job_state!=='needs_review'||r.error_code!=='native_tool_call_recorded'||r.image!==PYTHON_IMAGE||!positive(r.finished_at)||r.finished_at>now||
     r.provider!=='groq'||r.requested_model!=='groq/openai/gpt-oss-20b'||r.actual_model!=='openai/gpt-oss-20b'||r.cost_usd!==0||!positive(r.tokens_input)||!positive(r.tokens_output)||r.recorded_at!==r.job_finished_at||
     !HASH.test(r.output_sha256||'')||await digest(enc.encode(r.output))!==r.output_sha256||await digest(enc.encode(code))!==r.code_sha256||await digest(b)!==r.artifact_sha256)return ret(409,'project_packet_python_digest_mismatch');
    if(!await add('python/'+r.id+'.'+r.artifact_type,b,{kind:'project_python_artifact',task_id:r.id,job_id:r.job_id,artifact_type:r.artifact_type,
-     artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:'csv_stdlib_v1'}:{}),tool_call_sha256:r.output_sha256,
+     artifact_sha256:r.artifact_sha256,code_sha256:r.code_sha256,...(r.corrected===1?{original_code_sha256:r.prior_code_sha256,correction:nativeCorrectionLabel(r.artifact_type)}:{}),tool_call_sha256:r.output_sha256,
      hosted_receipt:{provider:r.provider,model:r.actual_model,tokens_input:r.tokens_input,tokens_output:r.tokens_output,cost_usd:0,finished_at:r.job_finished_at}}))
     omit('python',r.id,'packet_byte_limit');
   }
