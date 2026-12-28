@@ -73,6 +73,42 @@ export function projectContextAnchor(messages){
 }
 export const projectContextDeclined=text=>typeof text==='string'&&CONTEXT_DECLINE.test(text);
 
+// Normal requests for concrete public-safe ROVOR deliverables use existing
+// executable artifact/assignment lanes, never ordinary advice or a new tool.
+// A static site preview is not a live site edit; publishing remains separate.
+export function naturalExecutionIntent(value){
+ const raw=String(value||'').trim();
+ if(!raw||new TextEncoder().encode(raw).length>850||/[\x00-\x08\x0b-\x1f\x7f]/.test(raw)||
+  /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|AIza|sk-|xox[baprs]-)[A-Za-z0-9_-]{12,}|\b(?:ssh|api key|credential|private key|password)\b|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b)/i.test(raw))return null;
+ const question=/^(?:please\s+)?(?:can|could|would) you\b/i.test(raw);
+ let q=raw.replace(/^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) you to\s+)+/i,'').trim();
+ if(question)q=q.replace(/\?$/,'').trim();
+ if(!q||/[?]$/.test(q)||/^(?:don't|do not|never|how|why|what|explain|describe|show me how|give me instructions|brainstorm|suggest)\b/i.test(q))return null;
+ if(/\b(?:hud|ask rovor|github|repository|repo|source code|api|provider|dashboard)\b/i.test(q))return null;
+ const ordinary=q.replace(/\b(?:do not|don't|never)\s+(?:publish|deploy|send)(?:\s+it)?\b/gi,'');
+ if(/\b(?:publish|deploy|push|merge|send (?:it|this|an|a|the) (?:to|email)|contact a client)\b/i.test(ordinary))return null;
+ const project=/\s+(?:in|under) (?:the )?project ([^\n:]{1,120})[.!]?$/i.exec(q);
+ const scope=/\b(?:rovor(?: digital)?|rovordigital\.com|(?:our|my)\s+(?:public\s+)?(?:website|site|homepage|business|company|clients?|services?|marketing|brand|content|projects?))\b/i.test(q)||!!project;
+ const work=project?q.slice(0,project.index).trim():q;
+ // Specific new-page requests and an explicit redesign of our site produce
+ // an editable preview. The sandbox must not pretend it changed live code.
+ const website=/^(?:build|create|make|design|generate|produce|redesign|improve)\s+(?:(?:me|us|a|an|the|our|my|new|private|editable|responsive|static|professional|public|rovor|digital)\s+)*(?:landing page|home page|homepage|web page|website(?: draft| preview| mockup| section)?|site preview)\b/i.test(work);
+ if(website&&scope&&!/\b(?:starter kit|generator|template for a website builder|website plan|website copy|website audit|website checklist|website proposal|website strategy|tutorial|example|mock interview)\b/i.test(work)){
+  const safe=work.replace(/https?:\/\/(?:www\.)?rovordigital\.com\/?/gi,'ROVOR public website');
+  if(/https?:\/\//i.test(safe))return null;
+  const direction='Create a complete standalone editable private HTML preview from this public task. Use balanced ordinary HTML and simple safe inline CSS; no scripts, forms, network, external assets, links or publishing. Do not claim an existing website was changed. ';
+  const company=/\brovor\b|rovordigital/i.test(work)||/\b(?:our|my)\s+(?:public\s+)?(?:website|site|homepage|business|company)\b/i.test(work)?'ROVOR Digital offers website, branding and digital content services; do not invent customer facts, prices or guarantees. ':'';
+  const brief=(project?'project '+project[1].trim()+': ':'')+direction+company+safe;
+  if(new TextEncoder().encode(brief).length>1200)return null;
+  return ['terminal','Build',{python:'html',employee:'Mike',brief}];
+ }
+ // A substantial company deliverable is a durable employee assignment.
+ // Short general writing and questions remain regular chat.
+ if(scope&&!project&&/^(?:create|prepare|build|develop|produce|compile|write|draft)\s+/.test(work.toLowerCase())&&
+  /\b(?:client (?:proposal|onboarding checklist|intake checklist|handoff packet)|service (?:proposal|brief|package)|marketing (?:plan|strategy|campaign)|content calendar|social media (?:plan|calendar)|launch checklist|delivery checklist|production schedule|video storyboard|sales proposal)\b/i.test(work))
+  return ['work-text','Assign task','business-deliverable'];
+ return null;
+}
 export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}){
  const reviewHost=true;
     // Keep the original user turn and reply receipt intact. References are
@@ -226,5 +262,5 @@ export function mountContext({el,input,form,repoOptions,getHost,limit,getThread}
       while(rows.length>29||new TextEncoder().encode(JSON.stringify({...payload,messages:rows})).length>limit){if(rows.length<=2)throw Error('image_context_too_large');rows.shift();}
       payload.messages=rows;clearImage();
     }
- return {loadReference,attachContext,reference,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory};
+ return {loadReference,attachContext,reference,prepareImage,attachImage,clearImage,memoryIntent:modelMemoryIntent,runMemory:runModelMemory,executionIntent:naturalExecutionIntent};
 }

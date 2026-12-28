@@ -2257,7 +2257,7 @@
       const memory=projectContext?.memoryIntent(text);if(memory)return ['memory','Send',memory];
       if(!projectContext&&/^\s*(?:remember (?:this|that|for rovor)|show rovor memory|forget rovor memory)/i.test(text))return ['memory-wait','Send'];
       }
-      return localIntent(text);
+      const action=localIntent(text);return action?.[0]==='terminal'?action:projectContext?.executionIntent(text)||action;
     }
     let planFrame=null;
     function updatePlan(){
