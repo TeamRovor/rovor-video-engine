@@ -89,7 +89,7 @@ def graph_digest(root,entry):
         if p in seen: continue
         if root not in p.parents or not p.is_file(): raise Fail('worker_dependency_missing')
         seen.add(p);raw=p.read_bytes();result.update(str(p.relative_to(root)).encode());result.update(raw)
-        for name in sorted(re.findall(r"(?:from\\s+|import\\s*\\(\\s*)['\"]((?:\\./)[^'\"]+\\.mjs)['\"]",raw.decode()),reverse=True):
+        for name in sorted(re.findall(r"(?:from\s+|import\s*\(\s*)['\"]((?:\./)[^'\"]+\.mjs)['\"]",raw.decode()),reverse=True):
             stack.append(p.parent/name)
     return result.hexdigest()
 def mount_source(container):
@@ -98,7 +98,7 @@ def compose_update(service,release,backup):
     project='worker' if service=='worker' else 'owner'
     override=ROOT/(project+'-local-hud.override.yml')
     backup[service]=override.read_bytes()
-    override.write_text("services:\\n  "+service+":\\n    environment:\\n      ROVOR_VPS_HUD_LOCAL: '1'\\n    volumes:\\n      - "+str(release/'integrations/hud-cloud')+":/app:ro\\n")
+    override.write_text("services:\n  "+service+":\n    environment:\n      ROVOR_VPS_HUD_LOCAL: '1'\n    volumes:\n      - "+str(release/'integrations/hud-cloud')+":/app:ro\n")
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'config','-q'])
     command(['docker','compose','-f',str(ROOT/(project+'-compose.yaml')),'-f',str(override),'up','-d','--no-deps',service],timeout=90)
 def restore_compose(service,original):
