@@ -537,11 +537,11 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   const bazaarPrepared=config.bazaar&&policy.stop_open===true&&!policy.paused_providers?.includes(BAZAAR_PROVIDER)?await freshBazaar(connections):null;
   if(!Array.isArray(policy.routes)||policy.routes.length>100)throw Error('invalid_inventory');
   const kiloPrepared=policy.kilo_candidate===true&&now>=kiloSuppressedUntil?await freshKilo(connections):null;
+  const pool=[],seen=new Set(),priorKey={key:config.key,keyId:config.keyId,expires:keyExpires};let phase='pool';
   try{
   // This private companion is public-task-only. For OpenRouter it may send
   // only the specific independently price-checked, upstream-pinned alias.
   const proposed=[...(prepared?[prepared]:[]),...(cfPrepared?[cfPrepared]:[]),...(bazaarPrepared?[bazaarPrepared]:[]),...(kiloPrepared?[kiloPrepared]:[]),...(policy.enabled===true?policy.routes.filter(r=>r?.provider!=='openrouter'&&r?.route!==CF_ROUTE&&r?.route!==BAZAAR_ROUTE&&r?.route!==KILO_ROUTE):[])];
-  const pool=[],seen=new Set();
   for(const r of proposed){
    if(!r||seen.has(r.route)||(!config.usePolicy&&!config.routes.has(r.route))||!PROVIDERS.has(r.provider)||!ID.test(r.route)||
       !CONNECTION.test(r.connection_id||'')||!TOKEN.test(r.connection_key_marker_sha256||'')||
@@ -549,6 +549,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    pool.push(r);seen.add(r.route);
   }
   if(!pool.length)throw bootstrapFailure||Error('restricted_key_route_not_listed');
+  phase='key_policy';
   const models=pool.map(r=>r.route),bound=[...new Set(pool.map(r=>r.connection_id))];
   const existing=config.key&&now<keyExpires-600000?await keyPolicy(pool,true):null;
   if(!existing){
@@ -569,11 +570,13 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
    if(priorId&&priorId!==id)try{await management('/api/keys/'+encodeURIComponent(priorId),'DELETE');}catch{safeLog('previous_key_retirement_unconfirmed');}
   }
   if(!await keyPolicy(pool,true))throw Error('restricted_key_policy_unverified');
+  phase='catalog';
   const catalog=await native('/v1/models?prefix=canonical');
   if(!catalog.ok){await catalog.body?.cancel();throw Error('restricted_key_catalog_unavailable');}
   const listed=(await json(catalog,8*1024*1024)).data;
   if(!Array.isArray(listed)||pool.some(r=>listed.filter(m=>nativeModelMatch(m,r,connections)).length!==1))throw Error('restricted_key_route_not_listed');
   safeLog('bootstrap_key_catalog_verified',pool.length);
+  phase='core_activation';
   if(prepared&&seen.has(prepared.route)){
    const activated=await rpc(PRIVATE+'activate',{route:prepared.route,connection_id:prepared.connection_id,connection_key_marker_sha256:prepared.connection_key_marker_sha256,key_id:config.keyId,restricted_key_verified:true});
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('bootstrap_activation_unconfirmed');
@@ -598,6 +601,7 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
     safeLog('bazaar_candidate_not_activated');
    }
   }
+  phase='optional_activation';
   if(kiloPrepared&&seen.has(KILO_ROUTE)){
    const activated=await rpc(PRIVATE+'kilo-activate',{route:KILO_ROUTE,connection_id:kiloPrepared.connection_id,connection_key_marker_sha256:kiloPrepared.connection_key_marker_sha256,verified_at:kiloPrepared.verified_at,key_id:config.keyId,restricted_key_verified:true});
    if(activated.activated!==true||activated.stop_unchanged!==true)throw Error('kilo_activation_unconfirmed');
@@ -605,12 +609,35 @@ export function createWorker(config,{send=fetch,clock=Date.now,log=()=>{},sample
   }
   bootstrapAt=clock();safeLog('bootstrap_restricted_key_verified');
   }catch(e){
-   if(!kiloPrepared)throw e;
-   // A new optional route may not strand the already-working exact routes.
-   kiloSuppressedUntil=clock()+300000;bootstrapAt=0;lastBootstrapAttempt=0;
+   if(!kiloPrepared||!seen.has(KILO_ROUTE)||phase==='pool')throw e;
+   // A rejected optional candidate must not trigger recursive full account
+   // discovery and erase independently proven routes during that slow retry.
+   // Revoke ONLY the candidate policy (not its saved connection); recover the
+   // exact already-approved subset, without broadening any key or inference.
+   kiloSuppressedUntil=clock()+300000;bootstrapAt=0;
    try{await rpc(PRIVATE+'kilo-revoke',{route:KILO_ROUTE,connection_id:kiloPrepared.connection_id,connection_key_marker_sha256:kiloPrepared.connection_key_marker_sha256});}catch{}
-   safeLog('kilo_candidate_not_activated');return bootstrap();
+   log({event:'kilo_candidate_not_activated',phase});
+   if(!config.key&&priorKey.key&&priorKey.expires>clock()+600000){config.key=priorKey.key;config.keyId=priorKey.keyId;keyExpires=priorKey.expires;}
+   const recovered=await recoverApprovedPool(pool,connections).catch(()=>false);
+   if(!recovered)throw e;
+   bootstrapAt=clock();safeLog('bootstrap_prior_routes_recovered');
   }
+ }
+ async function recoverApprovedPool(pool,connections){
+  if(!config.key||keyExpires<=clock()+600000)return false;
+  const restrictions=await keyPolicy(pool),policy=await rpc(PREFIX+'policy',{});
+  if(!restrictions||policy.enabled!==true||policy.stop_open!==true||!Array.isArray(policy.routes))return false;
+  const remaining=pool.filter(r=>r.route!==KILO_ROUTE&&restrictions.allowedModels.includes(r.route)&&restrictions.allowedConnections.includes(r.connection_id)&&
+   policy.routes.some(p=>p.route===r.route&&p.provider===r.provider&&p.actual_model===r.actual_model&&p.connection_id===r.connection_id&&p.connection_key_marker_sha256===r.connection_key_marker_sha256));
+  if(!remaining.length)return false;
+  const models=remaining.map(x=>x.route),bound=[...new Set(remaining.map(x=>x.connection_id))];
+  if(restrictions.allowedModels.length!==models.length||restrictions.allowedConnections.length!==bound.length)
+   await management('/api/keys/'+encodeURIComponent(config.keyId),'PATCH',{modelAccessMode:'restricted',allowedModels:models,connectionAccessMode:'restricted',allowedConnections:bound,allowAutoCombos:false,autoResolve:false,allowedCombos:[],noLog:true,forcedModel:null});
+  if(!await keyPolicy(remaining,true))return false;
+  const catalog=await native('/v1/models?prefix=canonical');
+  if(!catalog.ok){await catalog.body?.cancel();return false;}
+  const listed=(await json(catalog,8*1024*1024)).data;
+  return Array.isArray(listed)&&remaining.every(r=>listed.filter(m=>nativeModelMatch(m,r,connections)).length===1);
  }
  async function publish(){
   if(config.bootstrap){
