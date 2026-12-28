@@ -1537,6 +1537,14 @@
       "artifact_dependencies": [
         "rovor-creative-scope-intake-20261228"
       ]
+    },
+    "rovor-requesty-free-route-20261228": {
+      "lane": "integration",
+      "requires": [
+        "github-read",
+        "github-write",
+        "hosted-ci"
+      ]
     }
   }
 }

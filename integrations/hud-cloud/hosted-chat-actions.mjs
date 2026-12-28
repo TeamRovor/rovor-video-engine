@@ -59,8 +59,16 @@ export async function maintainHostedActions(db,now,dispatch,id=null){
 // No prompts, outputs, tickets, session IDs, or action text in diagnostics.
 export async function hostedActionHealth(db,now){
  try{const r=(await db.prepare("SELECT state,COUNT(*) n,MAX(finished_at) latest FROM hud_hosted_chat_actions WHERE created_at BETWEEN ? AND ? GROUP BY state").bind(now-86400000,now).all()).results;
-  const counts={pending:0,running:0,complete:0,failed:0,uncertain:0};let lastFailure=null;
-  for(const x of r||[]){if(!Object.hasOwn(counts,x.state)||!Number.isSafeInteger(x.n)||x.n<0)return null;counts[x.state]=x.n;if(['failed','uncertain'].includes(x.state)&&Number.isSafeInteger(x.latest))lastFailure=Math.max(lastFailure||0,x.latest);}
-  return {observed_at:now,...counts,last_failure_at:lastFailure};
+  const counts={pending:0,running:0,complete:0,failed:0,uncertain:0};let lastFailure=null,lastComplete=null;
+  for(const x of r||[]){if(!Object.hasOwn(counts,x.state)||!Number.isSafeInteger(x.n)||x.n<0)return null;counts[x.state]=x.n;if(['failed','uncertain'].includes(x.state)&&Number.isSafeInteger(x.latest))lastFailure=Math.max(lastFailure||0,x.latest);if(x.state==='complete'&&Number.isSafeInteger(x.latest))lastComplete=x.latest;}
+  // Content-free, server-bound proof: expose only the latest actually
+  // completed action kind and fixed result state, never the source output,
+  // ticket, session, assignment text or private conversation ID.
+  let latest=null;
+  if(lastComplete!==null){
+   const row=await db.prepare("SELECT a.kind, a.finished_at, json_extract(CASE WHEN json_valid(a.result_json) THEN a.result_json ELSE '{}' END,'$.state') result_state FROM hud_hosted_chat_actions a JOIN hud_hosted_chat_jobs j ON j.id=a.job_id AND j.output_sha256=a.output_sha256 AND j.state='complete' AND j.cost_usd=0 AND j.tokens_input>0 AND j.tokens_output>0 WHERE a.state='complete' AND a.finished_at=? AND a.created_at BETWEEN ? AND ? ORDER BY a.job_id LIMIT 1").bind(lastComplete,now-86400000,now).first();
+   if(row&&KINDS.has(row.kind)&&row.finished_at===lastComplete&&['queued','active','waiting','running','read','complete'].includes(row.result_state))latest={kind:row.kind,result_state:row.result_state,completed_at:lastComplete};
+  }
+  return {observed_at:now,...counts,last_failure_at:lastFailure,last_complete_at:lastComplete,latest_verified_action:latest};
  }catch{return null;}
 }

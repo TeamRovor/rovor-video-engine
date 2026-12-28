@@ -1710,3 +1710,12 @@ test('client delivery remains eligible at 48 historical attempts and yields to a
  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM hud_cloud_workforce_jobs WHERE started_at>=?').get(at-day).n,49,'valid provider admits work beyond former cap');
  await control(s.DB,false,null,at+1);assert.equal(s.db.prepare('SELECT state FROM hud_cloud_workforce_jobs WHERE id=?').get(intakeId).state,'failed');
 });
+
+test('aggregate latest verified workspace action has only fixed metadata and bound positive zero-cost receipt',async()=>{
+ const {hostedActionHealth}=await import('../integrations/hud-cloud/hosted-chat-actions.mjs');
+ const s=setup(),id='11111111-1111-4111-8111-111111111111',sha='c'.repeat(64);
+ s.db.prepare("INSERT INTO hud_hosted_chat_jobs(id,state,model,created_at,output,output_sha256,tokens_input,tokens_output,cost_usd,finished_at) VALUES(?,'complete','groq/openai/gpt-oss-20b',?,'PRIVATE_SENTINEL',?,5,9,0,?)").run(id,now-1000,sha,now-100);
+ s.db.prepare("INSERT INTO hud_hosted_chat_actions(job_id,output_sha256,kind,state,created_at,finished_at,result_json) VALUES(?,?,'ask_walter','complete',?,?,?)").run(id,sha,now-1000,now-90,JSON.stringify({state:'queued',text:'PRIVATE_SENTINEL'}));
+ let health=await hostedActionHealth(s.DB,now);assert.equal(health.last_complete_at,now-90);assert.deepEqual(health.latest_verified_action,{kind:'ask_walter',result_state:'queued',completed_at:now-90});assert(!JSON.stringify(health).includes('PRIVATE_SENTINEL'));assert(!JSON.stringify(health).includes(id));
+ s.db.prepare('UPDATE hud_hosted_chat_jobs SET cost_usd=1 WHERE id=?').run(id);health=await hostedActionHealth(s.DB,now);assert.equal(health.latest_verified_action,null);
+});
