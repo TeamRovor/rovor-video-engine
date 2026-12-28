@@ -8791,6 +8791,31 @@
         "kind": "plan",
         "prompt": "Make the editable CSV for future Blender and Moho registration chart import and export tests. Columns application,check,expected_reference,measurement_method,observed,result,evidence. For each application give distinct rows for canvas aspect 1920 by 1080, center cross at 960 by 540, 100 unit square proportions, corner orientation, concentric circle distortion and 5 and 10 percent insets. Describe how to measure each at native resolution. The reference is the planned test design. Require comparing the source chart first. Leave observed, result and evidence blank. Do not assert that any application ran."
       }
+    },
+    {
+      "id": "rovor-original-studio-portfolio-copy-20261228",
+      "title": "Write original studio portfolio captions and alt text",
+      "priority": 1,
+      "status": "active",
+      "owner": "ROVOR / Saul",
+      "branch": "feature/original-studio-portfolio-copy-20261228",
+      "scopes": [
+        "subsystem:original-studio-portfolio-copy"
+      ],
+      "depends_on": [],
+      "updated_at": "2026-12-28T23:25:10Z",
+      "next_update": "After the existing workforce returns the exact saved zero-cost copy receipt.",
+      "next_action": "Write complete private portfolio copy for the original public-source stock studies; no publication or client claims.",
+      "acceptance": "One finished JSON copy packet with exact four study IDs, concise original titles/captions/alt text, intro and inquiry CTA. Accurate concept-only labeling and no invented client or Moho claim.",
+      "evidence": [],
+      "cloud_inference": {
+        "revision": "v2",
+        "approved_for_cloud": true,
+        "data_class": "public_repository",
+        "employee": "Saul",
+        "kind": "research",
+        "prompt": "Write finished website portfolio copy for an original ROVOR Digital studio-study collection, using only the public repository recipe facts below. These are original unbranded concepts/studies, not paid client projects or endorsements. Orbital studio: midnight circular plinth, brushed titanium and cyan orbital rings around a faceted porcelain sphere. Product pedestal: warm limestone, ivory and champagne-metal stage, unbranded graphite cylindrical product proxy and two architectural slabs. Editorial tunnel: deep petrol repeating open frames, amber practical edges and clear center stage. Compositing handoff: fixed product-stage camera, static backdrop and three consecutively numbered transparent foreground poses, with the proxy rising past the pedestal occlusion; Blender rendering verified, Moho import not verified. Write distinctive, composed customer-facing copy, restrained rather than generic hype. Return ONLY a valid JSON object of this exact shape: {\"headline\":\"6–10 words\",\"intro\":\"one concise 20–35 word paragraph describing the original concept collection\",\"entries\":[{\"id\":\"orbital\",\"title\":\"2–5 words\",\"caption\":\"18–34 words\",\"alt\":\"literal descriptive alt text 10–24 words\"},{\"id\":\"product_pedestal\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"},{\"id\":\"editorial_tunnel\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"},{\"id\":\"product_composite_handoff\",\"title\":\"...\",\"caption\":\"...\",\"alt\":\"...\"}],\"closing\":\"one concise inquiry call to action\"}. Write real complete copy, not a strategy or task list. No invented prices, client names, testimonials, awards, real-customer claims, publication, guaranteed results, unsupported capabilities or personal contact details. Do not claim Moho execution or a completed video. Do not contact users or publish anything."
+      }
     }
   ]
 }
