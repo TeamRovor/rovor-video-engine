@@ -1489,6 +1489,8 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
  const activity=views.get('activity'),activityCard=group(doc,'SOURCE EVIDENCE','Engineering activity','View the existing GitHub-backed revision history and task updates.');
  const recent=group(doc,'ACTIVITY','Latest workforce activity'),recentRows=make(doc,'div','rw-job-list');
  const recentMeta=make(doc,'p','rw-source');recent.append(recentMeta,recentRows,button(doc,'See all workforce activity',()=>navigate('activity')));
+ const homeFiles=make(doc,'div','ask-home-files');homeFiles.setAttribute('aria-label','Open saved work');
+ command.after(homeFiles);
  recent.classList.add('rd-recent');
  overview.append(recent);
  overview.append(accessRow);
@@ -1749,7 +1751,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   if(focusedId){const candidate=[...target.children].find(n=>n.dataset.jobId===focusedId);candidate?.focus({preventScroll:true});}
  }
  function updateTimeline(model=lastTimeline){
-  lastTimeline=model;if(model)lastVerifiedTimeline=model;if(current==='ai')return;
+  lastTimeline=model;if(model)lastVerifiedTimeline=model;if(current==='overview')paintInbox(homeFiles);if(current==='ai'){paintInbox();return;}
   const outputs=(model||lastVerifiedTimeline)?.hostedOutputs;
   readSuccess.value.textContent=showCount(outputs?.count??null);
   readSuccessSub.textContent=outputs?(model?'':'Last verified '+time(lastVerifiedTimeline.observedAt)+' · ')+outputs.applied+' applied on main · latest '+outputs.visibleJobs+' jobs':'Workforce evidence unavailable';
@@ -2645,7 +2647,7 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
    let mounted=false;try{mounted=mountChat?.(aiMount,preferredRoute,preparePrivateTextFromChat,stageSavedIdea)===true;}catch{}
    aiFallback.hidden=mounted;if(mounted)focusMountedChat();
   }
-  if(id==='overview'){homeModels.paint();void homeModels.refresh();}
+  if(id==='overview'){paintInbox(homeFiles);homeModels.paint();void homeModels.refresh();}
   if(id==='network'){paintAdmission(admissionView);void loadLiveRoutes();void loadAdmission();void loadDirectAllowance();void refresh();}
   if(id==='website'){void loadWebsite();void loadDiscovery();void websiteLink.load();}
   if(id==='projects'){renderEngineering();void loadProjects();}
@@ -2788,7 +2790,61 @@ export function mountOperatorWorkspace(host,{readHostedUsage,refreshHostedUsage,
   try{if(kind==='website-link')return await runWebsitePathTool({checkWebsiteLink,inspectWebsite,path:intent?.path,mode:intent?.mode,signal:ctl.signal,now});const result=publicWebToolSummary(kind,await tool(ctl.signal),now());if(!result)throw Error('website_read_unconfirmed');return result;}
   finally{win.clearTimeout(timer);}
  }
- return {navigate,chatAction,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
+ function paintInbox(target=root.querySelector('.ask-inbox')){
+  if(!target)return;
+  const rows=(lastTimeline?.rows||[]).map(ownerTimelineRow).filter(j=>j.saved&&j.category==='result'&&!j.ownerTechnical&&activityHash.test(j.digest||'')).slice(0,2);
+  const signature=JSON.stringify(rows.map(j=>[j.id,j.digest,j.label]));
+  if(target.dataset.rows===signature)return;
+  target.dataset.rows=signature;
+  target.replaceChildren();
+  for(const j of rows){
+   const b=button(doc,'',()=>void openNativeResult(j,b),'ask-file');
+   const copy=make(doc,'span','');
+   copy.append(make(doc,'strong','',j.title),make(doc,'small','',j.employee+' · '+j.label+' · '+time(j.at)));
+   b.append(icon(doc,'M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4'),copy,icon(doc,'M10 7l5 5-5 5'));target.append(b);
+  }
+ }
+ function conversationStart(launch,shortcuts,threads=[]){
+  const box=make(doc,'div','rvc-welcome rvc-action-welcome');
+  const crown=make(doc,'div','ask-crown');
+  const ns='http://www.w3.org/2000/svg',art=doc.createElementNS(ns,'svg');
+  art.setAttribute('viewBox','0 0 440 120');art.setAttribute('aria-hidden','true');
+  for(let i=0;i<31;i++){
+   const path=doc.createElementNS(ns,'path');
+   path.setAttribute('d','M-5 '+(48+i*.6)+' C85 '+(148-i*4)+' 132 '+(-54+i*6)+' 222 59 S350 '+(158-i*6)+' 445 '+(49+i*.8));
+   path.setAttribute('opacity',String(.14+.5*Math.sin(i*Math.PI/31)));art.append(path);
+  }
+  crown.append(art,make(doc,'div','ask-insignia'));
+  const row=make(doc,'div','ask-pills'),tray=make(doc,'div','ask-palette'),inbox=make(doc,'div','ask-inbox');
+  const options=[
+   ['Create','M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',[
+    ['Landing page','Build a landing page for '],['Client intake','Create a client intake sheet'],['Launch checklist','Build a website launch checklist'],['Lead tracker','Create a lead tracker']]],
+   ['Inspect','M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14 M15 15l6 6',[
+    ['Check our website','Check our website'],['Check search visibility','Audit our search discovery'],['Read workforce status','Why are my workers not working?']]],
+   ['Work','M3 6h7l2 2h9v12H3z',[
+    ['Your projects',()=>navigate('projects')],['All files',()=>navigate('files')],['Workforce',()=>navigate('work')],['Website studio',()=>navigate('website')]]]
+  ];
+  tray.hidden=true;
+  for(const [label,path,choices] of options){
+   const tab=button(doc,label,()=>{
+    const open=tab.getAttribute('aria-expanded')!=='true';
+    for(const item of row.children)item.setAttribute('aria-expanded','false');
+    tab.setAttribute('aria-expanded',String(open));tray.hidden=!open;inbox.hidden=open;historyLinks.hidden=open;
+    tray.replaceChildren();
+    if(open)for(const [name,act] of choices)tray.append(button(doc,name,typeof act==='function'?act:()=>launch(act),'ask-command'));
+   },'ask-pill');
+   tab.prepend(icon(doc,path));tab.setAttribute('aria-expanded','false');row.append(tab);
+  }
+  const historyLinks=make(doc,'div','ask-resume');
+  for(const thread of threads){
+   const link=button(doc,'',thread.open,'ask-file');
+   link.append(icon(doc,'M21 11a9 9 0 0 1-12 9l-6 1 1-6a9 9 0 1 1 17-4z'),make(doc,'strong','',thread.title),icon(doc,'M10 7l5 5-5 5'));historyLinks.append(link);
+  }
+  paintInbox(inbox);
+  box.append(crown,make(doc,'h2','','How can ROVOR help?'),row,tray,inbox,historyLinks,shortcuts);
+  return box;
+ }
+ return {navigate,chatAction,conversationStart,projectZipIntent,setAppearance,readAppearance,runPublicWebsiteTool,refresh,updateUsage,getView:()=>current,destroy(){
    destroyed=true;homeModels.clear();closeActions();revisions.clear();docLinks.clear();jobInspector.clear();resultCtrl?.abort();controlCtl?.abort();assignCtrl?.abort();assignCtrl=null;clearLiveRoutes();clearAdmission();clearDirectAllowance();providerPauseCtl?.abort();usageRefreshCtl?.abort();ownerCtl?.abort();ownerMutation?.abort();closeOwnerPreview();pendingOwnerFile=null;pendingOwnerText=null;reportCtl?.abort();toolFiles.clear();discoveryCtl?.abort();sourceCtl?.abort();leaveFocusedChat();pending?.abort();websiteController?.abort();websiteLink.clear();closeSearch();doc.removeEventListener('keydown',shortcut);projectRead?.abort();projectListController?.abort();projectArtifactRead?.abort();assignmentCtl?.abort();knowledgeCtl?.abort();conceptCtl?.abort();win.clearTimeout(conceptTimer);win.clearTimeout(conceptRequestTimer);clearConceptPreview();mediaTools.clear();fileController?.abort();closePreview();win.clearTimeout(fileTimer);win.clearInterval(poll);doc.removeEventListener('visibilitychange',visible);win.removeEventListener('focus',visible);win.removeEventListener('popstate',followWorkspaceLocation);win.removeEventListener('hashchange',followWorkspaceLocation);win.removeEventListener('rovor:open-model-directory',openModelDirectory);root.remove();
  }};
 }

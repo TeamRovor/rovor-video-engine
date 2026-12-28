@@ -1693,7 +1693,7 @@
       filterSessions();
     };
     const welcome=()=>{
-      if(reviewHost&&workspaceHost&&typeof window.ROVOR_OPERATOR_WORKSPACE?.chatAction==='function'){
+      if(reviewHost&&workspaceHost&&typeof window.ROVOR_OPERATOR_WORKSPACE?.conversationStart==='function'){
         const actions=el('div',{className:'rvc-quick-actions'});
         actions.setAttribute('aria-label','ROVOR workspace actions');
         for(const [key,title,detail] of [
@@ -1715,22 +1715,18 @@
           };
           actions.append(action);
         }
-        const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'Optional workspace shortcuts'),actions);
-        const tools=el('div',{className:'studio-tools'});
-        for(const [label,prompt] of [['Client intake sheet','Create a client intake sheet'],['Website launch checklist','Build a website launch checklist'],['Draft a landing page','Build a landing page for '],['Check our website','Check our website']]){
-          const b=el('button',{type:'button',className:'studio-choice'},el('small',{},prompt===label||prompt.endsWith(' ')?'Web':'CSV'),label,el('span',{},'↗︎'));
-          b.onclick=()=>{
-            if(busy||warmSend||choosingModel||input.disabled)return;
-            if(input.value.trim()||projectContext?.hasImage()){input.focus();return;}
-            if(prompt.endsWith(' ')){input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));input.focus({preventScroll:true});return;}
-            if(!['worksheet','web-tool'].includes(resolvedIntent(prompt)?.[0]))return;
-            input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));form.requestSubmit();
-          };
-          tools.append(b);
-        }
-        log.append(el('div',{className:'rvc-welcome rvc-action-welcome'},
-          el('h2',{},'How can ROVOR help?'),
-          el('p',{},'Ask anything or start with a tool.'),tools,shortcuts));
+        const shortcuts=el('details',{className:'rvc-welcome-shortcuts'},el('summary',{},'More tools'),actions);
+        const launch=prompt=>{
+          if(busy||warmSend||choosingModel||input.disabled)return;
+          if(input.value.trim()||projectContext?.hasImage()){input.focus();return;}
+          const direct=!prompt.endsWith(' ')&&['worksheet','web-tool','grounded-read'].includes(resolvedIntent(prompt)?.[0]);
+          input.value=prompt;input.dispatchEvent(new Event('input',{bubbles:true}));
+          if(direct)form.requestSubmit();else input.focus({preventScroll:true});
+        };
+        log.append(window.ROVOR_OPERATOR_WORKSPACE.conversationStart(launch,shortcuts,
+          sessions.filter(s=>s.id!==currentId&&s.history.length).slice(0,2).map(s=>({title:s.title,open:()=>{
+            const i=sessions.findIndex(x=>x.id===s.id);if(i>=0)sessionsList.children[i]?.click();
+          }}))));
         return;
       }
       const chips=el('div',{className:'rvc-chips'});
@@ -2263,6 +2259,8 @@
       return last?.role==='assistant'&&['complete','archived'].includes(last.outcome)&&!explicitScope?'conversation':'work';
     }
     function studioIntent(text){
+      const find=/^(?:search|find|show) (?:my |our )?(?:chats|conversations) (?:about|for|with|containing) (.{1,100})$/i.exec(text.trim());
+      if(find)return ['find-chat','Search',find[1]];
       const sheet=/^(?:please |can you )?(?:make|build|create|generate|prepare) (?:me )?(?:a |an |the )?(client intake|lead tracker|website launch)(?: (?:checklist|form|sheet|spreadsheet|csv|template)){1,2}[.!?]?$/i.exec(text.trim());
       if(!sheet&&/^(?:create|make|build) (?:me )?a lead tracker[.!]?$/i.test(text.trim()))return ['worksheet','Create','lead tracker'];
       if(sheet)return ['worksheet','Create',sheet[1].toLowerCase()];
@@ -2580,7 +2578,7 @@
                 clearTimeout(timer);signal.removeEventListener('abort',finish);
                 document.removeEventListener('visibilitychange',resume);done();
               };
-              const timer=setTimeout(finish,i===0?350:i<4?550:i<10?1500:1300);
+              const timer=setTimeout(finish,reviewHost&&i<6?[180,300,380,440,500,600][i]:i===0?350:i<4?550:i<10?1500:1300);
               signal.addEventListener('abort',finish,{once:true});
               document.addEventListener('visibilitychange',resume);
               if(signal.aborted)finish();
@@ -2595,8 +2593,8 @@
               recordReceipt(target,'failed',Date.now()-singleStarted);Object.assign(savedPending,redirect);save();target=resolvedModel=redirect.model;pendingJob={id:redirect.receipt,phase:'queued'};
               renderText(bubble,redirect.content);responsePhase('queued');stop.textContent='Cancel queued request';continue;
             }
-            if(result.state==='queued'){pendingJob.phase='queued';responsePhase('queued');stop.textContent='Cancel queued request';if(i%4===0)renderText(bubble,(reviewHost?'Queued · waiting for the cloud worker to claim':'Queued · waiting for Mac bridge to claim'));continue;}
-            if(result.state==='running'){if(pendingJob.phase!=='running')measureReply('running-observed');pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';if(i%4===0)renderText(bubble,result.action_pending===true?'Executing the authorized workspace action…':(reviewHost?'Claimed by the cloud worker · waiting for actual model response':'Claimed by Mac · waiting for actual model response'));continue;}
+            if(result.state==='queued'){pendingJob.phase='queued';responsePhase('queued');stop.textContent='Cancel queued request';if(i===0)renderText(bubble,(reviewHost?'Waiting for pickup…':'Queued · waiting for Mac bridge to claim'));continue;}
+            if(result.state==='running'){if(pendingJob.phase!=='running')measureReply('running-observed');pendingJob.phase='running';responsePhase('running');stop.textContent='Stop waiting';const label=result.action_pending===true?'Running workspace action…':(reviewHost?'Waiting for the model…':'Claimed by Mac · waiting for actual model response');if(bubble.textContent!==label)renderText(bubble,label);continue;}
             if(result.state==='complete'&&typeof result.output==='string'){
               if(result.requested_model!==target)throw Error('receipt_route_mismatch');
               if(reviewHost){hostedReceipt=await verifyHostedReply(result,target,payload.image_attachment?.sha256);hostedOutputHash=result.output_sha256;if(plan.vision)projectContext?.clearImage(payload.image_attachment.sha256);}
@@ -3076,6 +3074,10 @@
       const intent=projectContext?.hasImage()?null:resolvedIntent(text);
       if(projectContext&&!projectContext.prepareImage(intent))return;
       if(intent){
+        if(intent[0]==='find-chat'){
+          input.value='';flushDraft();updatePlan();historySearch.value=intent[2];filterSessions();
+          panel.dataset.sideOpen='true';historySearch.focus({preventScroll:true});return;
+        }
         if(intent[0]==='worksheet'){recordPrivateRead(text,{text:'Your '+intent[2]+' template is ready to edit in Numbers, Excel or Sheets.'},'worksheet',{worksheet:intent[2]});updatePlan();return;}
         if(intent[0]==='memory-wait'){stateLabel.textContent='Memory is connecting. Nothing sent.';return;}
         if(intent[0]==='memory'){setBusy(true);stop.hidden=true;void projectContext.runMemory(intent[2]).then(r=>recordPrivateRead(text,r,'projects')).finally(()=>{setBusy(false);updatePlan();});return;}
